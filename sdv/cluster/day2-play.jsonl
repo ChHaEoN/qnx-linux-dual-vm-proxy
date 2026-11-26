@@ -1,0 +1,29 @@
+# day2-play.jsonl -- the cluster's play walk, sent by `feed.py play FILE` (feed.py's docstring, PLAY).
+# The external play helper is in the project's local design notes, not in this tree.
+#
+# The first state is the lead-in: no dump is taken of it, it draws none of the goldens, and its hold is much longer
+# than any start lag, so play is under way before the first dump. Each state after it draws the renderer's golden named
+# in the `# golden: <name>` line right before it (tests/fixtures/cluster/render/manifest-1920x1080.sha256), with a dump
+# taken in the middle of its hold. No time in a neighbouring hold draws a hold's golden (hazard-dark counted with
+# hazard-lit), the first CL_STALE_MS of the next hold included, while a slot the next state leaves out still shows its
+# last value; so a dump that slips into a neighbouring hold reads as a difference. That is why stale-steer, which leaves
+# out steer, follows reversing-r, whose steer draws no golden beside stale-steer's other slots. hazard-dark is not in
+# the walk (a dump is at the blink's lit phase); no-data is not either, though a `silent` line would reach it.
+#
+# Every hold is a design value; every value is a simulated vehicle value, each golden's own (states.txt), in the
+# databroker's units. Checked by tests/test_sdv_cluster_play.py.
+{"hold_ms": 60000, "v": 5.0, "a_x": 0.2, "steer": 0.0, "gear": 1, "hazard": false}
+# golden: parked-n
+{"hold_ms": 30000, "v": 0.0, "a_x": 0.0, "steer": 0.0, "gear": 0, "hazard": false}
+# golden: moving-d
+{"hold_ms": 30000, "v": 13.5, "a_x": 0.85, "steer": 6.5, "gear": 3, "hazard": false}
+# golden: reversing-r
+{"hold_ms": 30000, "v": -1.75, "a_x": -0.4, "steer": -12.0, "gear": -1, "hazard": false}
+# golden: stale-steer
+{"hold_ms": 30000, "v": 13.5, "a_x": 0.85, "gear": 3, "hazard": false}
+# golden: hazard-lit
+{"hold_ms": 30000, "v": 13.5, "a_x": 0.85, "steer": 6.5, "gear": 3, "hazard": true}
+# golden: set-speed
+{"hold_ms": 30000, "v": 13.5, "a_x": 0.85, "steer": 6.5, "gear": 3, "hazard": false, "ctl_v": 15.0}
+# golden: frozen
+{"hold_ms": 30000, "hazard": true}

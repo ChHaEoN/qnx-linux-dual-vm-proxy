@@ -1,0 +1,88 @@
+/*
+ * cl_step.h -- the cluster's feed step, portable: cl_feed_step and cl_tick (sdv/cluster; the project's local
+ * design notes, not in this tree).
+ *
+ * The step turns the stream of datagrams into the cl_state the renderer draws. It reads no clock: now_ms is the
+ * caller's, in ms on any clock that does not go backward (the back ends hand it CLOCK_MONOTONIC), so a test steps it.
+ * Both calls first bring the state to now_ms, then cl_feed_step takes its datagram.
+ *
+ *   - The decode and the drop counters. Each datagram goes through cl_feed_decode; a drop is counted in
+ *     drops[CL_DROP_*] under the first rule it breaks and changes nothing else. A dropped datagram is no datagram:
+ *     it keeps no slot fresh and holds off no NO DATA.
+ *   - The order rule. A seq not above the last accepted one is dropped and counted in drops[CL_DROP_ORDER], unless
+ *     CL_RESTART_MS or more passed since the last accepted datagram, with nothing accepted between: that is taken as
+ *     a feeder restart, accepted and counted in restarts.
+ *   - An accepted datagram goes through cl_state_from_feed (the receiver's age backstop with it) and is counted in
+ *     accepted. Each slot present in it is refreshed: its value is kept, and its refresh time is now_ms.
+ *   - STALE_MS, per slot. A periodic slot (v, a_x, steer, gear, ctl_v) is fresh while less than CL_STALE_MS has
+ *     passed since it was last refreshed, absent from the last datagram or not, and is drawn with its last value; once
+ *     CL_STALE_MS has passed it is not fresh and its value is 0, so the renderer draws "--".
+ *   - The hazard's own rule. The hazard follows the last accepted datagram with no age bound: present (and fresh)
+ *     while that datagram carried it, with its byte, and absent (grey) as soon as one comes without it.
+ *   - NO DATA. With no datagram accepted for CL_STALE_MS, or none yet, the state is the zeroed cl_state: NO DATA,
+ *     nothing present, the needle hidden. The next accepted datagram brings the mode back to live.
+ *   - present[s] is the slot's presence in the last accepted datagram (after the backstop); fresh[s] as above.
+ *   - The needle. While the speed is fresh and the mode live, needle_kmh10 eases toward speed_kmh10 over the elapsed
+ *     ms: each ms it moves by the distance over CL_NEEDLE_EASE_MS, truncated toward zero, and by at least 1, so it
+ *     never passes its target, settles from anywhere in the display range within 300 ms, and is the same however
+ *     the ms are split between calls. When the speed becomes fresh (the first datagram with it, or after it was not
+ *     fresh) the needle is put at the speed at once; while the speed is not fresh, or under NO DATA, it is hidden and
+ *     needle_kmh10 is 0.
+ *   - A call with an earlier now_ms than one before is taken at the latest now_ms seen.
+ *
+ * Plain C99, integers only. No socket, clock or Screen call here: those are the back ends' (cluster_sim.c,
+ * qnx_cluster.c).
+ */
+#ifndef CL_STEP_H
+#define CL_STEP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "cl_feed.h"
+#include "cl_state.h"
+
+/* Design values. */
+#define CL_STALE_MS 500		/* a periodic slot unrefreshed this long is not fresh; no datagram: NO DATA */
+#define CL_RESTART_MS 1000	/* a gap with nothing accepted after which a lower seq is a feeder restart */
+#define CL_NEEDLE_EASE_MS 50	/* each ms the needle moves by its distance over this, at least 1 */
+
+/* The order rule's counter, after cl_feed.h's drop rules; CL_STEP_DROPS sizes the step's counters. */
+#define CL_DROP_ORDER CL_DROP_COUNT
+#define CL_STEP_DROPS (CL_DROP_COUNT + 1)
+
+/*
+ * The step's context, which the caller owns: cl_step_init sets it up, and a cl_step zeroed by memset is the same.
+ * The caller reads state (what the renderer draws) and the counters, and writes none of it; the fields after them
+ * are the step's own.
+ */
+typedef struct cl_step {
+	cl_state state;
+	uint64_t accepted;			/* datagrams accepted, restarts included */
+	uint64_t restarts;			/* accepted by the RESTART_MS exception */
+	uint64_t drops[CL_STEP_DROPS];		/* by CL_DROP_* and CL_DROP_ORDER; drops[CL_FEED_OK] stays 0 */
+
+	uint64_t now_ms;			/* the latest now_ms seen */
+	uint64_t last_ms;			/* when the last datagram was accepted */
+	uint64_t last_seq;			/* its seq */
+	uint64_t needle_ms;			/* the needle was eased up to here */
+	uint64_t refresh_ms[CL_SLOT_COUNT];	/* when each slot was last present */
+	uint8_t refreshed[CL_SLOT_COUNT];	/* the slot was present at least once */
+	uint8_t last_present[CL_SLOT_COUNT];	/* the slot was present in the last accepted datagram */
+	uint8_t have_last;			/* a datagram was accepted */
+	cl_state held;				/* each slot's value as last present, in its cl_state field */
+} cl_step;
+
+/* Set ctx up: nothing accepted, every counter 0, the state NO DATA. */
+void cl_step_init(cl_step *ctx);
+
+/*
+ * Bring the state to now_ms, then take the len bytes at buf (buf may be NULL when len is 0) as one datagram. Returns
+ * CL_FEED_OK when it is accepted, or the drop counted: the first cl_feed_decode rule it breaks, or CL_DROP_ORDER.
+ */
+int cl_feed_step(cl_step *ctx, uint64_t now_ms, const unsigned char *buf, size_t len);
+
+/* Bring the state to now_ms with no datagram: the needle eased, the stale and NO DATA rules applied. */
+void cl_tick(cl_step *ctx, uint64_t now_ms);
+
+#endif /* CL_STEP_H */
