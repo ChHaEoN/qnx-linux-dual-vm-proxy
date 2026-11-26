@@ -1,0 +1,53 @@
+[
+    {
+        "name": "VehicleProperty",
+        "package": "stand-in, written for tests/test_sdv_aaos.py",
+        "values": [
+            {"name": "PERF_VEHICLE_SPEED", "value": 291504647, "description": "A stand-in entry — not the image's text"},
+            {"name": "PERF_VEHICLE_SPEED_DISPLAY", "value": 291504648},
+            {"name": "PERF_STEERING_ANGLE", "value": 291504649},
+            {"name": "GEAR_SELECTION", "value": 289408000, "data_enum": "VehicleGear"},
+            {"name": "CURRENT_GEAR", "value": 289408001, "data_enum": "VehicleGear"},
+            {"name": "PARKING_BRAKE_ON", "value": 287310850},
+            {"name": "HAZARD_LIGHTS_STATE", "value": 289410563, "data_enum": "VehicleLightState"}
+        ]
+    },
+    {
+        "name": "VehicleGear",
+        "package": "stand-in, written for tests/test_sdv_aaos.py",
+        "values": [
+            {"name": "GEAR_UNKNOWN", "value": 0},
+            {"name": "GEAR_NEUTRAL", "value": 1},
+            {"name": "GEAR_REVERSE", "value": 2},
+            {"name": "GEAR_PARK", "value": 4},
+            {"name": "GEAR_DRIVE", "value": 8},
+            {"name": "GEAR_1", "value": 16},
+            {"name": "GEAR_2", "value": 32},
+            {"name": "GEAR_3", "value": 64},
+            {"name": "GEAR_4", "value": 128},
+            {"name": "GEAR_5", "value": 256},
+            {"name": "GEAR_6", "value": 512},
+            {"name": "GEAR_7", "value": 1024},
+            {"name": "GEAR_8", "value": 2048},
+            {"name": "GEAR_9", "value": 4096}
+        ]
+    },
+    {
+        "name": "VehicleLightState",
+        "package": "stand-in, written for tests/test_sdv_aaos.py",
+        "values": [
+            {"name": "OFF", "value": 0},
+            {"name": "ON", "value": 1},
+            {"name": "DAYTIME_RUNNING", "value": 2}
+        ]
+    },
+    {
+        "name": "VehicleTurnSignal",
+        "package": "stand-in, written for tests/test_sdv_aaos.py",
+        "values": [
+            {"name": "NONE", "value": 0},
+            {"name": "RIGHT", "value": 1},
+            {"name": "LEFT", "value": 2}
+        ]
+    }
+]

@@ -20,6 +20,13 @@ only).
   group ahead of the simulator's include, the two <let>s and scenario_simulation, twist2accel under sim time.
 - The mapping (JSON in YAML's syntax, so the tests read it without PyYAML): IMU and GNSS only, the two sets equal, the two
   entries the light-weight mapping's, the wheelbase twice town10.py's offset.
+- The diagnostic graph, read by a parser of the YAML subset it is written in (CI has no PyYAML): with its header,
+  its one timeout line and its files: paths mapped back, it is upstream's autoware-main.yaml by sha256; the delegate unit
+  alone differs, by timeout 3.0; its header holds no number but its versions, digest and the two timeouts; the reader
+  refuses text outside its subset. The Autoware launch passes sdv_graph_path on, defaulting to upstream's graph, and its
+  own arguments but map_path carry the sdv_ prefix; the CARLA 1.0 texts say which graph those runs are to take.
+- The README's file table names every file of the directory; sdv/licences.md names the vendored graph, its source and
+  Apache-2.0 in one row, and its opening allows that one vendored file.
 - pubcheck's judge on stand-in graphs: a good graph passes, each item fails alone; item 5's take in the shape
   sdv/carla/follow010.py writes it (the curve as read after the client class's default prefix, the own points, the
   refusal, the settings at attach); its main on a stand-in rclpy, a failing rclpy or record a refusal. The two small
@@ -1097,10 +1104,12 @@ AW_ADDED = {"use_sim_time", "launch_sensing_driver", "launch_vehicle"}
 SIM_CHANGED = {"launch_dummy_vehicle": "false", "launch_dummy_perception": "false", "launch_dummy_doors": "false",
                "localization_sim_mode": "api", "perception/enable_object_recognition": "true", "perception/enable_traffic_light": "false",
                "launch_scenario_simulator_v2_adapter": "false", "vehicle_model": "sample_vehicle"}
+# Upstream's graph, the value planning_simulator.launch.xml passes; sdv_graph_path defaults to it.
+AW_GRAPH_DEFAULT = "$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml"
 # Every other argument at its value in planning_simulator.launch.xml (the kept image's), its substitutions resolved as
 # that file resolves them with scenario_simulation false.
 AW_UPSTREAM = {"data_path": "$(env HOME)/autoware_data/ml_models", "planning_module_preset": "default", "control_module_preset": "default",
-               "diagnostic_graph_aggregator_graph_path": "$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml",
+               "diagnostic_graph_aggregator_graph_path": AW_GRAPH_DEFAULT,
                "lanelet2_map_file": "lanelet2_map.osm", "pointcloud_map_file": "pointcloud_map.pcd",
                "rviz_config": "$(find-pkg-share autoware_launch)/rviz/autoware.rviz", "rviz_respawn": "true",
                "enable_all_modules_auto_mode": "false"}
@@ -1132,7 +1141,11 @@ def _parents(root: ET.Element) -> Dict[ET.Element, ET.Element]:
 
 def test_the_autoware_include_takes_upstreams_arguments_with_2_3s_changes_and_no_other():
     names = UPSTREAM["planning_simulator_include_args"]["autoware.launch.xml"]
-    args = _include_args(_include(_xml(LAUNCH_AW), AW_INCLUDE))
+    root = _xml(LAUNCH_AW)
+    args = _include_args(_include(root, AW_INCLUDE))
+    # The graph path reaches the include through sdv_graph_path, whose default is upstream's value
+    assert args["diagnostic_graph_aggregator_graph_path"] == "$(var sdv_graph_path)"
+    args["diagnostic_graph_aggregator_graph_path"] = _declared(root)["sdv_graph_path"] or ""
     assert set(args) == set(names) | AW_ADDED, (set(names) | AW_ADDED) ^ set(args)
     assert set(AW_CHANGED) | set(AW_UPSTREAM) == set(args) and not set(AW_CHANGED) & set(AW_UPSTREAM)
     assert {k: args[k] for k in AW_CHANGED} == AW_CHANGED
@@ -1172,9 +1185,15 @@ def test_the_two_lets_and_scenario_simulation_are_set_at_the_top_before_any_incl
     assert not [a for a in root.iter("arg") if a.get("name") == "scenario_simulation" and a.get("default") not in (None, "false")]
 
 
+def _declared(root: ET.Element) -> Dict[str, Optional[str]]:
+    """The launch's own <arg>s (children of <launch>), name to default."""
+    return {a.get("name") or "": a.get("default") for a in root.findall("arg")}
+
+
 def test_the_map_path_is_the_one_required_argument():
     root = _xml(LAUNCH_AW)
-    assert [(a.get("name"), a.get("default")) for a in root.findall("arg")] == [("map_path", None)]
+    # The diagnostic graph adds sdv_graph_path, with a default, so map_path stays the one argument a caller must give
+    assert [(a.get("name"), a.get("default")) for a in root.findall("arg")] == [("map_path", None), ("sdv_graph_path", AW_GRAPH_DEFAULT)]
 
 
 def test_twist2accel_is_the_packages_launch_on_the_kinematic_state_under_sim_time():
@@ -1191,6 +1210,236 @@ def test_twist2accel_is_the_packages_launch_on_the_kinematic_state_under_sim_tim
 def test_the_autoware_side_starts_no_node_of_its_own_and_three_includes():
     root = _xml(LAUNCH_AW)
     assert not list(root.iter("node")) and len(list(root.iter("include"))) == 3
+
+
+def test_the_launch_declares_graph_path_with_upstreams_graph_as_default_and_passes_it_to_the_include_alone():
+    root = _xml(LAUNCH_AW)
+    assert _declared(root)["sdv_graph_path"] == AW_GRAPH_DEFAULT, "a caller passing no sdv_graph_path keeps upstream's graph"
+    args = _include_args(_include(root, AW_INCLUDE))
+    assert args["diagnostic_graph_aggregator_graph_path"] == "$(var sdv_graph_path)"
+    users = [e for e in root.iter() for v in e.attrib.values() if "$(var sdv_graph_path)" in v]
+    assert len(users) == 1 and users[0].get("name") == "diagnostic_graph_aggregator_graph_path"
+    assert LAUNCH_AW.read_text(encoding="utf-8").count("autoware-main.yaml") == 1, "upstream's graph named once, as the default"
+
+
+def test_the_launch_keeps_the_preflight_rviz_and_include_checks():
+    """The preflight checks of this launch: no rviz argument but the three it allows other than false, no rviz node, an
+    include of autoware.launch.xml that names rviz false once."""
+    root = _xml(LAUNCH_AW)
+    for el in root.iter():
+        n, v = el.get("name") or "", el.get("value")
+        if "rviz" in n and n not in ("rviz_config", "rviz_respawn", "rviz_initial_pose_auto_fix_target"):
+            assert str(v).lower() == "false", n
+        assert not (el.tag == "node" and "rviz" in (el.get("pkg") or "") + (el.get("exec") or ""))
+    incs = [el for el in root.iter("include") if (el.get("file") or "").endswith("/autoware.launch.xml")]
+    assert incs
+    for inc in incs:
+        assert [a.get("value") for a in inc.findall("arg") if a.get("name") == "rviz"] == ["false"]
+
+
+# =================================================================================================================
+# The SDV diagnostic graph: upstream's autoware-main.yaml with one timeout added
+# =================================================================================================================
+
+SDV_GRAPH = CARLAIF / "config" / "autoware-main-sdv.yaml"
+# sha256 of upstream's config/system/diagnostics/autoware-main.yaml, autoware_launch 0.52.0, as the Autoware image
+# (images.json's autoware entry, by its index digest) holds it: copied out of that image by digest (the
+# project's local notes; not in this tree). This test reads neither the image nor those notes.
+UPSTREAM_GRAPH_SHA256 = "4adc2e8cb6a2e11962345b233b07d2f406b768820101161ae1b2a5f451cb04a5"
+GRAPH_IMAGE_DIR = "/opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/"
+# The component files upstream's files: names, in its order (each is in the image's diagnostics directory)
+GRAPH_COMPONENTS = ["control", "localization", "map", "perception", "planning", "system", "vehicle"]
+DELEGATE = "/adapi/mrm_request/delegate"
+TIMEOUT_LINE = "    timeout: 3.0"
+
+
+# Plain scalars YAML types as booleans, nulls or special floats; the reader refuses them rather than guess (none is in the graph)
+YAML_WORDS = {"y", "n", "yes", "no", "true", "false", "on", "off", "null", "~", "nan", "inf", ".nan", ".inf", "-.inf", "+.inf"}
+
+
+def _scalar(s: str) -> Any:
+    s = s.strip()
+    if re.fullmatch(r"[-+]?(0|[1-9][0-9]*)", s):
+        return int(s)
+    if re.fullmatch(r"[-+]?(0|[1-9][0-9]*)\.[0-9]+", s):
+        return float(s)
+    assert s.lower() not in YAML_WORDS and not re.match(r"[-+.]?[0-9]", s), "a word or number YAML may type otherwise: %r" % s
+    assert s and s[0] not in "'\"[{&*!|>%@`" and ": " not in s and not s.endswith(":"), "a plain scalar: %r" % s
+    return s
+
+
+def _key_value(s: str) -> tuple:
+    """A block map's line split at its one ': ' (or a key alone, ending in ':')."""
+    if s.endswith(":") and ": " not in s:
+        return s[:-1], ""
+    k, sep, v = s.partition(": ")
+    assert sep and k and ":" not in k and " " not in k, "a key, ': ', a value: %r" % s
+    return k, v
+
+
+def _flow_map(s: str) -> Dict[str, Any]:
+    assert s.startswith("{") and s.endswith("}"), s
+    out: Dict[str, Any] = {}
+    for part in s[1:-1].split(","):
+        k, sep, v = part.strip().partition(": ")
+        assert sep and k and ":" not in k + v and " " not in k and k not in out, s
+        out[k] = _scalar(v)
+    return out
+
+
+def _yaml_block(lines: List[tuple], i: int, indent: int) -> tuple:
+    """(value, next index) of the block at `indent`: a sequence of flow or block maps, or a block map, of plain scalars."""
+    if lines[i][1].startswith("- "):
+        seq: List[Any] = []
+        while i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("- "):
+            rest = lines[i][1][2:]
+            if rest.startswith("{"):
+                seq.append(_flow_map(rest))
+                i += 1
+            else:
+                lines[i] = (indent + 2, rest)
+                item, i = _yaml_block(lines, i, indent + 2)
+                seq.append(item)
+        return seq, i
+    out: Dict[str, Any] = {}
+    while i < len(lines) and lines[i][0] == indent and not lines[i][1].startswith("- "):
+        k, v = _key_value(lines[i][1])
+        assert k not in out, lines[i]
+        i += 1
+        if v.strip():
+            out[k] = _scalar(v)
+        else:
+            assert i < len(lines) and lines[i][0] > indent, "a key with no value has a nested block"
+            out[k], i = _yaml_block(lines, i, lines[i][0])
+    return out, i
+
+
+def _yaml(text: str) -> Any:
+    """The YAML subset the graph files are written in: block maps and sequences by spaces, flow maps, plain scalars,
+    whole-line comments, keys and values split by ': ', ints, decimals and plain words. Anything outside it fails, and what
+    it takes it reads as YAML does; it is no YAML reader in general, and the sha256 case pins the rest of the file."""
+    assert "\t" not in text and "\r" not in text
+    lines = [(len(ln) - len(ln.lstrip(" ")), ln.strip()) for ln in text.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
+    assert not [ln for ln in lines if " #" in ln[1]], "no comment after a value"
+    value, i = _yaml_block(lines, 0, 0)
+    assert i == len(lines), "the document ends where its top block does: %r" % (lines[i:],)
+    return value
+
+
+def _graph_text() -> str:
+    return SDV_GRAPH.read_text(encoding="utf-8")
+
+
+def _header_and_body(text: str) -> tuple:
+    """The leading comment header (its lines, '#' first) and the text after it and the one blank line that ends it."""
+    lines = text.split("\n")
+    n = 0
+    while n < len(lines) and lines[n].startswith("#"):
+        n += 1
+    assert n and lines[n] == "", "a comment header, then one blank line"
+    return lines[:n], "\n".join(lines[n + 1:])
+
+
+def _back_to_upstream(text: str) -> str:
+    """The graph's text with the header, the one timeout line and the image's absolute files: paths taken back out."""
+    _, body = _header_and_body(text)
+    lines = body.split("\n")
+    assert lines.count(TIMEOUT_LINE) == 1
+    lines.remove(TIMEOUT_LINE)
+    out = []
+    for ln in lines:
+        if ln.startswith("  - { path: " + GRAPH_IMAGE_DIR):
+            ln = ln.replace(GRAPH_IMAGE_DIR, "$(dirname)/", 1)
+        out.append(ln)
+    return "\n".join(out)
+
+
+def test_the_sdv_graph_parses_as_yaml_into_files_and_units():
+    g = _yaml(_graph_text())
+    assert set(g) == {"files", "units"}
+    assert [f for f in g["files"]] == [{"path": GRAPH_IMAGE_DIR + c + ".yaml"} for c in GRAPH_COMPONENTS]
+    assert all(isinstance(u, dict) and "path" in u and "type" in u for u in g["units"])
+
+
+def test_the_sdv_graph_less_its_header_its_timeout_and_its_absolute_paths_is_upstreams_by_sha256():
+    text = _graph_text()
+    assert "\r" not in text and text.endswith("\n")
+    up = _back_to_upstream(text)
+    assert hashlib.sha256(up.encode("utf-8")).hexdigest() == UPSTREAM_GRAPH_SHA256
+    assert "$(dirname)" not in _header_and_body(text)[1], "no path left relative to this file's directory"
+
+
+def test_only_the_delegate_unit_differs_from_upstreams_and_only_by_timeout_3_0():
+    text = _graph_text()
+    ours, up = _yaml(text), _yaml(_back_to_upstream(text))
+    assert len(ours["units"]) == len(up["units"])
+    diff = [(a, b) for a, b in zip(ours["units"], up["units"]) if a != b]
+    assert len(diff) == 1, diff
+    a, b = diff[0]
+    assert a["path"] == DELEGATE and a["type"] == "diag" and "timeout" not in b
+    assert {k: v for k, v in a.items() if k != "timeout"} == b and a["timeout"] == 3.0
+    assert [k for k in a] == ["path", "type", "node", "name", "timeout"], "the line after its name: line"
+    stop = [u for u in ours["units"] if u["path"] == "/autoware/modes/stop"]
+    assert stop and stop[0]["list"] == [{"type": "link", "link": DELEGATE}], "the stop mode is that unit alone"
+
+
+def test_the_sdv_graph_header_names_its_source_image_licence_and_both_changes():
+    header = " ".join(ln.lstrip("#").strip() for ln in _header_and_body(_graph_text())[0])
+    for word in ("autoware_launch 0.52.0", "config/system/diagnostics/autoware-main.yaml", "Apache-2.0", DELEGATE, "timeout: 3.0",
+                 "autoware-carla.yaml", "diagnostic_updater", "$(dirname)", "/autoware/modes/stop", "default of 1.0 seconds",
+                 "Autoware Foundation", "this modified copy is under the same licence", "after its name: line", GRAPH_IMAGE_DIR.rstrip("/"),
+                 "ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["index_digest"]):
+        assert word in header, word
+
+
+# The words of the header that hold a digit: the CARLA version, the source's version, the digest, the licence's
+# version, the aggregator's default and the value set. Any other (a count, a share, a figure of a run) fails.
+HEADER_DIGIT_WORDS = {"1.0", "0.52.0", "ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["index_digest"],
+                      "Apache-2.0", "2.0", "3.0"}
+
+
+def test_the_sdv_graph_header_holds_no_number_but_its_versions_digest_and_the_two_timeouts():
+    words = " ".join(_header_and_body(_graph_text())[0]).replace("#", " ").split()
+    found = {w.strip("(),;:") for w in words if re.search(r"[0-9]", w)}
+    found = {w[:-1] if w.endswith(".") and w[:-1] in HEADER_DIGIT_WORDS else w for w in found}
+    assert found <= HEADER_DIGIT_WORDS, sorted(found - HEADER_DIGIT_WORDS)
+
+
+@pytest.mark.parametrize("text", ["- { path:/x.yaml }", "- { a: b: c }", "k: { path: /x.yaml }", "a: b: c", "a: b:", "k: yes",
+                                  "k: No", "k: on", "k: null", "k: ~", "k: true", "k: nan", "k: inf", "k: .inf", "k: 1e3", "k: 010", "k: 1_000"])
+def test_the_graph_reader_refuses_text_a_yaml_reader_takes_otherwise(text):
+    with pytest.raises(AssertionError):
+        _yaml(text + "\n")
+
+
+def test_the_graph_reader_types_the_plain_scalars_the_graph_uses_as_yaml_does():
+    assert _yaml("a: 3.0\nb: 2\nc: /x/y\nd:\n  - { path: /p.yaml, n: -1 }\n") == {"a": 3.0, "b": 2, "c": "/x/y", "d": [{"path": "/p.yaml", "n": -1}]}
+    assert _yaml("files:\n  - { path: /x.yaml }\nunits:\n  - path: /u\n    list:\n      - { type: link, link: /v }\n") == \
+        {"files": [{"path": "/x.yaml"}], "units": [{"path": "/u", "list": [{"type": "link", "link": "/v"}]}]}
+
+
+def test_the_launchs_arguments_other_than_map_path_carry_the_sdv_prefix():
+    """An argument of this launch is a launch configuration every included file sees (the Autoware include sits in an
+    unscoped group), so one an upstream file also declared would set that file's value too. sdv_ is no upstream name."""
+    names = list(_declared(_xml(LAUNCH_AW)))
+    assert names[0] == "map_path" and names[1:] == ["sdv_graph_path"], names
+    assert all(n.startswith("sdv_") for n in names[1:])
+
+
+CARLA10_TEXTS = [REPO / "sdv" / "carla10" / "README.md", REPO / "sdv" / "carla10" / "launch" / "sdv_state10.launch.py",
+                 HERE / "test_sdv_carla10.py"]
+
+
+@pytest.mark.parametrize("path", CARLA10_TEXTS, ids=lambda p: p.name)
+def test_the_carla10_texts_name_the_sdv_graph_as_the_runs_to_take_and_no_unchanged_parameter(path):
+    """The CARLA 1.0 path's texts name the launch argument and graph the runs are to take. The external tooling that
+    supplies it is outside this tree; on 1.0 the graph's one timeout is an Autoware change."""
+    text = " ".join(path.read_text(encoding="utf-8").split())
+    assert "sdv_graph_path" in text and "sdv/carlaif/config/autoware-main-sdv.yaml" in text
+    assert "runbook passes" not in text and not re.search(r"no Autoware parameter changes(?! but)", text)
+    for phrase in ("whose default is upstream's graph", "behaves as before", "with its existing launch behaviour"):
+        assert phrase in text, phrase
+    assert not re.search(r"sdv_autoware\.launch\.xml,\s+unchanged", text), "the launch is no longer said to be unchanged"
 
 
 # =================================================================================================================
@@ -1983,9 +2232,48 @@ def test_no_module_here_shares_a_name_with_a_module_ci_type_checks_beside_it():
     assert not mine & others, mine & others
 
 
-def test_the_directory_holds_2_2s_files_and_no_upstream_file():
+CARLAIF_FILES = ["Dockerfile", "README.md", "build_image.py", "clock_sampler.py", "config/LICENSE-Apache-2.0.txt", "config/autoware-main-sdv.yaml",
+                 "config/sensor_mapping_sdv.yaml", "empty_cloud.py", "launch/sdv_autoware.launch.xml", "launch/sdv_carla.launch.xml",
+                 "pin.json", "pubcheck.py", "wheel.lock"]
+
+
+def test_the_directory_holds_2_2s_files_and_no_file_of_the_pins_tree():
+    # config/autoware-main-sdv.yaml is upstream's graph, modified, by intent; the sha256 case covers it, not this one
     files = sorted(str(p.relative_to(CARLAIF)).replace("\\", "/") for p in CARLAIF.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-    assert files == ["Dockerfile", "README.md", "build_image.py", "clock_sampler.py", "config/sensor_mapping_sdv.yaml", "empty_cloud.py",
-                     "launch/sdv_autoware.launch.xml", "launch/sdv_carla.launch.xml", "pin.json", "pubcheck.py", "wheel.lock"]
+    assert files == CARLAIF_FILES
     blobs = {e["blob"] for e in _pin_doc()["entries"]}
     assert not [f for f in files if _git_blob((CARLAIF / f).read_bytes()) in blobs], "no file of the pin's tree is vendored"
+
+
+def test_the_readmes_file_table_names_every_file_of_the_directory_once():
+    rows = [ln.split("|")[1] for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `")]
+    named = [n for r in rows for n in re.findall(r"`([^`]+)`", r)]
+    assert sorted(named) == sorted(set(CARLAIF_FILES) - {"README.md"}), sorted(set(named) ^ (set(CARLAIF_FILES) - {"README.md"}))
+    lines = [ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `config/autoware-main-sdv.yaml`")]
+    assert len(lines) == 1 and "Apache-2.0" in lines[0], lines
+
+
+LICENCES = REPO / "sdv" / "licences.md"
+
+
+def test_licences_names_the_vendored_graph_its_source_and_apache_2_0_in_one_row():
+    """The graph is the one third-party file vendored here: one row of the inputs' table names its source, its version,
+    Apache-2.0 as confirmed from the installed package, and where it is vendored; the opening's 'not
+    vendored here' allows it."""
+    text = LICENCES.read_text(encoding="utf-8")
+    rows = [ln for ln in text.split("\n") if ln.startswith("| ") and "carlaif/config/autoware-main-sdv.yaml" in ln]
+    assert len(rows) == 1, rows
+    inputs = text[text.index("## Catalogues, images and source inputs"):text.index("## Locked Python distributions")]
+    assert rows[0] in inputs.split("\n"), "the row is in the inputs' table"
+    cells = [c.strip() for c in rows[0].strip().strip("|").split("|")]
+    assert len(cells) == 4, cells
+    source, pin, licence, use = cells
+    assert source == "autoware_launch `config/system/diagnostics/autoware-main.yaml`", source
+    assert "0.52.0" in pin and "[images.json](stack/images.json)" in pin, pin
+    assert licence.startswith("Apache-2.0") and "declared as Apache License 2.0" in licence, licence
+    assert "LICENSE-Apache-2.0.txt" in licence and "ships no NOTICE" in licence, licence
+    assert use.startswith("Vendored, modified, at [carlaif/config/autoware-main-sdv.yaml](carlaif/config/autoware-main-sdv.yaml)")
+    assert "the changes stated in its header" in use, use
+    assert (LICENCES.parent / "carlaif" / "config" / "autoware-main-sdv.yaml").is_file()
+    opening = " ".join(text.split("\n\n")[1].split())
+    assert "are not vendored here; one third-party file is vendored, modified, and has its own row below" in opening, opening

@@ -1,0 +1,21 @@
+# The cluster renderer's golden states, written by tests/test_sdv_cluster_render.py: rewrite them with
+# `python3 -B tests/test_sdv_cluster_render.py regold`. Each golden is cl_render of the state at t_ms, with the
+# needle settled, on the 320 x 120 design canvas (NAME.ppm here) and at 1920 x 1080 (its sha256 in
+# manifest-1920x1080.sha256, named NAME-1920x1080.ppm: a board's 1920 x 1080 dumps saved under those names are
+# checked by `sha256sum -c manifest-1920x1080.sha256` beside these files, and overwrite none of them).
+# dump: lit when t_ms is 0, where a dump of the state equals the render; - when no dump draws it.
+# hazard-dark cannot come from a dump (a dump is at t_ms 0); no-data has no datagram, but a dump of a state under
+# NO DATA equals its line. hazard-dark equals moving-d byte for byte by design: the dark phase of hazard 1 draws
+# what hazard 0 draws (the phase itself is held by the blink test). datagram: the 48-byte feed v1 datagram (hex)
+# whose state as just accepted is this state; - for none. present and fresh: one digit per slot, b0 first
+# (v a_x steer gear hazard ctl_v). Simulated values.
+# name	t_ms	dump	mode	present	fresh	speed_kmh10	ctl_kmh10	ax_cms2	steer_d10	gear	hazard	needle_kmh10	datagram
+no-data	0	lit	0	000000	000000	0	0	0	0	0	0	0	-
+parked-n	0	lit	1	111110	111110	0	0	0	0	0	0	0	51434631011f000001000000000000000000000000000000000000000000000000000000000000000000000000000000
+moving-d	0	lit	1	111110	111110	486	0	85	65	3	0	486	51434631011f000001000000000000000000000000000000000058419a99593f0000d040000000000300000000000000
+reversing-r	0	lit	1	111110	111110	63	0	-40	-120	-1	0	63	51434631011f0000010000000000000000000000000000000000e0bfcdccccbe000040c100000000ff00000000000000
+hazard-lit	0	lit	1	111110	111110	486	0	85	65	3	1	486	51434631011f000001000000000000000000000000000000000058419a99593f0000d040000000000301000000000000
+hazard-dark	500	-	1	111110	111110	486	0	85	65	3	1	486	51434631011f000001000000000000000000000000000000000058419a99593f0000d040000000000301000000000000
+stale-steer	0	lit	1	110110	110110	486	0	85	0	3	0	486	51434631011b000001000000000000000000000000000000000058419a99593f00000000000000000300000000000000
+set-speed	0	lit	1	111111	111111	486	540	85	65	3	0	486	51434631013f000001000000000000000000000000000000000058419a99593f0000d040000070410300000000000000
+frozen	0	lit	1	000010	000010	0	0	0	0	0	1	0	514346310110000001000000000000000000000000000000000000000000000000000000000000000001000000000000

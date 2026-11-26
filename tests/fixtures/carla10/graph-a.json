@@ -1,0 +1,51 @@
+{
+  "_comment": "A stand-in ROS graph of the CARLA 1.0 native path under arm A, in the form pubcheck10.read_graph returns it, for tests/test_sdv_carla10.py. Written for the tests from the shapes the probes read, as names only: every server endpoint is node _CREATED_BY_BARE_DDS_APP_ in namespace _CREATED_BY_BARE_DDS_APP_ (the switch's probes), carla_state_publisher's odometry goes to the private topic and arm A's node publishes the kinematic state (the switch's probes' form), /tf has carla_state_publisher and robot_state_publisher as publishers and no server endpoint (the switch's probes); /tf_static has robot_state_publisher alone (this file's own stand-in, no probe's reading). No reading of any run is in it.",
+  "publishers": {
+    "/clock": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "rosgraph_msgs/msg/Clock"}],
+    "/sensing/gnss/pose": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "geometry_msgs/msg/Pose"}],
+    "/sensing/gnss/pose_with_covariance": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"}],
+    "/vehicle/status/control_mode": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/ControlModeReport"}],
+    "/vehicle/status/gear_status": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/GearReport"}],
+    "/vehicle/status/hazard_lights_status": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/HazardLightsReport"}],
+    "/vehicle/status/steering_status": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/SteeringReport"}],
+    "/vehicle/status/turn_indicators_status": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/TurnIndicatorsReport"}],
+    "/vehicle/status/velocity_status": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/VelocityReport"}],
+    "/sdv/carla10/carla_state_publisher/odometry": [{"node": "carla_state_publisher", "namespace": "/", "type": "nav_msgs/msg/Odometry"}],
+    "/localization/kinematic_state": [{"node": "sdv_odom1", "namespace": "/", "type": "nav_msgs/msg/Odometry"}],
+    "/sensing/vehicle_velocity_converter/twist_with_covariance": [{"node": "autoware_vehicle_velocity_converter", "namespace": "/", "type": "geometry_msgs/msg/TwistWithCovarianceStamped"}],
+    "/localization/acceleration": [{"node": "twist2accel", "namespace": "/", "type": "geometry_msgs/msg/AccelWithCovarianceStamped"}],
+    "/perception/obstacle_segmentation/pointcloud": [{"node": "sdv_empty_cloud", "namespace": "/", "type": "sensor_msgs/msg/PointCloud2"}],
+    "/perception/occupancy_grid_map/map": [{"node": "occupancy_grid_map_node", "namespace": "/perception/occupancy_grid_map", "type": "nav_msgs/msg/OccupancyGrid"}],
+    "/perception/object_recognition/detection/objects": [{"node": "autoware_carla_interface", "namespace": "/", "type": "autoware_perception_msgs/msg/DetectedObjects"}],
+    "/tf": [{"node": "carla_state_publisher", "namespace": "/", "type": "tf2_msgs/msg/TFMessage"},
+            {"node": "robot_state_publisher", "namespace": "/", "type": "tf2_msgs/msg/TFMessage"}],
+    "/tf_static": [{"node": "robot_state_publisher", "namespace": "/", "type": "tf2_msgs/msg/TFMessage"}],
+    "/control/command/control_cmd": [{"node": "vehicle_cmd_gate", "namespace": "/control", "type": "autoware_control_msgs/msg/Control"}],
+    "/control/command/gear_cmd": [{"node": "vehicle_cmd_gate", "namespace": "/control", "type": "autoware_vehicle_msgs/msg/GearCommand"}],
+    "/planning/trajectory": [{"node": "planning_validator", "namespace": "/planning", "type": "autoware_planning_msgs/msg/Trajectory"}]
+  },
+  "subscriptions": {
+    "/control/command/control_cmd": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_control_msgs/msg/Control"},
+                                     {"node": "ctl_claim_node", "namespace": "/", "type": "autoware_control_msgs/msg/Control"},
+                                     {"node": "control_validator", "namespace": "/control", "type": "autoware_control_msgs/msg/Control"}],
+    "/control/command/gear_cmd": [{"node": "_CREATED_BY_BARE_DDS_APP_", "namespace": "_CREATED_BY_BARE_DDS_APP_", "type": "autoware_vehicle_msgs/msg/GearCommand"}],
+    "/initialpose": [{"node": "autoware_carla_interface", "namespace": "/", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"},
+                     {"node": "autoware_carla_interface", "namespace": "/", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"},
+                     {"node": "initial_pose_adaptor", "namespace": "/localization", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"}],
+    "/sdv/carla10/carla_state_publisher/odometry": [{"node": "sdv_odom1", "namespace": "/", "type": "nav_msgs/msg/Odometry"}],
+    "/sensing/vehicle_velocity_converter/twist_with_covariance": [{"node": "carla_state_publisher", "namespace": "/", "type": "geometry_msgs/msg/TwistWithCovarianceStamped"},
+                                                                  {"node": "sdv_odom1", "namespace": "/", "type": "geometry_msgs/msg/TwistWithCovarianceStamped"}],
+    "/sensing/gnss/pose_with_covariance": [{"node": "carla_state_publisher", "namespace": "/", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"}],
+    "/vehicle/status/velocity_status": [{"node": "autoware_vehicle_velocity_converter", "namespace": "/", "type": "autoware_vehicle_msgs/msg/VelocityReport"}],
+    "/localization/kinematic_state": [{"node": "ctl_claim_node", "namespace": "/", "type": "nav_msgs/msg/Odometry"},
+                                      {"node": "twist2accel", "namespace": "/", "type": "nav_msgs/msg/Odometry"}],
+    "/perception/object_recognition/detection/objects": [{"node": "multi_object_tracker", "namespace": "/perception/object_recognition/tracking", "type": "autoware_perception_msgs/msg/DetectedObjects"}],
+    "/sensing/lidar/concatenated/pointcloud": [{"node": "occupancy_grid_map_node", "namespace": "/perception/occupancy_grid_map", "type": "sensor_msgs/msg/PointCloud2"}]
+  },
+  "nodes": [
+    ["autoware_carla_interface", "/"], ["carla_state_publisher", "/"], ["autoware_vehicle_velocity_converter", "/"], ["sdv_odom1", "/"],
+    ["twist2accel", "/"], ["sdv_empty_cloud", "/"], ["occupancy_grid_map_node", "/perception/occupancy_grid_map"],
+    ["robot_state_publisher", "/"], ["vehicle_cmd_gate", "/control"], ["control_validator", "/control"], ["ctl_claim_node", "/"],
+    ["planning_validator", "/planning"], ["initial_pose_adaptor", "/localization"], ["multi_object_tracker", "/perception/object_recognition/tracking"]
+  ]
+}
