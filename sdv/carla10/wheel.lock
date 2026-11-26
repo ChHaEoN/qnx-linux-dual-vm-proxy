@@ -1,0 +1,14 @@
+# wheel.lock -- the CARLA 1.0 client wheel of the client image, sdv-carla10client (sdv/carla10; SDV Phase 9's CARLA 1.0
+# switch, C1a)
+#
+# Local branch only. One pin: the Linux cp312 wheel the CARLA 1.0 server image carries (images.json's carla10, the file
+# /workspace/PythonAPI/carla/dist/carla-1.0-cp312-cp312-linux_x86_64.whl; its METADATA Name carla, Version 1.0; its WHEEL
+# tag cp312-cp312-linux_x86_64), by its sha256. `build_image.py wheel` copies it out of that image (docker create, docker
+# cp, docker rm; nothing runs, nothing is pulled) and checks it against this hash; `build` checks the file it is given
+# again, and once more in the context, and the image installs it into its venv with
+#     pip install --no-index --no-deps --require-hashes --find-links <the staged wheel's folder> -r wheel.lock
+# so pip installs this file and nothing else, from nothing but the build context. The wheel itself is never kept in the
+# tree. amd64 only: the server image is linux/amd64 alone.
+carla==1.0 \
+    --hash=sha256:1e64ee929f942c218d5f580d19575d02730021e7177074fc6e31653b462eb7f6
+    # carla-1.0-cp312-cp312-linux_x86_64.whl

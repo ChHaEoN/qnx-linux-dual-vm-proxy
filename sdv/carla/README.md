@@ -311,3 +311,9 @@ them). `town10.py` does not show that Autoware takes a route from these poses, o
 reads as WP9a read it (WP9a's list gives x, y, z and yaw; roll and pitch are entered as 0.0). `npc010.py` does not show
 that the server spawns the blueprint there or that the hand brake holds it, that the 0.10.0 models' bounding boxes are
 the cars' size, how Autoware meets a moving obstacle (the NPC is stopped), or any timing.
+
+## CARLA 1.0 (Phase 9)
+
+Phase 9 moves the closed loop to CARLA 1.0's native ROS 2 interface, in `sdv/carla10/` (its files and how
+they run: `sdv/carla10/README.md`). The 0.9.16 and 0.10.0 files here stay as they are. CARLA 1.0 drives
+are never compared with Phase 7's 0.9.16 recordings or Phase 8's 0.10.0 drives.

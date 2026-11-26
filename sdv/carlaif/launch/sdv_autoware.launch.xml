@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  sdv_autoware.launch.xml - the Autoware side of the CARLA 0.10.0 closed loop (sdv/carlaif; SDV Phase 8 WP9 P2).
+  sdv_autoware.launch.xml - the Autoware side of the CARLA 0.10.0 closed loop (sdv/carlaif; SDV Phase 8).
 
-  The WP9 specification's 2.3 and section 1's item 2 (the project's local design notes;
-  not in this tree). Run in aw-sim, a container of the Autoware image by its digest, under the project entrypoint:
+  The launch rules are in the project's local design notes, not in this tree.
+  Run in aw-sim, a container of the Autoware image by its digest, under the project entrypoint:
 
       ros2 launch /sdv/sdv/carlaif/launch/sdv_autoware.launch.xml map_path:=MAP_FOLDER
 
@@ -21,9 +21,14 @@
   parameter file, under sim time.
 
   The perception path's cloud comes from the project's empty_cloud.py in a container of its own (aw-cloud), not from here.
+
+  sdv_graph_path is the diagnostic graph passed on as diagnostic_graph_aggregator_graph_path, by default the value
+  planning_simulator.launch.xml passes (upstream's graph), so that a caller giving none runs as before; its sdv_ prefix keeps
+  it off every name an included file may declare, as each of them sees this launch's configurations.
 -->
 <launch>
   <arg name="map_path" description="the Autoware map folder"/>
+  <arg name="sdv_graph_path" default="$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml" description="the diagnostic graph file"/>
 
   <let name="rviz_initial_pose_auto_fix_target" value="vector_map"/>
   <let name="gnss_initial_pose_auto_fix_target" value="vector_map"/>
@@ -46,7 +51,7 @@
       <arg name="system_run_mode" value="planning_simulation"/>
       <arg name="launch_system_monitor" value="false"/>
       <arg name="launch_dummy_diag_publisher" value="true"/>
-      <arg name="diagnostic_graph_aggregator_graph_path" value="$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml"/>
+      <arg name="diagnostic_graph_aggregator_graph_path" value="$(var sdv_graph_path)"/>
       <arg name="lanelet2_map_file" value="lanelet2_map.osm"/>
       <arg name="pointcloud_map_file" value="pointcloud_map.pcd"/>
       <arg name="rviz" value="false"/>

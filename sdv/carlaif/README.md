@@ -10,6 +10,8 @@ described below. This directory provides no harness for a complete drive.
 | `wheel.lock` | the CARLA 0.10.0 client wheel, `carla-0.10.0-cp312-cp312-linux_x86_64.whl`, by its sha256 |
 | `launch/sdv_carla.launch.xml` | the vehicle side: the interface's node and Autoware's actuation converter |
 | `launch/sdv_autoware.launch.xml` | the Autoware side: `autoware.launch.xml` in planning-simulation mode, the simulator component without its dummies, `twist2accel` |
+| `config/autoware-main-sdv.yaml` | the CARLA 1.0 runs' `sdv_graph_path`: Autoware's `autoware-main.yaml` (Apache-2.0) with `timeout: 3.0` on `/adapi/mrm_request/delegate`, its `files:` by path in the image |
+| `config/LICENSE-Apache-2.0.txt` | the Apache License 2.0 text for the modified diagnostic graph |
 | `config/sensor_mapping_sdv.yaml` | the interface's sensor mapping: an IMU and a GNSS, nothing else |
 | `pubcheck.py` | the publisher checks, read before a run's first route and after its last drive |
 | `empty_cloud.py` | an empty obstacle cloud for the perception path |
