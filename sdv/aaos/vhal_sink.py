@@ -1,0 +1,578 @@
+"""vhal_sink.py -- the AAOS emulator bridge's CLI: the sink on the real adb, fed by the tap or by a witness log (sdv/aaos).
+
+Standard library only, in WSL's own python3; it drives vhal_core.Sink (the start checks, the tick, the failures) with
+vhal_map's map and command text, and gives them the real adb (the bridge specification, the project's local design
+notes, sections 5.3, 6.2, 6.4 and 8; not in this tree):
+
+    vhal_tap.py's lines | python3 sdv/aaos/vhal_sink.py [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
+    python3 sdv/aaos/vhal_sink.py --from-witness FILE [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
+
+vhal_launch.py runs the first form as its own pipe, never through PowerShell, whose pipes re-encode text; it hands
+the sink `--ready-fd N`, a pipe on which the sink writes one byte once its start checks have passed, and starts the tap
+only then. Neither form run directly checks the rule of where the bridge runs (D21 included): the launcher checks it, at its
+start, for the live mode it starts; in the file mode and in a sink run by hand the rule is the operator's.
+
+THE TWO MODES
+  live (stdin): each line is one record of the tap (vhal_tap.py): a value is offered to the sink; a stream-ended or
+  subscription-error line is the source lost (the VHAL holds the last values, and the sink says how long since
+  the last one); the end of stdin writes what is pending, reports the source lost and ends the run. A line that is not
+  a record of the tap is skipped and counted, never offered; a line longer than LINE_MAX is one such line. A terminal
+  on stdin is refused: the tap is piped in. The sink starts (and its start checks pass) before stdin is read.
+  file (--from-witness FILE): a finished run's witness log (vss-witness.jsonl, sdv/stack/witness.py's records)
+  replayed with neither Docker nor the databroker. Its value records of the map's sources are offered in file order,
+  each when the replay's clock has run its t less the first such record's t (a t that goes back is due at once, never
+  before the record ahead of it). Records that are not value events, lines that are not JSON objects, values of paths
+  that are not sources and value records without a path, a value or a numeric t are skipped and counted. The witness
+  logs the CAN-fed paths only, so R6 has no source in this mode: each row whose source the file lacks is named at the
+  start and never written. A file that cannot be read, or holds no value of a source, is refused before any adb call.
+  After the last record one more tick writes the last values; the run then ends, and the VHAL holds them.
+
+THE REAL ADB (vhal_core's Device and Shell). AdbDevice runs `adb -s SERIAL ...` (adb.exe through WSL interop; --adb,
+or SDV_AAOS_ADB, or `adb.exe` on PATH): get-state; root, then wait-for-device and `shell id -u`, which must answer 0
+(a `user` build refuses root); `shell getprop sys.boot_completed`; `shell dumpsys -l`. Each call is bounded by
+ADB_CALL_S (wait-for-device by ROOT_WAIT_S); one that times out raises, and the Sink names it. The persistent shell is
+`adb -s SERIAL shell` with pipes (AdbShell): one reader thread cuts its output at each LF (a CR stays; the Sink strips
+it), and the end of its output is the shell's end. With --per-tick-shell each tick's line is one
+`adb -s SERIAL shell <line>` instead (OneShotShell, the fallback of 5.3), bounded by vhal_core.ACK_TIMEOUT_S; an adb
+that fails or times out ends that shell, and the Sink's reconnect path takes over.
+
+THE END. SIGINT, SIGTERM or SIGHUP ends the loop; the shell is closed and the counters (per row written, coalesced,
+failed, out of range) are printed on stdout: local run output, never a record figure. The handlers are set before the
+start: a signal during the start refuses it at the boot's poll (exit 1), or ends the run once the start is done (exit
+0, with the counters). Exit 0 at the end of a run, 1 on a refusal (its reason on stderr), 2 on a usage error. Every log
+line goes to stderr.
+
+DESIGN VALUES: POLL_S (the loop's longest wait), LINE_MAX, READ_CHUNK, DRAIN_IN_MAX (lines read between two ticks),
+ADB_CALL_S, ROOT_WAIT_S; vhal_core's TICK_S, ACK_TIMEOUT_S, RECONNECT_S, BOOT_WAIT_S.
+
+Does not demonstrate: adb.exe through WSL interop, its line ends, or the per-tick form on a device; that
+every value reached the VHAL (values are coalesced by design); that the replay keeps the drive's timing (it paces by t
+on this host's clock, and no timing is claimed).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from typing import Any, Callable, Dict, IO, List, Optional, Sequence, Tuple, Union
+
+sys.dont_write_bytecode = True     # no __pycache__ beside the modules it imports
+import vhal_core as vc  # noqa: E402
+import vhal_map as vm  # noqa: E402
+
+POLL_S = 0.02          # design: the loop waits at most this long for input before it looks at the tick
+LINE_MAX = 4096        # design: a tap line is far shorter; a longer one is skipped
+READ_CHUNK = 65536     # design: the most stdin's reader takes in one read
+DRAIN_IN_MAX = 1000    # design: input lines taken between two looks at the tick
+ADB_CALL_S = 30.0      # design: one adb call
+ROOT_WAIT_S = 60.0     # design: wait-for-device after `adb root` restarts adbd
+ADB_ENV = "SDV_AAOS_ADB"
+DEFAULT_SERIAL = "emulator-5554"   # the emulator's first console port's serial
+
+
+class _Mark:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return self.name
+
+
+EOF = _Mark("EOF")            # stdin has ended
+TOO_LONG = _Mark("TOO_LONG")  # a line longer than LINE_MAX, dropped to its LF
+
+Line = Union[bytes, str, _Mark]
+Runner = Callable[[Sequence[str], float], Tuple[int, str]]
+
+
+def _printable(text: str) -> str:
+    return "".join(c if " " <= c <= "~" else "?" for c in text)
+
+
+def adb_path_of(option: Optional[str]) -> str:
+    """--adb, else SDV_AAOS_ADB, else `adb.exe` (looked up on PATH)."""
+    return option or os.environ.get(ADB_ENV) or "adb.exe"
+
+
+# --- the real adb ----------------------------------------------------------------------------------------------------
+
+def _run(argv: Sequence[str], timeout: float) -> Tuple[int, str]:
+    """One adb call: its exit status and its output (stdout, then stderr), decoded with every byte kept."""
+    p = subprocess.run(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=timeout, check=False)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+class AdbShell:
+    """`adb -s SERIAL shell` with pipes; one reader thread cuts its output into lines."""
+
+    def __init__(self, proc: Any) -> None:
+        self.proc = proc
+        self._q: "queue.Queue[Union[bytes, _Mark]]" = queue.Queue()
+        self._eof = False
+        self._closed = False
+        t = threading.Thread(target=self._reader, name="vhal-shell-reader", daemon=True)
+        t.start()
+
+    def _reader(self) -> None:
+        try:
+            for raw in iter(self.proc.stdout.readline, b""):
+                self._q.put(raw)
+        except (OSError, ValueError):
+            pass
+        self._q.put(EOF)
+
+    def send(self, line: str) -> None:
+        if self._eof or self._closed or self.proc.poll() is not None:
+            raise vc.ShellEnded("the shell has ended")
+        try:
+            self.proc.stdin.write(line.encode("ascii"))
+            self.proc.stdin.flush()
+        except ValueError:               # a write to a closed pipe object
+            raise vc.ShellEnded("the shell's input is closed") from None
+
+    def readline(self, timeout: float) -> Optional[str]:
+        if self._eof:
+            raise vc.ShellEnded("EOF")
+        try:
+            item = self._q.get(timeout=timeout) if timeout > 0 else self._q.get_nowait()
+        except queue.Empty:
+            return None
+        if isinstance(item, _Mark):
+            self._eof = True
+            raise vc.ShellEnded("EOF")
+        text = item.decode("ascii", "replace")
+        return text[:-1] if text.endswith("\n") else text
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait(timeout=ADB_CALL_S)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+class OneShotShell:
+    """The per-tick fallback: each line one `adb -s SERIAL shell <line>`; its output is read back line by line."""
+
+    def __init__(self, run: Runner, prefix: Sequence[str]) -> None:
+        self.run = run
+        self.prefix = list(prefix)
+        self._out: List[str] = []
+        self._ended = False
+
+    def send(self, line: str) -> None:
+        if self._ended:
+            raise vc.ShellEnded("the shell has ended")
+        try:
+            rc, text = self.run(self.prefix + ["shell", line.rstrip("\n")], vc.ACK_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._ended = True
+            raise vc.ShellEnded("adb shell failed: %s" % exc.__class__.__name__) from None
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        self._out.extend(lines)
+        if rc != 0:
+            self._ended = True
+
+    def readline(self, timeout: float) -> Optional[str]:
+        if self._out:
+            return self._out.pop(0)
+        if self._ended:
+            raise vc.ShellEnded("adb shell ended")
+        return None
+
+    def close(self) -> None:
+        self._ended = True
+
+
+class AdbDevice:
+    """vhal_core's Device over `adb -s SERIAL`. `run` and `popen` stand in for subprocess in the tests."""
+
+    def __init__(self, adb_path: str, serial: str, run: Optional[Runner] = None, popen: Optional[Callable[..., Any]] = None,
+                 per_tick: bool = False) -> None:
+        self.adb_path = adb_path
+        self.serial = serial
+        self._run = run or _run
+        self._popen = popen or subprocess.Popen
+        self.per_tick = per_tick
+
+    def _pre(self) -> List[str]:
+        return [self.adb_path, "-s", self.serial]
+
+    def _adb(self, *args: str, timeout: float = ADB_CALL_S) -> Tuple[int, str]:
+        return self._run(self._pre() + list(args), timeout)
+
+    def tool_present(self) -> bool:
+        if os.path.isfile(self.adb_path):
+            return True
+        return os.sep not in self.adb_path and "/" not in self.adb_path and shutil.which(self.adb_path) is not None
+
+    def get_state(self) -> str:
+        rc, text = self._adb("get-state")
+        return text.strip() if rc == 0 else " ".join(text.split())
+
+    def root(self) -> bool:
+        self._adb("root")
+        self._adb("wait-for-device", timeout=ROOT_WAIT_S)
+        rc, text = self._adb("shell", "id", "-u")
+        return rc == 0 and text.strip() == "0"
+
+    def boot_completed(self) -> bool:
+        rc, text = self._adb("shell", "getprop", "sys.boot_completed")
+        return rc == 0 and text.strip() == "1"
+
+    def services(self) -> List[str]:
+        rc, text = self._adb("shell", "dumpsys", "-l")
+        return text.splitlines() if rc == 0 else []
+
+    def open_shell(self) -> vc.Shell:
+        if self.per_tick:
+            return OneShotShell(self._run, self._pre())
+        proc = self._popen(self._pre() + ["shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, bufsize=0)
+        return AdbShell(proc)
+
+
+class RealClock:
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+class StartClock:
+    """The sink's clock: while `starting`, a wait after a stop signal refuses the start instead of sleeping."""
+
+    def __init__(self, clock: Any, stopping: List[int]) -> None:
+        self.clock = clock
+        self.stopping = stopping
+        self.starting = True
+
+    def monotonic(self) -> float:
+        return float(self.clock.monotonic())
+
+    def sleep(self, seconds: float) -> None:
+        if self.starting and self.stopping:
+            raise vc.Refused("stopped during the start")
+        self.clock.sleep(seconds)
+
+
+STOP_SIGNALS = tuple(s for s in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)) if s is not None)
+
+
+# --- the live mode ---------------------------------------------------------------------------------------------------
+
+def stdin_reader(stream: IO[bytes]) -> Callable[[float], Optional[Line]]:
+    """A reader thread on stream; the function it returns gives the next line, None when none came within its timeout,
+    TOO_LONG for a line longer than LINE_MAX (its LF included), and EOF at the end.
+
+    A stream with a file descriptor is read with os.read on that descriptor, never through the stream's buffer: a
+    daemon thread blocked inside the buffer's read holds its lock, and the interpreter's exit then aborts on it (a stop
+    signal while the tap still runs). A stream without one (a test's) is read with its own read1."""
+    q: "queue.Queue[Line]" = queue.Queue()
+    try:
+        fd: Optional[int] = stream.fileno()
+    except (OSError, ValueError, AttributeError):
+        fd = None
+
+    def chunk() -> bytes:
+        if fd is not None:
+            return os.read(fd, READ_CHUNK)
+        read1 = getattr(stream, "read1", None)
+        return bytes(read1(READ_CHUNK) if read1 is not None else stream.read(READ_CHUNK))
+
+    def reader() -> None:
+        dropping = False
+        buf = b""
+        try:
+            while True:
+                data = chunk()
+                if not data:
+                    break
+                parts = (buf + data).split(b"\n")
+                buf = parts.pop()
+                for part in parts:
+                    if dropping:
+                        dropping = False        # the LF that ends a line too long
+                        continue
+                    if len(part) >= LINE_MAX:
+                        q.put(TOO_LONG)
+                        continue
+                    q.put(part + b"\n")
+                if len(buf) >= LINE_MAX:
+                    if not dropping:
+                        dropping = True
+                        q.put(TOO_LONG)
+                    buf = b""
+        except (OSError, ValueError):
+            pass
+        finally:
+            if buf and not dropping:
+                q.put(buf)                      # a last line with no LF
+            q.put(EOF)                          # whatever ended the read, the run sees the end of its input
+
+    threading.Thread(target=reader, name="vhal-stdin-reader", daemon=True).start()
+
+    def get(timeout: float) -> Optional[Line]:
+        try:
+            return q.get(timeout=timeout) if timeout > 0 else q.get_nowait()
+        except queue.Empty:
+            return None
+    return get
+
+
+class Feed:
+    """The tap's lines into the sink."""
+
+    def __init__(self, sink: Any, log: Callable[[str], None]) -> None:
+        self.sink = sink
+        self.log = log
+        self.skipped = 0
+
+    def line(self, raw: Line) -> None:
+        rec: Any = None
+        if not isinstance(raw, _Mark):
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                rec = None
+        if not isinstance(rec, dict) or not isinstance(rec.get("event"), str):
+            self._skip(raw)
+            return
+        event = rec["event"]
+        if event == "value":
+            if not isinstance(rec.get("path"), str) or rec["path"] not in vm.SOURCES or "value" not in rec:
+                self._skip(raw)
+                return
+            self.sink.offer(rec["path"], rec["value"])
+        elif event in ("stream-ended", "subscription-error"):
+            code = rec.get("code")
+            self.log("tap: %s%s" % (event, "" if code is None else " (%s)" % _printable(str(code))[:vc.LOG_TEXT_MAX]))
+            self.sink.source_lost()
+        elif event == "stop":
+            self.log("tap: stopped")
+
+    def _skip(self, raw: Line) -> None:
+        self.skipped += 1
+        if self.skipped == 1:
+            text = raw.name if isinstance(raw, _Mark) else (raw.decode("ascii", "replace") if isinstance(raw, bytes) else raw)
+            self.log("skipped an input line that is not a record of the tap: %s"
+                     % _printable(text.rstrip("\r\n"))[:vc.LOG_TEXT_MAX])
+
+    def summary(self) -> None:
+        if self.skipped:
+            self.log("%d input lines skipped (not a record of the tap)" % self.skipped)
+
+
+def run_live(sink: Any, get: Callable[[float], Optional[Line]], clock: vc.Clock, stop: Callable[[], bool],
+             log: Callable[[str], None]) -> int:
+    """Feed the tap's lines to the sink and tick it, until stdin ends or stop() says so."""
+    feed = Feed(sink, log)
+    try:
+        while not stop():
+            item = get(POLL_S)
+            n = 0
+            while item is not None:
+                if item is EOF:
+                    sink.tick()
+                    log("the tap's output has ended")
+                    sink.source_lost()
+                    return 0
+                feed.line(item)
+                n += 1
+                if n >= DRAIN_IN_MAX:
+                    break
+                item = get(0.0)
+            sink.maybe_tick()
+        return 0
+    finally:
+        feed.summary()
+
+
+# --- the file mode ---------------------------------------------------------------------------------------------------
+
+class WitnessError(Exception):
+    """The witness log cannot be replayed."""
+
+
+class Witness:
+    def __init__(self, records: List[Tuple[float, str, Any]], skipped: Dict[str, int]) -> None:
+        self.records = records      # (due, path, value): due in seconds after the replay's start
+        self.skipped = skipped
+
+
+def load_witness(path: Union[str, "os.PathLike[str]"]) -> Witness:
+    """The value records of the map's sources in a witness log, each with the time it is due, and what was skipped."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as exc:
+        raise WitnessError("the witness log %s cannot be read: %s" % (path, exc.__class__.__name__)) from None
+    skipped = {"not_json": 0, "not_value": 0, "other_path": 0, "malformed": 0}
+    found: List[Tuple[float, str, Any]] = []
+    for raw in data.split(b"\n"):
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict):
+            skipped["not_json"] += 1
+            continue
+        if rec.get("event") != "value":
+            skipped["not_value"] += 1
+            continue
+        p, t = rec.get("path"), rec.get("t")
+        if not isinstance(p, str) or "value" not in rec or isinstance(t, bool) or not isinstance(t, (int, float)) \
+                or not math.isfinite(t):
+            skipped["malformed"] += 1
+            continue
+        if p not in vm.SOURCES:
+            skipped["other_path"] += 1
+            continue
+        found.append((float(t), p, rec["value"]))
+    if not found:
+        raise WitnessError("no value of the map's sources in the witness log %s" % path)
+    t0 = found[0][0]
+    due = 0.0
+    records = []
+    for t, p, v in found:
+        due = max(due, t - t0)
+        records.append((due, p, v))
+    return Witness(records, skipped)
+
+
+def no_source_rows(w: Witness) -> List[vm.Row]:
+    have = {p for _d, p, _v in w.records}
+    return [r for r in vm.ROWS if r.source not in have]
+
+
+def run_file(sink: Any, w: Witness, clock: vc.Clock, stop: Callable[[], bool], log: Callable[[str], None]) -> int:
+    """Offer the witness log's values, each when due, ticking the sink, then one more tick for the last values."""
+    start = clock.monotonic()
+    recs = [(start + due, p, v) for due, p, v in w.records]     # absolute: a wait is never below the clock's resolution
+    i = 0
+    while not stop():
+        now = clock.monotonic()
+        while i < len(recs) and recs[i][0] <= now:
+            sink.offer(recs[i][1], recs[i][2])
+            i += 1
+        ticked = sink.maybe_tick()
+        if i >= len(recs):
+            if ticked:
+                log("the witness log is replayed to its end: the VHAL holds the last values")
+                return 0
+            wait = POLL_S
+        else:
+            wait = min(POLL_S, recs[i][0] - now)
+        if wait > 0:
+            clock.sleep(wait)
+    return 0
+
+
+# --- the CLI ---------------------------------------------------------------------------------------------------------
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="vhal_sink.py", description="The AAOS emulator bridge's sink (sdv/aaos).")
+    ap.add_argument("--serial", default=DEFAULT_SERIAL, help="the emulator's adb serial (default %(default)s)")
+    ap.add_argument("--adb", default=None, help="adb's path (default: $%s, else adb.exe on PATH)" % ADB_ENV)
+    ap.add_argument("--meta", default=None, help="the image's types-meta JSON: the start is refused when the table disagrees")
+    ap.add_argument("--from-witness", default=None, metavar="FILE", help="replay a finished run's witness log instead of stdin")
+    ap.add_argument("--per-tick-shell", action="store_true", help="one adb shell per tick instead of the persistent shell")
+    ap.add_argument("--ready-fd", type=int, default=None, metavar="N",
+                    help="write one byte to fd N once the start checks have passed, then close it (vhal_launch.py)")
+    return ap
+
+
+def _ready(fd: Optional[int], ok: bool) -> None:
+    if fd is None:
+        return
+    try:
+        if ok:
+            os.write(fd, b"1")
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = None, stdin: Optional[IO[bytes]] = None,
+         out: Optional[IO[str]] = None, err: Optional[IO[str]] = None, install_signals: bool = True) -> int:
+    args = parser().parse_args(argv)
+    out = out if out is not None else sys.stdout
+    err = err if err is not None else sys.stderr
+
+    def log(msg: str) -> None:
+        print("vhal_sink: " + msg, file=err, flush=True)
+
+    clock = clock if clock is not None else RealClock()
+    witness: Optional[Witness] = None
+    if args.from_witness is not None:
+        try:
+            witness = load_witness(args.from_witness)
+        except WitnessError as exc:
+            log("refused: %s" % _printable(str(exc)))
+            return 1
+        log("the witness log: %d values of the map's sources; skipped: %s"
+            % (len(witness.records), ", ".join("%s %d" % kv for kv in sorted(witness.skipped.items()))))
+        for r in no_source_rows(witness):
+            log("%s %s %s: no source in this file%s; not written in the file mode"
+                % (r.name, r.prop, vm.format_id(r.prop_id),
+                   " (the witness logs the CAN-fed paths only)" if r.name == "R6" else ""))
+    elif stdin is None:
+        if sys.stdin is None or sys.stdin.isatty():
+            log("refused: stdin is a terminal: pipe the tap into it (vhal_launch.py does), or name --from-witness FILE")
+            return 1
+        stdin = sys.stdin.buffer
+    if device is None:
+        device = AdbDevice(adb_path_of(args.adb), args.serial, per_tick=args.per_tick_shell)
+    stopping: List[int] = []
+    old: Dict[int, Any] = {}
+    if install_signals:
+        for s in STOP_SIGNALS:
+            old[s] = signal.signal(s, lambda n, _f: stopping.append(n))
+    try:
+        start_clock = StartClock(clock, stopping)
+        sink = vc.Sink(device, start_clock, log, meta=args.meta)
+        try:
+            sink.start()
+        except vc.Refused as exc:
+            log("refused: %s" % exc)
+            _ready(args.ready_fd, False)
+            return 1
+        start_clock.starting = False
+        _ready(args.ready_fd, not stopping)
+        try:
+            if witness is not None:
+                run_file(sink, witness, start_clock, lambda: bool(stopping), log)
+            else:
+                assert stdin is not None
+                run_live(sink, stdin_reader(stdin), start_clock, lambda: bool(stopping), log)
+        finally:
+            print(sink.close(), file=out, flush=True)
+        return 0
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
