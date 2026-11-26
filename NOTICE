@@ -6,3 +6,9 @@ images, and any other QNX artifacts are licensed under BlackBerry's QNX
 Non-Commercial End User License Agreement (NCEULA) and are NOT distributed by,
 included in, or relicensed by this repository. Users must obtain and install
 QNX components themselves.
+
+One file is not covered by the MIT License:
+`sdv/carlaif/config/autoware-main-sdv.yaml` is a modified copy of a file of
+the Autoware Foundation's `autoware_launch`, licensed under the Apache
+License, Version 2.0, whose text is in
+`sdv/carlaif/config/LICENSE-Apache-2.0.txt`.

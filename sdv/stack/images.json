@@ -165,6 +165,21 @@
       "sdv.rosvss.sources_sha256": "366db96324499ef25653f01f2086522591f7246d49bfab6ffa3e651c3c1a9216"
     }
   },
+  "ctlcpp": {
+    "about": "The C++ claim node's image (sdv/ctlcpp/build_image.py; the C++ claim node's CP2), in the rosvss entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, the colcon package sdv_ctlcpp (ctlcore, its three drivers and the rclcpp node ctl_claim_node_cpp) built into an install prefix of its own, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files and the compiler, CMake and colcon versions read in a container of the base before the build, so a changed source or entrypoint means a rebuild and a new pin (sdv/ctlcpp/build_image.py pin). The node runs in it, by this ID only, never by tag; the drivers are copied out of it for the tests in WSL. Built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
+    "amd64": {
+      "id": "sha256:a372f2f0c3435b5a761122e54ce1151f6a93d2a67cc3db39bbe8651d62a0efda",
+      "config_digest": "sha256:f0e597cabdac144a24400398bcf50f37a645abc46eb60c0246f773ea10817780",
+      "tag": "sdv-ctlcpp:local"
+    },
+    "labels": {
+      "sdv.ctlcpp.base_digest": "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b",
+      "sdv.ctlcpp.sources_sha256": "7dffad01431714507b0154497e6d2b60b4c9b4b96e5696e85cb3c87973669dc0",
+      "sdv.ctlcpp.gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "sdv.ctlcpp.cmake": "3.28.3",
+      "sdv.ctlcpp.colcon": "0.21.0"
+    }
+  },
   "carlaif": {
     "about": "CARLA 0.10.0's ROS 2 interface image (sdv/carlaif/build_image.py; SDV Phase 8 WP9 P2), in the rosvss entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, the pinned package (sdv/carlaif/pin.json: autoware_universe's commit and the package's tree id) built by colcon into an overlay prefix of its own, the CARLA 0.10.0 client wheel (sdv/carlaif/wheel.lock) in a venv; its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the pin (commit:tree), the digest of the staged project files and the wheel's sha256, so a changed pin, lock or entrypoint means a rebuild and a new pin. Run by this ID only, never by tag; built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
     "amd64": {
@@ -178,6 +193,34 @@
       "sdv.carlaif.pin": "94b8fbd3a8e4df661568270494369b06eb913d66:472ed962c44bdd6da71d32a5b8253a7fee6a5fc4",
       "sdv.carlaif.sources_sha256": "b4bd2c5b3083825255862025697ef508410b2547d90f65513fd701c7cae7667d",
       "sdv.carlaif.wheel_sha256": "b9a215f49f4e6c57160b53d95aa6507338d486a0171e744a31834cc5edc95d24"
+    }
+  },
+  "carla10": {
+    "about": "CARLA 1.0's server image (SDV Phase 9's CARLA 1.0 switch, C1a), pinned by the digest the first pull read (trust on first use: the pull was by tag, every later use is by digest). linux/amd64 only: the digest is a single-platform manifest with no index, so under the containerd image store the image ID is that manifest digest; config_digest, the identity no store changes, was read from a docker save stream. Run in WSL only as repo@manifest_digest with --pull never --platform linux/amd64, under the image's own user; a loaded copy with no repo digest is run by ID once its config digest reads equal to this one. The client image's wheel (sdv/carla10/wheel.lock) is copied out of it by sdv/carla10/build_image.py wheel. The stack never pulls, bundles, deploys, scans or pushes it, and it holds nothing of QNX.",
+    "repo": "carlasim/carla",
+    "release": "1.0",
+    "trust": "first-use",
+    "amd64": {
+      "manifest_digest": "sha256:39681ed1eff895b6a813587285c51b687d7739ef8eeabcf51e38771d7b5b0263",
+      "config_digest": "sha256:7931384478073bf90a3a762bb7ef5abad4e8faccb854e4947d2b129bb40eee48",
+      "image_id": "sha256:39681ed1eff895b6a813587285c51b687d7739ef8eeabcf51e38771d7b5b0263",
+      "store": "containerd",
+      "pulled": "2026-11-18"
+    },
+    "entrypoint": "none: the server runs ./CarlaUnreal.sh with its arguments, as the image's own user carla"
+  },
+  "carla10client": {
+    "about": "CARLA 1.0's client image (sdv/carla10/build_image.py; SDV Phase 9's CARLA 1.0 switch, C1a), in the rosvss entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, the CARLA 1.0 cp312 client wheel (sdv/carla10/wheel.lock, copied out of the carla10 image) in a venv with the system's site packages, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. It carries the venv and the entrypoint only: every project tool it runs is mounted read-only from the export. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files (the entrypoint and the lock) and the wheel's sha256, so a changed lock or entrypoint means a rebuild and a new pin. Run by this ID only, never by tag; built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
+    "amd64": {
+      "id": "sha256:015f26151ed11b835fc9c158cc2b5b7b5aced35acceae1f673aff5e9b764bb4e",
+      "config_digest": "sha256:b61ca6fbd1d9953f46957afb1d5ed68004c91320c5c22594ffba79c3546ba65b",
+      "tag": "sdv-carla10client:local",
+      "lock": "sdv/carla10/wheel.lock"
+    },
+    "labels": {
+      "sdv.carla10client.base_digest": "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b",
+      "sdv.carla10client.sources_sha256": "bb0d1fcf0d7a174c1aaf89548e4a4ba25204da3787ab41b9be435e2e9cbbaca5",
+      "sdv.carla10client.wheel_sha256": "1e64ee929f942c218d5f580d19575d02730021e7177074fc6e31653b462eb7f6"
     }
   },
   "zenoh": {

@@ -2,15 +2,17 @@
 
 The repository keeps project source, pins and build recipes. Third-party
 archives, wheels, images, maps and generated catalogues are fetched or supplied
-at build/run time and are not vendored here. MIT in [LICENSE](../LICENSE) and
-the scope note in [NOTICE](../NOTICE) do not relicense those inputs.
+at build/run time and are not vendored here; one third-party file is vendored,
+modified, and has its own row below (Autoware's diagnostic graph). MIT in
+[LICENSE](../LICENSE) and the scope note in [NOTICE](../NOTICE) do not relicense
+those inputs.
 
-Every licence cell in these tables is **to be confirmed**: no row has yet
-been checked against the pinned project's own licence files, its image's
-component notices or its bundled dependencies' licences, and no image was
-pulled or built for this inventory. The tables record each input's pin and
-use. "To be confirmed" is not a claim that an input has no licence, or that
-one licence covers a whole container.
+Except for the vendored diagnostic graph below, every licence cell in these
+tables is **to be confirmed**: those rows have not been checked against the
+pinned project's own licence files, its image's component notices or its bundled
+dependencies' licences. No image was pulled or built for this inventory. The
+tables record each input's pin and use. "To be confirmed" is not a claim that an
+input has no licence, or that one licence covers a whole container.
 
 ## Catalogues, images and source inputs
 
@@ -23,9 +25,11 @@ one licence covers a whole container.
 | kuksa-mock-provider | 0.4.1; revision `eb60bbff8451d14537f0c56a173c6e927e80b859`, image digest in [images.json](stack/images.json) | to be confirmed | Pulled by digest for the slice stack; not vendored. |
 | Python / Debian base image | 3.12.14-slim-trixie; digest in [images.json](stack/images.json) | to be confirmed, per bundled component | Pulled at local image build time; base and OS packages not vendored. |
 | Eclipse Mosquitto | 2.0.22; test_only digest in [images.json](stack/images.json) | to be confirmed | Optional local broker tests; not a deployed stack component. |
-| Autoware universe / ROS Jazzy | 1.9.0; index `sha256:2c3ae9b76b205f2bad7b4906e2096cd9929f44627aa87813faa6e366c21cc274` in [images.json](stack/images.json) | to be confirmed, per package | Pulled for planning simulation and as rosvss/carlaif's image base; no image vendored. |
+| Autoware universe / ROS Jazzy | 1.9.0; index `sha256:2c3ae9b76b205f2bad7b4906e2096cd9929f44627aa87813faa6e366c21cc274` in [images.json](stack/images.json) | to be confirmed, per package | Pulled for planning simulation and as rosvss/carlaif/carla10's image base; no image vendored. |
+| autoware_launch `config/system/diagnostics/autoware-main.yaml` | 0.52.0, as the Autoware image above holds it (its index digest in [images.json](stack/images.json)) | Apache-2.0, declared as Apache License 2.0 in autoware_launch's package.xml; [licence text](carlaif/config/LICENSE-Apache-2.0.txt). The installed package ships no NOTICE file. | Vendored, modified, at [carlaif/config/autoware-main-sdv.yaml](carlaif/config/autoware-main-sdv.yaml), the changes stated in its header (its `files:` by absolute path in the image, one `timeout: 3.0`); the diagnostic graph the CARLA 1.0 runs are to take. |
 | autoware_carla_interface | commit `94b8fbd3a8e4df661568270494369b06eb913d66`, tree `472ed962c44bdd6da71d32a5b8253a7fee6a5fc4`, [pin.json](carlaif/pin.json) | to be confirmed | Pinned package supplied to the interface build; source is staged outside the repo. |
-| CARLA server, client and simulation assets | 0.9.16 and 0.10.0; client wheel hashes in [requirements-live.lock](feeder/requirements-live.lock) and [wheel.lock](carlaif/wheel.lock) | to be confirmed separately for code, engine and assets | Simulator supplied outside the repo; wheels installed at build/run time. Map/frame fixtures carry names and hashes, not assets. |
+| CARLA server, client and simulation assets | 0.9.16, 0.10.0 and 1.0; client wheel hashes in [requirements-live.lock](feeder/requirements-live.lock), [wheel.lock](carlaif/wheel.lock) and [wheel.lock](carla10/wheel.lock) | to be confirmed separately for code, engine and assets | Simulator supplied outside the repo; wheels installed at build/run time. Map/frame fixtures carry names and hashes, not assets. |
+| CARLA 1.0 server image (`carlasim/carla`) | release 1.0; manifest and config digests in [images.json](stack/images.json) | to be confirmed separately for code, engine and assets | Pulled once by tag and run by digest as a server; its client wheel is copied out of it for the 1.0 client image; not vendored, bundled or pushed. |
 | Cyclone DDS / rmw_cyclonedds_cpp | Autoware image's package set; [ros-env.json](aw/ros-env.json) selects the RMW, no independent version pin | to be confirmed | Middleware supplied by the Autoware image; XML configuration is project source. |
 | Amazon Root CA 1 | sha256 in [ca.json](connector/ca.json) | to be confirmed | Fetched at run time for the connector's TLS trust; not vendored. |
 | Autoware `sample-map-planning` (release 1.9.0's map archive) | map-file sha256 in [sample-lanelet-102.json](ctl/scenarios/sample-lanelet-102.json) | to be confirmed | Supplied outside the repo for the Autoware planning simulation; the scenario binds it by hash; no map file vendored. |
@@ -36,6 +40,10 @@ one licence covers a whole container.
 | GitHub checkout, setup-python and cache actions | v4, v5 and v4 in [tooling.yml](../.github/workflows/tooling.yml) | to be confirmed | CI actions fetched by GitHub, not copied into the repository. |
 | ruff, pytest and mypy | 0.16.8, 9.1.1 and 1.18.2 | to be confirmed | Installed only in the CI tooling environment. |
 | Rust toolchain (rustc, cargo, rust-std, clippy, rustfmt) and rustup | 1.100.0, pinned in [rust-toolchain.toml](claimrs/rust-toolchain.toml); rustup-init from static.rust-lang.org | to be confirmed | Host-provided build tool for sdv/claimrs, installed in WSL only; nothing from it is vendored or redistributed. |
+| Android Emulator | Operator-supplied SDK tool | to be confirmed | Emulator host for the AAOS bridge; no executable vendored. |
+| Android SDK Platform-Tools (`adb`) | Operator-supplied SDK tool | to be confirmed | Bridge-to-emulator transport; no executable vendored. |
+| Android Automotive OS system image | Operator-supplied SDK image | to be confirmed, per bundled component | Bridge target on the PC; no image or display material vendored. |
+| Feeder aarch64 wheels | [recorder lock](stack/recorder/requirements.aarch64.lock) and [sim lock](sim/requirements.aarch64.lock) | to be confirmed, per distribution | Supplied outside the repository for the feeder deploy set; no wheel vendored. |
 
 Local project images inherit the base and locked dependencies above. The
 recorder additionally stages the pinned upstream `recorder.py` from
@@ -70,6 +78,7 @@ from wheels at build/run time, never vendored as source or binaries here.
 | L14 | [sdv/stack/recorder/requirements.lock](stack/recorder/requirements.lock) |
 | L15 | [sdv/vss/requirements.lock](vss/requirements.lock) |
 | L16 | [orin-native/edge-llm/requirements-dry.lock](../orin-native/edge-llm/requirements-dry.lock) |
+| L17 | [sdv/carla10/wheel.lock](carla10/wheel.lock) |
 
 | Distribution | Version(s) | Installed by | Licence |
 |---|---|---|---|
@@ -83,7 +92,7 @@ from wheels at build/run time, never vendored as source or binaries here.
 | boto3 | 1.43.111 | L6 | to be confirmed |
 | botocore | 1.43.111 | L6 | to be confirmed |
 | cantools | 44.1.0 | L3, L4, L9, L11, L12 | to be confirmed |
-| carla | 0.10.0, 0.9.16 | L5, L9 | to be confirmed |
+| carla | 1.0, 0.10.0, 0.9.16 | L5, L9, L17 | to be confirmed |
 | case-converter | 1.2.0 | L15 | to be confirmed |
 | click | 8.5.0 | L15 | to be confirmed |
 | cmd2 | 4.2.4 | L1, L2, L3, L4, L7, L8, L10, L13, L14 | to be confirmed |

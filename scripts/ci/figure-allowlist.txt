@@ -157,3 +157,11 @@ sdv/stack/README.md	one fleet start per 120 s	limits.py START_SPACING_S is the c
 sdv/stack/README.md	at least 10 s inside its own bound	fleet.py PLAYER_MARGIN_S is the configured margin between a log's end and its player's bound.
 sdv/stack/README.md	plus 30 s, rounded up	stack.py PLAYER_HEADROOM_S is the configured headroom past a log's span.
 sdv/stack/README.md	at most 900 s (`player_bound_s`)	stack.py PLAYER_BOUND_MAX_S is the configured ceiling on a replay's player.
+sdv/cluster/README.md	320 x 120	cl_render.h CL_DESIGN_W and CL_DESIGN_H are the design canvas and minimum dimensions.
+sdv/cluster/README.md	1920 x 1080	cl_app.h CL_APP_FULL_W/CL_APP_FULL_H and cluster_sim.c SIM_FULL_W/SIM_FULL_H select the default canvas; manifest dimensions are fixture design.
+sdv/cluster/README.md	3 x `t_ms`	cl_render.h CL_HAZARD_BLINK_MHZ defines the blink period; this is its integer phase formula.
+sdv/cluster/README.md	321 x 121	test_sdv_cluster_render.py parametrized size is a designed geometry test input.
+sdv/cluster/README.md	400 x 150	test_sdv_cluster_render.py parametrized size is a designed geometry test input.
+sdv/cluster/README.md	300 ms	cl_step.h CL_NEEDLE_EASE_MS defines easing; this is its deterministic settling bound within CL_SPEED_KMH10_MAX, not a run measurement.
+sdv/cluster/README.md	16384 x 16384	cl_render.h CL_CANVAS_MAX bounds canvas dimensions.
+sdv/cluster/README.md	100 ms	feed.py TICK_MS is the configured sending tick.
