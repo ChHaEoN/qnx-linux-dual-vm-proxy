@@ -47,7 +47,7 @@ jobs:
             scripts/ci scripts/aws scripts/twin tests \
             sdv/connector sdv/cloud sdv/ota sdv/carla sdv/feeder sdv/ctl sdv/lane sdv/aaos \
             sdv/rosvss sdv/steershim sdv/drill sdv/carlaif sdv/cluster sdv/carla10 \
-            sdv/arm64/awscan.py sdv/sim/carla010_iso.py
+            sdv/arm64/awscan.py sdv/sim/carla010_iso.py sdv/sim/carla10_iso.py
           for f in sdv/connector/build_image.py sdv/rosvss/build_image.py sdv/carlaif/build_image.py sdv/carla10/build_image.py; do
             mypy --no-incremental "$f"
           done
