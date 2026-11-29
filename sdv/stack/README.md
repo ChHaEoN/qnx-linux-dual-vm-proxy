@@ -158,7 +158,7 @@ ends; a step-3 run keeps it ticking.
   without one.
 - **The exit status**: `replay` exits 0 only when every gate of `replay_gates()` holds: the values, decisions
   and lights, all three listener snapshots, the bus frames for vcan, C12b, and the bridge's own result. A
-  `carla-autoware` replay has no decisions or lights gate (its own section below).
+  `carla-autoware` or `carla10-autoware` replay has no decisions or lights gate (their own sections below).
 - **Without a bridge** `time_sync.age_clock` is null, as `profile_id`, `profile_source` and `age_max_ms` are:
   nothing reads an age. That is this stack's reading; attribution-table 3.1 defines `age_clock` only as the
   clock the bridge reads on.
@@ -376,13 +376,14 @@ recording is a file Phase 7's encoder wrote from a recorded CARLA take (`sdv/car
 starts nothing of CARLA.
 
 - **The recording kinds.** A recording's run type is its manifest line's `source.generator`. Its log is the basename of
-  the line's `recording.path`, and must be the generator's: `sigsim.log` for `sigsim`, `carla.log` for `carla` and for
-  `carla-autoware` (the next section) (`sdv/inject/inject.py`'s `LOG_NAMES`; `bundle.py` keeps a copy and `stack.py`
-  reads that one, held equal by a test). Any other pair, another name or another generator is refused, and the refusal
-  names both the generator and the log. The log must hash to the line's sha256 and to `<log>.sha256`'s, which names no
-  file but the log. The stack, `step3.py`, the bundle and setup apply this one rule (`bundle.py`'s `log_name_of`) and
-  none of them reads the form of the path: `inject.py` checks a scenario entry path for the recordings it writes, and a
-  sigsim recording that `sigsim.py record` wrote under a relative `--out` runs as it did before Phase 7.
+  the line's `recording.path`, and must be the generator's: `sigsim.log` for `sigsim`, `carla.log` for `carla`, for
+  `carla-autoware` and for `carla10-autoware` (the next two sections) (`sdv/inject/inject.py`'s `LOG_NAMES`; `bundle.py`
+  keeps a copy and `stack.py` reads that one, held equal by a test). Any other pair, another name or another generator
+  is refused, and the refusal names both the generator and the log. The log must hash to the line's sha256 and to
+  `<log>.sha256`'s, which names no file but the log. The stack, `step3.py`, the bundle and setup apply this one rule
+  (`bundle.py`'s `log_name_of`) and none of them reads the form of the path: `inject.py` checks a scenario entry path
+  for the recordings it writes, and a sigsim recording that `sigsim.py record` wrote under a relative `--out` runs as it
+  did before Phase 7.
 - **Staging.** The log is staged in the run's `in/` under its own name. The dumpfile feed, replay mode's `--log`, the
   player, the bus check and every record name it by that name.
 - **The run type's generation pair.** A sigsim run uses exactly what it used before: `manifest.json`'s `vehicle_layer`
@@ -404,8 +405,9 @@ starts nothing of CARLA.
   for `ifs-ctl.bin` (Phase 8 WP5: its :7160 runs the ctl build, which judges kind 4 as the vss build does),
   `ifs-ctl-p5.build` for `ifs-ctl-p5.bin` (Phase 8.5 WP9c: ifs-ctl.bin's twin whose monitor compiles kind 4's profile
   5), `ifs-lane.build` for `ifs-lane.bin` (SDV Phase 9 C2b LB: ifs-ctl-p5.bin's twin whose monitor also compiles kind 6,
-  the lane claim (MONITOR_EXT_KINDS=0x54, `make lane`), and serves it on :7170 `svc 500` and :7171 `stamp`), and for
-  any other image no build file of this tree.
+  the lane claim (MONITOR_EXT_KINDS=0x54, `make lane`), and serves it on :7170 `svc 500` and :7171 `stamp`),
+  `ifs-ctl-p6.build` for `ifs-ctl-p6.bin` (SDV Phase 9: ifs-ctl-p5.bin's twin whose monitor compiles kind 4's
+  profile 6, the CARLA 1.0 taxi, `make ctl-p6`), and for any other image no build file of this tree.
 - **Provenance.** For a sigsim recording, whether the current `sdv/sim/sigsim.py` made it. For a CARLA recording,
   whether the current `sdv/carla` modules and `sdv/sim/carla_iso.py` are the ones its trip's `encoder_sha256` names. An
   injected rewrite's trip names none. Both are reported, never required.
@@ -466,6 +468,31 @@ For this run type alone:
   which is not read), anything about Autoware, CARLA or the drive, that the ROS->VSS feeder wrote only the overlay while
   the drive went (the replay starts no feeder), that any host replays such a recording, or any timing.
 
+## A carla10-autoware recording (SDV Phase 9's CARLA 1.0 switch)
+
+`sdv/carla10/encode10.py` writes a fourth kind: a passive CARLA 1.0 take. Its manifest line's generator, and so its run
+type, is `carla10-autoware`; its log is `carla.log`; its profile is the line's, profile 6. The stack reads it by every rule
+of the section above, with the run type's own names:
+
+- **The generation's pair** is `vehicle_layers.carla10-autoware` and `databroker_catalogues.carla10-autoware`. A
+  generation without them refuses the recording before anything is written, also when it holds `carla-autoware`'s.
+- **The check on the rows** is `C2-carla10-autoware`: the same oracle as `C2-carla-autoware`, under this run type's name.
+- **Provenance** is reported against `encode10.py`'s own `ENCODER_MODULES` (`CARLA10_ENCODER_MODULES`, held equal by a
+  test).
+- **The refusals** of a `--seed`, and of a bridge when the generation's table does not compile profile 6, name
+  the run type and `sdv/carla10/encode10.py`.
+- **The rows' upstream** is `carla-feeder (<version>, <map>, <vehicle>)`, from the line, as for `carla-autoware`.
+- **Two forms**, as there: `replay --feed dumpfile` with no bridge whatever profile 6's state, and
+  `replay --feed vcan --bridge broker` when profile 6 is compiled into the generation's table.
+- **Not changed.** `sdv/inject/inject.py` names `carla10-autoware` in its table and refuses every such source, with or
+  without an rtf. No plan and no recording of the bundle, the suite or setup is a `carla10-autoware` one.
+- **The ROS->VSS feeder** of a 1.0 drive runs as `--run-type carla-autoware`, under that run type's overlay-only write
+  set: `sdv/rosvss/mapping.py` has no `carla10-autoware` entry.
+- **Does not demonstrate** what the section above does not, for a 1.0 drive: that the app switched the light when it
+  should have, that the mock provider's writes or the app's actuations succeeded, anything about Autoware, CARLA or the
+  drive, that the ROS->VSS feeder wrote only the overlay while the drive went, that any host replays such a recording,
+  or any timing. No 1.0 recording is compared with a 0.10.0 or 0.9.16 one.
+
 ## The ros feed (SDV Phase 8 WP3d): `up --feed ros`
 
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed ros --run-type planning-sim                  # no kind 4
@@ -499,16 +526,16 @@ and the databroker listens on 127.0.0.1.
 - **`--monitor guest`** (with `--bridge broker`, and `--guest-host`, `--guest-console`, `--guest-image` as `step3.py`
   takes them): the stack starts no monitor and the bridge reaches one at `--guest-host`. On the PC that may be this
   host's own non-loopback address, so a native ctl monitor started outside the stack on :7160 can judge kind 4 there.
-- **Refused before anything is written:** another run type or none (a `carla-autoware` drive's standard signals come
-  from the CAN path, and there the feeder writes only the overlay); `--run-type`, `--bridge` or the monitor options on
-  another feed's `up`; `replay` and `exit-test` with the ros feed; `--app`, `--connector`, `--seed` and `--images
-  loaded` with it; any host role but `pc` (the feeder's image is amd64 only); the monitor options without `--bridge
-  broker`; `--guest-host`, `--guest-console` or `--guest-image` without `--monitor guest` (they are guest mode's, never
-  the native monitor's); a ros run that is still up (`stack.py down` first: see `down` below). **Then, before any
-  container starts:** a generation without the planning-sim pair; `--bridge broker` while profile 4 is not compiled
-  (every frame would get reason 8); a feeder image that is not `images.json`'s; a host user whose uid is not the image's
-  `aw` (1000: the run's `up/ros-log` is the host user's directory, and `aw` writes it); a run header that fails C12a; a
-  host check that cannot be read.
+- **Refused before anything is written:** another run type or none (a `carla-autoware` or `carla10-autoware` drive's
+  standard signals come from the CAN path, and there the feeder writes only the overlay); `--run-type`, `--bridge` or
+  the monitor options on another feed's `up`; `replay` and `exit-test` with the ros feed; `--app`, `--connector`,
+  `--seed` and `--images loaded` with it; any host role but `pc` (the feeder's image is amd64 only); the monitor options
+  without `--bridge broker`; `--guest-host`, `--guest-console` or `--guest-image` without `--monitor guest` (they are
+  guest mode's, never the native monitor's); a ros run that is still up (`stack.py down` first: see `down` below).
+  **Then, before any container starts:** a generation without the planning-sim pair; `--bridge broker` while profile 4
+  is not compiled (every frame would get reason 8); a feeder image that is not `images.json`'s; a host user whose uid is
+  not the image's `aw` (1000: the run's `up/ros-log` is the host user's directory, and `aw` writes it); a run header
+  that fails C12a; a host check that cannot be read.
 - **The host check** (the Phase 8 specification's 2.12). `sdv/aw/hostcheck.sh` is read into `host-before.txt` in the
   run directory before the first container starts, and into `host-after.txt` after the sweep; `hostcheck.sh --compare`
   then compares the two (`host-check.json`). Any difference fails the run with the setting named, and nothing reverts
@@ -566,7 +593,8 @@ Only from the recording directory, which the stack reads and never writes:
   hard brake in its trip. Its `summary.json` must carry the line's name, well-formed `trip.segments`
   and the decoded log's frame count per message. No window is derived from it and the run manifest's
   `expected.windows` says `judged: false`. See the section
-  `A carla-autoware recording (SDV Phase 8 WP9 P4)`.
+  `A carla-autoware recording (SDV Phase 8 WP9 P4)`. A carla10-autoware recording (`sdv/carla10/encode10.py`'s) is read
+  the same way (its own section).
 - The DBC is staged only from `~/sdv-cache/dbc/<sha256>.dbc`, checked against the line's sha256 and
   the git blob id in `dbc-sources.json`. The working copy of `slice.dbc` is never staged: others edit
   it, and its hash and comment-free body are only reported. When the cached copy is missing, the run

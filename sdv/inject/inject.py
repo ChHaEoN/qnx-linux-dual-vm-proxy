@@ -114,8 +114,9 @@ segment); a destination whose path would not be one is refused before it is crea
 A CARLA SOURCE (Phase 7 WP3a). A CARLA recording (Phase 7 WP1's sdv/carla/encode.py, source.generator carla) is read
 and rewritten as a sigsim one is, by every rule above unchanged; only its log's name, its rtf and its steps.jsonl
 differ. A recording's log is the basename of its manifest line's recording.path, which must be its generator's
-(LOG_NAMES: sigsim.log for sigsim, carla.log for carla and for carla-autoware, the stack's one table, though a
-carla-autoware source is refused here, with or without an rtf), with <log>.sha256 beside it, whose name, where it gives
+(LOG_NAMES: sigsim.log for sigsim, carla.log for carla, for carla-autoware and for carla10-autoware, the stack's one
+table, though a carla-autoware or carla10-autoware source is refused here, with or without an rtf), with <log>.sha256
+beside it, whose name, where it gives
 one, is the log's; another name or another generator is refused, and the new recording keeps the source's log name. A
 carla source carries source.rtf and a sigsim source none ({min, mean, max}, each a number above 0, min <= mean <=
 max), and summary.json's trip rtf, where the trip has one, is the line's. The rtf is
@@ -202,9 +203,9 @@ RECORDINGS = Path("~/sdv-recordings")
 LOG_NAME = "sigsim.log"                      # a sigsim recording's log: the file name the stack reads in a recording directory
 CARLA_LOG_NAME = "carla.log"                 # a CARLA recording's log (sdv/carla/encode.py)
 # A recording's log by its source.generator: its line's recording.path's basename (module docstring, A CARLA SOURCE).
-LOG_NAMES = {"sigsim": LOG_NAME, "carla": CARLA_LOG_NAME, "carla-autoware": CARLA_LOG_NAME}
+LOG_NAMES = {"sigsim": LOG_NAME, "carla": CARLA_LOG_NAME, "carla-autoware": CARLA_LOG_NAME, "carla10-autoware": CARLA_LOG_NAME}
 # The table's generators whose recordings this tool does not rewrite (read_source): the table names them for the stack.
-NOT_REWRITTEN = ("carla-autoware",)
+NOT_REWRITTEN = ("carla-autoware", "carla10-autoware")
 STEPS_NAME = "steps.jsonl"                   # the take's steps beside a CARLA log: never copied (A CARLA SOURCE)
 MANIFEST_NAME = "manifest-line.json"
 SUMMARY_NAME = "summary.json"
@@ -463,8 +464,8 @@ def read_source(src_dir: Path) -> Source:
     <log>.sha256's, which names no file but the log (a bare hash is read as the stack reads it); summary.json names the
     line's recording and seed; a carla source carries its rtf, a sigsim one none (rtf_problems), and summary.json's
     trip rtf, where the trip has one, is the line's. source.params that is not an object is refused before the seed is
-    read in it. A carla-autoware source is refused whatever its line carries (NOT_REWRITTEN: its log name is in the table
-    for the stack, and the rtf rule alone would pass a line without an rtf). Read only."""
+    read in it. A carla-autoware or carla10-autoware source is refused whatever its line carries (NOT_REWRITTEN: its log
+    name is in the table for the stack, and the rtf rule alone would pass a line without an rtf). Read only."""
     src_dir = Path(src_dir)
     raw: Dict[str, bytes] = {}
 

@@ -404,7 +404,7 @@ def check_recording(header: Dict[str, Any], actual_sha256: str, scenario_dbc_sha
 BRIDGE_MODES = ("broker", "can", "replay")
 PROFILE_SOURCES = ("scenario", "live-default")
 AGE_CLOCKS = ("realtime", "monotonic")
-CARLA_RUN_TYPES = ("carla", "carla-autoware")
+CARLA_RUN_TYPES = ("carla", "carla-autoware", "carla10-autoware")      # CARLA-sourced: a source_rtf (C12a, C12b)
 
 
 def check_header(header: Dict[str, Any], profiles: Dict[int, Dict[str, Any]], age_max_ms: int,

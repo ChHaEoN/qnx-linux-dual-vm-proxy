@@ -46,25 +46,25 @@ THE RECORDING (SDV_RECORDING, a sigsim or a CARLA recording directory; read, nev
   with the Windows command that exports it from the commit dbc-sources.json names.
 
 RECORDING KINDS AND RUN TYPES (SDV Phase 7 WP3b; spec-2 2.1, 2.2)  A recording's run type is its line's source.generator:
-  sigsim, whose log is sigsim.log, or carla, whose log is carla.log, or carla-autoware, whose log is carla.log too and
-  which is read as the next section says (LOG_NAMES, bundle.py's copy of sdv/inject/inject.py's table, held equal by a
-  test). The log is the basename of the line's recording.path; any other pair, another name or another generator is
-  refused naming both. That is the one rule of the stack, step3.py, bundle.py and setup's vss_setup.py alike: the form of
-  the path is not read (sdv/inject/inject.py, which writes a rewrite's line, checks it is a scenario entry path), so a
-  sigsim recording sigsim.py wrote under a relative --out runs as it did before Phase 7. The log is staged under its own
-  name in in/, and the dumpfile feed, replay mode's --log, the player and every record name it so. The run uses the
-  generation's pair for its run type: a sigsim run exactly today's (manifest.json's vehicle_layer and vss-databroker.json,
-  whatever else the generation holds), a carla run vehicle_layers.carla and databroker_catalogues.carla, each file checked
-  against the manifest's outputs. The run type's catalogue is staged as in/vss-databroker.json (the containers' argument
-  vectors unchanged), and its vehicle layer is the one the scenario table's Wheelbase row and the run manifest's catalogue
-  name. A generation without vehicle_layers (one made before Phase 7's freeze) runs sigsim only: a CARLA recording is
-  refused there before anything is written. The run header's run_type is the generator, its feed recording, its profile
-  the line's, its source_rtf the line's source.rtf for carla and null for sigsim; the scenario entry's source is the
-  line's, rtf included, so C12a holds (attribution.py's CARLA checks are unchanged). The CAN provider's rows name the run
-  type's upstream (attribution-table section 4): sigsim's `sigsim seed N` as attribution.py writes it, a CARLA run's
-  `carla-feeder (<version>, <town>, seed N, <vehicle>)` from its line (with_provider_upstream). loadcheck, and so
-  exit-test's last step, loads a CARLA run's staged catalogue too, beside the generation's sigsim one. A sigsim run's in/,
-  argument vectors and records are what they were before Phase 7.
+  sigsim, whose log is sigsim.log, or carla, whose log is carla.log, or carla-autoware or carla10-autoware, whose log is
+  carla.log too and which are read as the next two sections say (LOG_NAMES, bundle.py's copy of sdv/inject/inject.py's
+  table, held equal by a test). The log is the basename of the line's recording.path; any other pair, another name or
+  another generator is refused naming both. That is the one rule of the stack, step3.py, bundle.py and setup's
+  vss_setup.py alike: the form of the path is not read (sdv/inject/inject.py, which writes a rewrite's line, checks it is
+  a scenario entry path), so a sigsim recording sigsim.py wrote under a relative --out runs as it did before Phase 7. The
+  log is staged under its own name in in/, and the dumpfile feed, replay mode's --log, the player and every record name it
+  so. The run uses the generation's pair for its run type: a sigsim run exactly today's (manifest.json's vehicle_layer and
+  vss-databroker.json, whatever else the generation holds), a carla run vehicle_layers.carla and
+  databroker_catalogues.carla, each file checked against the manifest's outputs. The run type's catalogue is staged as
+  in/vss-databroker.json (the containers' argument vectors unchanged), and its vehicle layer is the one the scenario
+  table's Wheelbase row and the run manifest's catalogue name. A generation without vehicle_layers (one made before
+  Phase 7's freeze) runs sigsim only: a CARLA recording is refused there before anything is written. The run header's
+  run_type is the generator, its feed recording, its profile the line's, its source_rtf the line's source.rtf for carla
+  and null for sigsim; the scenario entry's source is the line's, rtf included, so C12a holds (attribution.py's CARLA
+  checks are unchanged). The CAN provider's rows name the run type's upstream (attribution-table section 4): sigsim's
+  `sigsim seed N` as attribution.py writes it, a CARLA run's `carla-feeder (<version>, <town>, seed N, <vehicle>)` from
+  its line (with_provider_upstream). loadcheck, and so exit-test's last step, loads a CARLA run's staged catalogue too,
+  beside the generation's sigsim one. A sigsim run's in/, argument vectors and records are what they were before Phase 7.
 
 A CARLA-AUTOWARE RECORDING (SDV Phase 8 WP9 P4)  A third kind: sdv/carla/encode010.py's recording of a passive CARLA
   0.10.0 take, the drive Autoware made (run type carla-autoware, its log carla.log, its profile the line's, 5). It runs on
@@ -91,6 +91,18 @@ A CARLA-AUTOWARE RECORDING (SDV Phase 8 WP9 P4)  A third kind: sdv/carla/encode0
     profile's state, and `replay --feed vcan --bridge broker` once the profile is compiled, where the Wheelbase
     prediction, C12a's compiled check and C12b's console and bridge items apply as in any bridge run.
   A sigsim and a carla recording are read as before: each needs its seed and its one hard brake.
+
+A CARLA10-AUTOWARE RECORDING (SDV Phase 9's CARLA 1.0 switch)  A fourth kind: sdv/carla10/encode10.py's recording of
+  a passive CARLA 1.0 take (run type carla10-autoware, its log carla.log, its profile the line's, profile 6). It is read as
+  a carla-autoware recording is, by every rule of the section above (PASSIVE_RUN_TYPES), with its own names:
+  - its generation pair, vehicle_layers.carla10-autoware and databroker_catalogues.carla10-autoware (carla-autoware's
+    pair is never used for it);
+  - its check on the rows, C2-carla10-autoware (can_path_check), the same oracle under the run type's name;
+  - its provenance against encode10.py's own module list (CARLA10_ENCODER_MODULES, held equal by a test), and the seed's
+    and the uncompiled profile's refusals naming its run type and sdv/carla10/encode10.py;
+  - the CAN provider's rows name `carla-feeder (<version>, <map>, <vehicle>)` from its line, as carla-autoware's do.
+  Its two forms are carla-autoware's: `replay --feed dumpfile` with no bridge whatever profile 6's state, and
+  `replay --feed vcan --bridge broker` when profile 6 is compiled into the generation's table.
 
 LIVE (SDV Phase 7 WP3c; spec-2 2.4)  `live` plays no recording: the stack's up path on the vcan feed (every container, the
   app included), the CAN provider on vcan0, the bridge in broker or can mode and the native `7160 svc 500` monitor, while
@@ -206,8 +218,8 @@ ROS FEED (SDV Phase 8 WP3d; spec-2 2.5, 2.6, 2.7, 2.12)  `up --feed ros --run-ty
   started once it logs its start record and still runs FEEDER_SETTLE_S after it (feeder_node.py logs that record before
   its ROS side comes up). Never the CAN provider, the mock provider, the recorder, vcan0 or an app; only the databroker
   is pulled and only the recorder image built (the witness runs in it).
-  Refused before anything is written: another run type or none (a carla-autoware drive's standard signals come from the
-  CAN path), --run-type, --bridge or the monitor options on another feed's up, replay or exit-test with it, --app,
+  Refused before anything is written: another run type or none (a carla-autoware or carla10-autoware drive's standard
+  signals come from the CAN path), --run-type, --bridge or the monitor options on another feed's up, replay or exit-test with it, --app,
   --connector, --seed, --images loaded and any host role but pc (the feeder's image is amd64 only), the monitor options
   without --bridge broker, the guest's host, console or image without --monitor guest (Context's words), and a ros run
   still up (ros_runs_left: down first). Then, before any container starts: a generation without the planning-sim pair,
@@ -349,7 +361,7 @@ touches a bus), anything about the QNX guest in native mode (the bridge mode's m
 same source, not the guest), or that the table's one-writer rule held while a run went (the databroker runs
 without authorization). For a CARLA recording: anything about CARLA, the drive or vehicle dynamics (the stack replays a
 recorded file as it replays sigsim's), or that a guest image lists profile 3 (C12b reads that at record close). For a
-carla-autoware recording also: that the app switched the light when it should have on that drive (no hazard window is
+carla-autoware or carla10-autoware recording also: that the app switched the light when it should have on that drive (no hazard window is
 judged), nor that the mock provider's writes or the app's actuations succeeded (the mock log's clean check was part of
 the light gate, which is not read), anything about Autoware or the drive, or that the ROS->VSS feeder wrote only the
 overlay while the drive went (the replay starts no feeder; its rows say who writes what in the replay). In guest mode:
@@ -439,10 +451,19 @@ CARLA010_ENCODER_MODULES = ("sdv/carla/encode010.py", "sdv/carla/encode.py", "sd
 STANDARD_SIGNALS = tuple(attr.SLOT_PATHS) + (attr.SPEED,)
 CAN_PATH_CHECK = "C2-carla-autoware"
 NOT_JUDGED = rc.NOT_JUDGED                    # how a record names the light gate of a replay with no hazard window
-HAZARD_WINDOW_NOTE = ("not judged: a carla-autoware recording's trip scripts no hard brake, so no window is derived; the gates "
-                      "are the values, the listeners, the same behaviour (exit-test), the bus frames (vcan), the bridge's result (with one) "
-                      "and the run header's checks")
+HAZARD_WINDOW_NOTE = ("not judged: a carla-autoware or carla10-autoware recording's trip scripts no hard brake, so no window is "
+                      "derived; the gates are the values, the listeners, the same behaviour (exit-test), the bus frames (vcan), the "
+                      "bridge's result (with one) and the run header's checks")
 NO_SEED_FROM = "none: a carla-autoware recording has no seed (sdv/carla/encode010.py writes none) and none is read"
+# A carla10-autoware recording (module docstring, A CARLA10-AUTOWARE RECORDING; SDV Phase 9): the run type and the
+# modules that encode one (sdv/carla10/encode10.py's ENCODER_MODULES, held equal by tests/test_sdv_stack.py). The passive run
+# types, each with its encoder (the file its words name, its list's first) and its module list: read as the section above.
+CARLA10_AUTOWARE = "carla10-autoware"
+CARLA10_ENCODER_MODULES = ("sdv/carla10/encode10.py", "sdv/carla/encode.py", "sdv/carla10/follow10.py", "sdv/carla/sendpolicy.py",
+                           "sdv/carla/worldtie.py", "sdv/sim/carla10_iso.py")
+PASSIVE_ENCODER_MODULES = {CARLA_AUTOWARE: CARLA010_ENCODER_MODULES, CARLA10_AUTOWARE: CARLA10_ENCODER_MODULES}
+PASSIVE_ENCODERS = {rt: mods[0] for rt, mods in PASSIVE_ENCODER_MODULES.items()}
+PASSIVE_RUN_TYPES = tuple(PASSIVE_ENCODER_MODULES)
 HOST_ROLE_ENV = "SDV_HOST_ROLE"               # the run's host role (module docstring, HOST ROLE)
 HOST_ROLES = ("pc", "a1-metal", "c7g-metal", "orin")   # attribution-table: a role, never a hostname
 DEFAULT_HOST_ROLE = "pc"
@@ -565,13 +586,15 @@ LOCAL_MONITOR_HOST = "127.0.0.1"              # native mode: the bridge reaches 
 # Phase 2's, ifs-vss-carla.bin plan carla's, spec-2 2.3; ifs-ctl.bin Phase 8 WP5's, whose :7160 runs the ctl build,
 # kind 4 judged by the vss build's code, spec-2 2.1; ifs-ctl-p5.bin WP9 WP9c's, ifs-ctl.bin's twin whose monitor
 # compiles kind 4's profile 5; ifs-lane.bin C2b LB's, ifs-ctl-p5.bin's with kind 6, the
-# lane claim, compiled and served on :7170 and :7171 besides); tests/test_sdv_stack.py holds the table to every build
+# lane claim, compiled and served on :7170 and :7171 besides; ifs-ctl-p6.bin SDV Phase 9's, ifs-ctl-p5.bin's twin whose
+# monitor compiles kind 4's profile 6, the CARLA 1.0 taxi); tests/test_sdv_stack.py holds the table to every build
 # file of the tree that starts the vss monitor so. Any other image names none of them (GUEST_IMAGE_OTHER_BUILD).
 GUEST_IMAGE_BUILDS = {"ifs-vss.bin": "ipc-test/qnx-safety-monitor/ifs-vss.build",
                       "ifs-vss-carla.bin": "ipc-test/qnx-safety-monitor/ifs-vss-carla.build",
                       "ifs-ctl.bin": "ipc-test/qnx-safety-monitor/ifs-ctl.build",
                       "ifs-ctl-p5.bin": "ipc-test/qnx-safety-monitor/ifs-ctl-p5.build",
-                      "ifs-lane.bin": "ipc-test/qnx-safety-monitor/ifs-lane.build"}
+                      "ifs-lane.bin": "ipc-test/qnx-safety-monitor/ifs-lane.build",
+                      "ifs-ctl-p6.bin": "ipc-test/qnx-safety-monitor/ifs-ctl-p6.build"}
 GUEST_IMAGE_OTHER_BUILD = "the image's own build file, not one this tree names"
 # The clock each bridge mode reads its ages on (attribution-table 3.1, time_sync.age_clock), named as the
 # header names it. broker: the adapter expects the databroker's receipt stamp on CLOCK_REALTIME;
@@ -614,7 +637,7 @@ LIVE_SETTLE_S = 3.0           # once the take's capture.json reads completed, ho
 # The ros feed (module docstring, ROS FEED; SDV Phase 8 WP3d, spec-2 2.5, 2.6, 2.7, 2.12).
 ROS_FEED = "ros"                              # no member of FEEDS: replay's and exit-test's feeds stay the two
 ROS_RUN_TYPE = attr.PLANNING_SIM              # the ros feed's one run type
-RUN_TYPE_CHOICES = ("sigsim", "carla", ROS_RUN_TYPE, "carla-autoware")    # up --run-type: each but planning-sim refused, with why
+RUN_TYPE_CHOICES = ("sigsim", "carla", ROS_RUN_TYPE) + PASSIVE_RUN_TYPES    # up --run-type: each but planning-sim refused, with why
 FEEDER = attr.FEEDER                          # the feeder's component and writer (sdv/rosvss/mapping.py's WRITER)
 FEEDER_CONTAINER = "ros-vss-feeder"           # spec-2 2.1; in neither NAMES nor CONTAINERS, which the harnesses' fallback lists hold
 ROS_LABEL = "sdv.stack.ros-run"               # on the feeder: the run directory, by which down finds the run's host check
@@ -653,8 +676,8 @@ ROS_FEED_PUBLISHERS: Dict[str, Dict[str, Any]] = {
     "/qnx_monitor/verdict": {"type": "std_msgs/msg/String", "publisher": "ctl_claim_node", "reliability": "RELIABLE",
                              "history": "KEEP_LAST", "depth": 10, "durability": "VOLATILE"},
 }
-ROS_NEEDS_PLANNING_SIM = ("--feed ros needs --run-type planning-sim: a carla-autoware drive's standard signals come from the CAN "
-                          "path, and the feeder writes only the overlay there; sigsim and carla replay recordings")
+ROS_NEEDS_PLANNING_SIM = ("--feed ros needs --run-type planning-sim: a carla-autoware or carla10-autoware drive's standard signals "
+                          "come from the CAN path, and the feeder writes only the overlay there; sigsim and carla replay recordings")
 RUN_TYPE_NEEDS_ROS = ("--run-type is the ros feed's (up --feed ros --run-type planning-sim): every other feed's run type is its "
                       "recording's")
 ROS_NOT_REPLAYED = ("--feed ros is up's alone: replay and exit-test replay a recording, and the ros feed plays none")
@@ -1178,7 +1201,7 @@ def _read_recording_file(rec_dir: Path, name: str) -> bytes:
 
 def recording_identity(rec_dir: Path) -> Dict[str, Any]:
     """The recording and its manifest line (module docstring, RECORDING KINDS AND RUN TYPES): its log is the one the
-    line names by its generator (bundle.log_name_of: sigsim.log, or carla.log for carla and carla-autoware; any other
+    line names by its generator (bundle.log_name_of: sigsim.log, or carla.log for carla, carla-autoware and carla10-autoware; any other
     pair or name refused naming both), whose sha256 must equal the line's and the one <log>.sha256 lists, which names no
     file but the log. The run type is the line's generator."""
     raw_line = _read_recording_file(rec_dir, "manifest-line.json")
@@ -1218,20 +1241,32 @@ def recording_seed(line: Dict[str, Any], cli_seed: Optional[int]) -> int:
 
 
 def is_passive(run_type: Any) -> bool:
-    """Whether a recording's run type is the one read with no seed, no hard brake and no hazard window (module docstring,
-    A CARLA-AUTOWARE RECORDING): carla-autoware alone. A sigsim and a carla recording need all three."""
-    return run_type == CARLA_AUTOWARE
+    """Whether a recording's run type is one read with no seed, no hard brake and no hazard window (module docstring,
+    A CARLA-AUTOWARE RECORDING): carla-autoware and carla10-autoware (PASSIVE_RUN_TYPES), nothing else. A sigsim and a
+    carla recording need all three."""
+    return isinstance(run_type, str) and run_type in PASSIVE_RUN_TYPES
 
 
-def refuse_cli_seed(cli_seed: Optional[int]) -> None:
-    """A carla-autoware recording has no seed to agree with: a --seed is refused, as a disagreeing one is elsewhere."""
+def no_seed_from(run_type: str = CARLA_AUTOWARE) -> str:
+    """The run manifest's seed_from for a passive run type: its encoder writes no seed (NO_SEED_FROM is carla-autoware's)."""
+    return "none: a %s recording has no seed (%s writes none) and none is read" % (run_type, PASSIVE_ENCODERS[run_type])
+
+
+def can_path_check(run_type: str = CARLA_AUTOWARE) -> str:
+    """The name of a passive run type's check on the rows (check_can_path): C2-<run type> (CAN_PATH_CHECK is carla-autoware's)."""
+    return "C2-" + run_type
+
+
+def refuse_cli_seed(cli_seed: Optional[int], run_type: str = CARLA_AUTOWARE) -> None:
+    """A passive recording has no seed to agree with: a --seed is refused, as a disagreeing one is elsewhere, naming the run
+    type and its encoder."""
     if cli_seed is not None:
-        raise StackError("--seed %d: a carla-autoware recording has no seed (its manifest line names none: "
-                         "sdv/carla/encode010.py), so leave --seed out" % cli_seed)
+        raise StackError("--seed %d: a %s recording has no seed (its manifest line names none: %s), so leave --seed out"
+                         % (cli_seed, run_type, PASSIVE_ENCODERS[run_type]))
 
 
 def passive_summary(rec_dir: Path, raw: bytes, summary: Dict[str, Any], trip: Dict[str, Any], line: Dict[str, Any]) -> Dict[str, Any]:
-    """recording_summary for a carla-autoware recording (sdv/carla/encode010.py's summary.json): its name must be the
+    """recording_summary for a passive recording (sdv/carla/encode010.py's or sdv/carla10/encode10.py's summary.json): its name must be the
     manifest line's and its trip.segments a list of [name, start_ms, end_ms] with at least one segment, each with
     0 <= start_ms <= end_ms (the log's clock starts at 0). No seed is read (the encoder writes none) and no hard brake is
     looked for: the trip is the drive Autoware made, and no window is derived from it (hard_brake_ms None)."""
@@ -1250,8 +1285,8 @@ def recording_summary(rec_dir: Path, line: Dict[str, Any]) -> Dict[str, Any]:
     """summary.json, which sigsim wrote into the recording directory with the recording: its trip
     (trip.segments is what the windows are derived from) must be the manifest line's -- same name,
     same seed -- and have exactly one hard-brake segment. Its message counts are checked against
-    the decoded log by check_summary_counts once the log is decoded. A carla-autoware recording's is
-    read by passive_summary instead: no seed, no hard brake."""
+    the decoded log by check_summary_counts once the log is decoded. A carla-autoware or carla10-autoware
+    recording's is read by passive_summary instead: no seed, no hard brake."""
     raw = _read_recording_file(rec_dir, "summary.json")
     try:
         summary = json.loads(raw.decode("utf-8"))
@@ -1309,7 +1344,8 @@ def carla_provenance(trip: Dict[str, Any], repo: Path = REPO, modules: Sequence[
     """Whether the sdv/carla modules and sdv/sim/carla_iso.py that encoded a CARLA recording (its trip's encoder_sha256)
     are now the files of CARLA_ENCODER_MODULES. Reported, never required, as sigsim's is: nothing of a run comes from
     running the encoder. A trip that names none (an injected rewrite drops it: sdv/inject/inject.py TRIP_KEPT) reports
-    None. modules: the list the trip's hashes are compared with (passive_provenance gives a carla-autoware recording's)."""
+    None. modules: the list the trip's hashes are compared with (passive_provenance gives a carla-autoware or carla10-autoware
+    recording's)."""
     want = trip.get("encoder_sha256") if isinstance(trip.get("encoder_sha256"), dict) else None
     now: Dict[str, Optional[str]] = {}
     for rel in modules:
@@ -1322,11 +1358,13 @@ def carla_provenance(trip: Dict[str, Any], repo: Path = REPO, modules: Sequence[
             "note": "reported only: the windows come from the recording's summary.json, never from running the encoder"}
 
 
-def passive_provenance(trip: Dict[str, Any], repo: Path = REPO) -> Dict[str, Any]:
-    """carla_provenance for a carla-autoware recording: sdv/carla/encode010.py's trip hashes its own module list
-    (CARLA010_ENCODER_MODULES), so against encode.py's list current_equals_recording could never be true. The same items,
-    reported under the same key; its note names no window, since none is derived for this run type."""
-    return dict(carla_provenance(trip, repo, CARLA010_ENCODER_MODULES),
+def passive_provenance(trip: Dict[str, Any], repo: Path = REPO, run_type: str = CARLA_AUTOWARE) -> Dict[str, Any]:
+    """carla_provenance for a passive recording: sdv/carla/encode010.py's trip (carla-autoware) hashes its own module list
+    (CARLA010_ENCODER_MODULES), and sdv/carla10/encode10.py's (carla10-autoware) its own (CARLA10_ENCODER_MODULES), so
+    against encode.py's list current_equals_recording could never be true. The run type's list (PASSIVE_ENCODER_MODULES; a
+    run type that is not passive has none, a KeyError); the same items, reported under the same key; its note names no
+    window, since none is derived for these run types."""
+    return dict(carla_provenance(trip, repo, PASSIVE_ENCODER_MODULES[run_type]),
                 note="reported only: nothing of a run comes from running the encoder")
 
 
@@ -1334,8 +1372,8 @@ def provider_upstream(line: Dict[str, Any], seed: int) -> str:
     """The upstream of the CAN provider's rows for the recording's run type (attribution-table section 4, its column of
     the run type): sigsim's is attribution.scenario_rows' own `sigsim seed N`; a CARLA recording's is the feeder's,
     `carla-feeder (<version>, <town>, seed N, <vehicle>)`, from its line (sdv/carla/encode.py's params and source vehicle;
-    a value the line lacks reads `?`). A carla-autoware recording's has no seed and names the line's map:
-    `carla-feeder (<version>, <map>, <vehicle>)` (sdv/carla/encode010.py's params; the seed given is not read)."""
+    a value the line lacks reads `?`). A carla-autoware or carla10-autoware recording's has no seed and names the line's map:
+    `carla-feeder (<version>, <map>, <vehicle>)` (encode010.py's or encode10.py's params; the seed given is not read)."""
     source = line["source"]
     if source["generator"] == "sigsim":
         return "sigsim seed %d" % seed
@@ -1356,8 +1394,10 @@ def with_provider_upstream(rows: List[Dict[str, Any]], line: Dict[str, Any], see
     return [dict(r, upstream=want) if r["writer"] == attr.CAN_PROVIDER and r["upstream"] == sigsim else r for r in rows]
 
 
-def check_can_path(rows: Sequence[Dict[str, Any]], mapping: Dict[str, Dict[str, Any]], upstream: str) -> attr.Check:
-    """The oracle of a carla-autoware replay on its rows (module docstring, A CARLA-AUTOWARE RECORDING): every standard
+def check_can_path(rows: Sequence[Dict[str, Any]], mapping: Dict[str, Dict[str, Any]], upstream: str,
+                   run_type: str = CARLA_AUTOWARE) -> attr.Check:
+    """The oracle of a passive replay on its rows (module docstring, A CARLA-AUTOWARE RECORDING), under the run type's
+    name (can_path_check: C2-carla-autoware, C2-carla10-autoware): every standard
     signal (STANDARD_SIGNALS: what the ROS->VSS feeder writes on the planning simulator and must not write in this run
     type) has exactly one row, written by the CAN provider from a CAN signal the mapping names, with the recording's
     feeder as its upstream; and no row names the ROS->VSS feeder as its writer (a replay starts none)."""
@@ -1376,19 +1416,20 @@ def check_can_path(rows: Sequence[Dict[str, Any]], mapping: Dict[str, Dict[str, 
     fed = sorted(r["path"] for r in rows if r["writer"] == attr.FEEDER)
     if fed:
         problems.append("the ROS->VSS feeder is named as the writer of %s: a replay starts no feeder" % ", ".join(fed))
-    return (CAN_PATH_CHECK, not problems, "every standard signal is the CAN provider's, from the recording's feeder; no row is the "
+    return (can_path_check(run_type), not problems, "every standard signal is the CAN provider's, from the recording's feeder; no row is the "
             "ROS->VSS feeder's" if not problems else "; ".join(problems))
 
 
-def refuse_uncompiled_profile(bridge: str, profile_id: Any, contract: Any) -> None:
-    """A carla-autoware recording with a bridge (module docstring, A CARLA-AUTOWARE RECORDING): refused while the line's
+def refuse_uncompiled_profile(bridge: str, profile_id: Any, contract: Any, run_type: str = CARLA_AUTOWARE) -> None:
+    """A passive recording with a bridge (module docstring, A CARLA-AUTOWARE RECORDING), named by its run type: refused while the line's
     profile is not in the generation's compiled table, before anything is written. C12a would refuse the same run at its
     start, once the stack is up. A profile_id that is no integer (JSON's true, which equals 1; 5.0) is in no table."""
     compiled = tuple(getattr(contract, "COMPILED_PROFILE_IDS", ()))
     if isinstance(profile_id, bool) or not isinstance(profile_id, int) or profile_id not in compiled:
-        raise StackError("--bridge %s: profile %r (the carla-autoware recording's) is not compiled into this generation's table "
+        raise StackError("--bridge %s: profile %r (the %s recording's) is not compiled into this generation's table "
                          "%s, so no monitor built from it holds the profile and C12a would refuse the run at its start. Replay "
-                         "the recording without a bridge, or on a generation that compiles the profile" % (bridge, profile_id, list(compiled)))
+                         "the recording without a bridge, or on a generation that compiles the profile"
+                         % (bridge, profile_id, run_type, list(compiled)))
 
 
 def dbc_body(text: str) -> str:
@@ -2305,16 +2346,18 @@ class Context:
         # the recording, its manifest line and its summary: refused before anything is pulled or written
         rec = recording_identity(RECORDING_DIR)
         line = rec["manifest_line"]
-        # a carla-autoware recording (module docstring, A CARLA-AUTOWARE RECORDING): no seed, no hard brake, no window
+        # a carla-autoware or carla10-autoware recording (module docstring, A CARLA-AUTOWARE RECORDING): no seed, no hard
+        # brake, no window
         passive = is_passive(rec["run_type"])
         if passive:
-            refuse_cli_seed(self.cli_seed)
+            refuse_cli_seed(self.cli_seed, rec["run_type"])
         seed: Optional[int] = None if passive else recording_seed(line, self.cli_seed)
         self.seed = seed
         summ = recording_summary(RECORDING_DIR, line)
         # the provenance, reported as sigsim's is for either kind (module docstring, THE RECORDING)
         provenance = ({"sigsim": sigsim_provenance(line)} if rec["run_type"] == "sigsim" else
-                      {"carla": passive_provenance(summ["trip"])} if passive else {"carla": carla_provenance(summ["trip"])})
+                      {"carla": passive_provenance(summ["trip"], run_type=rec["run_type"])} if passive else
+                      {"carla": carla_provenance(summ["trip"])})
         dbc = resolve_dbc(line["source"]["params"]["dbc_sha256"])
         # the run type's catalogue and vehicle layer (RECORDING KINDS AND RUN TYPES): refused here, before anything is written
         pair = generation_pair(generation_manifest(), rec["run_type"])
@@ -2324,7 +2367,7 @@ class Context:
         self.catalogue_tree = json.loads((GEN / pair["catalogue"]).read_text(encoding="utf-8"))
         self.catalogue = attr.leaf_nodes(self.catalogue_tree)
         if passive and self.bridge != "none":
-            refuse_uncompiled_profile(self.bridge, line.get("profile_id"), self.contract)
+            refuse_uncompiled_profile(self.bridge, line.get("profile_id"), self.contract, rec["run_type"])
         self.wheelbase: Optional[Dict[str, Any]] = None
         if self.bridge == "broker":
             # Spec 5.6, both branches, predicted from the catalogue the stack stages: a served value other than the
@@ -2379,7 +2422,7 @@ class Context:
             raise StackError("the windows cannot be derived from summary.json and the decoded recording: %s" % exc) from exc
         self.windows["summary_sha256"] = summ["sha256"]
         self.prediction = rc.predict(self.decoded["frames"], self.mapping[rc.V_PATH]["signal"], self.mapping[rc.A_PATH]["signal"], self.hz)
-        # a carla-autoware recording: the prediction is recorded and held to no window (none is derived)
+        # a passive (carla-autoware or carla10-autoware) recording: the prediction is recorded and held to no window (none is derived)
         pred_ok = passive or (len(self.prediction) == 2 and self.prediction[0]["hazard"] and not self.prediction[1]["hazard"]
                               and rc.in_window(self.prediction[0]["t_rec_ms"], self.windows["on_window_ms"])
                               and rc.in_window(self.prediction[1]["t_rec_ms"], self.windows["off_window_ms"]))
@@ -2401,7 +2444,7 @@ class Context:
             write_sets[attr.BRIDGE] = list(self.bridge_writes)
         checks = attr.check_rows(self.rows, self.catalogue, self.mapping, self.dbc, write_sets, attr.APP, bridge_mode=self.bridge)
         if passive:
-            checks.append(check_can_path(self.rows, self.mapping, provider_upstream(line, row_seed)))
+            checks.append(check_can_path(self.rows, self.mapping, provider_upstream(line, row_seed), rec["run_type"]))
         line = rec["manifest_line"]
         self.scenario = {
             "format": 1,
@@ -2445,7 +2488,8 @@ class Context:
             "recording": dict({
                 "dir": rec["dir"], "sha256": rec["sha256"], "manifest_line": line,
                 "manifest_line_sha256": rec["manifest_line_sha256"],
-                "seed": seed, "seed_from": NO_SEED_FROM if passive else "the manifest line (source.params.seed)", "cli_seed": self.cli_seed,
+                "seed": seed, "seed_from": no_seed_from(rec["run_type"]) if passive else "the manifest line (source.params.seed)",
+                "cli_seed": self.cli_seed,
                 "summary": {"path": summ["path"], "sha256": summ["sha256"], "hard_brake_ms": summ["hard_brake_ms"],
                             "frames_per_message": frame_counts},
             }, **provenance),
@@ -3308,16 +3352,17 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
 
 
 def window_judged(r: Dict[str, Any]) -> bool:
-    """Whether a replay's result is judged on its hazard windows: every one but a carla-autoware replay's, which analyse()
-    marks (hazard_window: NOT_JUDGED)."""
+    """Whether a replay's result is judged on its hazard windows: every one but a passive (carla-autoware or carla10-autoware)
+    replay's, which analyse() marks (hazard_window: NOT_JUDGED)."""
     return r.get("hazard_window") != NOT_JUDGED
 
 
 def replay_gates(r: Dict[str, Any]) -> Dict[str, bool]:
     """`stack.py replay`'s exit status, gate by gate, from one replay's result: Phase 1's value, decision and light
     gates, the three listener snapshots (the PID allowance applied in each), the bus frames for vcan, C12b, and with a
-    bridge its own result. The same listener and bus gates as exit-test's verdict(). A carla-autoware replay has no
-    decision and no light gate (module docstring, A CARLA-AUTOWARE RECORDING); every other gate is its own too."""
+    bridge its own result. The same listener and bus gates as exit-test's verdict(). A passive (carla-autoware or
+    carla10-autoware) replay has no decision and no light gate (module docstring, A CARLA-AUTOWARE RECORDING); every other
+    gate is its own too."""
     gates = {
         "values": bool(r["values"]["ok"] and r["witness_values"]["ok"] and r["app_values"]["ok"]),
         "decisions": bool(r["decisions"]["ok"]),
@@ -3325,7 +3370,7 @@ def replay_gates(r: Dict[str, Any]) -> Dict[str, bool]:
         "listeners": all(r.get(k, {}).get("ok", False) for k in ("listeners", "listeners_feed", "listeners_end")),
         "c12b": bool(r["c12b"][1]),
     }
-    if not window_judged(r):          # a carla-autoware replay: no hazard window, so no decision and no light gate
+    if not window_judged(r):          # a passive replay: no hazard window, so no decision and no light gate
         del gates["decisions"], gates["lights"]
     if r["feed"] == "vcan":
         gates["bus_frames_identical"] = bool(r.get("vcan_capture", {}).get("identical", False))
@@ -3630,7 +3675,8 @@ def analyse(ctx: Context, replay_dir: Path) -> Dict[str, Any]:
     app_seen = {p: [r["value"] for r in recs if r.get("event") == "input" and r.get("path") == p] for p in ctx.hz.INPUTS}
     app_values = rc.compare_values({p: ctx.decoded["values"][p] for p in ctx.hz.INPUTS},
                                    {p: ctx.decoded["half_lsb"][p] for p in ctx.hz.INPUTS}, app_seen, 0)
-    # a carla-autoware recording's windows (rc.anchor_windows) are not judged, and a take that never moves has no anchor:
+    # a passive (carla-autoware or carla10-autoware) recording's windows (rc.anchor_windows) are not judged, and a take that
+    # never moves has no anchor:
     # nothing is then mapped onto recording time, and the 0 below is read by no one
     judged = rc.windows_judged(ctx.windows)
     anchor = ctx.windows["anchor"]["t_rec_ms"]
@@ -3696,7 +3742,7 @@ def verdict(ctx: Context, results: List[Dict[str, Any]], feed: str, n: int) -> D
     provider's own writes inside their windows, with a mock log that holds nothing but INFO records
     (the mock logs a write before it makes it), and `same_behaviour` is the behaviour key equal across
     the replays: neither reads the recorder's hazard rows (lights.recorder is reported, and only
-    counted here). A carla-autoware run (every replay marked by analyse(): no hazard window) reports
+    counted here). A passive (carla-autoware or carla10-autoware) run (every replay marked by analyse(): no hazard window) reports
     `lights_in_window` as NOT_JUDGED, which is no boolean and so no gate, says why (`hazard_window`),
     and takes the run header's check at each record close, C12b, as a gate (`header_checks_at_close`):
     its oracle is the rows, the counts and the header."""
@@ -4646,7 +4692,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         s.add_argument("--name", default={"exit-test": "phase1-exit"}.get(cmd, cmd))
         s.add_argument("--seed", type=int, default=None,
                        help="optional: refused unless it equals the recording's seed (its manifest line), which is the one used; a carla-autoware "
-                            "recording has no seed, so any --seed is refused for it")
+                            "or carla10-autoware recording has no seed, so any --seed is refused for it")
         s.add_argument("--images", choices=IMAGE_MODES, default="build",
                        help="build (default): pull the upstream images and build the local ones; loaded: an aarch64 host whose "
                             "images were pulled and loaded before the run, inspected here and never pulled or built")

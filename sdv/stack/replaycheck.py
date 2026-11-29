@@ -7,9 +7,10 @@ needs cantools and python-can (the sim venv, sdv/sim/requirements.lock) and impo
                      recording was made from (the recording directory's summary.json, trip.segments)
                      and the decoded recording -- never from a run, never from re-running sigsim.
   anchor_windows,    what a recording with no hazard window to judge gives instead (run type carla-autoware,
-  windows_judged     sdv/carla/encode010.py's passive take: no scripted hard brake): the anchor alone, marked
-                     `judged: false`. window_verdict and recorder_light_view then report the decisions and the
-                     light without a verdict on them (ok and in_window None), and stack.py reads no light gate.
+  windows_judged     sdv/carla/encode010.py's passive take, or carla10-autoware, sdv/carla10/encode10.py's: no
+                     scripted hard brake): the anchor alone, marked `judged: false`. window_verdict and
+                     recorder_light_view then report the decisions and the light without a verdict on them (ok and
+                     in_window None), and stack.py reads no light gate.
   predict            the app's own decision function (hazard.py) applied to the decoded recording,
                      one evaluation per input value in the provider's write order: the samples at
                      which the app should switch.
@@ -149,9 +150,10 @@ NOT_JUDGED = "not judged"           # how a record names a gate that a recording
 
 
 def anchor_windows(frames: Sequence[Tuple[int, str, Dict[str, Any]]], v_signal: str, dyn_period_ms: int) -> Dict[str, Any]:
-    """expected_windows' shape for a recording whose trip scripts no hard brake (run type carla-autoware: one passive
-    segment, the drive Autoware made): no window, `judged` false, and the anchor the replay's times are mapped by, the
-    first non-zero velocity of the decoded recording (None when the vehicle never moves; nothing is then mapped)."""
+    """expected_windows' shape for a recording whose trip scripts no hard brake (run type carla-autoware or
+    carla10-autoware: one passive segment, the drive Autoware made): no window, `judged` false, and the anchor the
+    replay's times are mapped by, the first non-zero velocity of the decoded recording (None when the vehicle never
+    moves; nothing is then mapped)."""
     first_motion = [t for t, _name, dec in frames if v_signal in dec and dec[v_signal] != 0.0]
     return {
         "source": "the decoded recording alone: no hazard window is judged (the trip scripts no %r)" % HARD_BRAKE_LABEL,
