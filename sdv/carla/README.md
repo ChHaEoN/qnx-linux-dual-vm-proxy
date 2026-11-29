@@ -317,3 +317,8 @@ the cars' size, how Autoware meets a moving obstacle (the NPC is stopped), or an
 Phase 9 moves the closed loop to CARLA 1.0's native ROS 2 interface, in `sdv/carla10/` (its files and how
 they run: `sdv/carla10/README.md`). The 0.9.16 and 0.10.0 files here stay as they are. CARLA 1.0 drives
 are never compared with Phase 7's 0.9.16 recordings or Phase 8's 0.10.0 drives.
+
+A 1.0 recording has a run type of its own: `sdv/carla10/encode10.py` is a new generator, so its recordings
+are of run type `carla10-autoware` (a recording's run type is its generator), under profile 6, its live
+default. `carla-autoware` and profile 5 stay `encode010.py`'s. The stack replays a `carla10-autoware`
+recording as it replays a `carla-autoware` one (`sdv/stack/README.md`).

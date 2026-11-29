@@ -203,3 +203,35 @@ alone. The vehicle side's files are tested on stand-ins only, so it is not shown
 behave as those do, that a teleport at the lane's height settles under native control, that an empty object list changes
 nothing on a drive, that the publisher checks see every endpoint, or that the kinematic state carries one message per
 stamp on a run. No timing is taken or claimed.
+
+## The encoder
+
+A passive 1.0 take becomes a recording of run type `carla10-autoware`, written anew beside the 0.10.0 encoder in
+`sdv/carla`, whose files stay as they are. It runs in WSL with the sim venv's Python, as `encode010.py` does, and reuses
+`encode.py`'s functions read-only. The conversion is written in one place, `sdv/sim/carla10_iso.py`, which imports neither
+0.9.16's conversion nor 0.10.0's.
+
+| file | what |
+|---|---|
+| `encode10.py` | The take as a recording directory: `carla.log`, its sums, the take's `steps.jsonl`, `summary.json` and, only when verify passes, `manifest-line.json`. It is judged under the contract's live default for `carla10-autoware` (profile 6, source vehicle `carla10-taxi`), read at run time; under a generation that does not compile that profile, the recording is judged by its own row and says `PROFILE-NOT-COMPILED`. |
+| `../sim/carla10_iso.py` | 1.0's conventions, each named with how it was read, and the steering law on the flat curve: the applied steer with a speed term, its two coefficients PROBED on CARLA 1.0 takes. |
+
+    python3 sdv/carla10/encode10.py record --take DIR --name <yyyymmdd>-carla10-<n>[suffix] [--root DIR]
+    python3 sdv/carla10/encode10.py verify DIR
+
+**The take's rules** are `follow10.py`'s, held again: the version, the taxi, role `ego`, the step keys with the transform,
+the flat curve read whole, the zero throttle, brake and gear on every step, and the world settings at every read. A re-read
+or the end read in the project client's teardown form holds only for a take that ended `ego-gone` with no frame after the
+read. The map is recorded, never compared with `follow10.MAP`; a name past the manifest line's param limit, or with a
+space or a character that is not printable ASCII, is refused.
+
+**The values.** The speed and the longitudinal acceleration are the vectors along the forward vector, the yaw rate is the
+snapshot's, negated, and the steering angle is the law's at that step's speed, `delta = k1 x s + k2 x s x |v|`, `s` the
+applied steer. The speed, the acceleration and the yaw rate are the snapshot's, at `get_velocity()`'s point, taken
+(INFERRED) as on the axis ahead of the actor origin; the longitudinal acceleration there differs from base_link's in turns
+by the centripetal term. The gear is the control's: kind 4's gear slot is 0 on every frame and checks nothing. So the
+recording is made from the take alone, and verify makes the log again from the recording's own steps.
+
+**What the encoder does not show.** Its tests use a stand-in of the 1.0 client module's take and a synthetic contract only.
+A recording every rule accepts agrees with the rules' own kinematic model through the law; that the rules or the law are
+right is not shown. A 1.0 recording is never compared with a 0.9.16 or 0.10.0 one. No timing is taken or claimed.
