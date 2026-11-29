@@ -53,6 +53,7 @@ ipc-test/qnx-safety-monitor/qnx-safety-monitor-carla
 ipc-test/qnx-safety-monitor/qnx-safety-monitor-ctl
 ipc-test/qnx-safety-monitor/qnx-safety-monitor-p5
 ipc-test/qnx-safety-monitor/qnx-safety-monitor-lane
+ipc-test/qnx-safety-monitor/qnx-safety-monitor-p6
 ipc-test/qnx-safety-monitor/qnx-safety-monitor-gap
 
 # Secrets / credentials / cloud

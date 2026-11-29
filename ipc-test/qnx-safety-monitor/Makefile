@@ -296,5 +296,54 @@ ifneq ($(filter lane $(LANE),$(MAKECMDGOALS)),)
 $(foreach h,$(CTL_HEADERS),$(if $(wildcard $(LANE_GEN)/$(h)),,$(error $(LANE_GEN)/$(h) $(LANE_MISSING))))
 endif
 
+# `make ctl-p6` builds the kind 2 (ctl) monitor of a generation that compiles
+# kind 4's profile 6, the CARLA 1.0 taxi (SDV Phase 9, the CARLA 1.0
+# switch), under its own name, qnx-safety-monitor-p6, for the same reason as
+# above; ifs-ctl-p6.build stages it. Its recipe is ctl-p5's exactly,
+# MONITOR_EXT_KINDS=0x14 (kinds 2 and 4, no kind 6) and the same flags,
+# -ffp-contract=off among them, with the contract from CTL_P6_GEN, its own
+# knob: neither CTL_GEN, CTL_P5_GEN nor LANE_GEN moves this target, nor
+# CTL_P6_GEN any other. Before any compiler runs the recipe stops when
+# vss_profiles.h holds no X() row for profile 6 or vss_ctl.h none for kind 2's
+# profile 1 (the words "X(6u," and "X(1u," as sdv/vss/generate.py writes its
+# tables, read by $(file)), and when a copy of any of the three headers beside
+# monitor.c or in ../common would be compiled instead of CTL_P6_GEN's (ctl's
+# guard). Profile 6 is compiled from its freeze on: a generation before it,
+# or any other without profile 6, is refused by the row-6 guard. A missing
+# header stops it as the makefile is read, naming CTL_P6_GEN, whenever the
+# command line names ctl-p6 or its binary; no header rule is defined for
+# CTL_P6_GEN. Its .PHONY line and alias are its own, so that no line above
+# changes. `make clean` does not remove the binary: every other recipe,
+# clean's included, stays as it was.
+CTL_P6 := qnx-safety-monitor-p6
+CTL_P6_GEN ?= ../../sdv-out/gen
+CTL_P6_ROW6 := X(6u,
+CTL_P6_NO_ROW6 = $(CTL_P6_GEN)/vss_profiles.h holds no kind 4 profile 6: generate a \
+	contract that compiles it with sdv/vss/generate.py (sdv/vss/README.md), or point CTL_P6_GEN at one
+CTL_P6_NO_ROW1 = $(CTL_P6_GEN)/vss_ctl.h holds no kind 2 profile 1: generate a \
+	contract that compiles it with sdv/vss/generate.py (sdv/vss/README.md), or point CTL_P6_GEN at one
+CTL_P6_MISSING = is missing: generate the kind 2 and kind 4 contract with sdv/vss/generate.py \
+	(sdv/vss/README.md), or point CTL_P6_GEN at its output
+CTL_P6_STRAY = $(filter-out $(realpath $(addprefix $(CTL_P6_GEN)/,$(CTL_HEADERS))), \
+	$(realpath $(CTL_HEADERS) $(addprefix ../common/,$(CTL_HEADERS))))
+CTL_P6_SHADOW = $(CTL_P6_STRAY) would be compiled instead of the contract in $(CTL_P6_GEN) \
+	(a quoted include looks in monitor.c's directory and ../common first): remove it
+
+.PHONY: ctl-p6
+ctl-p6: $(CTL_P6)
+
+$(CTL_P6): $(SRCS) $(CTL_P6_GEN)/vss_contract.h $(CTL_P6_GEN)/vss_profiles.h $(CTL_P6_GEN)/vss_ctl.h
+	$(if $(filter $(CTL_P6_ROW6),$(file <$(CTL_P6_GEN)/vss_profiles.h)),,$(error $(CTL_P6_NO_ROW6)))
+	$(if $(filter $(CTL_ROW1),$(file <$(CTL_P6_GEN)/vss_ctl.h)),,$(error $(CTL_P6_NO_ROW1)))
+	$(if $(CTL_P6_STRAY),$(error $(CTL_P6_SHADOW)))
+	$(CC) $(TARGET) $(CFLAGS) -ffp-contract=off -DMONITOR_EXT_KINDS=0x14 -I$(CTL_P6_GEN) -o $@ monitor.c ../common/shm_map_qnx.c $(LDFLAGS)
+
+# ctl-p6's three headers are checked as the makefile is read whenever the
+# command line names ctl-p6 or its binary, as ctl-p5's are, so a missing one
+# names CTL_P6_GEN wherever it points.
+ifneq ($(filter ctl-p6 $(CTL_P6),$(MAKECMDGOALS)),)
+$(foreach h,$(CTL_HEADERS),$(if $(wildcard $(CTL_P6_GEN)/$(h)),,$(error $(CTL_P6_GEN)/$(h) $(CTL_P6_MISSING))))
+endif
+
 clean:
 	rm -f $(BIN) $(SVC) $(LIVE) $(STAMP) $(BELL) $(UNMASK) $(VSS)
