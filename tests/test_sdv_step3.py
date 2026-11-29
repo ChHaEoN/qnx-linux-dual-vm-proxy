@@ -1478,12 +1478,12 @@ NEEDS_SIGSIM_PAIR = pytest.mark.skipif(not all((d / "manifest-line.json").is_fil
                                        reason="needs the sigsim pair %s and %s (read only)" % SIGSIM_PAIR)
 SIX = ("honest", "inject", "pause-tick", "pause-both", "injected-to-end", "injected-stop")
 # _plan_digest of each group of plans (SIX in every mode, in that order), taken with the reference step3.py on the two
-# pairs, their injected recordings as re-made for WP3c F-c's contract (2026-11-14). Regenerate the digest only with that
-# reference and those recordings.
+# pairs, their injected recordings as re-made for the contract of profile 6's freeze (2026-11-27). Regenerate the digest
+# only with that reference and those recordings.
 FAD47A99_PLANS = {
-    "sigsim": "f04926118461282223dd3dd033735fb74c9442faf7ba3eee8e5372252f5d17e8",             # every plan, whole
-    "carla-stop": "f8ac9b6ac368d10583c2a777fd7d7098d9522007f714b9bcca45ed983493e288",         # the injected-stop plans, whole
-    "carla-but-the-end": "8c46b5c45f01c5c06fdebce7f906eba63193ea5f619f55c32c1f2eaaf74853bb",  # every plan, less its end
+    "sigsim": "75375173c41e914707a046508877c6e94f93fdffe18c8166d1f7da81b7342cda",             # every plan, whole
+    "carla-stop": "abfb4c50a44b17c7af832abb33d25fac9dc9935655771fc1f11e618bd0764e2a",         # the injected-stop plans, whole
+    "carla-but-the-end": "776d9c3316e7b143e8e965f82f2148cf81466e9f4da4c057102bba3a4f504f58",  # every plan, less its end
 }
 
 

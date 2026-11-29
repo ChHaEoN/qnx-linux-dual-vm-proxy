@@ -106,7 +106,7 @@ PLAN_RECORDINGS = {"v1": {"honest": "20260930-sigsim-1b", "injected": "20261002-
                    "v2": {"honest": "20260930-sigsim-1b", "injected": "20261002-sigsim-1b-inj4"},
                    "carla": {"honest": "20261019-carla-1", "injected": "20261019-carla-1-inj"}}
 # a recording's log by its generator (spec-2 2.1; carla-autoware since Phase 8 WP9 P4), this file's spelling
-REC_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}
+REC_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log", "carla10-autoware": "carla.log"}
 
 
 def sha(data: bytes) -> str:
@@ -701,6 +701,26 @@ def test_a_carla_autoware_recording_is_read_by_its_carla_log_and_by_no_other_nam
         problems = bundle.recording_contents(name, dict(files, **{"manifest-line.json": json.dumps(wrong).encode()}))[1]
         assert [p for p in problems if "'carla-autoware'" in p and repr(other) in p], problems
     assert set(bundle.PLAN_RECORDINGS) == {"v1", "v2", "carla"} and not [r for r in bundle.RECORDINGS if "carla010" in r]
+
+
+@pytest.mark.parametrize("other", ["sigsim.log", "drive.log", "carla10.log", "carla10-autoware.log", "CARLA.log"])
+def test_a_carla10_autoware_recording_is_read_by_its_carla_log_and_by_no_other_name(tmp_path, other):
+    """SDV Phase 9: the table takes carla10-autoware (sdv/carla10/encode10.py's recordings) with carla.log by the same
+    rule; any other name is refused naming both. Its recording holds what every recording holds (RECORDING_NEEDS: the
+    encoder writes no file the bundle must carry beyond them), and no plan and no recording of the bundle is one."""
+    name = "20261120-carla10-1"
+    d = tmp_path / name
+    make_recording(d, name, "a" * 64, events=False, gen="carla10-autoware")
+    files = {p.name: p.read_bytes() for p in d.iterdir()}
+    assert bundle.log_name_of(json.loads(files["manifest-line.json"])) == ("carla.log", None)
+    info, bad = bundle.recording_contents(name, files)
+    assert bad == [] and (info["log"], info["log_sha256"]) == ("carla.log", sha(files["carla.log"]))
+    assert bundle.RECORDING_NEEDS == ("manifest-line.json", "summary.json")
+    wrong = json.loads(files["manifest-line.json"])
+    wrong["recording"]["path"] = "~/sdv-recordings/%s/%s" % (name, other)
+    got, why = bundle.log_name_of(wrong)
+    assert got is None and "'carla10-autoware'" in why and repr(other) in why and "carla.log" in why, why
+    assert not [r for r in bundle.RECORDINGS if "carla10" in r]
 
 
 @POSIX

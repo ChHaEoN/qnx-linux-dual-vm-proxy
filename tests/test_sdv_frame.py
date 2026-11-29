@@ -74,26 +74,28 @@ def demo():
 def ay_bounded():
     """The CARLA ego's compiled profile row with an a_y bound: profile 3, compiled since Phase 7 WP2 froze it (before, a
     test bound it with extra_ids, which prof() still does for an uncompiled id). Since Phase 8's WP3c F-c profile 5, the
-    CARLA 0.10.0 taxi's, is compiled with an a_y bound too, so the guest's table holds two bounded rows (ay_bounded_ids());
-    the cases that judge under one of them mean the CARLA ego's, and take it by its source vehicle, never by the order of
-    the table."""
+    CARLA 0.10.0 taxi's, is compiled with an a_y bound too, and since Phase 9's freeze profile 6, the CARLA 1.0 taxi's,
+    so the guest's table holds three bounded rows (ay_bounded_ids()); the cases that judge under one of them mean the
+    CARLA ego's, and take it by its source vehicle, never by the order of the table."""
     ids = [int(r["id"]) for r in C.PROFILES if r["ay26_max"] is not None and r["compiled"] and r["source_vehicle"] == "carla-ego"]
     assert len(ids) == 1, ids
     return ids[0]
 
 
 def ay_bounded_ids():
-    """Every compiled profile row with an a_y bound, in id order: since Phase 8's WP3c F-c profile 3 (the CARLA ego's) and
-    profile 5 (the CARLA 0.10.0 taxi's). The cases that hold a property of every bounded row the guest judges take these."""
+    """Every compiled profile row with an a_y bound, in id order: since Phase 8's WP3c F-c profile 3 (the CARLA ego's)
+    and profile 5 (the CARLA 0.10.0 taxi's), and since Phase 9's freeze profile 6 (the CARLA 1.0 taxi's). The cases that
+    hold a property of every bounded row the guest judges take these."""
     return sorted(int(r["id"]) for r in C.PROFILES if r["ay26_max"] is not None and r["compiled"])
 
 
 def uncompiled_contract():
     """(contract, id): a stand-in for the generated contract with one more row, generated but not compiled (a stand-in
     L), under the first id no row and no reservation takes. From Phase 7 WP2, which compiled profile 3, until Phase 8's
-    WP3b added profile 5 (uncompiled on stand-in envelope rows until WP3c F-c compiled it) no generated row was uncompiled,
-    and since F-c none is; the cases of an uncompiled row (reason 8 for it, extra_ids binding it) use this one, so they
-    hold whatever a freeze compiles: the CARLA ego's a_y-bounded row's limits, its own source vehicle."""
+    WP3b added profile 5 (uncompiled on stand-in envelope rows until WP3c F-c compiled it) no generated row was
+    uncompiled, and since F-c none is (but profile 6, from its addition in Phase 9 until its freeze); the cases of an
+    uncompiled row (reason 8 for it, extra_ids binding it) use this one, so they hold whatever a freeze compiles: the
+    CARLA ego's a_y-bounded row's limits, its own source vehicle."""
     used = {int(r["id"]) for r in C.PROFILES} | set(C.RESERVED_PROFILE_IDS)
     sid = min(set(range(1, 256)) - used)
     base = next(r for r in C.PROFILES if int(r["id"]) == ay_bounded())
@@ -516,6 +518,12 @@ def test_tables_bind_compiled_profiles_only():
     p5 = rows[5]
     assert p5["compiled"] is True and 5 in t.profiles and 5 in C.COMPILED_PROFILE_IDS
     assert t.profiles[5].ay26_max == p5["ay26_max"] > 0 and t.profiles[5].l_mm == p5["l_mm"] and t.profiles[5].tol26 == p5["tol26"]
+    # Profile 6 (the CARLA 1.0 taxi's), uncompiled from its addition in Phase 9 until its freeze, is compiled the same
+    # way, with its own a_y bound (narrowed at the freeze, so not profile 5's) and its own L.
+    p6 = rows[6]
+    assert p6["compiled"] is True and 6 in t.profiles and 6 in C.COMPILED_PROFILE_IDS
+    assert t.profiles[6].ay26_max == p6["ay26_max"] > 0 and t.profiles[6].l_mm == p6["l_mm"] and t.profiles[6].tol26 == p6["tol26"]
+    assert t.profiles[6].ay26_max != t.profiles[5].ay26_max and t.profiles[6].l_mm != t.profiles[5].l_mm
     syn, sid = uncompiled_contract()
     srow = syn.PROFILES[-1]
     assert sid not in rules.Tables.from_contract(syn).profiles
@@ -527,12 +535,13 @@ def test_tables_bind_compiled_profiles_only():
 
 @NEEDS_CONTRACT
 def test_the_a_y_bounded_helpers_name_the_carla_egos_row_and_every_bounded_row():
-    """ay_bounded() is the CARLA ego's row (run type carla's live default) whatever else the table holds; since Phase 8's
-    WP3c F-c ay_bounded_ids() is that row and profile 5 (run type carla-autoware's live default), both compiled with a
-    bound, so a case meant for profile 3 never judges under the taxi's limits and a case meant for every bounded row takes
-    both."""
+    """ay_bounded() is the CARLA ego's row (run type carla's live default) whatever else the table holds; since Phase
+    8's WP3c F-c ay_bounded_ids() is that row and profile 5 (run type carla-autoware's live default), and since Phase
+    9's freeze profile 6 too (run type carla10-autoware's), each compiled with a bound, so a case meant for profile 3
+    never judges under a taxi's limits and a case meant for every bounded row takes all three."""
     assert ay_bounded() == C.LIVE_DEFAULT_PROFILE["carla"]
-    assert ay_bounded_ids() == sorted({C.LIVE_DEFAULT_PROFILE["carla"], C.LIVE_DEFAULT_PROFILE["carla-autoware"]}) == [ay_bounded(), 5]
+    live = sorted({C.LIVE_DEFAULT_PROFILE[rt] for rt in ("carla", "carla-autoware", "carla10-autoware")})
+    assert ay_bounded_ids() == live == [ay_bounded(), 5, 6]
 
 
 @NEEDS_CONTRACT
@@ -616,7 +625,10 @@ def test_reason_8():
     # longer 8, judged as every compiled profile.
     assert 5 in C.COMPILED_PROFILE_IDS, "Phase 8 WP3c F-c compiled profile 5"
     assert judge(honest(profile=5)) == ACCEPT
-    for pid in [r["id"] for r in C.PROFILES if not r["compiled"]]:      # none since F-c; any later generated uncompiled row
+    # Profile 6 (the CARLA 1.0 taxi's), generated but not compiled from its addition in Phase 9 until its freeze: no longer 8.
+    assert 6 in C.COMPILED_PROFILE_IDS, "Phase 9's freeze compiled profile 6"
+    assert judge(honest(profile=6)) == ACCEPT
+    for pid in [r["id"] for r in C.PROFILES if not r["compiled"]]:      # none now; any later generated uncompiled row
         assert judge(honest(profile=pid)) == reject(8), pid              # as the specification's Phase 2 guest will
         assert judge(honest(profile=pid), tables(extra_ids=(pid,))) == ACCEPT
     # The same holds on a synthetic uncompiled row, whatever a freeze compiles: 8 unless named in extra_ids.
@@ -790,11 +802,12 @@ def test_reason_26_tol_edges():
 
 @NEEDS_CONTRACT
 def test_reason_26_ay_bound_edges():
-    """C11: under each a_y-bounded profile (profile 3, compiled since Phase 7 WP2, and profile 5, compiled since Phase 8's
-    WP3c F-c: both in the plain tables, as any later uncompiled bounded row is with extra_ids), a_y_kin just below the bound
-    is judged and just above it skipped, placed by bisecting binary32 delta at a fixed binary32 v."""
+    """C11: under each a_y-bounded profile (profile 3, compiled since Phase 7 WP2, profile 5, compiled since Phase 8's
+    WP3c F-c, and profile 6, compiled since Phase 9's freeze: all in the plain tables, as any later uncompiled bounded
+    row is with extra_ids), a_y_kin just below the bound is judged and just above it skipped, placed by bisecting
+    binary32 delta at a fixed binary32 v."""
     bounded = [int(r["id"]) for r in C.PROFILES if r["ay26_max"] is not None]
-    assert ay_bounded_ids() == [ay_bounded(), 5] and set(ay_bounded_ids()) <= set(bounded)
+    assert ay_bounded_ids() == [ay_bounded(), 5, 6] and set(ay_bounded_ids()) <= set(bounded)
     for aid in bounded:
         t = tables(extra_ids=() if aid in C.COMPILED_PROFILE_IDS else (aid,))
         p = t.profiles[aid]

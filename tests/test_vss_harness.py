@@ -477,7 +477,8 @@ def _write(p, text, mode=None):
         os.chmod(str(p), mode)
 
 
-REC_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}      # a recording's log by its generator
+REC_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log",      # a recording's log by its generator
+            "carla10-autoware": "carla.log"}
 CARLA_PAIR = ("20261019-carla-1", "20261019-carla-1-inj")          # the honest CARLA recording and its injected twin
 
 
@@ -1623,10 +1624,13 @@ def test_the_rules_reading_records_the_profile_list_its_lines_agree_on(tmp_path,
     (_rec_line("20260930-sigsim-1b"), "sigsim.log", 0),
     (_rec_line("20261102-carla010-1", gen="carla-autoware"), "carla.log", 0),
     (_rec_line("20261102-carla010-1", gen="carla-autoware", log="sigsim.log"), "'carla-autoware' with the log 'sigsim.log'", 1),
+    (_rec_line("20261120-carla10-1", gen="carla10-autoware"), "carla.log", 0),
+    (_rec_line("20261120-carla10-1", gen="carla10-autoware", log="sigsim.log"), "'carla10-autoware' with the log 'sigsim.log'", 1),
     (_rec_line("20261019-carla-1", log="sigsim.log"), "'carla' with the log 'sigsim.log'", 1),
     (_rec_line("x", gen="vtd"), "'vtd' with the log 'sigsim.log'", 1),
     (json.dumps({"name": "x", "source": {"generator": "carla"}}).encode(), "'carla' with the log None", 1),
-], ids=["carla", "sigsim", "carla-autoware", "carla-autoware-sigsim-log", "carla-sigsim-log", "another-generator", "no-path"])
+], ids=["carla", "sigsim", "carla-autoware", "carla-autoware-sigsim-log", "carla10-autoware", "carla10-autoware-sigsim-log",
+         "carla-sigsim-log", "another-generator", "no-path"])
 def test_the_log_reading_prints_the_log_a_recordings_line_names_or_refuses_naming_both(tmp_path, line, out, rc):
     d = tmp_path / "rec"
     d.mkdir()
@@ -1664,7 +1668,8 @@ def test_the_harness_log_table_is_the_injectors():
     finally:
         sys.dont_write_bytecode = saved
     assert _module(TOOL, "_vss_setup_for_test").LOG_NAMES == inject.LOG_NAMES
-    assert inject.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}      # SDV Phase 8 WP9 P4
+    assert inject.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log",      # SDV Phase 8 WP9 P4
+                                "carla10-autoware": "carla.log"}                                              # SDV Phase 9
 
 
 def test_setups_log_rule_is_the_bundles_whatever_the_form_of_the_path(tmp_path):
@@ -1675,7 +1680,8 @@ def test_setups_log_rule_is_the_bundles_whatever_the_form_of_the_path(tmp_path):
     forms = ["~/sdv-recordings/x/%s", "/home/u/rec/x/%s", "sdv-out/rec/x/%s", "%s", "/tmp/my rec/%s", "/home/u/sdv_recordings/x/%s",
              "../other/%s"]
     lines = [{"name": "x", "recording": {"path": form % log}, "source": {"generator": gen}}
-             for form in forms for gen in ("sigsim", "carla", "carla-autoware", "vtd") for log in ("sigsim.log", "carla.log", "drive.log")]
+             for form in forms for gen in ("sigsim", "carla", "carla-autoware", "carla10-autoware", "vtd")
+             for log in ("sigsim.log", "carla.log", "drive.log")]
     lines += [{"name": "x", "recording": {}, "source": {"generator": "sigsim"}}, {"name": "x", "source": {"generator": "carla"}}]
     taken = 0
     for i, line in enumerate(lines):
@@ -1686,7 +1692,7 @@ def test_setups_log_rule_is_the_bundles_whatever_the_form_of_the_path(tmp_path):
         want, want_why = bundle.log_name_of(line)
         assert got == want, (line, got, why, want, want_why)
         taken += got is not None
-    assert taken == 3 * len(forms)          # sigsim.log for sigsim; carla.log for carla and for carla-autoware (SDV Phase 8 WP9 P4)
+    assert taken == 4 * len(forms)          # sigsim.log for sigsim; carla.log for carla, carla-autoware and carla10-autoware
 
 
 def test_a_smoke_whose_monitor_rejected_a_frame_fails(tmp_path):
@@ -3145,18 +3151,18 @@ DAEMON_JSON = (b'{\n    "runtimes": {\n        "nvidia": {\n            "args": 
                b'            "path": "nvidia-container-runtime"\n        }\n    }\n}\n')
 REPIN_OK = "repin tag=boot cores=0-2 qemu=4242 threads=7 off_before=7 pin_failed=0 gone=0 threads_after=7 off_after=0 on_cores=yes"
 A1_GOLDEN = {        # (sha256 of _a1_digest's text, its line count), the reference harnesses in these rigs
-    "setup": ("67e32ccf6f3e146b377d75c9dc80754123b56e4c1558e04f79298b18c5a74975", 202),
-    "suite-v1": ("f7aa9cfb3277334eea4af584ff206e240fa6c12dad53539f38f3bdf501d79ad1", 73),
-    "suite-v2": ("7a9c55341a359c9d49e9aebc307cd063f7888e14bcb9623ef79031e2df194c07", 610),
+    "setup": ("c768bba76c39748cb11af2f61703300ef63fbf31dcedb8fa775031443edce87d", 202),
+    "suite-v1": ("22415e381dc6c348e80d2aa375c91869f55fdba27f7c152969a1444fa24d3617", 73),
+    "suite-v2": ("a64c48e453378a5692c9a4e20968c85c05b4a21e328077c6a776db8a564d7f76", 610),
 }
 # ORIN UNCHANGED (2026-10-17, beside VSS_HOST=c7g-metal). ORIN_GOLDEN is A1_GOLDEN's kind for the Orin mode's runs in these
 # rigs (orin_done's setup, orin_v2's suite, an Orin v1), with the login of the mode's `id -nG <login>` normalized as well.
 # It was taken with the reference harnesses, tools and deadline library in these rigs, the tree before c7g-metal existed,
 # so a change to a call or a file of an Orin run changes it. Regenerate it only that way.
 ORIN_GOLDEN = {      # (sha256 of _a1_digest(login=True)'s text, its line count), the reference harnesses in these rigs
-    "setup": ("e12f774f6654253ba1e5abf589965558e895df8119c5fb86be6cf01473764a3b", 195),
-    "suite-v1": ("8e270742aae8edc61d062abeb1d2864d36c64c6849bc3f208fd956b072f79f2b", 80),
-    "suite-v2": ("dac7f7aab1817e498520e76f30cc0a53c0b99021dfc025427b0d1fca6c3c1dce", 460),
+    "setup": ("cfc74e28c8713ba79b0a97b1a6d448ed02924dbc22febd99558c6c7fbabfe85f", 195),
+    "suite-v1": ("a0c40482db026d21f9892d3b4bbc21a9ad070881dbdb00b5d2a1a7ea0af34a05", 80),
+    "suite-v2": ("467390e904dccdde26e41f775f56dea1c31d32a195dcba88bc8f4171366b8146", 460),
 }
 
 # VSS_REPIN, a stand-in: one line as vss-repin.sh prints it, exit 3 while no QEMU "runs", exit 1 when STUB_REPIN_RC=1

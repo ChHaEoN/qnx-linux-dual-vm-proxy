@@ -163,13 +163,13 @@ class Rig:
     def recording(self, name: str, drive: Sequence[Any], gen: str = "sigsim", dbc_sha: str = DBC_SHA, line_sha: Optional[str] = None) -> Path:
         d = self.recs / name
         d.mkdir()
-        log_name = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}[gen]
+        log_name = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log", "carla10-autoware": "carla.log"}[gen]
         data = (json.dumps([list(x) for x in drive]) + "\n").encode("ascii")
         (d / log_name).write_bytes(data)
         sha = hashlib.sha256(data).hexdigest()
         (d / (log_name + ".sha256")).write_text("%s  %s\n" % (sha, log_name), encoding="ascii")
         params: Dict[str, Any] = {"dbc_sha256": dbc_sha}
-        if gen != "carla-autoware":
+        if gen not in ("carla-autoware", "carla10-autoware"):
             params["seed"] = 7
         line = {"name": name, "profile_id": 1, "recording": {"format": "candump-log", "path": "~/rec/%s/%s" % (name, log_name),
                                                              "sha256": line_sha or sha},
@@ -1132,6 +1132,29 @@ def test_the_broker_tests_default_recordings_are_video_3s_three_drives_and_its_d
     assert FB.DEFAULTS == {L: "~/sdv-recordings/%s" % name for L, name in want.items()}, FB.DEFAULTS
     doc = re.sub(r"\s+", " ", FB.__doc__ or "")
     assert "encodes them from their takes: %s (R-att's), %s and %s." % (want["A"], want["B"], want["C"]) in doc, "its RECORDINGS paragraph"
+
+
+@pytest.mark.parametrize("gen", ["carla-autoware", "carla10-autoware"])
+def test_a_passive_recordings_player_bound_is_read_by_its_carla_log(tmp_path, monkeypatch, gen):
+    """SDV Phase 9: fleet.py's player_bound_s reads the log the stack identifies (recording_identity, by the one
+    log-name table), so a carla10-autoware recording is bounded by its carla.log as a carla-autoware one is, and one whose
+    line names another log is refused by the stack's rule."""
+    import test_sdv_stack_playerbound as PB
+    monkeypatch.setitem(sys.modules, "can", types.SimpleNamespace(LogReader=PB.CandumpReader))
+    d = tmp_path / "20990101-carla10-9d9"
+    d.mkdir()
+    log = b"(1000.250000) vcan0 100#00\n(1123.750000) vcan0 100#00\n"
+    (d / "carla.log").write_bytes(log)
+    sha = hashlib.sha256(log).hexdigest()
+    (d / "carla.log.sha256").write_text("%s  carla.log\n" % sha, encoding="ascii")
+    line = {"name": d.name, "recording": {"format": "candump-log", "path": "~/x/%s/carla.log" % d.name, "sha256": sha},
+            "source": {"generator": gen, "params": {}}}
+    (d / "manifest-line.json").write_text(json.dumps(line), encoding="ascii")
+    assert fleet.player_bound_s(d) == 154, "123.5 s and PLAYER_HEADROOM_S, rounded up"
+    line["recording"]["path"] = "~/x/%s/sigsim.log" % d.name
+    (d / "manifest-line.json").write_text(json.dumps(line), encoding="ascii")
+    with pytest.raises(stack.StackError, match="%r with the log 'sigsim.log'" % gen):
+        fleet.player_bound_s(d)
 
 
 def test_the_broker_tests_guard_reads_each_recordings_own_bound_from_the_stack_and_its_logs_own_span(tmp_path, monkeypatch):

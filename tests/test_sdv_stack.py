@@ -114,6 +114,10 @@ Pure tests (standard library; no Docker, no databroker, no bus):
     encode010's module list; the light and the decisions reported as not judged by replaycheck, analyse, replay's gates and
     the verdict, the values, the listeners, the bus frames, the bridge, the same behaviour and C12b (an RTF max above 1)
     staying gates; both forms through replay_once with every outside call replaced;
+  * a carla10-autoware recording (SDV Phase 9's CARLA 1.0 switch), sdv/carla10/encode10.py's, on synthetic
+    recordings and generations and on encode10's own recording of tests/test_sdv_carla10_encode.py's fake take: read as a
+    carla-autoware one is, with its own module list (held equal to encode10.py's), its own generation pair (carla-autoware's
+    refused for it), its own check on the rows and its own name in the seed and uncompiled-profile refusals;
   * the ros feed (SDV Phase 8 WP3d; spec-2 2.5, 2.6, 2.12 and 5), on a synthetic planning-sim generation, synthetic
     images.json pins and a replaced docker, host check, native monitor, pulls and builds: attribution.py's planning-sim
     table (the feeder for the slots, Vehicle.Speed and every ControlCommand and CtlClaim leaf, the bridge or none for
@@ -531,8 +535,9 @@ SEGMENTS = [["cruise", 0, 100], ["hard brake", 100, 160], ["stopped", 160, 200],
 
 
 # a recording's log by its generator (spec-2 2.1; carla-autoware: Phase 8 WP9 P4), this file's spelling
-SYN_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}
+SYN_LOGS = {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log", "carla10-autoware": "carla.log"}
 SYN_TAXI_L_MM = 2222           # a third vehicle's wheelbase: the synthetic profile 5's L (a carla-autoware recording's)
+SYN_TAXI10_L_MM = 2333         # a fourth: the synthetic profile 6's L (a carla10-autoware recording's)
 
 
 def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
@@ -548,7 +553,9 @@ def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
     SDV Phase 8 WP9 P4: gen carla-autoware writes the line and the trip sdv/carla/encode010.py writes: profile 5, the
     taxi at SYN_TAXI_L_MM, five params naming a map and no seed, an rtf (rtf replaces it), and a trip with no seed, the
     line's params and, unless segments is given, one passive segment; line_seed adds a seed to the line's params, and
-    trip_seed one to the trip, which the encoder never writes."""
+    trip_seed one to the trip, which the encoder never writes.
+    SDV Phase 9: gen carla10-autoware writes what sdv/carla10/encode10.py writes, in carla-autoware's form: profile 6,
+    the taxi at SYN_TAXI10_L_MM, version 1.0 and its own steer_law."""
     d = tmp_path / name
     d.mkdir()
     gen = over.get("gen", "sigsim")
@@ -564,15 +571,17 @@ def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
                            "params": {"catalog_digest": SYN_DIGEST, "dbc_sha256": over.get("dbc_sha", "e5" * 32), "seed": seed,
                                       "town": "Town01", "version": "0.9.16"},
                            "rtf": dict(RTF)}}
-    elif gen == "carla-autoware":
+    elif gen in ("carla-autoware", "carla10-autoware"):
+        ten = gen == "carla10-autoware"
         aw_params = {"catalog_digest": SYN_DIGEST, "dbc_sha256": over.get("dbc_sha", "e5" * 32), "map": "Carla/Maps/Town10HD_Opt",
-                     "steer_law": "-70*s*|s| deg on the curve (0,1),(120,1)", "version": "0.10.0"}
+                     "steer_law": "-50*s-0.2*s*|v| deg on the curve (0,1),(120,1)" if ten else "-70*s*|s| deg on the curve (0,1),(120,1)",
+                     "version": "1.0" if ten else "0.10.0"}
         if "line_seed" in over:
             aw_params["seed"] = over["line_seed"]
-        line = {"name": name, "profile_id": 5,
+        line = {"name": name, "profile_id": 6 if ten else 5,
                 "recording": {"format": "candump-log", "path": path, "sha256": over.get("line_sha", sha)},
                 "source": {"generator": gen, "params": aw_params, "rtf": dict(over.get("rtf", RTF)),
-                           "vehicle": {"name": "vehicle.taxi.ford", "wheelbase_mm": SYN_TAXI_L_MM}}}
+                           "vehicle": {"name": "vehicle.taxi.ford", "wheelbase_mm": SYN_TAXI10_L_MM if ten else SYN_TAXI_L_MM}}}
     else:
         line = {"name": name, "profile_id": 1,
                 "recording": {"format": "candump-log", "path": path, "sha256": over.get("line_sha", sha)},
@@ -582,13 +591,14 @@ def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
     (d / (log_name + ".sha256")).write_text("%s  %s\n" % (over.get("listed_sha", sha), over.get("listed_name", log_name)), encoding="ascii")
     trip = {"seed": over.get("trip_seed", seed), "params": over["params"] if "params" in over else {"seed": over.get("params_seed", seed)},
             "segments": over.get("segments", SEGMENTS), "messages": over.get("messages", {"SliceDynamics": 2})}
-    if gen == "carla-autoware":
+    if gen in ("carla-autoware", "carla10-autoware"):
         trip = {"segments": over.get("segments", [["passive", 0, 260]]), "messages": over.get("messages", {"SliceDynamics": 2}),
-                "params": dict(line["source"]["params"]), "profile_id": 5, "profile_compiled": False, "wheelbase_mm": SYN_TAXI_L_MM,
+                "params": dict(line["source"]["params"]), "profile_id": line["profile_id"], "profile_compiled": False,
+                "wheelbase_mm": line["source"]["vehicle"]["wheelbase_mm"],
                 "rtf": dict(line["source"]["rtf"]), "timestamps": "feeder send schedule from zero"}
         if "trip_seed" in over:
             trip["seed"] = over["trip_seed"]
-    if gen in ("carla", "carla-autoware"):
+    if gen in ("carla", "carla-autoware", "carla10-autoware"):
         trip.setdefault("rtf", dict(RTF))
         if "encoder_sha256" in over:
             trip["encoder_sha256"] = over["encoder_sha256"]
@@ -5593,7 +5603,8 @@ def test_the_stacks_log_table_is_the_injectors_and_its_encoder_modules_the_encod
     """Spec-2 2.1: one table, spelled once more in bundle.py (standard library only, Python 3.10) and held equal here;
     the stack reads it through bundle.py. The encoder modules the CARLA provenance reports are sdv/carla/encode.py's."""
     inj = _inject_module()
-    assert stack.bd.LOG_NAMES == inj.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}
+    assert stack.bd.LOG_NAMES == inj.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log",
+                                                   "carla10-autoware": "carla.log"}
     assert stack.LOG_NAMES is stack.bd.LOG_NAMES
     tree = ast.parse((REPO / "sdv" / "carla" / "encode.py").read_text(encoding="utf-8"))
     mods = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
@@ -6023,7 +6034,8 @@ def test_the_real_carla_pair_passes_the_stacks_recording_checks():
     ("ifs-ctl.bin", "ipc-test/qnx-safety-monitor/ifs-ctl.build"),
     ("ifs-ctl-p5.bin", "ipc-test/qnx-safety-monitor/ifs-ctl-p5.build"),
     ("ifs-lane.bin", "ipc-test/qnx-safety-monitor/ifs-lane.build"),
-], ids=["ifs-vss", "ifs-vss-carla", "ifs-ctl", "ifs-ctl-p5", "ifs-lane"])
+    ("ifs-ctl-p6.bin", "ipc-test/qnx-safety-monitor/ifs-ctl-p6.build"),
+], ids=["ifs-vss", "ifs-vss-carla", "ifs-ctl", "ifs-ctl-p5", "ifs-lane", "ifs-ctl-p6"])
 def test_a_guest_components_started_by_names_the_build_file_of_its_image(tmp_path, monkeypatch, image, build):
     """Guest mode's component names the build file that made the image it ran (spec-2 2.3: plan carla's image is
     ifs-vss-carla.bin), never ifs-vss.build for every image."""
@@ -6050,7 +6062,7 @@ def test_the_guest_build_table_is_every_build_file_that_starts_the_vss_monitor()
     start = re.compile(r"^/proc/boot/qnx-safety-monitor 7160 svc 500 &$", re.M)
     starts = sorted("ipc-test/qnx-safety-monitor/" + p.name for p in d.glob("*.build")
                     if start.search(p.read_text(encoding="utf-8", errors="replace")))
-    assert sorted(stack.GUEST_IMAGE_BUILDS.values()) == starts and len(starts) == 5, starts
+    assert sorted(stack.GUEST_IMAGE_BUILDS.values()) == starts and len(starts) == 6, starts
     assert all(Path(image).suffix == ".bin" and Path(image).stem == Path(build).stem for image, build in stack.GUEST_IMAGE_BUILDS.items())
 
 
@@ -6580,6 +6592,7 @@ def test_the_feeder_is_no_container_of_the_lists_the_harnesses_hold_and_its_name
 @pytest.mark.parametrize("argv, why", [
     (["up", "--feed", "ros"], "--feed ros needs --run-type planning-sim"),
     (["up", "--feed", "ros", "--run-type", "carla-autoware"], "CAN path"),
+    (["up", "--feed", "ros", "--run-type", "carla10-autoware"], "CAN path"),
     (["up", "--feed", "ros", "--run-type", "sigsim"], "--feed ros needs --run-type planning-sim"),
     (["up", "--feed", "vcan", "--run-type", "planning-sim"], "--run-type is the ros feed's"),
     (["up", "--run-type", "planning-sim"], "--run-type is the ros feed's"),
@@ -7815,33 +7828,51 @@ AW_LAYER, AW_CATALOGUE = "vehicle-carla-autoware.vspec", "vss-databroker-carla-a
 AW_UPSTREAM = "carla-feeder (0.10.0, Carla/Maps/Town10HD_Opt, vehicle.taxi.ford)"
 AW_VEHICLE = {"name": "vehicle.taxi.ford", "wheelbase_mm": SYN_TAXI_L_MM}
 AW_IN = ["can-provider.ini", "carla.log", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+# SDV Phase 9: sdv/carla10/encode10.py's run type beside it, with its own name, pair and profile
+AW10 = "carla10-autoware"
+AW10_NAME = "20260101-carla10-1"
+AW10_LAYER, AW10_CATALOGUE = "vehicle-carla10-autoware.vspec", "vss-databroker-carla10-autoware.json"     # generate.py's names
+AW10_UPSTREAM = "carla-feeder (1.0, Carla/Maps/Town10HD_Opt, vehicle.taxi.ford)"
+AW10_VEHICLE = {"name": "vehicle.taxi.ford", "wheelbase_mm": SYN_TAXI10_L_MM}
+AW_NAMES = {AW: AW_NAME, AW10: AW10_NAME}
+AW_PAIRS = {AW: (AW_LAYER, AW_CATALOGUE), AW10: (AW10_LAYER, AW10_CATALOGUE)}
+AW_PROFILES = {AW: (5, SYN_TAXI_L_MM, "carla010-taxi"), AW10: (6, SYN_TAXI10_L_MM, "carla10-taxi")}
+# each passive run type's encoder (the file its words name) and the name of its oracle on the rows
+AW_ENCODERS = {AW: "sdv/carla/encode010.py", AW10: "sdv/carla10/encode10.py"}
+AW_CHECKS = {AW: "C2-carla-autoware", AW10: "C2-carla10-autoware"}
 
 
-def _aw_contract(compiled):
-    """The frozen synthetic contract with profile 5 (the taxi's, carla-autoware's live default), compiled or not."""
+def _aw_contract(compiled, run_type="carla-autoware"):
+    """The frozen synthetic contract with profile 5 (the taxi's, carla-autoware's live default), compiled or not; for
+    run_type carla10-autoware profile 6 instead, the 1.0 taxi's, carla10-autoware's live default."""
+    pid, l_mm, sv = AW_PROFILES[run_type]
     return FROZEN_CONTRACT_PY + (
-        'PROFILES = PROFILES + ({"id": 5, "l_mm": %d, "source_vehicle": "carla010-taxi"},)\n'
+        'PROFILES = PROFILES + ({"id": %d, "l_mm": %d, "source_vehicle": "%s"},)\n'
         "COMPILED_PROFILE_IDS = %r\n"
-        'LIVE_DEFAULT_PROFILE = dict(LIVE_DEFAULT_PROFILE, **{"carla-autoware": 5})\n' % (SYN_TAXI_L_MM, (1, 2, 3, 5) if compiled else (1, 2, 3)))
+        'LIVE_DEFAULT_PROFILE = dict(LIVE_DEFAULT_PROFILE, **{"%s": %d})\n' % (pid, l_mm, sv, (1, 2, 3, pid) if compiled else (1, 2, 3),
+                                                                              run_type, pid))
 
 
-def _aw_rig(tmp_path, monkeypatch, compiled=False, values=False, **over):
+def _aw_rig(tmp_path, monkeypatch, compiled=False, values=False, run_type="carla-autoware", **over):
     """_prepare_rig's frozen generation with a carla-autoware recording (_recording's gen) and the carla-autoware pair
     generate.py writes beside the others: its vehicle layer and its catalogue, serving profile 5's L, each among the
     manifest's outputs; the contract holds profile 5, compiled or not. values: the decode stand-in gives the synthetic
-    trip's values (_syn_ctx), so that a replay's files (_syn_replay) can be judged against it."""
+    trip's values (_syn_ctx), so that a replay's files (_syn_replay) can be judged against it. run_type carla10-autoware
+    (SDV Phase 9): the same with that run type's recording, its own pair (generate.py's names) and profile 6."""
     over.setdefault("segments", [["passive", 0, 260]])
-    rig = _prepare_rig(tmp_path, monkeypatch, frozen=True, gen=AW, name=AW_NAME, **over)
-    (rig.gen / "vss_contract.py").write_text(_aw_contract(compiled), encoding="utf-8")
+    pid, l_mm, sv = AW_PROFILES[run_type]
+    layer_file, cat_file = AW_PAIRS[run_type]
+    rig = _prepare_rig(tmp_path, monkeypatch, frozen=True, gen=run_type, name=AW_NAMES[run_type], **over)
+    (rig.gen / "vss_contract.py").write_text(_aw_contract(compiled, run_type), encoding="utf-8")
     flat = attr.leaf_nodes(json.loads((rig.gen / "vss-databroker.json").read_text(encoding="utf-8")))
-    flat[attr.WHEELBASE] = dict(flat[attr.WHEELBASE], default=SYN_TAXI_L_MM)
-    (rig.gen / AW_CATALOGUE).write_text(json.dumps(_nest(flat)), encoding="utf-8")
-    (rig.gen / AW_LAYER).write_text("Vehicle.Chassis.Wheelbase:\n  default: %d\n" % SYN_TAXI_L_MM, encoding="utf-8")
+    flat[attr.WHEELBASE] = dict(flat[attr.WHEELBASE], default=l_mm)
+    (rig.gen / cat_file).write_text(json.dumps(_nest(flat)), encoding="utf-8")
+    (rig.gen / layer_file).write_text("Vehicle.Chassis.Wheelbase:\n  default: %d\n" % l_mm, encoding="utf-8")
     man = json.loads((rig.gen / "manifest.json").read_text(encoding="utf-8"))
-    man["vehicle_layers"][AW] = {"file": AW_LAYER, "run_type": AW, "profile_id": 5, "source_vehicle": "carla010-taxi",
-                                 "path": "Vehicle.Chassis.Wheelbase", "default": SYN_TAXI_L_MM}
-    man["databroker_catalogues"][AW] = AW_CATALOGUE
-    for f in (AW_LAYER, AW_CATALOGUE):
+    man["vehicle_layers"][run_type] = {"file": layer_file, "run_type": run_type, "profile_id": pid, "source_vehicle": sv,
+                                       "path": "Vehicle.Chassis.Wheelbase", "default": l_mm}
+    man["databroker_catalogues"][run_type] = cat_file
+    for f in (layer_file, cat_file):
         data = (rig.gen / f).read_bytes()
         man["outputs"][f] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
     (rig.gen / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
@@ -8343,10 +8374,11 @@ def test_the_verdict_of_a_carla_autoware_run_reports_the_light_as_not_judged_and
     assert "hazard_window" not in empty and empty["lights_in_window"] is True
 
 
-def test_an_rtf_max_above_1_fails_a_carla_autoware_replay_at_close_and_its_verdict(tmp_path, monkeypatch):
+@pytest.mark.parametrize("run_type", [AW, AW10])
+def test_an_rtf_max_above_1_fails_a_carla_autoware_replay_at_close_and_its_verdict(tmp_path, monkeypatch, run_type):
     """C12a holds the header's source_rtf to the scenario entry's, whatever it is; C12b at record close refuses a max above
     1 (attribution.py's, unchanged). Both the replay command's gates and the exit test's verdict read it for this run type."""
-    _rig, ctx, _man = _aw(tmp_path, monkeypatch, rtf=dict(RTF, max=1.2))
+    _rig, ctx, _man = _aw(tmp_path, monkeypatch, rtf=dict(RTF, max=1.2), run_type=run_type)
     h = ctx.run_header("dumpfile-1", "dumpfile")
     assert h["source_rtf"]["max"] == 1.2 and ctx.check_header(h)[1]
     close = stack.record_close(h, tmp_path / "nothing")
@@ -8357,9 +8389,21 @@ def test_an_rtf_max_above_1_fails_a_carla_autoware_replay_at_close_and_its_verdi
     assert v["ok"] is False and v["header_checks_at_close"] is False and v["values_equal_decoded"] is True
 
 
-HAZARD_NOTE = ("not judged: a carla-autoware recording's trip scripts no hard brake, so no window is derived; the gates are the "
-               "values, the listeners, the same behaviour (exit-test), the bus frames (vcan), the bridge's result (with one) and "
-               "the run header's checks")
+@pytest.mark.parametrize("run_type", [AW, AW10])
+def test_c12b_at_close_holds_a_passive_carla_sourced_run_types_source_rtf(run_type):
+    """attribution.check_close, for each passive run type: no source_rtf fails ("is not filled for a CARLA-sourced run"),
+    a max above 1 fails ("source_rtf max")."""
+    hdr = {"run_type": run_type, "bridge_mode": "none", "source_rtf": None}
+    ok, msg = attr.check_close(hdr, None, None)[1:3]
+    assert ok is False and "source_rtf is not filled for a CARLA-sourced run" in msg
+    hdr["source_rtf"] = {"min": 0.5, "mean": 0.9, "max": 1.2}
+    ok, msg = attr.check_close(hdr, None, None)[1:3]
+    assert ok is False and "source_rtf max" in msg
+
+
+HAZARD_NOTE = ("not judged: a carla-autoware or carla10-autoware recording's trip scripts no hard brake, so no window is derived; "
+               "the gates are the values, the listeners, the same behaviour (exit-test), the bus frames (vcan), the bridge's result "
+               "(with one) and the run header's checks")
 
 
 def test_the_hazard_window_note_is_held_where_the_exit_tests_record_writes_it_and_where_replay_prints_it(
@@ -8645,6 +8689,273 @@ def test_encode010s_recording_of_a_fake_passive_take_prepares_against_this_trees
         assert bctx.check_header(bctx.run_header("vcan-1", "vcan"))[1]
     else:
         with pytest.raises(stack.StackError, match="is not compiled"):
+            _real_gen_prepare(out, db, tmp_path / "broker", monkeypatch, bridge="broker")
+        assert not (tmp_path / "broker" / "runs").exists()
+
+
+# --- a carla10-autoware recording (SDV Phase 9's CARLA 1.0 switch) ---------------------------------
+# sdv/carla10/encode10.py's recording of a passive CARLA 1.0 take: run type carla10-autoware, its log carla.log, its profile
+# the line's (6). The stack reads it as it reads a carla-autoware one (no seed, no hazard window, the oracle on the rows),
+# with encode10.py's own module list, its own generation pair and its own name in every word and check. Everything below is
+# synthetic or a stand-in; nothing starts.
+
+def test_the_carla10_autoware_run_type_is_passive_and_its_encoder_modules_are_encode10s():
+    """The run type reads carla.log by the one table; the modules its provenance is reported against are
+    sdv/carla10/encode10.py's own ENCODER_MODULES (held equal here, read without importing it), neither encode010.py's nor
+    encode.py's; it is read with no seed and no window, as carla-autoware is, and no other run type is."""
+    assert stack.CARLA10_AUTOWARE == AW10 and stack.LOG_NAMES[AW10] == "carla.log"
+    assert stack.CARLA10_ENCODER_MODULES == _ast_tuple(REPO / "sdv" / "carla10" / "encode10.py", "ENCODER_MODULES")
+    assert stack.CARLA10_ENCODER_MODULES not in (stack.CARLA010_ENCODER_MODULES, stack.CARLA_ENCODER_MODULES)
+    src = (REPO / "sdv" / "carla10" / "encode10.py").read_text(encoding="utf-8")
+    assert 'RUN_TYPE = "carla10-autoware"' in src and "GENERATOR = RUN_TYPE" in src and "LOG_NAME = encode.LOG_NAME" in src
+    assert stack.PASSIVE_RUN_TYPES == (AW, AW10)
+    assert stack.PASSIVE_ENCODER_MODULES == {AW: stack.CARLA010_ENCODER_MODULES, AW10: stack.CARLA10_ENCODER_MODULES}
+    assert stack.PASSIVE_ENCODERS == AW_ENCODERS
+    assert all(stack.PASSIVE_ENCODER_MODULES[rt][0] == AW_ENCODERS[rt] for rt in stack.PASSIVE_RUN_TYPES), "each list leads with its encoder"
+    assert stack.is_passive(AW) and stack.is_passive(AW10)
+    for other in ("sigsim", "carla", "planning-sim", None, "carla10", "carla10-Autoware", ["carla10-autoware"]):
+        assert not stack.is_passive(other), other
+    assert {rt: stack.can_path_check(rt) for rt in stack.PASSIVE_RUN_TYPES} == AW_CHECKS and stack.CAN_PATH_CHECK == AW_CHECKS[AW]
+    assert AW10 in stack.RUN_TYPE_CHOICES and AW10 in attr.CARLA_RUN_TYPES
+
+
+def test_a_carla10_autoware_recording_gives_its_identity_by_its_carla_log(tmp_path):
+    d, line, sha = _recording(tmp_path, gen=AW10, name=AW10_NAME)
+    rec = stack.recording_identity(d)
+    assert (rec["log_name"], rec["run_type"], rec["sha256"], rec["log"]) == ("carla.log", AW10, sha, str(d / "carla.log"))
+    assert rec["manifest_line"] == line and "seed" not in line["source"]["params"]
+
+
+@pytest.mark.parametrize("log", ["sigsim.log", "drive.log", "carla10.log", "carla10-autoware.log", "CARLA.log"])
+def test_a_carla10_autoware_recording_whose_log_is_not_carla_log_is_refused_naming_both(tmp_path, log):
+    d, _line, _sha = _recording(tmp_path, gen=AW10, name=AW10_NAME, log=log)
+    with pytest.raises(stack.StackError) as exc:
+        stack.recording_identity(d)
+    assert "'carla10-autoware'" in str(exc.value) and repr(log) in str(exc.value) and "carla.log" in str(exc.value), str(exc.value)
+
+
+def test_a_carla10_autoware_summary_needs_no_seed_and_no_hard_brake(tmp_path):
+    d, line, _sha = _recording(tmp_path, gen=AW10, name=AW10_NAME)
+    summ = stack.recording_summary(d, line)
+    assert summ["hard_brake_ms"] is None and summ["trip"]["segments"] == [["passive", 0, 260]] and "seed" not in summ["trip"]
+    for i, (over, match) in enumerate([({"summary_name": "20260101-carla10-2"}, "does not describe this recording: name"),
+                                       ({"segments": [["passive", 260, 0]]}, "not a list of"), ({"segments": []}, "not a list of"),
+                                       ({"segments": None}, "no trip.segments"), ({"segments": [["passive", 0]]}, "not a list of"),
+                                       ({"segments": [7]}, "not a list of"), ({"no_summary": True}, "no readable summary.json"),
+                                       ({"summary_raw": '{"name": "x", "trip": {"seg'}, "not valid JSON")]):
+        (tmp_path / str(i)).mkdir()
+        bad, bline, _ = _recording(tmp_path / str(i), gen=AW10, name=AW10_NAME, **over)
+        with pytest.raises(stack.StackError, match=match):
+            stack.recording_summary(bad, bline)
+
+
+def test_a_carla10_autoware_recording_prepares_on_its_own_pair_without_a_seed_or_a_window(tmp_path, monkeypatch):
+    """Its own catalogue and vehicle layer staged; no seed (the seed's source names encode10.py); no window; its own check
+    on the rows, once, and carla-autoware's not at all; the CAN provider's rows naming the 1.0 feeder by the line's map."""
+    rig, ctx, man = _aw(tmp_path, monkeypatch, run_type=AW10)
+    in_dir = rig.runs / "w" / "in"
+    assert sorted(os.listdir(in_dir)) == AW_IN
+    assert (in_dir / "vss-databroker.json").read_bytes() == (rig.gen / AW10_CATALOGUE).read_bytes()
+    assert (ctx.run_type, ctx.log_name, ctx.seed, ctx.wheelbase) == (AW10, "carla.log", None, None)
+    rec = man["recording"]
+    assert rec["seed"] is None and rec["cli_seed"] is None
+    assert "no seed" in rec["seed_from"] and "carla10-autoware" in rec["seed_from"] and "sdv/carla10/encode10.py" in rec["seed_from"]
+    assert "encode010" not in rec["seed_from"] and rec["summary"]["hard_brake_ms"] is None
+    assert man["expected"]["windows"]["judged"] is False and "no hazard window is judged" in man["expected"]["windows_from"]
+    assert man["catalogue"]["databroker_json_sha256"] == "sha256:" + stack.sha256_file(rig.gen / AW10_CATALOGUE)
+    assert man["catalogue"]["vehicle_layer_sha256"] == "sha256:" + stack.sha256_file(rig.gen / AW10_LAYER)
+    own = json.loads((rig.runs / "w" / "ownership.json").read_text(encoding="utf-8"))
+    assert [r["ingress"] for r in own["rows"] if r["path"] == attr.WHEELBASE] == ["catalogue:" + AW10_LAYER]
+    assert own["profile_id"] == 6 and own["source"]["vehicle"] == AW10_VEHICLE and own["source"]["rtf"] == RTF
+    assert not [c for c in man["scenario_checks"] if not c[1]], man["scenario_checks"]
+    names = [c[0] for c in man["scenario_checks"]]
+    assert names.count(AW_CHECKS[AW10]) == 1 and AW_CHECKS[AW] not in names, names
+    can = [r for r in own["rows"] if r["writer"] == attr.CAN_PROVIDER]
+    assert can and {r["upstream"] for r in can} == {AW10_UPSTREAM}
+
+
+@pytest.mark.parametrize("run_type", [AW, AW10])
+def test_a_seed_on_the_command_line_is_refused_naming_the_run_type_and_its_encoder(tmp_path, monkeypatch, run_type):
+    rig = _aw_rig(tmp_path, monkeypatch, run_type=run_type)
+    with pytest.raises(stack.StackError) as exc:
+        _prepare(rig, "w", cli_seed=7)
+    want = "--seed 7: a %s recording has no seed (its manifest line names none: %s), so leave --seed out" % (run_type, AW_ENCODERS[run_type])
+    assert str(exc.value) == want, str(exc.value)
+    assert not (rig.runs / "w").exists() and "log" not in rig.seen
+    assert stack.no_seed_from(run_type) == "none: a %s recording has no seed (%s writes none) and none is read" % (run_type, AW_ENCODERS[run_type])
+    assert stack.no_seed_from(AW) == stack.NO_SEED_FROM
+
+
+def test_a_carla10_autoware_recordings_provenance_is_reported_against_encode10s_modules(tmp_path, monkeypatch):
+    now = {m: stack.sha256_file(REPO / m) for m in stack.CARLA10_ENCODER_MODULES}
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _rig, _ctx, man = _aw(tmp_path / "a", monkeypatch, run_type=AW10, encoder_sha256=now)
+    prov = man["recording"]["carla"]
+    assert prov["files"] == list(stack.CARLA10_ENCODER_MODULES) and prov["current_sha256"] == now
+    assert prov["current_equals_recording"] is True and "reported only" in prov["note"] and "window" not in prov["note"]
+    _rig, _ctx, man = _aw(tmp_path / "b", monkeypatch, run_type=AW10, encoder_sha256=dict(now, **{"sdv/carla10/encode10.py": "0" * 64}))
+    assert man["recording"]["carla"]["current_equals_recording"] is False
+    # each passive run type against its own list; a run type that is not passive is refused, never given another's list
+    for rt in stack.PASSIVE_RUN_TYPES:
+        assert stack.passive_provenance({}, run_type=rt)["files"] == list(stack.PASSIVE_ENCODER_MODULES[rt])
+    assert stack.passive_provenance({})["files"] == list(stack.CARLA010_ENCODER_MODULES)
+    with pytest.raises(KeyError):
+        stack.passive_provenance({}, run_type="carla")
+
+
+@pytest.mark.parametrize("mode", ["broker", "can", "replay"])
+def test_a_bridge_is_refused_for_a_carla10_autoware_recording_whose_profile_is_not_compiled(tmp_path, monkeypatch, mode):
+    rig = _aw_rig(tmp_path, monkeypatch, compiled=False, run_type=AW10)
+    with pytest.raises(stack.StackError, match=r"--bridge %s: profile 6 \(the carla10-autoware recording's\) is not compiled" % mode):
+        _prepare(rig, "w", bridge=mode)
+    assert not (rig.runs / "w").exists() and "log" not in rig.seen
+
+
+def test_the_uncompiled_profile_refusal_names_the_run_type_it_is_given():
+    contract = types.SimpleNamespace(COMPILED_PROFILE_IDS=(1, 2, 3))
+    for rt in stack.PASSIVE_RUN_TYPES:
+        with pytest.raises(stack.StackError, match=r"profile 6 \(the %s recording's\) is not compiled" % rt):
+            stack.refuse_uncompiled_profile("broker", 6, contract, run_type=rt)
+    with pytest.raises(stack.StackError, match=r"profile 5 \(the carla-autoware recording's\)"):
+        stack.refuse_uncompiled_profile("broker", 5, contract)
+
+
+def test_the_run_header_of_a_carla10_autoware_broker_replay_with_profile_6_compiled(tmp_path, monkeypatch):
+    """The native check's form: the Wheelbase the staged catalogue serves is profile 6's L, the header carries profile 6
+    from the scenario entry and the line's source_rtf (a CARLA-sourced run type to C12a), and C12a's compiled check
+    applies; without its source_rtf the header fails C12a."""
+    _rig, ctx, man = _aw(tmp_path, monkeypatch, bridge="broker", compiled=True, run_type=AW10)
+    assert ctx.wheelbase == dict(ctx.wheelbase, served=True, value_mm=SYN_TAXI10_L_MM, l_mm=SYN_TAXI10_L_MM), ctx.wheelbase
+    assert not [c for c in man["scenario_checks"] if not c[1]], man["scenario_checks"]
+    h = ctx.run_header("vcan-1", "vcan")
+    assert (h["run_type"], h["bridge_mode"], h["profile_id"], h["profile_source"]) == (AW10, "broker", 6, "scenario")
+    assert h["source_rtf"] == RTF and ctx.check_header(h)[1], ctx.check_header(h)
+    assert not ctx.check_header(dict(h, source_rtf=None))[1]
+    ctx.contract.COMPILED_PROFILE_IDS = (1, 2, 3)
+    c12a = ctx.check_header(h)
+    assert not c12a[1] and "profile 6 is not compiled" in c12a[2], c12a
+
+
+def test_a_carla10_autoware_recording_needs_its_own_pair_and_is_refused_on_carla_autowares(tmp_path, monkeypatch):
+    """A generation without the carla10-autoware pair refuses the recording before anything is written, also when it holds
+    carla-autoware's: the pair is the run type's own, never another passive run type's."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    rig = _prepare_rig(tmp_path / "a", monkeypatch, frozen=True, gen=AW10, name=AW10_NAME, segments=[["passive", 0, 260]])
+    with pytest.raises(stack.StackError, match="the generation has no carla10-autoware vehicle layer"):
+        _prepare(rig, "w")
+    assert not (rig.runs / "w").exists()
+    rig = _aw_rig(tmp_path / "b", monkeypatch, run_type=AW)
+    line = json.loads((rig.rec / "manifest-line.json").read_text(encoding="ascii"))
+    _aw_line(rig, source=dict(line["source"], generator=AW10))
+    with pytest.raises(stack.StackError, match="the generation has no carla10-autoware vehicle layer"):
+        _prepare(rig, "w")
+    assert not (rig.runs / "w").exists()
+
+
+def test_the_oracle_on_the_rows_carries_the_run_types_own_name(tmp_path, monkeypatch):
+    _rig, ctx, _man = _aw(tmp_path, monkeypatch, run_type=AW10)
+    good = stack.check_can_path(ctx.rows, ctx.mapping, AW10_UPSTREAM, run_type=AW10)
+    assert good[:2] == (AW_CHECKS[AW10], True), good
+    bad = stack.check_can_path([dict(r, writer=attr.FEEDER) if r["path"] == attr.SPEED else r for r in ctx.rows], ctx.mapping,
+                               AW10_UPSTREAM, run_type=AW10)
+    assert bad[:2] == (AW_CHECKS[AW10], False) and attr.SPEED in bad[2], bad
+    assert stack.check_can_path(ctx.rows, ctx.mapping, AW10_UPSTREAM)[0] == AW_CHECKS[AW], "carla-autoware's by default"
+
+
+def test_the_hazard_window_note_and_the_texts_name_both_passive_run_types():
+    for text in (stack.HAZARD_WINDOW_NOTE, rc.__doc__ or "", rc.anchor_windows.__doc__ or "", stack.is_passive.__doc__ or ""):
+        assert "carla-autoware" in text and "carla10-autoware" in text, text
+    assert "sdv/carla10/encode10.py" in " ".join((rc.__doc__ or "").split())
+
+
+def test_stack_pys_texts_on_the_passive_path_name_both_passive_run_types():
+    """The docstrings and comments of the path a passive recording takes (no seed, no hard brake, no hazard window, its
+    own provenance list, the ros feed's refusal) name carla10-autoware beside carla-autoware: each holds for both."""
+    src = " ".join((STACK_DIR / "stack.py").read_text(encoding="utf-8").split())
+    for words in ("a carla-autoware or carla10-autoware drive's standard signals come from the CAN path",
+                  "For a carla-autoware or carla10-autoware recording also:",
+                  "A carla-autoware or carla10-autoware recording's is read by passive_summary",
+                  "passive_provenance gives a carla-autoware or carla10-autoware recording's",
+                  "# a passive (carla-autoware or carla10-autoware) recording: the prediction is recorded",
+                  "every one but a passive (carla-autoware or carla10-autoware) replay's",
+                  "A passive (carla-autoware or carla10-autoware) replay has no decision and no light gate",
+                  "# a passive replay: no hazard window",
+                  "# a passive (carla-autoware or carla10-autoware) recording's windows (rc.anchor_windows) are not judged",
+                  "A passive (carla-autoware or carla10-autoware) run (every replay marked by analyse()"):
+        assert words in src, words
+    for doc in (stack.window_judged.__doc__, stack.replay_gates.__doc__, stack.verdict.__doc__, stack.recording_summary.__doc__,
+                stack.carla_provenance.__doc__):
+        assert "carla10-autoware" in " ".join((doc or "").split()), doc
+
+
+def test_the_readme_says_a_1_0_drives_feeder_runs_under_carla_autowares_write_set():
+    """sdv/rosvss/mapping.py has no carla10-autoware entry, so the README's carla10-autoware section says the
+    ROS->VSS feeder of a 1.0 drive runs as --run-type carla-autoware, under its overlay-only write set."""
+    readme = (STACK_DIR / "README.md").read_text(encoding="utf-8")
+    section = " ".join(readme.split("## A carla10-autoware recording", 1)[1].split("\n## ", 1)[0].split())
+    assert ("runs as `--run-type carla-autoware`, under that run type's overlay-only write set: `sdv/rosvss/mapping.py` has "
+            "no `carla10-autoware` entry") in section, section
+    mapping = (REPO / "sdv" / "rosvss" / "mapping.py").read_text(encoding="utf-8")
+    assert "carla10-autoware" not in mapping and 'RUN_TYPES = (PLANNING_SIM, CARLA_AUTOWARE)' in mapping
+
+
+def test_the_readme_and_the_docstring_say_how_a_carla10_autoware_recording_is_replayed():
+    """sdv/stack/README.md's carla10-autoware section and stack.py's docstring: the run type, its encoder and its profile,
+    that it is read as carla-autoware is, its own check, module list and pair (the words in any letter case)."""
+    for text in (" ".join((STACK_DIR / "README.md").read_text(encoding="utf-8").lower().split()), " ".join(stack.__doc__.lower().split())):
+        for words in ("a carla10-autoware recording", "sdv/carla10/encode10.py", "profile 6", AW_CHECKS[AW10], "CARLA10_ENCODER_MODULES",
+                      "vehicle_layers.carla10-autoware", "databroker_catalogues.carla10-autoware", "carla-feeder (<version>, <map>, <vehicle>)"):
+            assert words.lower() in text, words
+    readme = " ".join((REPO / "sdv" / "carla" / "README.md").read_text(encoding="utf-8").split())
+    assert "`carla10-autoware`" in readme and "`sdv/carla10/encode10.py`" in readme
+
+
+@NEEDS_GEN
+def test_encode10s_recording_of_a_fake_passive_take_prepares_against_this_trees_generation(tmp_path, monkeypatch):
+    """sdv/carla10/encode10.py's own recording (tests/test_sdv_carla10_encode.py's fake 1.0 world and take, its stand-ins for
+    cantools and python-can, its synthetic profile 6 with the generation's profile 6's L, compiled or not as the generation
+    has it) against this tree's generation: no seed, no window, the rows' upstream from the line, its own check, the provenance
+    equal to the files that just encoded it, C12a on the header; with a bridge exactly when the generation compiles 6."""
+    t10 = importlib.import_module("test_sdv_carla10_encode")
+    tp7 = importlib.import_module("test_sdv_phase7_contract")
+    if t10.GEN is None or tp7.C is None or AW10 not in getattr(t10.GEN, "LIVE_DEFAULT_PROFILE", {}):
+        pytest.skip("needs the generated contract with the carla10-autoware run type (sdv-out/gen)")
+    compiled = int(t10.GEN.LIVE_DEFAULT_PROFILE[AW10]) in tuple(t10.GEN.COMPILED_PROFILE_IDS)
+    rc_take, take = t10.make_take(tmp_path)
+    assert rc_take == 0
+    out = tmp_path / "rec" / t10.NAME
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(t10.enc, "load_dbc", lambda contract, path=None: t10.tsc.FakeDb())
+        mp.setattr(t10.enc, "read_log", t10.tsc.fake_read_log)
+        # The take is the generation's taxi: recorded under the fake's own wheelbase, C12a would refuse the broker run.
+        mp.setitem(t10.ROW6, "l_mm", int(next(r for r in tp7.C.PROFILES if int(r["id"]) == 6)["l_mm"]))
+        res = t10.enc.record(take, out, t10.NAME, contract=t10.synthetic_contract(compiled=compiled))
+    assert res["recorded"] is True and res["verify"]["ok"] is True, res["verify"]["problems"]
+    line = json.loads((out / "manifest-line.json").read_text(encoding="ascii"))
+    assert line["source"]["generator"] == AW10 and "seed" not in line["source"]["params"]
+    db = tp7.StandInDB(tp7.tsbs.SLICE_TEXT)
+    ctx, man = _real_gen_prepare(out, db, tmp_path / "none", monkeypatch, bridge="none")
+    gm = json.loads((GEN / "manifest.json").read_text(encoding="utf-8"))
+    assert (tmp_path / "none" / "runs" / "r" / "in" / "vss-databroker.json").read_bytes() == (GEN / gm["databroker_catalogues"][AW10]).read_bytes()
+    assert (ctx.run_type, ctx.seed, ctx.windows["judged"]) == (AW10, None, False)
+    p = line["source"]["params"]
+    want = "carla-feeder (%s, %s, %s)" % (p["version"], p["map"], line["source"]["vehicle"]["name"])
+    can = [r for r in ctx.rows if r["writer"] == attr.CAN_PROVIDER]
+    assert {r["path"] for r in can} >= set(stack.STANDARD_SIGNALS) and {r["upstream"] for r in can} == {want}
+    assert not [c for c in man["scenario_checks"] if not c[1]], man["scenario_checks"]
+    assert [c for c in man["scenario_checks"] if c[0] == AW_CHECKS[AW10]]
+    prov = man["recording"]["carla"]
+    assert prov["current_equals_recording"] is True and set(prov["recording_encoder_sha256"]) == set(t10.enc.ENCODER_MODULES)
+    h = ctx.run_header("dumpfile-1", "dumpfile")
+    assert (h["run_type"], h["source_rtf"]) == (AW10, line["source"]["rtf"]) and ctx.check_header(h)[1]
+    if line["profile_id"] in tuple(tp7.C.COMPILED_PROFILE_IDS):
+        bctx, _bman = _real_gen_prepare(out, db, tmp_path / "broker", monkeypatch, bridge="broker")
+        checked = bctx.check_header(bctx.run_header("vcan-1", "vcan"))
+        assert checked[1], checked
+    else:
+        with pytest.raises(stack.StackError, match="carla10-autoware recording's.*is not compiled"):
             _real_gen_prepare(out, db, tmp_path / "broker", monkeypatch, bridge="broker")
         assert not (tmp_path / "broker" / "runs").exists()
 

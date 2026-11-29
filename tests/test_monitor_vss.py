@@ -432,16 +432,18 @@ def test_the_makefile_keeps_cflags_and_the_six_recipes_textually():
         assert text.count(rule) == 1, "the vss rules are unchanged: " + rule
     cflags = [ln for ln in text.splitlines() if ln.startswith("CFLAGS")]
     assert cflags == [CFLAGS_LINE], "never put the switch (or any -D) in CFLAGS"
-    # -D stands in the five extension-kind recipes alone (Phase 7 WP4a added vss-carla's, Phase 8 WP1b ctl's,
-    # Phase 8.5 WP9c ctl-p5's and C2b LB lane's): the two vss ones carry exactly the vss flags, ctl's exactly those with
-    # its switch value and its contract directory, ctl-p5's is ctl's with its own contract directory, CTL_P5_GEN, and
-    # lane's is ctl-p5's with its own switch value, 0x54, and its own contract directory, LANE_GEN.
+    # -D stands in the six extension-kind recipes alone (Phase 7 WP4a added vss-carla's, Phase 8 WP1b ctl's,
+    # Phase 8.5 WP9c ctl-p5's, C2b LB lane's and Phase 9 ctl-p6's): the two vss ones carry exactly the vss flags,
+    # ctl's exactly those with its switch value and its contract directory, ctl-p5's is ctl's with its own contract
+    # directory, CTL_P5_GEN, lane's is ctl-p5's with its own switch value, 0x54, and its own contract directory,
+    # LANE_GEN, and ctl-p6's is ctl-p5's with its own contract directory, CTL_P6_GEN.
     ctl_recipe = VSS_RECIPE.replace("-DMONITOR_EXT_KINDS=0x10 -I$(VSS_GEN)", "-DMONITOR_EXT_KINDS=0x14 -I$(CTL_GEN)")
     assert ctl_recipe != VSS_RECIPE
     defines = [ln for ln in text.splitlines() if "-D" in ln and not ln.startswith("#")]
     p5_recipe = ctl_recipe.replace(" -I$(CTL_GEN) ", " -I$(CTL_P5_GEN) ")
     lane_recipe = p5_recipe.replace("-DMONITOR_EXT_KINDS=0x14 -I$(CTL_P5_GEN) ", "-DMONITOR_EXT_KINDS=0x54 -I$(LANE_GEN) ")
-    assert defines == [VSS_RECIPE, VSS_CARLA_RECIPE, ctl_recipe, p5_recipe, lane_recipe], defines
+    p6_recipe = p5_recipe.replace(" -I$(CTL_P5_GEN) ", " -I$(CTL_P6_GEN) ")
+    assert defines == [VSS_RECIPE, VSS_CARLA_RECIPE, ctl_recipe, p5_recipe, lane_recipe, p6_recipe], defines
 
 
 # ============================================================ Phase 7 WP4a: make vss-carla (the profile-3 build)
@@ -861,10 +863,11 @@ def test_c32_the_native_script_builds_the_ctl_monitor_to_its_own_out_with_vss_ct
 
 
 def test_c32_every_extension_kind_build_line_carries_ffp_contract_off():
-    # Was test_c32_both_vss_build_lines_carry_ffp_contract_off (Phase 8 WP1b): the Makefile's five (vss, Phase 7's
-    # vss-carla, Phase 8's ctl, Phase 8.5 WP9c's ctl-p5 and C2b LB's lane) and the native script's switch line.
+    # Was test_c32_both_vss_build_lines_carry_ffp_contract_off (Phase 8 WP1b): the Makefile's six (vss, Phase 7's
+    # vss-carla, Phase 8's ctl, Phase 8.5 WP9c's ctl-p5, C2b LB's lane and Phase 9's ctl-p6) and the native script's
+    # switch line.
     mk = [ln for ln in MAKEFILE.read_text(encoding="ascii").splitlines() if "-DMONITOR_EXT_KINDS" in ln]
-    assert len(mk) == 5 and all(ln.startswith("\t$(CC) ") and "-ffp-contract=off" in ln for ln in mk), mk
+    assert len(mk) == 6 and all(ln.startswith("\t$(CC) ") and "-ffp-contract=off" in ln for ln in mk), mk
     sh = [ln.strip() for ln in NATIVE.read_text(encoding="ascii").splitlines() if ln.strip().startswith('"${CC}"')]
     assert len(sh) == 2, sh
     assert sh[0] == DEFAULT_GCC_LINE, "the default gcc line is today's, textually"

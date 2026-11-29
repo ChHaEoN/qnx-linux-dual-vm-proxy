@@ -110,11 +110,11 @@ NAME = "20261002-sigsim-1b-inj4"
 MADE = Path("~/sdv-recordings").expanduser() / NAME
 # events.json names the inject.py that made the reference recording. The recording was regenerated on 2026-10-18
 # with the frozen profile 3 generation because check verifies the generation's contract, and re-made for each later
-# contract, last on 2026-11-14 for WP3c F-c's contract. The pre-freeze copy is an archive. A sigsim rewrite moves no
+# contract, last on 2026-11-27 for the contract of profile 6's freeze. The pre-freeze copy is an archive. A sigsim rewrite moves no
 # frame, so the re-made recording is the frozen one but for this hash, the contract's and what follows from them, as
 # test_a_sigsim_rewrite_is_the_wp10_recording_byte_for_byte_but_for_two_hashes holds of a fresh rewrite. A generation with
 # another contract sha256 needs inj4 re-made again, and a re-made inj4 names the tool that re-made it: change this constant with it.
-WP10_TOOL_SHA256 = "2ebe59ff598cfea535e3220b60ff156e4d14bd1ea81d0c463057ecd910915648"
+WP10_TOOL_SHA256 = "c2ff4b4cd8ec47284afd555da66a466b74d802cc6e3c1041f8de1ccc7e332f34"
 SIGSIM_REWRITE_KEYS = {"from", "events", "events_sha256", "tool", "trip_fields_dropped", "note"}     # summary.json's rewrite
 CARLA_LOG = "carla.log"
 CARLA_TOWN, CARLA_VERSION, CARLA_BLUEPRINT = "Town01", "0.9.16", "vehicle.toyota.prius"     # a CARLA line's (spec 2.1, 2.3)
@@ -1137,6 +1137,8 @@ def test_a_carla_trip_without_an_rtf_is_read(tmp_path):
                  "recordings only", id="planning-sim"),
     pytest.param("carla-autoware", "sigsim.log", "the recording's log is 'sigsim.log': a carla-autoware recording's log is carla.log",
                  id="carla-autoware-sigsim-log"),
+    pytest.param("carla10-autoware", "sigsim.log", "the recording's log is 'sigsim.log': a carla10-autoware recording's log is "
+                 "carla.log", id="carla10-autoware-sigsim-log"),
     pytest.param("sigsim", CARLA_LOG, "the recording's log is 'carla.log': a sigsim recording's log is sigsim.log", id="sigsim-carla-log"),
     pytest.param("carla", "CARLA.log", "the recording's log is 'CARLA.log': a carla recording's log is carla.log", id="carla-upper-case"),
     pytest.param("carla", "carla.log.txt", "the recording's log is 'carla.log.txt': a carla recording's log is carla.log", id="carla-suffix"),
@@ -1156,7 +1158,7 @@ def test_the_table_names_carla_autoware_but_a_carla_autoware_source_is_still_ref
     (tests/test_sdv_stack.py and tests/test_vss_harness.py hold the three copies equal). That does not open this tool to
     such a source: its line carries an rtf (sdv/carla/encode010.py always writes one), and the rtf rule still says only
     a carla recording has one. Nothing is written."""
-    assert inj.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log"}
+    assert inj.LOG_NAMES == {"sigsim": "sigsim.log", "carla": "carla.log", "carla-autoware": "carla.log", "carla10-autoware": "carla.log"}
     src = carla_shaped(tmp_path, generator="carla-autoware")
     assert inj.log_name_of(jload(src / "manifest-line.json")) == CARLA_LOG
     with pytest.raises(inj.InjectError, match="a carla-autoware source carries an rtf: only a carla recording has one"):
@@ -1179,8 +1181,31 @@ def test_a_carla_autoware_source_is_refused_with_or_without_an_rtf_and_nothing_i
                 call(*args)
         assert [p.name for p in root.iterdir()] == [src.name]
     doc = " ".join((inj.__doc__ or "").split())
-    assert "a carla-autoware source is refused here, with or without an rtf" in doc
+    assert "a carla-autoware or carla10-autoware source is refused here, with or without an rtf" in doc     # SDV Phase 9's words
     assert "is refused here by the rtf rule below" not in doc
+
+
+def test_a_carla10_autoware_source_is_refused_with_or_without_an_rtf_and_nothing_is_written(made, tmp_path):
+    """SDV Phase 9: the table takes carla10-autoware (sdv/carla10/encode10.py's recordings) with carla.log for the
+    stack, and NOT_REWRITTEN names it beside carla-autoware: read_source refuses the generator itself, with an rtf or
+    without, in build and check alike, and nothing is written. The tool's words for what it reads stay sigsim and carla."""
+    assert inj.NOT_REWRITTEN == ("carla-autoware", "carla10-autoware") and set(inj.NOT_REWRITTEN) <= set(inj.LOG_NAMES)
+    for i, rtf in enumerate((None, SYN_RTF)):
+        root = tmp_path / str(i)
+        root.mkdir()
+        src = carla_shaped(root, generator="carla10-autoware", rtf=rtf)
+        assert inj.log_name_of(jload(src / "manifest-line.json")) == CARLA_LOG
+        for call, args in ((inj.build, (src, src.name + "-inj", made.db, C, bs.SLICE_DBC)), (inj.check, (src, made.db, C, bs.SLICE_DBC))):
+            with pytest.raises(inj.InjectError, match="a carla10-autoware source is not rewritten by this tool: it rewrites sigsim and "
+                                                      "carla recordings only"):
+                call(*args)
+        assert [p.name for p in root.iterdir()] == [src.name]
+    (tmp_path / "x").mkdir()
+    src = carla_shaped(tmp_path / "x", generator="carla10")
+    with pytest.raises(inj.InjectError, match="the source's generator is 'carla10': this tool reads carla and sigsim recordings only"):
+        inj.build(src, src.name + "-inj", made.db, C, bs.SLICE_DBC)
+    doc = " ".join((inj.__doc__ or "").split())
+    assert "a carla-autoware or carla10-autoware source is refused here, with or without an rtf" in doc
 
 
 @pytest.mark.parametrize("generator", [pytest.param(["carla"], id="a-list"), pytest.param({"carla": 1}, id="an-object"),

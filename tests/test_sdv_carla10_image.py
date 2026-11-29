@@ -264,8 +264,11 @@ def test_the_two_entries_are_in_no_group_the_stack_pulls_builds_bundles_or_scans
     readers = [REPO / "sdv" / "stack" / f for f in ("stack.py", "bundle.py", "step3.py")] + [
         REPO / "sdv" / "arm64" / "arm64.py", REPO / "sdv" / "bridge" / "build_image.py",
         REPO / "orin-native" / "gpu-concurrency" / "vss_setup.py"]
+    # the two entries' keys as a reader names them, quoted; the run type carla10-autoware and sdv/carla10/'s module paths
+    # (the stack's log-name tables and its encoder module list) name neither
+    key = re.compile(r"""["'](carla10|carla10client)["']""")
     for f in readers:
-        assert "carla10" not in f.read_text(encoding="utf-8"), f
+        assert not key.search(f.read_text(encoding="utf-8")), f
 
 
 # The Dockerfile's sha256 as the pinned image was built from it (the build record's dockerfile_sha256). No label covers the

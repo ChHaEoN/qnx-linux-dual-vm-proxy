@@ -75,6 +75,24 @@ D8's narrowed by Phase 7's rule only as far as the budget on the frozen rows nee
 stand-in list the test sets. Against a generation: profiles 1-5 in both tables, and vss_contract.py and vss_profiles.h
 re-recorded in BASE_KIND4_SHA256 as the freeze's generation writes them.
 
+Phase 9's CARLA 1.0 switch (kind 4 on CARLA 1.0: profile 6, its stand-in envelope and the generation; local notes) adds,
+pure: the run type carla10-autoware after the WP3b two, with its vehicle layer (profile 6's L) and its databroker
+catalogue; profile 6 (the CARLA 1.0 taxi) uncompiled on the carla10 envelope, its L and delta_max in PROBED, its limit
+set profile 5's design values, the envelope's four rows stand-ins at the carla envelope's values, each marked
+`# STAND-IN (` and listed in its stand_in; the stand-in refusal on profile 6 itself, its budget on the stand-ins with
+D8's bound, and profiles 1-5's budgets unchanged beside it. Against a generation: the new layer and catalogue, profile 6
+in vss_contract.py only (no row in vss_profiles.h), and vss_contract.py re-recorded in BASE_KIND4_SHA256 as that
+generation writes it.
+
+Profile 6's freeze (Phase 9; local notes, the envelope read on the CARLA 1.0 takes) adds, pure: the carla10 envelope's
+four rows PROBED, each by the carla rows' rule on the CARLA 1.0 takes through carla10_iso.py's delta source, held once
+in profiles.toml under a `# PROBED (Phase 9 C5c, its read envelope.json, ` line that names the read file and once here
+in PROBED, the envelope with no stand_in key and no `# STAND-IN (` line left in the file; profile 6 compiled, its L,
+delta_max and limit set unchanged but its a_y bound, D8's narrowed by Phase 7's rule exactly as far as the budget on the
+frozen rows needs; the stand-in refusal still shown on profile 6, on a stand-in list the test sets; README's "Profile 6,
+frozen" section. Against a generation: profiles 1-6 in both tables, and vss_contract.py and vss_profiles.h re-recorded
+in BASE_KIND4_SHA256 as the freeze's generation writes them.
+
 The confidentiality check reads its literals from a local file (SDV_CONFIDENTIAL_LITERALS, default
 ~/sdv-cache/confidential-literals.txt) that never enters the repo, and skips when there is none.
 
@@ -145,6 +163,18 @@ PROBED = {
     ("envelopes.carla010", "accel_while_steering"): 2.3,    # F-c, the v-skew row (|a_x| while steering): inside the window
     ("envelopes.carla010", "launch_accel"): 0.8,            # F-c, the launch from rest: without the interface's first steps
     ("envelopes.carla010", "understeer_gradient"): 4.8,     # F-c, the understeer row: the absolute residual against a_y
+    # Phase 9's reads for profile 6 (its read L.json, in the project's local design notes, not in this tree): its two
+    # vehicle values, the CARLA 1.0 taxi's.
+    ("profiles.6", "l_mm"): 2916,                       # the front-axle midpoint to the rear-axle midpoint, mm
+    ("profiles.6", "delta_max"): 57.0,                  # the same rule on the 1.0 taxi's front wheels; the cap binds
+    # Phase 9's envelope read (its read envelope.json, in the project's local design notes, not in this tree), frozen at
+    # profile 6's freeze: the carla rows' rule over the CARLA 1.0 takes through carla10_iso.py's delta source, the two
+    # skew rows read inside rule 26's window and the launch without the steps under v26_lo (the reading chosen before the
+    # reads).
+    ("envelopes.carla10", "steer_rate"): 27.1,              # the delta-skew row: inside rule 26's window
+    ("envelopes.carla10", "accel_while_steering"): 1.2,     # the v-skew row (|a_x| while steering): inside the window
+    ("envelopes.carla10", "launch_accel"): 1.2,             # the launch from rest: without the steps under v26_lo
+    ("envelopes.carla10", "understeer_gradient"): 4.3,      # the understeer row: the absolute residual against a_y
 }
 # READ: the values profile 4 and the planning-sim envelope rest on, from WP4a's reads of Autoware 1.9.0's planning
 # simulator (the named configuration parameters; spec-2 2.4). This dict is the tests' one copy. profiles.toml marks
@@ -171,6 +201,15 @@ P8_LAYERS = ("vehicle-planning-sim.vspec", "vehicle-carla-autoware.vspec")
 # Spec-2 2.4 and section 6: the carla010 envelope's four rows, stand-ins (the carla envelope's values) until Phase 8's WP3c
 # F-c froze them (PROBED above); a test that shows the stand-in refusal sets this list on the envelope itself.
 CARLA010_FROZEN = ("steer_rate", "accel_while_steering", "launch_accel", "understeer_gradient")
+# Phase 9's CARLA 1.0 switch: the run type encode10.py writes, after the WP3b two, with its catalogue and its layer; and
+# the carla10 envelope's four rows, stand-ins at the carla envelope's values until profile 6's freeze set them (PROBED
+# above); a test that shows the stand-in refusal on profile 6 sets this list on the envelope itself.
+C5_RUN_TYPES = ("carla10-autoware",)
+C5_CATALOGUES = {"carla10-autoware": "vss-databroker-carla10-autoware.json"}
+C5_LAYERS = ("vehicle-carla10-autoware.vspec",)
+CARLA10_FROZEN = ("steer_rate", "accel_while_steering", "launch_accel", "understeer_gradient")
+# The first line of each frozen carla10 row's comment block: it names the read file, which is local, and no reading.
+C5C_PROBED_LINE = "# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree)."
 # The planning-sim envelope's margin over its summed rows (spec-2 2.4, sigsim's), and tol26's step (one decimal).
 PLANNING_SIM_MARGIN = 1.5
 TOL26_STEP = 0.1
@@ -194,10 +233,15 @@ BASE_SIGSIM_SHA256 = {
 # freeze of profile 5 moved them again (spec-2 section 6: profile 5's row in vss_profiles.h; its compiled flag, its
 # envelope's PROBED rows, its budget and attribution spread in vss_contract.py), so they are recorded again here as F-c's
 # generation writes them: the kind 2 inputs and any later change that is not a kind 4 profile change must still leave
-# them byte for byte. tests/test_sdv_vss_ctl.py holds the rest of WP1b's unchanged set.
+# them byte for byte. Phase 9's run type carla10-autoware moved vss_contract.py alone (profile 6 uncompiled on the
+# carla10 envelope's stand-ins, its run type's live default, its budget and attribution spread), and Phase 9's freeze of
+# profile 6 moved both (profile 6's row in vss_profiles.h; its compiled flag, its envelope's PROBED rows and no stand-in
+# list, its a_y bound, budget and attribution spread in vss_contract.py), so both are recorded again as the freeze's
+# generation writes them.
+# tests/test_sdv_vss_ctl.py holds the rest of WP1b's unchanged set.
 BASE_KIND4_SHA256 = {
-    "vss_contract.py": "70604d3dae589fb98e92bdb4e050b0637996f72483fecae00077ef34174deee5",
-    "vss_profiles.h": "b389c52a548a9a8b06c79847d6d62adf5e05b699c0c44372713d398461571409",
+    "vss_contract.py": "efc0d9983addf3ed52c2d628cc047868fa565b2945849718b48b492d67d2d27e",
+    "vss_profiles.h": "26f178d06d3c8bc3272147d100f54821bf3164ff29685c0043c2a5700988eed4",
 }
 # Every output the two run types must leave byte for byte (spec-2 2.2: every sigsim and carla output, vss_ctl.h and
 # vss_ctl.py), from a generation of the unedited WP3b base tree. The databroker
@@ -691,10 +735,11 @@ def _live_l(doc, run_type):
 @NEEDS_TOML
 def test_there_is_one_vehicle_layer_per_run_type_with_a_live_default():
     """Since Phase 8's WP3b four run types: sigsim and carla first, in their places, then planning-sim and carla-autoware
-    (test_the_planning_sim_and_carla_autoware_layers_carry_profile_4s_and_profile_5s_l holds the two new layers)."""
+    (test_the_planning_sim_and_carla_autoware_layers_carry_profile_4s_and_profile_5s_l holds the two new layers); since
+    Phase 9 a fifth after them, carla10-autoware (test_the_carla10_autoware_layer_carries_profile_6s_l)."""
     doc = _profiles()
     layers = gen.vehicle_layers(doc)
-    assert gen.VEHICLE_RUN_TYPES == ("sigsim", "carla") + P8_RUN_TYPES and list(layers) == list(gen.VEHICLE_RUN_TYPES)
+    assert gen.VEHICLE_RUN_TYPES == ("sigsim", "carla") + P8_RUN_TYPES + C5_RUN_TYPES and list(layers) == list(gen.VEHICLE_RUN_TYPES)
     assert sorted(layers) == sorted({rt for p in doc["profiles"] for rt in p["live_default_for"]})
     assert layers["sigsim"] == gen.vehicle_layer(doc) and layers["sigsim"]["file"] == gen.VEHICLE_LAYER == "vehicle-sigsim.vspec"
     carla = layers["carla"]
@@ -708,7 +753,8 @@ def test_there_is_one_vehicle_layer_per_run_type_with_a_live_default():
     assert body == ["Vehicle.Chassis.Wheelbase:", "  default: %d" % _live_l(doc, "carla")]
     for name in ("vehicle-sigsim.vspec", "vehicle-carla.vspec", "vss-databroker.json", "vss-databroker-carla.json"):
         assert name in gen.OUT_FILES, name
-    assert gen.DATABROKER_CATALOGUES == dict({"sigsim": "vss-databroker.json", "carla": "vss-databroker-carla.json"}, **P8_CATALOGUES)
+    assert gen.DATABROKER_CATALOGUES == dict({"sigsim": "vss-databroker.json", "carla": "vss-databroker-carla.json"}, **P8_CATALOGUES,
+                                             **C5_CATALOGUES)
 
 
 @NEEDS_TOML
@@ -738,7 +784,7 @@ def test_the_planning_sim_and_carla_autoware_layers_carry_profile_4s_and_profile
 
 
 @NEEDS_TOML
-@pytest.mark.parametrize("rt, pid", [("planning-sim", 4), ("carla-autoware", 5)])
+@pytest.mark.parametrize("rt, pid", [("planning-sim", 4), ("carla-autoware", 5), ("carla10-autoware", 6)])
 def test_a_new_run_types_layer_follows_its_live_defaults_l_and_is_no_literal(rt, pid):
     """A layer's Wheelbase is its live default's L whatever it is: move it (with every profile of that vehicle and, for
     profile 4, its envelope's wheelbase) and the layer follows; give the run type to another profile and the layer takes
@@ -838,7 +884,7 @@ def test_the_readme_says_where_the_carla_exports_layer_is_recorded():
 
 
 @NEEDS_TOML
-@pytest.mark.parametrize("run_type", ["sigsim", "carla"] + list(P8_RUN_TYPES))
+@pytest.mark.parametrize("run_type", ["sigsim", "carla"] + list(P8_RUN_TYPES) + list(C5_RUN_TYPES))
 def test_a_run_type_with_no_live_default_is_refused_its_layer(run_type):
     doc = copy.deepcopy(_profiles())
     for p in doc["profiles"]:
@@ -881,7 +927,7 @@ def test_a_carla_layer_that_cannot_name_one_wheelbase_is_refused(name, mutate, w
 
 
 @NEEDS_TOML
-@pytest.mark.parametrize("rt, pid", [("planning-sim", 4), ("carla-autoware", 5)])
+@pytest.mark.parametrize("rt, pid", [("planning-sim", 4), ("carla-autoware", 5), ("carla10-autoware", 6)])
 @pytest.mark.parametrize("name, mutate, why", [
     ("no live default", lambda d, pid, rt: _p(d, pid).update(live_default_for=[]), "has 0 live-default profiles"),
     ("two live defaults", lambda d, pid, rt: _p(d, 1).update(live_default_for=["sigsim", rt]), "has 2 live-default profiles"),
@@ -1125,7 +1171,7 @@ def test_the_derived_constants_are_the_ones_the_wire_spec_computed():
     assert d["rtf_22_run"] == 50 / 70
     assert d["spread_exceeded_ms"] == 30
     b1, b3 = d["rule26_budget"][1], d["rule26_budget"][3]
-    assert sorted(d["attribution_spread_ms"]) == [1, 2, 3, 4, 5]
+    assert sorted(d["attribution_spread_ms"]) == [1, 2, 3, 4, 5, 6]
     assert d["attribution_spread_ms"][1] == d["attribution_spread_ms"][2] == 31
     assert b3["k_attr"] >= 2 and d["attribution_spread_ms"][3] == (b3["k_attr"] - 1) * 50
     assert b1["attribution_spread_exact_ms"] == pytest.approx(30.4, abs=0.05)
@@ -1181,11 +1227,12 @@ def test_rule_26s_inputs_must_share_one_dbc_message():
 
 
 @NEEDS_TOML
-@pytest.mark.parametrize("pid", [1, 3, 4, 5])
+@pytest.mark.parametrize("pid", [1, 3, 4, 5, 6])
 def test_a_budget_that_does_not_close_is_refused(pid):
-    """tol below the honest worst at one skew: sigsim's rows at one period (spec 7.4's 1.5 deg/s), profile 3's joint worst
-    at one step (a tenth below it, so the case holds whatever a re-read makes the PROBED values); since Phase 8's WP3b
-    profile 4's summed rows at the planning-sim skew and profile 5's joint worst, each a tenth below."""
+    """tol below the honest worst at one skew: sigsim's rows at one period (spec 7.4's 1.5 deg/s), profile 3's joint
+    worst at one step (a tenth below it, so the case holds whatever a re-read makes the PROBED values); since Phase 8's
+    WP3b profile 4's summed rows at the planning-sim skew and profile 5's joint worst, and since Phase 9's freeze
+    profile 6's, each a tenth below."""
     doc = copy.deepcopy(_profiles())
     tol = 1.5 if pid == 1 else 0.9 * gen.derive(doc, _dbc(), SLOT_SIGNALS)["rule26_budget"][pid]["total"]
     _p(doc, pid).update(tol26=tol)
@@ -1194,12 +1241,12 @@ def test_a_budget_that_does_not_close_is_refused(pid):
 
 
 @NEEDS_TOML
-@pytest.mark.parametrize("pid", [1, 3, 4, 5])
+@pytest.mark.parametrize("pid", [1, 3, 4, 5, 6])
 def test_a_margin_below_the_envelopes_target_is_refused(pid):
     """Spec 7.4 and Phase 7 spec 5 item 2: a budget that closes (tol above the honest worst) with less than its
     envelope's margin_target over it is refused by the generator, not only by a test of the profile file. Since Phase 8's
     WP3b for both new profiles too (spec-2 section 4 item 2): profile 4 on the planning-sim envelope and profile 5 on the
-    carla010 envelope, both compiled."""
+    carla010 envelope, both compiled; since Phase 9's freeze profile 6 on the carla10 envelope, compiled."""
     doc = copy.deepcopy(_profiles())
     b = gen.derive(doc, _dbc(), SLOT_SIGNALS)["rule26_budget"][pid]
     tol = 0.99 * b["margin_target"] * b["total"]
@@ -1251,18 +1298,20 @@ def test_a_margin_exactly_at_the_envelopes_target_is_accepted(monkeypatch):
 
 @NEEDS_TOML
 def test_only_fully_defined_profiles_are_compiled():
-    """Since Phase 8's WP3c F-c profiles 1-5 are compiled: profile 5's own values held no stand-in, and the freeze set its
-    envelope's rows (spec-2 section 6), so every profile has every value and every row it rests on read and no envelope
-    holds a stand-in row. A synthetic stand-in row beside them passes the file's invariants uncompiled and never joins
-    the compiled set."""
+    """Since Phase 9's freeze of profile 6 profiles 1-6 are compiled: profile 5's own values held no stand-in and F-c
+    set its envelope's rows (spec-2 section 6), profile 6's held none and its freeze set the carla10 envelope's, so
+    every compiled profile has every value and every row it rests on read, no envelope holds a stand_in key and no
+    generated row is uncompiled. A synthetic stand-in row beside them passes the file's invariants uncompiled and never
+    joins the compiled set."""
     doc = copy.deepcopy(_profiles())
-    assert [p["id"] for p in gen.compiled_profiles(doc)] == [1, 2, 3, 4, 5]
+    assert [p["id"] for p in gen.compiled_profiles(doc)] == [1, 2, 3, 4, 5, 6]
     assert all(not p["stand_in"] and not doc["envelopes"][p["envelope"]].get("stand_in") for p in gen.compiled_profiles(doc))
     assert [name for name, env in doc["envelopes"].items() if "stand_in" in env] == []
+    assert [p["id"] for p in doc["profiles"] if not p["compiled"]] == []
     row = _stand_in_row(doc)
     doc["profiles"].append(row)
     assert gen.check_profiles(doc, _dbc()) == []
-    assert [p["id"] for p in gen.compiled_profiles(doc)] == [1, 2, 3, 4, 5] and row["id"] not in (1, 2, 3, 4, 5)
+    assert [p["id"] for p in gen.compiled_profiles(doc)] == [1, 2, 3, 4, 5, 6] and row["id"] not in (1, 2, 3, 4, 5, 6)
 
 
 # ============================================================ pure: profile 3 frozen (Phase 7 WP2; spec 5 items 1 and 2)
@@ -1314,9 +1363,9 @@ def _probed_lines(text, marker=_MARKER):
 
 @NEEDS_TOML
 def test_the_probed_values_are_marked_in_the_profile_file_and_held_once():
-    """Phase 7 spec 5 item 1: every value WP0's probes set (and Phase 8's WP9a and WP3c F-c for profile 5) is marked
-    `# PROBED (` in profiles.toml, holds there what PROBED holds, and no row still waits for a probe; the envelope rows say
-    where they come from and carry no reading."""
+    """Phase 7 spec 5 item 1: every value WP0's probes set (and Phase 8's WP9a and WP3c F-c for profile 5, Phase 9's
+    reads for profile 6) is marked `# PROBED (` in profiles.toml, holds there what PROBED holds, and no row still waits
+    for a probe; the envelope rows say where they come from and carry no reading."""
     text = (VSSDIR / "profiles.toml").read_text(encoding="utf-8")
     marked = _probed_lines(text)
     assert marked == PROBED and all(type(marked[k]) is type(v) for k, v in PROBED.items())
@@ -1341,7 +1390,16 @@ def test_the_probed_values_are_marked_in_the_profile_file_and_held_once():
     assert {k for k in marked if k[0] == "envelopes.carla010"} == {("envelopes.carla010", k) for k in CARLA010_FROZEN}
     # Each L is the one of them no other number of these files stands for: written once in the profile file, once in this
     # file's PROBED, and in no other file this package owns.
-    for key in (("profiles.3", "l_mm"), ("profiles.5", "l_mm")):
+    # Profile 6's two name the read file they come from; its envelope's four rows (stand-ins until profile 6's freeze)
+    # name theirs, the envelope read, each under exactly one first line that carries no reading.
+    assert [k for k in PROBED if k[0] == "profiles.6"] == [("profiles.6", "l_mm"), ("profiles.6", "delta_max")]
+    c5 = [line for line in text.splitlines() if _MARKER.match(line) and "C5r1" in line]
+    assert len(c5) == 2 and all(line.startswith("# PROBED (Phase 9 C5r1, its read L.json, ") for line in c5), c5
+    assert [k for (table, k) in PROBED if table == "envelopes.carla10"] == list(CARLA10_FROZEN)
+    c5c = [line for line in text.splitlines() if _MARKER.match(line) and "C5c" in line]
+    assert c5c == [C5C_PROBED_LINE] * len(CARLA10_FROZEN), c5c
+    assert {k for k in marked if k[0] == "envelopes.carla10"} == {("envelopes.carla10", k) for k in CARLA10_FROZEN}
+    for key in (("profiles.3", "l_mm"), ("profiles.5", "l_mm"), ("profiles.6", "l_mm")):
         lit = re.compile(r"(?<![\w.])%d(?![\w.])" % PROBED[key])
         assert len(lit.findall(text)) == 1, key
         assert len(lit.findall(Path(__file__).read_text(encoding="utf-8"))) == 1, key
@@ -1656,9 +1714,10 @@ def test_profile_5_is_frozen_and_compiled_on_its_probed_rows():
     """Spec-2 2.4 (D18) and section 6's F-c: the CARLA 0.10.0 taxi on the carla010 envelope, compiled since Phase 8's WP3c
     F-c. Its own values are what they were before the freeze: L and delta_max PROBED (WP9a), the rest profile 3's (v_max and
     a_max D7's, the window, tol26 and v_tol), no other key; its a_y bound D8's narrowed by the same rule
-    (test_profile_5s_budget_...). The envelope's four rows are PROBED (the carla rows' rule on WP9's first honest drives),
-    each held in PROBED and marked in the file; the envelope has the carla envelope's keys and no stand_in, and no
-    `# STAND-IN (` line is left in the file. Run type carla-autoware's live default."""
+    (test_profile_5s_budget_...). The envelope's four rows are PROBED (the carla rows' rule on WP9's first honest
+    drives), each held in PROBED and marked in the file; the envelope has the carla envelope's keys and no stand_in, and
+    no `# STAND-IN (` line is left in its section (Phase 9 put four in the carla10 envelope's, and profile 6's freeze
+    took them out). Run type carla-autoware's live default."""
     doc = _profiles()
     p, three = _p(doc, 5), _p(doc, 3)
     assert (p["source_vehicle"], p["limit_set"], p["envelope"]) == ("carla010-taxi", "nominal", "carla010")
@@ -1674,7 +1733,8 @@ def test_profile_5_is_frozen_and_compiled_on_its_probed_rows():
     text = (VSSDIR / "profiles.toml").read_text(encoding="utf-8")
     assert {k: v for k, v in _probed_lines(text).items() if k[0] == "envelopes.carla010"} == \
         {("envelopes.carla010", k): env[k] for k in CARLA010_FROZEN}
-    assert not [ln for ln in text.splitlines() if _STAND_IN_MARKER.match(ln)]
+    section = text.split("\n[envelopes.carla010]\n", 1)[1].split("\n[", 1)[0]
+    assert not [ln for ln in section.splitlines() if _STAND_IN_MARKER.match(ln)]
     assert [p["id"] for p in doc["profiles"] if p["envelope"] == "carla010"] == [5]
     assert gen.check_profiles(doc, _dbc()) == []
     # The comments spec 2.1-2.3 ask for: the envelope's header (the reading, local), the PROBED paragraph, profile 5's own.
@@ -1855,6 +1915,366 @@ def test_the_new_profiles_leave_the_sigsim_and_carla_budgets_and_every_shared_co
         assert d["quant_bound"][pid] == before["quant_bound"][pid], pid
     assert {k: v for k, v in d.items() if k not in ("rule26_budget", "attribution_spread_ms", "quant_bound")} == \
         {k: v for k, v in before.items() if k not in ("rule26_budget", "attribution_spread_ms", "quant_bound")}
+
+
+# ============================================================ pure: profile 6 (Phase 9, and its freeze)
+
+# Profile 6's limit set: profile 5's design values, carried over, none a reading of the 1.0 taxi. Its a_y bound is not
+# among them since profile 6's freeze, which narrowed it by D8's rule on the frozen rows (test_profile_6s_budget_...).
+PROFILE6_FROM_5 = ("limit_set", "v_max", "a_max", "v26_lo", "v26_hi", "tol26", "v_tol")
+
+
+def _block_above(lines, key):
+    """The comment block right above KEY's one assignment in LINES, joined with spaces."""
+    at = [i for i, ln in enumerate(lines) if ln.startswith(key + " = ")]
+    assert len(at) == 1, (key, at)
+    block, i = [], at[0] - 1
+    while i >= 0 and lines[i].startswith("#"):
+        block.insert(0, lines[i])
+        i -= 1
+    return " ".join(block)
+
+
+@NEEDS_TOML
+def test_profile_6_is_frozen_and_compiled_on_its_probed_rows():
+    """Profile 6 since its freeze: the CARLA 1.0 taxi, carla10-taxi (one source vehicle, one wheelbase: neither the
+    0.10.0 taxi nor the 0.9.16 ego), on the carla10 envelope, compiled, run type carla10-autoware's live default. Its L
+    and delta_max are PROBED and did not move at the freeze; its own values hold no stand-in; its limit set is profile
+    5's design values, key for key, but the a_y bound (test_profile_6s_budget_...), and it has no other key. Its
+    comments say so: the carried-over values, the a_y bound narrowed by D8's rule on the frozen rows, and the freeze
+    itself."""
+    doc = _profiles()
+    p, five = _p(doc, 6), _p(doc, 5)
+    assert (p["source_vehicle"], p["limit_set"], p["envelope"]) == ("carla10-taxi", "nominal", "carla10")
+    assert p["compiled"] is True and p["stand_in"] == [] and p["live_default_for"] == ["carla10-autoware"]
+    assert p["l_mm"] == PROBED[("profiles.6", "l_mm")] and p["delta_max"] == PROBED[("profiles.6", "delta_max")]
+    assert float(p["delta_max"]).is_integer() and p["delta_max"] <= gen.DELTA_MAX_LIMIT_DEG and gen.f32_exact(p["delta_max"])
+    assert {k: p[k] for k in PROFILE6_FROM_5} == {k: five[k] for k in PROFILE6_FROM_5} and set(p) == set(five)
+    assert (p["v_max"], p["a_max"], p["v26_lo"], p["v26_hi"], p["tol26"], p["v_tol"]) == (40.0, 10.0, 1.0, 10.0, 8.0, 1.0)
+    assert {q["source_vehicle"] for q in doc["profiles"] if q["id"] != 6}.isdisjoint({p["source_vehicle"]})
+    assert [q["id"] for q in doc["profiles"] if q["envelope"] == "carla10"] == [6]
+    assert [q["id"] for q in doc["profiles"] if "carla10-autoware" in q["live_default_for"]] == [6]
+    assert gen.check_profiles(doc, _dbc()) == []
+    text = (VSSDIR / "profiles.toml").read_text(encoding="utf-8")
+    lines = text.split("\n[[profiles]]\nid = 6\n", 1)[1].split("\n[", 1)[0].splitlines()
+    v_max, v26_lo, ay, tol = (_block_above(lines, k) for k in ("v_max", "v26_lo", "ay26_max", "tol26"))
+    assert "Profile 5's design values" in v_max and "carried over" in v_max and "none of these is a reading" in v_max, v_max
+    assert "carried over" in v26_lo, v26_lo
+    assert ay.startswith("# D8's value for profile 3, by the same rule (Phase 7 spec 5 item 2): "), ay
+    for words in ("narrowed in steps of 0.25", "never tol", "On the PROBED rows above it was narrowed by that rule (Phase 9 C5d",
+                  "C5c's envelope.json", "v26_hi did not move", "sets it again if a re-read changes them"):
+        assert words in ay, (words, ay)
+    assert "(then v26_hi in steps of 1 m/s)" in ay.replace(" # ", " "), ay
+    assert "only as far as the joint-grid budget needs to keep the envelope's margin_target" in ay.replace(" # ", " "), ay
+    assert "stand-in" not in ay and "carried over" not in ay, ay
+    # The freeze's own wording: no take or record name, and no figure but the design steps it names (0.25, 1 m/s).
+    assert not _TAKE_OR_RECORD.search(ay), ay
+    assert [f for f in _FIGURE.findall(ay) if not re.fullmatch(r"[\d.]+", f)] == ["1 m/s"], ay
+    assert sorted({f for f in _FIGURE.findall(ay) if "." in f}) == ["0.25"], ay
+    assert "As profile 5 (design values, carried over; spec 7.4: tol never moves)." in tol, tol
+    l_mm = _block_above(lines, "l_mm")
+    assert "N1b's method" in l_mm and "nearest mm" in l_mm, l_mm
+    head = " ".join(text.split("\n# STAND-IN. ", 1)[1].split("\n\n", 1)[0].split())
+    assert "Phase 9's C5d for the carla10 envelope" in head, head
+    # The freezes remove the key (F-c's and profile 6's) or empty it, and the paragraph says both.
+    assert "replaces it with a read value and removes or empties the list." in head.replace(" # ", " "), head
+    probed = " ".join(text.split("\n# PROBED. ", 1)[1].split("\n#\n", 1)[0].split())
+    assert "Phase 9's C5r1 for profile 6, read on a CARLA 1.0 probe and the CARLA 1.0 takes" in probed, probed
+    assert "Phase 9's C5c for the carla10 envelope's rows, read on the CARLA 1.0 takes" in probed, probed
+    six = " ".join(("# CARLA 1.0's taxi" + text.split("# CARLA 1.0's taxi", 1)[1]).split("\ncompiled = ", 1)[0].split())
+    assert "Frozen and compiled (Phase 9 C5d)" in six and "make ctl-p6's image needs this row" in six, six
+    assert "L is the carla10-autoware vehicle layer's Wheelbase default" in six.replace(" # ", " "), six
+    assert "reason 8" not in six and "uncompiled" not in six, six
+    # The header comment carries no figure with a unit and no decimal but CARLA 1.0's version.
+    assert [f for f in _FIGURE.findall(six) if not re.fullmatch(r"[\d.]+", f)] == [], six
+    assert sorted({f for f in _FIGURE.findall(six) if "." in f}) == ["1.0"], six
+
+
+@NEEDS_TOML
+def test_the_carla10_envelope_holds_its_four_probed_rows_and_no_stand_in():
+    """The frozen carla10 envelope: joint-grid with carla010's margin_target, the carla envelope's keys and no other (no
+    stand_in key), the four rows the PROBED values, each marked in the file, and no `# STAND-IN (` line left anywhere in
+    the file (the STAND-IN paragraph of the header stays); profile 6 is the one profile on it. Its header says how the
+    rows were read and that the reading was chosen before the reads, with no figure with a unit and no decimal but
+    CARLA's versions."""
+    doc = _profiles()
+    env, carla, c010 = doc["envelopes"]["carla10"], doc["envelopes"]["carla"], doc["envelopes"]["carla010"]
+    assert (env["budget"], env["margin_target"]) == ("joint-grid", c010["margin_target"]) == (c010["budget"], 1.2)
+    assert "stand_in" not in env and set(env) == set(carla) == {"budget", "margin_target"} | set(CARLA10_FROZEN)
+    assert {k: env[k] for k in CARLA10_FROZEN} == {k: PROBED[("envelopes.carla10", k)] for k in CARLA10_FROZEN}
+    assert list(doc["envelopes"]).index("carla10") == list(doc["envelopes"]).index("carla010") + 1
+    text = (VSSDIR / "profiles.toml").read_text(encoding="utf-8")
+    assert {k: v for k, v in _probed_lines(text).items() if k[0] == "envelopes.carla10"} == \
+        {("envelopes.carla10", k): env[k] for k in CARLA10_FROZEN}
+    assert not [ln for ln in text.splitlines() if _STAND_IN_MARKER.match(ln)]
+    assert "\n# STAND-IN. An envelope row whose comment block starts with that word is no reading of its vehicle:\n" in text
+    head = " ".join(ln[2:] for ln in text.split("\n[envelopes.carla10]\n", 1)[1].split("\nbudget = ", 1)[0].splitlines())
+    for words in ("CARLA 1.0", "were stand-ins", "no 0.10.0 value goes on the 1.0 path", "Phase 9's C5c read them on the CARLA 1.0 takes",
+                  "carla10_iso.py's delta source", "C5d froze them", "the readings are local, never here",
+                  "since the joint grid evaluates them only there", "chosen before the reads"):
+        assert words in head, (words, head)
+    # As the rows: no figure with a unit, and no decimal but the two CARLA versions ("rule 26" is a name).
+    assert not _TAKE_OR_RECORD.search(head), head
+    figs = _FIGURE.findall(re.sub(r"\brule[- ]26\b", "rule", head))
+    assert [f for f in figs if not re.fullmatch(r"[\d.]+", f)] == [], head
+    assert sorted({f for f in figs if "." in f}) == ["0.10.0", "1.0"], head
+
+
+# What each frozen carla10 row's comment block says after its PROBED line (C5C_PROBED_LINE): what the row bounds and how the
+# rule was read for it (the reading chosen before the reads, which the comments say).
+_C5D_ROW_WORDS = {
+    "steer_rate": ("the delta-skew row", "inside rule 26's window", "the reading chosen before the reads"),
+    "accel_while_steering": ("the v-skew row", "|a_x| on the steered steps", "inside rule 26's window",
+                             "the reading chosen before the reads"),
+    "launch_accel": ("launch from rest", "without the steps below rule 26's window", "the reading chosen before the reads",
+                     "v_tol 1.0 covers launches up to 4 m/s^2 over AGE_MAX"),
+    "understeer_gradient": ("understeer row", "absolute", "extrapolates it linearly up to the a_y bound", "the law's own error"),
+}
+
+
+@NEEDS_TOML
+@pytest.mark.parametrize("row", CARLA10_FROZEN)
+def test_each_frozen_carla10_row_says_what_it_bounds_and_how_its_rule_was_read(row):
+    """In F-c's form: each carla10 row's comment block is exactly C5C_PROBED_LINE (it names the read file, which is
+    local), then what the row bounds and how the carla rows' rule was read for it: the two skew rows inside rule 26's
+    window, the launch without the steps below the window (so the carla launch row's v_tol sentence holds for it too),
+    each by the reading chosen before the reads; the understeer row as an absolute value, carrying the law's own error.
+    The block carries no reading, no take or record name and no figure but the launch block's v_tol sentence, a design
+    sentence held true here for the row, not only present."""
+    text = (VSSDIR / "profiles.toml").read_text(encoding="utf-8").split("\n[envelopes.carla10]\n", 1)[1].split("\n[", 1)[0]
+    lines = text.splitlines()
+    at = [i for i, ln in enumerate(lines) if ln.startswith("%s = " % row)]
+    assert len(at) == 1, (row, at)
+    block, i = [], at[0] - 1
+    while i >= 0 and lines[i].startswith("#"):
+        block.insert(0, lines[i])
+        i -= 1
+    assert block[0] == C5C_PROBED_LINE, block
+    body = " ".join(ln[2:] for ln in block[1:])
+    assert not [words for words in _C5D_ROW_WORDS[row] if words not in body], (row, body)
+    assert "STAND-IN" not in body and "READ (" not in body and not _TAKE_OR_RECORD.search(body), (row, body)
+    figs = _FIGURE.findall(re.sub(r"\brule[- ]26\b", "rule", body))
+    assert figs == (["1.0", "4 m/s^2"] if row == "launch_accel" else []), (row, figs)
+    if row == "launch_accel":
+        doc = _profiles()
+        v_tol, age_s = _p(doc, 6)["v_tol"], doc["age_max_ms"] / 1000.0
+        assert "v_tol %.1f covers launches up to %g m/s^2 over AGE_MAX" % (v_tol, v_tol / age_s) in body, body
+        assert doc["envelopes"]["carla10"]["launch_accel"] * age_s <= v_tol, "the block's v_tol sentence holds for the row"
+
+
+@NEEDS_TOML
+def test_profile_6_compiled_while_its_envelope_holds_a_stand_in_row_is_refused():
+    """The stand-in refusal, after the freeze: the real carla10 envelope holds no stand_in key, so the test sets the
+    list itself (the four rows, as they were until the freeze); compiled profile 6 is then refused by check_profiles
+    (before the venv) and by derive, the message naming the profile, the envelope and its rows; uncompiled beside that
+    list it passes, as it did until the freeze; and with the list emptied, or the key absent (the file as it stands), it
+    compiles."""
+    doc = copy.deepcopy(_profiles())
+    assert "stand_in" not in doc["envelopes"]["carla10"] and _p(doc, 6)["compiled"] is True
+    doc["envelopes"]["carla10"]["stand_in"] = list(CARLA10_FROZEN)
+    want = "profile 6: compiled on envelope carla10, which holds stand-in rows (%s)" % ", ".join(CARLA10_FROZEN)
+    assert want in gen.check_profiles(doc, _dbc())
+    with pytest.raises(gen.Refusal, match=re.escape(want)):
+        gen.derive(doc, _dbc(), SLOT_SIGNALS)
+    _p(doc, 6)["compiled"] = False
+    assert gen.check_profiles(doc, _dbc()) == [] and 6 not in [q["id"] for q in gen.compiled_profiles(doc)]
+    doc["envelopes"]["carla10"]["stand_in"] = []
+    _p(doc, 6)["compiled"] = True
+    assert gen.check_profiles(doc, _dbc()) == [] and 6 in [q["id"] for q in gen.compiled_profiles(doc)]
+    assert gen.check_profiles(_profiles(), _dbc()) == []
+
+
+@NEEDS_TOML
+def test_profile_6s_budget_keeps_its_envelopes_margin_on_the_frozen_rows_with_d8s_bound_narrowed_only_as_needed():
+    """Phase 7 spec 5 item 2: on the PROBED rows and L, profile 6's joint-grid margin must keep the envelope's
+    margin_target; its a_y bound is the widest quarter step from D8's that keeps it, which on these rows is a narrowing
+    (its comment says so): a bound narrowed further than the budget needs, or widened past it or past D8's, is refused
+    here, and tol and v26_hi are not what moved (both profile 5's). The attribution spread follows the budget's k_attr
+    (k_attr - 1 steps): one CARLA step, as README's freeze section says."""
+    doc = _profiles()
+    want = _widest_closing_ay(_with_probed(doc), 6)
+    assert want is not None, "no a_y step closes profile 6's budget: the v26_hi step, then the owner's call"
+    p = _p(doc, 6)
+    assert p["ay26_max"] == want < D8_AY26_MAX and gen.f32_exact(want)
+    wider = copy.deepcopy(doc)
+    _p(wider, 6)["ay26_max"] = want + AY26_STEP
+    assert _one_step_margin(wider, 6) < doc["envelopes"]["carla10"]["margin_target"]
+    assert _one_step_margin(doc, 6) >= doc["envelopes"]["carla10"]["margin_target"]
+    d = gen.derive(doc, _dbc(), SLOT_SIGNALS)
+    b = d["rule26_budget"][6]
+    assert b["method"] == "joint-grid" and b["margin"] >= b["margin_target"] == doc["envelopes"]["carla10"]["margin_target"]
+    assert b["k_attr"] == 2 and d["attribution_spread_ms"][6] == (b["k_attr"] - 1) * doc["carla_step_ms"]
+    assert (p["tol26"], p["v26_hi"]) == (_p(doc, 5)["tol26"], _p(doc, 5)["v26_hi"])
+
+
+@NEEDS_TOML
+def test_profile_6_leaves_every_other_profiles_budget_and_every_shared_constant_as_it_was():
+    """The unchanged set, on the derived side: derived with and without profile 6 and its envelope, profiles 1-5's
+    budgets, spreads and quantisation bounds and every constant shared by all profiles are equal."""
+    doc = _profiles()
+    old = copy.deepcopy(doc)
+    old["profiles"] = [p for p in old["profiles"] if p["id"] != 6]
+    del old["envelopes"]["carla10"]
+    d, before = gen.derive(doc, _dbc(), SLOT_SIGNALS), gen.derive(old, _dbc(), SLOT_SIGNALS)
+    for pid in (1, 2, 3, 4, 5):
+        assert d["rule26_budget"][pid] == before["rule26_budget"][pid], pid
+        assert d["attribution_spread_ms"][pid] == before["attribution_spread_ms"][pid], pid
+        assert d["quant_bound"][pid] == before["quant_bound"][pid], pid
+    assert {k: v for k, v in d.items() if k not in ("rule26_budget", "attribution_spread_ms", "quant_bound")} == \
+        {k: v for k, v in before.items() if k not in ("rule26_budget", "attribution_spread_ms", "quant_bound")}
+
+
+@NEEDS_TOML
+def test_the_carla10_autoware_layer_carries_profile_6s_l():
+    """Run type carla10-autoware's layer is the Wheelbase default its live default's PROBED L names (profile 6's: its L
+    is no stand-in, so the layer stood while the profile was uncompiled, as carla-autoware's did for profile 5 before
+    its freeze), found here independently of generate.py; its layer file and catalogue are outputs, once each, after the
+    WP3b ones, under exactly these names."""
+    doc = _profiles()
+    layer = gen.vehicle_layers(doc)["carla10-autoware"]
+    assert (layer["file"], layer["run_type"], layer["path"]) == (C5_LAYERS[0], "carla10-autoware", "Vehicle.Chassis.Wheelbase")
+    assert (layer["profile_id"], layer["default"], layer["source_vehicle"]) == (6, PROBED[("profiles.6", "l_mm")], "carla10-taxi")
+    assert layer["default"] == _live_l(doc, "carla10-autoware")
+    assert layer["default_from"] == "profiles.toml: l_mm of profile 6, the live-default profile of run type carla10-autoware"
+    body = [ln for ln in gen.render_vehicle_layer(layer).splitlines() if ln and not ln.startswith("#")]
+    assert body == ["Vehicle.Chassis.Wheelbase:", "  default: %d" % layer["default"]]
+    assert layer["default"] != gen.vehicle_layers(doc)["carla-autoware"]["default"], "the 1.0 taxi is not the 0.10.0 one"
+    assert gen.DATABROKER_CATALOGUES["carla10-autoware"] == C5_CATALOGUES["carla10-autoware"]
+    names = list(gen.OUT_FILES)
+    for name in C5_LAYERS + tuple(C5_CATALOGUES.values()):
+        assert names.count(name) == 1, name
+    assert names.index(P8_CATALOGUES["carla-autoware"]) < names.index(C5_CATALOGUES["carla10-autoware"])
+    assert names.index(P8_LAYERS[1]) < names.index(C5_LAYERS[0])
+
+
+@NEEDS_TOML
+def test_the_carla10_autoware_layer_is_refused_while_profile_6_holds_a_stand_in_l():
+    """The generator refuses a live default whose l_mm is a stand-in, which is why L was read before the first
+    generation that names the run type (uncompiled for the case, as a profile with a stand-in is never compiled)."""
+    doc = copy.deepcopy(_profiles())
+    _p(doc, 6).update(stand_in=["l_mm"], compiled=False)
+    assert gen.check_profiles(doc, _dbc()) == []
+    with pytest.raises(gen.Refusal, match=re.escape("profile 6's l_mm is a stand-in")):
+        gen.vehicle_layers(doc)
+
+
+def test_the_readmes_profile_6_section_says_what_was_a_stand_in_and_carries_no_reading():
+    """WP3b's form, in the past tense since profile 6's freeze (F-c's change to profile 5's bullet): README's Profile 6
+    section names the run type, the envelope and the profile the run type's addition left uncompiled on its four
+    stand-ins (a guest built from that generation answers it with reason 8), the freeze that compiled it (the next
+    section), what it does not show; no take or record name and no figure with a unit."""
+    text = (VSSDIR / "README.md").read_text(encoding="utf-8")
+    sec = text.split("\n## Profile 6, run type carla10-autoware (Phase 9)\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(sec.split())
+    for words in ("`carla10-taxi`", "`carla10`", "`carla10-autoware`", "the `carla10` envelope) was **not compiled** by this package",
+                  "reason 8", "were **stand-ins**", "the `carla` envelope's values", "until profile 6's freeze (next section) set each",
+                  "removed `stand_in`", "compiled the profile", "`PROBED`", "It does not show"):
+        assert words in flat, words
+    assert "is **not compiled**" not in flat and "rows are **stand-ins**" not in flat, flat
+    assert not _TAKE_OR_RECORD.search(sec), sec
+    assert [f for f in _FIGURE.findall(sec) if not re.fullmatch(r"[\d.]+", f)] == []
+    for words in ("Five run types now have a live default.", "(no 0.10.0 value goes on the 1.0 path)"):
+        assert words in flat, words
+    # L is read in a CARLA 1.0 probe, delta_max on the takes.
+    for words in ("L from the wheel positions of the physics control in a CARLA 1.0 probe, `delta_max`",
+                  "`delta_max` by profile 5's rule on the takes"):
+        assert words in flat, words
+    assert "reads of the CARLA 1.0 takes" not in flat, flat
+    outputs = " ".join(sec.split("\n- Outputs: ", 1)[1].split("\n\n", 1)[0].split())
+    assert "`uid-baseline.txt`" in outputs, outputs
+    assert "both digests and the twin's allowlist" in outputs, outputs
+    assert "so it was rebuilt from that generation and its pin in `sdv/stack/images.json` re-pinned." in outputs, outputs
+    for words in ("that any stand-in row bounds a CARLA 1.0 drive", "that a 1.0 recording passes under profile 6",
+                  "or that a guest judges anything under it",
+                  "with the a_y bound unnarrowed", "both digests", "a test holds the sigsim, carla and kind 2 outputs",
+                  "which stays the 0.10.0 closed loop's, with profile 5"):
+        assert words in flat, words
+    # The kind 2 paragraph names the freeze as the last kind 4 profile change, and the Tests paragraph names profile 6's.
+    whole = " ".join(text.split())
+    assert "the last kind 4 profile change wrote (profile 6's freeze, below); a test holds each one's sha256." in whole
+    assert "profile 6's stand-ins for `vss_contract.py`" not in whole
+    tests = " ".join(text.split("\n## Tests\n", 1)[1].split("\n## ", 1)[0].split())
+    assert "profile 6 with its `PROBED` values (its freeze, and the stand-in refusal on a list the test sets)" in tests, tests
+
+
+def test_the_readmes_profile_6_frozen_section_carries_no_reading():
+    """README's "Profile 6, frozen" section, in F-c's form: it says the profile is compiled, how the four rows were read
+    (the carla rows' rule, inside rule 26's window, the reading chosen before the reads) and that the readings are
+    local, the a_y bound narrowed by the rule and nothing else moved, the outputs, make ctl-p6's sentence and what the
+    freeze does not show; no reading, no take or record name, no figure with a unit, its only decimal figures are CARLA
+    1.0's version and the carla rows' factor 1.1 (a reading written without its unit would be a third), and its integers
+    are those of its names (an integer reading would be a new one)."""
+    text = (VSSDIR / "README.md").read_text(encoding="utf-8")
+    sec = text.split("\n## Profile 6, frozen (Phase 9)\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(sec.split())
+    for words in ("`carla10-taxi`", "`carla10`", "`carla10-autoware`", "it is **compiled**",
+                  "its envelope's rows were stand-ins and it stayed Python-only",
+                  "every other output and `uid-baseline.txt` are byte for byte",
+                  "`vss_profiles.h` and `COMPILED_PROFILE_IDS` hold it", "answer it with reason 8", "marked `PROBED`",
+                  "(the smallest one-decimal value at least 1.1 times the worst read)", "`sdv/sim/carla10_iso.py`'s delta source",
+                  "inside rule 26's window only", "without the steps below the window", "chosen before the reads were seen",
+                  "fitted locally; the readings are not published.", "names the local read it comes from",
+                  "`tests/test_sdv_vss.py`'s `PROBED`", "the envelope has no `stand_in` list any more",
+                  "narrowed the bound in its quarter steps until the budget kept it, and stopped there",
+                  "Tol, the window, `v_max`, `a_max` and `v_tol` did not move", "one CARLA step (two on the stand-ins)",
+                  "neither digest nor the twin's allowlist moved", "`make ctl-p6`", "`CTL_P6_GEN`"):
+        assert words in flat, words
+    assert sec.startswith("\nProfile 6 is the CARLA 1.0 taxi's"), sec[:80]
+    assert "\nIt does not show that any row bounds a drive beyond the calibration inputs" in sec, sec
+    for words in ("that the narrowed a_y bound is the right one", "that a recording or a guest judges anything under the frozen profile",
+                  "that the understeer row is free of the law's own error (it carries it)",
+                  "or that the reading inside the window is the right one (it is a decision)",
+                  "`vss_profiles.h`, `vss_contract.py` and `manifest.json` changed",
+                  "and needs profile 6's row and kind 2's profile 1 in it"):
+        assert words in flat, words
+    assert not _TAKE_OR_RECORD.search(sec), sec
+    assert [f for f in _FIGURE.findall(sec) if not re.fullmatch(r"[\d.]+", f)] == []
+    assert sorted({f for f in _FIGURE.findall(sec) if "." in f}) == ["1.0", "1.1"]
+    # An integer reading has no unit to show it: the section's integers are those of its names and design words only (the
+    # profile ids, carla10, rule 26, reason 8, kind 2, sha256, arm64).
+    assert {f for f in _FIGURE.findall(sec) if f.isdigit()} <= {"1", "2", "5", "6", "8", "10", "26", "64", "256"}, sec
+    assert text.index("\n## Profile 6, run type carla10-autoware (Phase 9)\n") < text.index("\n## Profile 6, frozen (Phase 9)\n") \
+        < text.index("\n## Tests\n")
+
+
+def test_the_readmes_profile_5_freeze_section_says_its_bridge_rebuild_was_of_that_generation():
+    """Profile 6's freeze moved the generation, so F-c's section, which names the rebuild its own freeze made, says that
+    generation and not this one."""
+    text = (VSSDIR / "README.md").read_text(encoding="utf-8")
+    sec = text.split("\n## Profile 5, frozen (Phase 8 WP3c F-c)\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(sec.split())
+    assert "so it was rebuilt from that generation and its pin in `sdv/stack/images.json` re-pinned;" in flat, flat
+    assert "rebuilt from this generation" not in flat, flat
+
+
+def test_the_generators_docstring_lists_every_output_file():
+    """generate.py's docstring OUTPUTS section names each of OUT_FILES (the 'likewise' lines name the run types' files)."""
+    doc = gen.__doc__ or ""
+    start, end = "\n" "OUTPUTS, into", "\n" "Every output is a pure function"
+    assert start in doc and end in doc
+    outputs = doc.split(start, 1)[1].split(end, 1)[0]
+    assert [n for n in gen.OUT_FILES if n not in outputs] == []
+
+
+def test_the_readmes_profile_6_bridge_sentence_says_what_the_pin_is():
+    """The Profile 6 freeze section's bridge sentence follows sdv/stack/images.json: the past tense only when the bridge
+    pin's contract label is the sha256 of the generated vss_contract.py, the pending form otherwise; it never says how a
+    test ends. (The run type's section says its own rebuild in the past tense, of that generation, whatever the pin is
+    now.)"""
+    contract = REPO / "sdv-out" / "gen" / "vss_contract.py"
+    if not contract.is_file():
+        pytest.skip("no generation in sdv-out/gen (generate.py writes it)")
+    text = (VSSDIR / "README.md").read_text(encoding="utf-8")
+    sec = text.split("\n## Profile 6, frozen (Phase 9)\n", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(sec.split())
+    images = json.loads((REPO / "sdv" / "stack" / "images.json").read_text(encoding="utf-8"))
+    done = "so it was rebuilt from this generation and its pin in `sdv/stack/images.json` re-pinned."
+    pending = "so its arm64 image must be rebuilt from this generation and its pin in `sdv/stack/images.json` re-pinned with it."
+    assert "until then" not in flat and "fails" not in flat, flat
+    if images["bridge"]["labels"]["sdv.kind4.contract_sha256"] == gen.sha256_file(contract):
+        assert done in flat and pending not in flat, flat
+    else:
+        assert pending in flat and done not in flat, flat
 
 
 def test_the_stock_units_yaml_has_every_unit_kind_4_needs():
@@ -2278,15 +2698,16 @@ def test_the_id_file_and_the_can_mapping_keep_their_layers_and_the_ctl_layer_joi
     manifest = json.loads((baseline["out"] / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["vss_tools"]["overlays"] == ["overlay.vspec", "vehicle-sigsim.vspec"]
     cmds = manifest["commands"]
-    assert len(cmds) == 11              # id, json, stock; the ctl layer's id and json; carla's, planning-sim's, carla-autoware's
+    assert len(cmds) == 13              # id, json, stock; the ctl layer's id and json; carla's, planning-sim's, carla-autoware's,
+    #                                     carla10-autoware's (Phase 9)
     for c in cmds[:3]:
         assert not any(s in c for s in ("overlay-ctl", "units-project", "quantities-project")), c
     for c in cmds[:2]:                                                   # the id and json exports, in that order
         assert "-l overlay.vspec -l vehicle-sigsim.vspec " in c, c
     assert " -l " not in cmds[2]                                         # the stock tree has no layer at all
     units = "-u <v6.0>/spec/units.yaml -u units-project.yaml -q <v6.0>/spec/quantities.yaml -q quantities-project.yaml "
-    layers = [l for rt in ("sigsim", "carla") + P8_RUN_TYPES for l in ("vehicle-%s.vspec" % rt,) * 2]
-    for c, kind, layer in zip(cmds[3:], ("export id ", "export json ") * 4, layers, strict=True):
+    layers = [l for rt in ("sigsim", "carla") + P8_RUN_TYPES + C5_RUN_TYPES for l in ("vehicle-%s.vspec" % rt,) * 2]
+    for c, kind, layer in zip(cmds[3:], ("export id ", "export json ") * 5, layers, strict=True):
         assert c.startswith("vspec " + kind) and units in c and "-l overlay.vspec -l overlay-ctl.vspec -l %s " % layer in c, c
     assert not [p for p in ids if p.startswith("Vehicle.DualVm.ControlCommand")]
     assert "Vehicle.DualVm.ControlCommand" not in ids
@@ -2422,20 +2843,21 @@ def test_profiles_4_and_5_are_compiled_into_the_generated_tables(baseline):
     Phase 8's WP3c F-c, profile 5's (make ctl-p5's row-5 guard reads it, and a guest built from this generation judges
     profile 5 instead of answering it with reason 8), each once, its L the profile's PROBED or READ value; vss_contract.py
     lists both compiled, each equal to its profiles.toml row, with both run types' live defaults, profile 4's summed rows at
-    the planning-sim skew, both margins kept, the planning-sim envelope with its skew row and the carla010 envelope with its
-    PROBED rows and no stand-in list; 0 is the one reserved id left."""
+    the planning-sim skew, both margins kept, the planning-sim envelope with its skew row and the carla010 envelope with
+    its PROBED rows and no stand-in list; 0 is the one reserved id left. Since Phase 9's freeze profile 6 is compiled
+    beside them (test_profile_6_is_compiled_into_the_generated_tables_...)."""
     mod, doc, out = baseline["mod"], _profiles(), baseline["out"]
-    assert mod.COMPILED_PROFILE_IDS == (1, 2, 3, 4, 5) and mod.RESERVED_PROFILE_IDS == (0,)
-    assert mod.LIVE_DEFAULT_PROFILE == {"sigsim": 1, "carla": 3, "planning-sim": 4, "carla-autoware": 5}
+    assert mod.COMPILED_PROFILE_IDS == (1, 2, 3, 4, 5, 6) and mod.RESERVED_PROFILE_IDS == (0,)
+    assert mod.LIVE_DEFAULT_PROFILE == {"sigsim": 1, "carla": 3, "planning-sim": 4, "carla-autoware": 5, "carla10-autoware": 6}
     rows = {r["id"]: r for r in mod.PROFILES}
-    assert sorted(rows) == [1, 2, 3, 4, 5]
+    assert sorted(rows) == [1, 2, 3, 4, 5, 6]
     for pid in (4, 5):
         p = _p(doc, pid)
         assert all(rows[pid][k] == p[k] for k in ("l_mm", "v_max", "a_max", "delta_max", "v26_lo", "v26_hi", "tol26", "v_tol")), pid
         assert rows[pid]["compiled"] is p["compiled"] is True and rows[pid]["stand_in"] == () and rows[pid]["envelope"] == p["envelope"]
     assert rows[4]["ay26_max"] is None and rows[5]["ay26_max"] == _p(doc, 5)["ay26_max"]
     macros = _c_macros(out / "vss_profiles.h")
-    assert macros["VSS_PROFILE_COUNT"] == "5u" and macros["VSS_PROFILE_IDS"] == '"1 2 3 4 5"'
+    assert macros["VSS_PROFILE_COUNT"] == "6u" and macros["VSS_PROFILE_IDS"] == '"1 2 3 4 5 6"'
     text = (out / "vss_profiles.h").read_text(encoding="utf-8")
     assert text.count("X(4u, %du, " % READ[("profiles.4", "l_mm")]) == 1 and text.count("X(5u, %du, " % PROBED[("profiles.5", "l_mm")]) == 1
     assert text.count("X(5u,") == 1
@@ -2446,9 +2868,49 @@ def test_profiles_4_and_5_are_compiled_into_the_generated_tables(baseline):
 
 
 @NEEDS_VENV
+def test_profile_6_is_compiled_into_the_generated_tables_and_its_layer_and_catalogue_are_generated(baseline):
+    """Profile 6's freeze (Phase 9; the run type's addition for the layer and catalogue): vss_contract.py lists profile
+    6 compiled, equal to its profiles.toml row (its narrowed a_y bound included), on the carla10 envelope with its
+    PROBED rows and no stand_in list, run type carla10-autoware's live default, its budget keeping the margin with a
+    spread of k_attr - 1 steps; vss_profiles.h holds its row once, its L the PROBED value (a guest built from this
+    generation judges profile 6 instead of answering it with reason 8; make ctl-p6's row-6 guard reads it). The run
+    type's layer file is its rendered layer and its catalogue the sigsim one but for the Wheelbase default, with no
+    dbc2vss; the manifest names both, and outputs covers the two files."""
+    mod, doc, out = baseline["mod"], _profiles(), baseline["out"]
+    row = next(r for r in mod.PROFILES if r["id"] == 6)
+    p = _p(doc, 6)
+    assert all(row[k] == p[k] for k in ("l_mm", "v_max", "a_max", "delta_max", "v26_lo", "v26_hi", "ay26_max", "tol26", "v_tol"))
+    assert row["compiled"] is p["compiled"] is True and row["stand_in"] == () and row["envelope"] == "carla10"
+    assert 6 in mod.COMPILED_PROFILE_IDS and mod.LIVE_DEFAULT_PROFILE["carla10-autoware"] == 6
+    assert "stand_in" not in mod.ENVELOPES["carla10"]
+    assert {k: mod.ENVELOPES["carla10"][k] for k in CARLA10_FROZEN} == {k: PROBED[("envelopes.carla10", k)] for k in CARLA10_FROZEN}
+    assert mod.RULE26_BUDGET[6]["margin"] >= mod.ENVELOPES["carla10"]["margin_target"]
+    assert mod.ATTRIBUTION_SPREAD_MS[6] == (mod.RULE26_BUDGET[6]["k_attr"] - 1) * mod.CARLA_STEP_MS
+    text = (out / "vss_profiles.h").read_text(encoding="utf-8")
+    assert text.count("X(6u, %du, " % PROBED[("profiles.6", "l_mm")]) == 1 and text.count("X(6u,") == 1
+    assert _c_macros(out / "vss_profiles.h")["VSS_PROFILE_IDS"] == '"1 2 3 4 5 6"'
+    rt, layer_file, cat = "carla10-autoware", C5_LAYERS[0], C5_CATALOGUES["carla10-autoware"]
+    want = _live_l(doc, rt)
+    assert (out / layer_file).read_text(encoding="utf-8") == gen.render_vehicle_layer(gen.vehicle_layer(doc, rt))
+    raw = (out / cat).read_bytes()
+    tree = json.loads(raw.decode("utf-8"))
+    node = gen.json_nodes(tree)["Vehicle.Chassis.Wheelbase"]
+    assert (node["type"], node["datatype"], node["unit"], node["default"]) == ("attribute", "uint16", "mm", want)
+    like = json.loads((out / "vss-databroker.json").read_text(encoding="utf-8"))
+    gen.json_nodes(like)["Vehicle.Chassis.Wheelbase"]["default"] = want     # json_nodes gives the tree's own dicts
+    assert tree == like and b"dbc2vss" not in raw and raw == json.dumps(tree, indent=2, sort_keys=True).encode("utf-8")
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["vehicle_layers"][rt] == {k: gen.vehicle_layer(doc, rt)[k] for k in LAYER_KEYS}
+    assert manifest["databroker_catalogues"][rt] == cat
+    for name in (layer_file, cat):
+        data = (out / name).read_bytes()
+        assert manifest["outputs"][name] == {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}, name
+
+
+@NEEDS_VENV
 def test_the_kind_2_contract_leaves_vss_contract_py_and_vss_profiles_h_byte_for_byte(baseline):
     """Spec-2 2.2 (Phase 8 WP1b): vss_contract.py and vss_profiles.h are, byte for byte, what the last kind 4 profile
-    change wrote, beside the kind 2 contract (BASE_KIND4_SHA256: since Phase 8's WP3c F-c the freeze of profile 5; the
+    change wrote, beside the kind 2 contract (BASE_KIND4_SHA256: both since Phase 9's freeze of profile 6; the
     manifest records the same)."""
     out = baseline["out"]
     assert {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in BASE_KIND4_SHA256} == BASE_KIND4_SHA256
@@ -2477,18 +2939,18 @@ def test_the_carla_layer_and_its_databroker_catalogue_are_generated(baseline):
 def test_the_manifest_keeps_its_vehicle_layer_and_names_each_run_types_layer_and_catalogue(baseline):
     """Spec 2.6: `vehicle_layer` stays the sigsim layer's object with today's keys (sdv/stack/stack.py reads it);
     `vehicle_layers` adds the carla layer's with the same keys, `databroker_catalogues` names both catalogues, and
-    `outputs` covers the two new files. Since Phase 8's WP3b both also name the two new run types (spec-2 2.2), and
-    nothing else."""
+    `outputs` covers the two new files. Since Phase 8's WP3b both also name the two new run types (spec-2 2.2), since
+    Phase 9 carla10-autoware too, and nothing else."""
     out, doc = baseline["out"], _profiles()
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     sigsim, carla = gen.vehicle_layer(doc, "sigsim"), gen.vehicle_layer(doc, "carla")
     assert manifest["vehicle_layer"] == {k: sigsim[k] for k in LAYER_KEYS}
     assert manifest["vehicle_layer"]["file"] == "vehicle-sigsim.vspec" and manifest["vehicle_layer"]["profile_id"] == 1
     assert manifest["vehicle_layers"] == dict({"sigsim": manifest["vehicle_layer"], "carla": {k: carla[k] for k in LAYER_KEYS}},
-                                              **{rt: {k: gen.vehicle_layer(doc, rt)[k] for k in LAYER_KEYS} for rt in P8_RUN_TYPES})
+                                              **{rt: {k: gen.vehicle_layer(doc, rt)[k] for k in LAYER_KEYS} for rt in P8_RUN_TYPES + C5_RUN_TYPES})
     assert manifest["vehicle_layers"]["carla"]["default"] == _live_l(doc, "carla")
     assert manifest["databroker_catalogues"] == dict({"sigsim": "vss-databroker.json", "carla": "vss-databroker-carla.json"},
-                                                     **P8_CATALOGUES)
+                                                     **P8_CATALOGUES, **C5_CATALOGUES)
     for name in ("vehicle-carla.vspec", "vss-databroker-carla.json"):
         data = (out / name).read_bytes()
         assert manifest["outputs"][name] == {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}, name
@@ -2561,7 +3023,7 @@ after("%s json export" % RT, tamper)
 
 
 @NEEDS_VENV
-@pytest.mark.parametrize("rt", ["planning-sim", "carla-autoware"])
+@pytest.mark.parametrize("rt", ["planning-sim", "carla-autoware", "carla10-autoware"])
 @pytest.mark.parametrize("patch, expected", [
     (_NEW_LAYER_MOVES_A_UID, "Vehicle.Chassis.Wheelbase: the vehicle layer vehicle-%s.vspec moved its staticUID from the stock tree's"),
     (_NEW_LAYER_DEFAULT_LOST, "Vehicle.Chassis.Wheelbase: default 0 in the mapping JSON, the vehicle layer vehicle-%s.vspec sets"),

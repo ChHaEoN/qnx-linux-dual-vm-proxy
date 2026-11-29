@@ -1448,6 +1448,12 @@ def test_p15_attribution_against_the_profiles_generated_spread():
     assert pid5 in C.COMPILED_PROFILE_IDS and spread5 == (C.RULE26_BUDGET[pid5]["k_attr"] - 1) * C.CARLA_STEP_MS > 0
     c5 = core(cfg(profile_id=pid5))
     assert _attributed(c5, 2 * spread5)[0] is False and _attributed(c5, 2 * spread5 + 2)[0] is True  # spread: no, + 1 ms: yes
+    # Profile 6 (compiled at its freeze): joint-grid as profile 5, its spread (k_attr - 1) CARLA steps of its own budget.
+    pid6 = C.LIVE_DEFAULT_PROFILE["carla10-autoware"]
+    spread6 = C.ATTRIBUTION_SPREAD_MS[pid6]
+    assert pid6 in C.COMPILED_PROFILE_IDS and spread6 == (C.RULE26_BUDGET[pid6]["k_attr"] - 1) * C.CARLA_STEP_MS > 0
+    c6 = core(cfg(profile_id=pid6))
+    assert _attributed(c6, 2 * spread6)[0] is False and _attributed(c6, 2 * spread6 + 2)[0] is True  # spread: no, + 1 ms: yes
 
 
 @tsv.NEEDS_TOML
@@ -1809,10 +1815,10 @@ def _refused(match, contract=None, **kw):
 
 
 def test_p17_the_bridge_refuses_a_profile_that_is_0_or_not_in_the_generated_table():
-    """The bridge refuses profile 0, an id no generated row defines, one past a byte, a generated row the guest's table does
-    not carry (each generated uncompiled row, none since Phase 8's WP3c F-c compiled profile 5, and a synthetic one, which
-    holds the refusal whatever a freeze compiles), an unknown mode and a declared wheelbase that is not the profile's L;
-    every compiled profile binds, profile 5 among them."""
+    """The bridge refuses profile 0, an id no generated row defines, one past a byte, a generated row the guest's table
+    does not carry (each generated uncompiled row, none since Phase 9's freeze compiled profile 6, and a synthetic one,
+    which holds the refusal whatever a freeze compiles), an unknown mode and a declared wheelbase that is not the
+    profile's L; every compiled profile binds, profiles 5 and 6 among them."""
     ids = {r["id"] for r in C.PROFILES}
     absent = next(i for i in range(1, 256) if i not in ids)
     _refused("reserved and never bound", profile_id=0)
@@ -1820,7 +1826,8 @@ def test_p17_the_bridge_refuses_a_profile_that_is_0_or_not_in_the_generated_tabl
     if 255 not in ids:
         _refused("not in the generated profile table", profile_id=255)
     _refused("not a profile id", profile_id=256)
-    # Generated but uncompiled rows (profile 5 from Phase 8's WP3b until WP3c F-c compiled it; none since) are refused.
+    # Generated but uncompiled rows (profile 5 from Phase 8's WP3b until WP3c F-c compiled it, profile 6 from its
+    # addition in Phase 9 until its freeze; none since) are refused.
     for uncompiled in [r["id"] for r in C.PROFILES if not r["compiled"]]:
         _refused("generated but not compiled", profile_id=uncompiled, source_vehicle=vehicle(uncompiled))
     # Profile 5 binds, as every compiled profile does, with its own L as the declared vehicle's wheelbase.
@@ -1829,6 +1836,10 @@ def test_p17_the_bridge_refuses_a_profile_that_is_0_or_not_in_the_generated_tabl
         tables, problems = vb.bind(cfg(free_port(), profile_id=pid), C)
         assert problems == [] and tables is not None and tables.profiles[pid].l_mm == vehicle(pid)["wheelbase_mm"], (pid, problems)
     _refused("not profile 5's L", profile_id=5, source_vehicle=dict(vehicle(5), wheelbase_mm=vehicle(5)["wheelbase_mm"] + 1))
+    # Profile 6 binds too, with its own L (the CARLA 1.0 taxi's), and refuses another, profile 5's among them.
+    assert 6 in C.COMPILED_PROFILE_IDS, "Phase 9's freeze compiled profile 6"
+    _refused("not profile 6's L", profile_id=6, source_vehicle=dict(vehicle(6), wheelbase_mm=vehicle(6)["wheelbase_mm"] + 1))
+    _refused("not profile 6's L", profile_id=6, source_vehicle=dict(vehicle(6), wheelbase_mm=vehicle(5)["wheelbase_mm"]))
     syn, sid = tsf.uncompiled_contract()                                                 # and a synthetic one, whatever a freeze compiles
     srow = syn.PROFILES[-1]
     _refused("profile %d is generated but not compiled" % sid, contract=syn, profile_id=sid,
