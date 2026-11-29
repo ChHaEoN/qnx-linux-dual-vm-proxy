@@ -50,9 +50,10 @@
 #
 # PROBED. A value whose comment block starts with that word is set from a CARLA probe (Phase 7's
 # WP0; Phase 8's WP9a for profile 5, and Phase 8's WP3c F-c for the carla010 envelope's rows, read on
-# WP9's P3 drives; the readings are in the local notes, never here): it is held only on its line here,
-# tests/test_sdv_vss.py's PROBED holds the same value, and a re-read changes those two places and
-# regenerates.
+# WP9's P3 drives; Phase 9's C5r1 for profile 6, read on a CARLA 1.0 probe and the CARLA 1.0 takes,
+# and Phase 9's C5c for the carla10 envelope's rows, read on the CARLA 1.0 takes; the readings are in
+# the local notes, never here): it is held only on its line here, tests/test_sdv_vss.py's PROBED
+# holds the same value, and a re-read changes those two places and regenerates.
 #
 # READ. A value whose comment block starts with that word is READ from the planning stack (Phase 8's
 # WP4a, its facts named "W4 <id>"; the readings are in the local notes): it is held only on its line
@@ -61,7 +62,8 @@
 #
 # STAND-IN. An envelope row whose comment block starts with that word is no reading of its vehicle:
 # the envelope lists it in its stand_in, and no profile on that envelope may be compiled until a
-# freeze (Phase 8's WP3c) replaces it with a read value and empties the list.
+# freeze (Phase 8's WP3c; Phase 9's C5d for the carla10 envelope) replaces it with a read value and
+# removes or empties the list.
 
 format = 1
 
@@ -232,6 +234,34 @@ launch_accel = 0.8
 # The understeer row: the absolute rule-26 residual against a_y on steady steps. The joint grid
 # extrapolates it linearly up to the a_y bound; it carries the law's own error.
 understeer_gradient = 4.8
+
+[envelopes.carla10]
+# The CARLA 1.0 taxi (Phase 9's CARLA 1.0 switch, C5), joint-grid as the carla envelope, with the same
+# margin_target. Its four rows were stand-ins (the carla envelope's values: no 0.10.0 value goes on the
+# 1.0 path) until Phase 9's C5c read them on the CARLA 1.0 takes, by the carla rows' rule through
+# carla10_iso.py's delta source (the road-wheel angle from the applied steer and the speed, as the
+# recordings carry it), and C5d froze them; the readings are local, never here. The two skew rows were
+# read inside rule 26's window only, since the joint grid evaluates them only there, and the launch
+# without the first steps from rest, which lie below the window; that reading of the rule was chosen
+# before the reads were seen (for the carla010 envelope it was chosen after them).
+budget = "joint-grid"
+margin_target = 1.2
+# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree).
+# The steering rate at the road wheel, the delta-skew row; read inside rule 26's window (the reading
+# chosen before the reads).
+steer_rate = 27.1
+# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree).
+# Longitudinal acceleration while steering, the v-skew row (|a_x| on the steered steps, as the carla
+# row's was computed); read inside rule 26's window (the reading chosen before the reads).
+accel_while_steering = 1.2
+# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree).
+# The launch from rest (no take reversed), without the steps below rule 26's window (the reading
+# chosen before the reads). v_tol 1.0 covers launches up to 4 m/s^2 over AGE_MAX.
+launch_accel = 1.2
+# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree).
+# The understeer row: the absolute rule-26 residual against a_y on steady steps. The joint grid
+# extrapolates it linearly up to the a_y bound; it carries the law's own error.
+understeer_gradient = 4.3
 
 # Profiles (spec 5.2). p[1] is an opaque key: ids are small integers assigned in the order profiles
 # are defined and never reused; a retired id stays retired so every record stays readable. One
@@ -405,6 +435,42 @@ ay26_max = 2.0
 tol26 = 8.0
 v_tol = 1.0
 live_default_for = ["carla-autoware"]
+
+[[profiles]]
+id = 6
+source_vehicle = "carla10-taxi"
+limit_set = "nominal"
+envelope = "carla10"
+# CARLA 1.0's taxi (Phase 9, the CARLA 1.0 switch's C5; run type carla10-autoware, which encode10.py
+# writes). Frozen and compiled (Phase 9 C5d): in vss_profiles.h, so a guest image built from this
+# generation judges carla10-autoware recordings under it (make ctl-p6's image needs this row), and its
+# L is the carla10-autoware vehicle layer's Wheelbase default. Its L and delta_max, and the envelope's
+# rows its budget rests on, are PROBED (see the header).
+compiled = true
+stand_in = []
+# PROBED (Phase 9 C5r1, its read L.json, in the project's local design notes, not in this tree): the
+# taxi's wheelbase, the front-axle midpoint to the rear-axle midpoint of the physics control's wheel
+# positions (N1b's method), rounded to the nearest mm.
+l_mm = 2916
+# Profile 5's design values (D7), carried over: none of these is a reading of the 1.0 taxi.
+v_max = 40.0
+a_max = 10.0
+# PROBED (Phase 9 C5r1, its read L.json, in the project's local design notes, not in this tree):
+# min(57, ceil(the front wheels' max_steer_angle + 5)), whole degrees, profile 5's rule; the cap binds.
+delta_max = 57.0
+# As profile 5 (design values, carried over).
+v26_lo = 1.0
+v26_hi = 10.0
+# D8's value for profile 3, by the same rule (Phase 7 spec 5 item 2): narrowed in steps of 0.25 (then
+# v26_hi in steps of 1 m/s), never tol, only as far as the joint-grid budget needs to keep the
+# envelope's margin_target. On the PROBED rows above it was narrowed by that rule (Phase 9 C5d),
+# v26_hi did not move, and the same rule sets it again if a re-read changes them; the budget on these
+# rows is in C5c's envelope.json, in the project's local design notes.
+ay26_max = 1.25
+# As profile 5 (design values, carried over; spec 7.4: tol never moves).
+tol26 = 8.0
+v_tol = 1.0
+live_default_for = ["carla10-autoware"]
 
 # Reserved ids: never bound in this table. 0 so a frame that forgot its profile is rejected with 8,
 # never judged against a default. (4 was reserved for the planning-sim vehicle until Phase 8's WP3b

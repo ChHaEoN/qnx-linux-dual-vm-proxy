@@ -35,7 +35,8 @@ or nothing:
 | `vss-databroker.json` | the same catalogue with the `ControlCommand` layer and without `dbc2vss`: the databroker's `--vss` catalogue for run type `sigsim` (the stack's). The stack starts the databroker on this file (`sdv/stack/stack.py`, `--vss`); the CAN mapping no longer serves the same nodes (it carries no `ControlCommand`), so it is not interchangeable with it |
 | `vss-databroker-carla.json` | the databroker catalogue exported with run type `carla`'s vehicle layer instead: `vss-databroker.json` but for the Wheelbase default |
 | `vss-databroker-planning-sim.json`, `vss-databroker-carla-autoware.json` | the same for run types `planning-sim` (Autoware's planning simulator; the stack's `ros` feed, Phase 8 WP3d) and `carla-autoware` (the CARLA 0.10.0 closed loop, Phase 8.5): `vss-databroker.json` but for the Wheelbase default |
-| `vehicle-sigsim.vspec`, `vehicle-carla.vspec`, `vehicle-planning-sim.vspec`, `vehicle-carla-autoware.vspec` | the per-vehicle layers (kind 4 wire specification 5.6 and 14.5; Phase 2 design decision g), one per run type with a live default: one node, `Vehicle.Chassis.Wheelbase` with its catalogue `default:` set to the L of that run type's live-default profile in `profiles.toml`, loaded after the overlay. VSS 6.0's default is 0, and the databroker serves an attribute's catalogue default, so without the layer a broker-mode claim bridge reads 0 and refuses to start. A databroker serves one Wheelbase, so each layer has its own catalogue. Generated, never written by hand: the value is the profile's, so it is no literal anywhere. `default` is not a staticUID input, and the generator checks, on each layer's own exports, that the node keeps the stock tree's staticUID and that the default reached the JSON |
+| `vss-databroker-carla10-autoware.json` | the same for run type `carla10-autoware` (the CARLA 1.0 closed loop, Phase 9): `vss-databroker.json` but for the Wheelbase default |
+| `vehicle-sigsim.vspec`, `vehicle-carla.vspec`, `vehicle-planning-sim.vspec`, `vehicle-carla-autoware.vspec`, `vehicle-carla10-autoware.vspec` | the per-vehicle layers (kind 4 wire specification 5.6 and 14.5; Phase 2 design decision g), one per run type with a live default: one node, `Vehicle.Chassis.Wheelbase` with its catalogue `default:` set to the L of that run type's live-default profile in `profiles.toml`, loaded after the overlay. VSS 6.0's default is 0, and the databroker serves an attribute's catalogue default, so without the layer a broker-mode claim bridge reads 0 and refuses to start. A databroker serves one Wheelbase, so each layer has its own catalogue. Generated, never written by hand: the value is the profile's, so it is no literal anywhere. `default` is not a staticUID input, and the generator checks, on each layer's own exports, that the node keeps the stock tree's staticUID and that the default reached the JSON |
 | `vss_contract.h` | the monitor's contract: the five kind 4 slots' staticUIDs, the catalogue digest, AGE_MAX, the conversion constants |
 | `vss_profiles.h` | the compiled profiles as an X-macro table (profiles with stand-in values stay out) |
 | `vss_contract.py` | the same for Python, plus A, the step, the envelope rows and every derived constant: the simulator feeder's pacing interval and repeat cap, the gap onset and honest-22 real-time factors, the rule-26 spread thresholds, each profile's rule-26 budget and attribution spread |
@@ -138,7 +139,7 @@ window. Both are compiled. A profile with stand-in values is never compiled: it 
 only. The kind 4 outputs and the kind 4 digest do not depend on any kind 2 input:
 `vss_contract.h`, the vehicle layers, `vss-can-mapping.json` and `vss-ids.vspec` are byte for byte what
 the tree generated before the layer joined, and `vss_profiles.h` and `vss_contract.py` are what the
-last kind 4 profile change wrote (profile 5's freeze, below); a test holds each one's sha256. `make ctl`
+last kind 4 profile change wrote (profile 6's freeze, below); a test holds each one's sha256. `make ctl`
 (the monitor's Makefile) and `build-monitor-native.sh` with `MONITOR_EXT_KINDS=0x14` build the ctl
 monitor from these headers; `make ctl` stops on a generation whose `vss_profiles.h` holds no profile 4
 row, which this one holds.
@@ -244,7 +245,7 @@ it stayed Python-only. The freeze changed:
 - outputs: `vss_profiles.h`, `vss_contract.py` and `manifest.json` changed; every other output and
   `uid-baseline.txt` are byte for byte what the tree generated before (a test holds the sigsim, carla
   and kind 2 outputs' sha256), and neither digest nor the twin's allowlist moved. The claim bridge's
-  image bakes in `vss_contract.py`, so it was rebuilt from this generation and its pin in
+  image bakes in `vss_contract.py`, so it was rebuilt from that generation and its pin in
   `sdv/stack/images.json` re-pinned;
 - `make ctl-p5` (the monitor's Makefile) builds profile 5's guest monitor from the generation
   `CTL_P5_GEN` names, and needs profile 5's row and kind 2's profile 1 in it, which this generation
@@ -255,6 +256,73 @@ of the law's own error (it carries it), that a recording or a
 guest judges anything under the frozen profile (the package judged none), or that the reading inside
 the window is the right one (it is a decision).
 
+## Profile 6, run type carla10-autoware (Phase 9)
+
+Five run types now have a live default. `carla10-autoware` is the CARLA 1.0 closed loop (Phase 9's
+CARLA 1.0 switch): its recordings are written by `sdv/carla10/encode10.py`, a generator of its own, so
+it is a run type of its own beside `carla-autoware`, which stays the 0.10.0 closed loop's, with
+profile 5. Its layer carries profile 6's L, so its catalogue `vss-databroker-carla10-autoware.json` is
+`vss-databroker.json` but for the Wheelbase default.
+
+- **Profile 6** (`carla10-taxi`, the `carla10` envelope) was **not compiled** by this package: it
+  was in `vss_contract.py` only, and a guest built from that generation answers it with reason 8; a
+  recording made meanwhile was judged in Python by profile 6's own row and says it is not compiled.
+  Its L and `delta_max` are `PROBED` from Phase 9's reads (L from the wheel positions of the physics
+  control in a CARLA 1.0 probe, `delta_max` by profile 5's rule on the takes), each held only on its
+  line in `profiles.toml` and once in `tests/test_sdv_vss.py`'s `PROBED`; its other values are
+  profile 5's design values, carried over, none read for the 1.0 taxi.
+- The `carla10` envelope's four rows were **stand-ins**, the `carla` envelope's values (no 0.10.0 value
+  goes on the 1.0 path), listed in its `stand_in` and marked `STAND-IN`, until profile 6's freeze
+  (next section) set each by the `carla` rows' rule, removed `stand_in`, applied the a_y narrowing
+  rule again and compiled the profile. On the stand-ins the joint-grid budget kept the envelope's
+  `margin_target` with the a_y bound unnarrowed.
+- Outputs: `vss_contract.py` and `manifest.json` changed, and the layer and catalogue above are new;
+  `vss_profiles.h`, every other output, `uid-baseline.txt`, both digests and the twin's allowlist are
+  byte for byte what the tree generated before (a test holds the sigsim, carla and kind 2 outputs' and
+  `vss_profiles.h`'s sha256). The claim bridge's arm64 image bakes in `vss_contract.py`, so it was
+  rebuilt from that generation and its pin in `sdv/stack/images.json` re-pinned.
+
+It does not show that any stand-in row bounds a CARLA 1.0 drive (they are placeholders, never a
+reading of the taxi), that a 1.0 recording passes under profile 6, or that a guest judges anything
+under it.
+
+## Profile 6, frozen (Phase 9)
+
+Profile 6 is the CARLA 1.0 taxi's (`carla10-taxi`, the `carla10` envelope, run type `carla10-autoware`'s
+live default). From the run type's addition until this freeze its envelope's rows were stand-ins and
+it stayed Python-only. The freeze changed:
+
+- it is **compiled**: `vss_profiles.h` and `COMPILED_PROFILE_IDS` hold it, so a guest image built from
+  this generation judges carla10-autoware recordings under it (images built before the freeze answer
+  it with reason 8); the carla10-autoware layer carries its L as before;
+- the `carla10` envelope's four rows are marked `PROBED` in `profiles.toml`, each by the `carla` rows'
+  rule (the smallest one-decimal value at least 1.1 times the worst read) on the CARLA 1.0 takes, with
+  the road-wheel angle from `sdv/sim/carla10_iso.py`'s delta source, the one the recordings use. The
+  budget's two skew rows, the steering rate and the acceleration while steering, were read inside
+  rule 26's window only, the speeds at which the joint grid evaluates them, and the launch row without
+  the steps below the window; that reading of the rule was chosen before the reads were seen. The rows
+  were fitted locally; the readings are not published. Each row's comment names the local read it
+  comes from, and each is held only on its line there and once in `tests/test_sdv_vss.py`'s `PROBED`;
+  the envelope has no `stand_in` list any more;
+- its a_y bound is the owner's value as the narrowing rule leaves it: on the frozen rows the joint-grid
+  budget kept less than the envelope's `margin_target` at the owner's value, so the rule narrowed the
+  bound in its quarter steps until the budget kept it, and stopped there. Tol, the window, `v_max`,
+  `a_max` and `v_tol` did not move. Its attribution spread is now one CARLA step (two on the
+  stand-ins), which the bridge reads per profile;
+- `make ctl-p6` (the monitor's Makefile) builds profile 6's guest monitor from the generation
+  `CTL_P6_GEN` names, and needs profile 6's row and kind 2's profile 1 in it, which this generation
+  holds;
+- outputs: `vss_profiles.h`, `vss_contract.py` and `manifest.json` changed; every other output and
+  `uid-baseline.txt` are byte for byte what the tree generated before (a test holds the sigsim, carla
+  and kind 2 outputs' sha256), and neither digest nor the twin's allowlist moved. The claim bridge's
+  image bakes in `vss_contract.py`, so it was rebuilt from this generation and its pin in
+  `sdv/stack/images.json` re-pinned.
+
+It does not show that any row bounds a drive beyond the calibration inputs, that the understeer row is
+free of the law's own error (it carries it), that the narrowed a_y bound is the right one (it is the
+rule's, a design decision), that a recording or a guest judges anything under the frozen profile (the
+package judged none), or that the reading inside the window is the right one (it is a decision).
+
 Repeated runs over the same inputs are byte-identical: no output carries a timestamp, an absolute path
 or run state.
 
@@ -263,9 +331,10 @@ or run state.
 `tests/test_sdv_vss.py`. The pure checks (FNV-1 vectors, the DBC reader, the profile invariants and
 their constants, the derived constants and the margin refusal, profile 3's freeze and its `PROBED`
 values, profiles 4 and 5 with their `READ` and `PROBED` values (profile 5's freeze, and the stand-in
-refusal on a list the test sets), the planning-sim skew and the two refusals beside it, the per-run-type
-layers, the sha256, commit, `.fidl` and early profile-file refusals, the
-forbidden digests, the venv check on a fake venv, the drift rules and `uid-baseline.txt` itself) run
+refusal on a list the test sets), profile 6 with its `PROBED` values (its freeze, and the stand-in
+refusal on a list the test sets), the planning-sim skew and the two refusals beside it, the
+per-run-type layers, the sha256, commit, `.fidl` and early profile-file refusals, the forbidden
+digests, the venv check on a fake venv, the drift rules and `uid-baseline.txt` itself) run
 anywhere with Python 3.11 or later (the fake venv's python is a `#!/bin/sh` shim, so those tests need a
 POSIX shell and skip on Windows). The generation tests need the venv above and skip cleanly without it;
 none of them may rewrite the committed baseline, and each run that accepts a change is given a copy.

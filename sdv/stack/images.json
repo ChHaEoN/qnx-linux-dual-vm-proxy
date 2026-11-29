@@ -90,14 +90,14 @@
   "bridge": {
     "about": "The claim bridge's arm64 image (sdv/bridge/build_image.py --arch arm64; SDV Phase 3 WP0), here and not under local, which build_local builds whole. It bakes in the generated contract: the labels are the generation it was built from, so a new generation means a rebuild and a new pin.",
     "arm64": {
-      "id": "sha256:942a547bfae49b443d11983cb7aad4b1056806cdeb302fdbd9240e025d8a0fa7",
-      "config_digest": "sha256:a6f0a090f123a55645aabff00da2cad8fd49fcd6ab1feae8cb8d349bea51011d",
+      "id": "sha256:096e22735253892e2f2a1f12ad2bdfefc8813b25d0ddc13dc7e2081096494ec9",
+      "config_digest": "sha256:f8c4556ca5dad7de1372eb10d8abcddb33368317f43a3998c919a47fe41f8a08",
       "tag": "sdv-local/vss-claim-bridge:0.1.0-arm64",
       "lock": "sdv/bridge/requirements.aarch64.lock"
     },
     "labels": {
       "sdv.kind4.catalog_digest": "0x4D68EA68",
-      "sdv.kind4.contract_sha256": "70604d3dae589fb98e92bdb4e050b0637996f72483fecae00077ef34174deee5",
+      "sdv.kind4.contract_sha256": "efc0d9983addf3ed52c2d628cc047868fa565b2945849718b48b492d67d2d27e",
       "sdv.kind4.dbc_sha256": "531b9369996fbd133ee2e94a2fe434900a485436338e96ea3515e1c6142907e0"
     }
   },

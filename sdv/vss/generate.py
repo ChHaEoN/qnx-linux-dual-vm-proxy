@@ -35,12 +35,14 @@ OUTPUTS, into --out (default <repo>/sdv-out/gen, ignored by git), all or nothing
   vss-databroker-carla.json  the databroker catalogue exported with run type carla's vehicle layer instead
   vss-databroker-planning-sim.json, vss-databroker-carla-autoware.json
                          likewise with run type planning-sim's and carla-autoware's (Phase 8 WP3b)
+  vss-databroker-carla10-autoware.json
+                         likewise with run type carla10-autoware's (Phase 9's CARLA 1.0 switch, C5b1)
   vehicle-sigsim.vspec   the per-vehicle layers, one per run type with a live default (VEHICLE_RUN_TYPES),
   vehicle-carla.vspec    generated from profiles.toml and loaded after the overlay: Vehicle.Chassis.Wheelbase's
-  vehicle-planning-sim.vspec, vehicle-carla-autoware.vspec
+  vehicle-planning-sim.vspec, vehicle-carla-autoware.vspec, vehicle-carla10-autoware.vspec
                          catalogue default = the L of that run type's live-default profile (wire spec 5.6,
-                         14.5; Phase 2 design decision g; Phase 7 WP2; Phase 8 WP3b). The first three files and the
-                         manifest's vehicle_layer carry the sigsim layer, which the stack reads
+                         14.5; Phase 2 design decision g; Phase 7 WP2; Phase 8 WP3b; Phase 9 C5b1). The first three
+                         files and the manifest's vehicle_layer carry the sigsim layer, which the stack reads
   vss_contract.h         the monitor's contract: slot UIDs, catalogue digest, AGE_MAX, constants
   vss_profiles.h         the compiled profiles as an X-macro table
   vss_contract.py        the same for Python, plus every value the monitor never uses and every
@@ -233,12 +235,14 @@ M_PER_MM = 1.0 / 1000.0
 # they did when a generation had one layer (the stack reads them); the others add their layer file and
 # databroker catalogue beside them. Phase 8's WP3b adds planning-sim (Autoware's planning simulator, profile 4)
 # and carla-autoware (the CARLA 0.10.0 closed loop, profile 5), after the two before them (the Phase 8
-# specification, 2.1 and 2.2).
-VEHICLE_RUN_TYPES = ("sigsim", "carla", "planning-sim", "carla-autoware")
+# specification, 2.1 and 2.2); Phase 9's C5b1 adds carla10-autoware (the CARLA 1.0 closed loop, whose recordings
+# encode10.py writes, profile 6) after them.
+VEHICLE_RUN_TYPES = ("sigsim", "carla", "planning-sim", "carla-autoware", "carla10-autoware")
 CATALOGUE_RUN_TYPE = "sigsim"
 DATABROKER_CATALOGUES = {"sigsim": "vss-databroker.json", "carla": "vss-databroker-carla.json",
                          "planning-sim": "vss-databroker-planning-sim.json",
-                         "carla-autoware": "vss-databroker-carla-autoware.json"}
+                         "carla-autoware": "vss-databroker-carla-autoware.json",
+                         "carla10-autoware": "vss-databroker-carla10-autoware.json"}
 WHEELBASE_PATH = "Vehicle.Chassis.Wheelbase"
 WHEELBASE_UNIT = "mm"           # the unit of a profile's l_mm (profiles.toml UNITS); the node must carry it
 VEHICLE_LAYER = "vehicle-%s.vspec" % CATALOGUE_RUN_TYPE
