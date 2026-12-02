@@ -49,6 +49,7 @@ twin, `apply` refuses it as not ours and names the owner's choice: delete it by 
 | `verify-gone [STEP]` | Read-only: nothing recorded is found by name, no listing holds a name the baseline lacks, the tag query is empty. A listing that says there is more of it is refused, here as in every read. A step that has no read at all is said so, never "not found". |
 | `branch-scan` | Each literal of the state searched in the files git tracks or does not ignore, in the history's patches and in the commit messages. The one command that runs git. |
 | `exit-checks` | The exit's read-only checks, each reduced to a count or a shape, redacted into a capture directory. |
+| `spend` | With `TWIN_BUDGET=1` (below, "The twin-only budget"): read-only, the twin-only budget's spend against the cap of US$10. Sends the caller's read, `budgets describe-budget` and one `ce get-cost-and-usage` (the month to date, unblended, under the twin's tag, by service), and nothing else. Prints the budget's state and approved render, the period and the cap, the actual and its share of the cap, the forecast, when the budget was last changed (Budgets gives no time for its amounts), the cost by service under the tag, the twin's services not seen under it, and a verdict in four bands, at a half, four fifths and the whole of the cap (`SPEND_BANDS`). Refused, each by its name and with no value, on a budget not recorded `verified`, a render that is not the one the budget was approved under, a budget that reads otherwise than its render, an amount not in USD or not a decimal string, and a reply that says there is more. Never prints the account, a name of the names file, the notice address or an ARN. |
 
 `--rehearsal` gives the same commands the rehearsal's set: the kinds that need no service role, under the
 prefix and two more letters, in a state of their own.
@@ -615,6 +616,32 @@ the account (IAM's reading of either role, of a list in the breaker role or of a
 three exclusive attachments and three policies); what the service answers to `update-function-configuration` or its
 wait, or reports while an update is in progress or after one fails; that the breaker's counted time holds in the
 runtime; the fleet's traffic, or whether the shadow alarm trips under it; any cost or any timing.
+
+## The twin-only budget
+
+**Nothing of it is there until its key is given**: without `TWIN_BUDGET`, or with `TWIN_BUDGET=0`, every render, every
+hash, the table's order, `plan` and the operator role's inline policy are as before (`tests/test_sdv_cloud_budget.py`
+holds them to `tests/test_sdv_cloud.py`'s pins). `TWIN_BUDGET=1` adds two steps right after the operator role's, both
+the owner's to make by hand from their render, and the command `spend`. The key is bound once one of the two is
+recorded, and the stop is not held to it.
+
+| step | what |
+|---|---|
+| `operator-budget-policy` | The operator role's managed policy, `<TWIN_OPERATOR_ROLE>-budget-read`, reads only: `budgets:ViewBudget` on the twin's budget, `iam:ListAttachedRolePolicies` on the operator role, `iam:GetPolicy` and `iam:GetPolicyVersion` on itself, `ce:GetCostAndUsage` on `*`. The owner makes it from the render and attaches it to the operator role; `apply` reads it and records `verified` only when its document is the render and the role's attached managed policies are this one alone (another is named by its count). Its own reads denied mean that it is not attached (or that its document does not grant them), and say so. The inline policy does not move. |
+| `budget` | The monthly cost budget `<TWIN_PREFIX>-twin`: US$10, unblended, credits and refunds left out, one filter on the twin's cost-allocation tag, three actual alerts, at a half, four fifths and the whole of the limit (`BUDGET_ALERTS`), by e-mail to `TWIN_NOTICE_ADDRESS`, no forecast alert. Held by its hash: `apply budget` prints the render and its hash and writes `<state>/budget-by-hand.txt`, the owner's one CLI line (its content never printed), and reads nothing; the owner runs that line under the owner's own identity; `apply budget --approve budget:HASH` then reads the budget back as the operator role (one printing, one run) and records `verified` with the approved hash only when every field reads as rendered, each field that differs named by its field and never by its value. No call of twinctl writes to Budgets. |
+
+`plan` holds every new read to the inline and the managed policy as one set, and gives the owner's line to the CLI too,
+held to neither. `status` says each step as `read, as rendered`, `differs (<fields>)`, `not found` or `not read (denied)`,
+never an amount, and reads neither in a trip's proof. `teardown` deletes neither, and names both as the owner's to remove
+by hand, the budget first; `verify-gone` reads each by name (the budget also once its render was printed, before any
+approval) and records each deleted once it is read as gone, the policy only after the budget.
+Every Budgets and Cost Explorer call carries `--region us-east-1`, and every Budgets call `--account-id`. The forms are
+the AWS CLI's own service models' and examples' (2.35.1), read offline; what they do not settle is from memory.
+
+What these tests do **not** demonstrate: anything of the account (what Budgets, IAM and Cost Explorer answer, whether
+the tag catches the twin's whole cost: a charge AWS does not attribute to a tagged resource is outside it), the bill,
+the spend as it happens (Budgets follows billing data at least once a day), or that the cap is held: a budget alerts,
+and cuts nothing.
 
 ## What it is not
 

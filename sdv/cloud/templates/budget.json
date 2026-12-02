@@ -1,0 +1,18 @@
+{
+  "BudgetName": "@@BUDGET_NAME@@",
+  "BudgetLimit": {
+    "Amount": "@@CAP_USD@@",
+    "Unit": "USD"
+  },
+  "BudgetType": "COST",
+  "TimeUnit": "MONTHLY",
+  "CostFilters": {
+    "TagKeyValue": [
+      "@@COST_TAG_FILTER@@"
+    ]
+  },
+  "CostTypes": {
+    "IncludeCredit": false,
+    "IncludeRefund": false
+  }
+}

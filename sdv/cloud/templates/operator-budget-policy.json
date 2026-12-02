@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadTheTwinBudget",
+      "Effect": "Allow",
+      "Action": "budgets:ViewBudget",
+      "Resource": "@@BUDGET_ARN@@"
+    },
+    {
+      "Sid": "ReadTheOperatorRolesAttachments",
+      "Effect": "Allow",
+      "Action": "iam:ListAttachedRolePolicies",
+      "Resource": "@@OPERATOR_ROLE_ARN@@"
+    },
+    {
+      "Sid": "ReadThisPolicy",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion"
+      ],
+      "Resource": "@@BUDGET_POLICY_ARN@@"
+    },
+    {
+      "Sid": "ReadCostByService",
+      "Effect": "Allow",
+      "Action": "ce:GetCostAndUsage",
+      "Resource": "*"
+    }
+  ]
+}

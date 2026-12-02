@@ -216,6 +216,17 @@ THE COMMANDS
                       --registry-file: credential_endpoint (describe-endpoint for iot:CredentialProvider), role_alias, region
                       and registry, as JSON, outside every work tree, mode 0600; nothing of its content is printed. Refused
                       while the step role-alias is not recorded as made and proven.
+  spend               read-only, the twin-only budget's spend against S10's cap. It sends the caller's read,
+                      `budgets describe-budget` and one `ce get-cost-and-usage` (the month to date, UnblendedCost, under the twin's
+                      tag, by service), and nothing else. It prints the budget's state and approved render, the period and the
+                      cap, the actual and its share of the cap, the forecast, when the budget was last changed, the cost by
+                      service under the tag, the twin's services not seen under it, and a verdict in four bands (50, 80 and 100 %
+                      of the cap, design values). It refuses, each by its name and with no value: the step budget not recorded
+                      `verified` (budget-not-verified, before any call), a render that is not the one the budget was approved
+                      under (budget-render-moved, before any call), a budget that reads otherwise than its render
+                      (budget-differs), an amount not in USD (spend-not-usd), an amount that is no decimal string
+                      (spend-amount-malformed), a reply that says there is more (listing-incomplete). It never prints the
+                      account, the budget's or the policy's name, the notice address, an ARN or any other value of the names file.
 
 WHERE THINGS LIVE (gap b). NOTHING OF THIS IS IN A WORK TREE, and a path inside one is refused: found by walking
 up for .git, never by running git.
@@ -335,6 +346,32 @@ VIDEO 3'S FLEET (fleet P2): cars B (2) and C (3) beside the twin's own (car A)
   `restore` never makes a fleet certificate ACTIVE. Does not demonstrate: anything in the account (IAM's reading of either role,
   IoT's three exclusive attachments), what the service answers to the configuration update, any timing.
 
+THE TWIN-ONLY BUDGET AND ITS READ-BACK
+  NOTHING OF IT IS THERE UNTIL ITS KEY IS: without TWIN_BUDGET, or with TWIN_BUDGET=0, every render, hash, the table's order, `plan`
+  and the operator role's inline policy are as before. TWIN_BUDGET=1 adds two steps of the owner's kind right after the operator
+  role's, so that a teardown reaches them last and deletes neither: `operator-budget-policy`, the operator role's managed policy (its
+  name the role's with -budget-read; templates/operator-budget-policy.json: budgets:ViewBudget on the twin's budget,
+  iam:ListAttachedRolePolicies on the operator role, iam:GetPolicy and iam:GetPolicyVersion on itself, ce:GetCostAndUsage on *, reads
+  only), which the owner makes from the render and attaches; and `budget`, the monthly cost budget <prefix>-twin of the cap of S10
+  (templates/budget.json: unblended, credits and refunds left out, one tag filter on the twin's cost-allocation tag; and
+  templates/budget-notifications.json: three ACTUAL alerts at 50, 80 and 100 % to the notice address, no forecast), which the owner
+  makes by the one CLI line `apply budget` writes into <state>/budget-by-hand.txt (unredacted; its place is printed, its content
+  never), and which is HELD BY ITS HASH: `apply budget --approve budget:HASH` reads it back as the operator role, one printing one
+  run, and records `verified` with the approved hash only when every field reads as rendered (each field that differs named by its
+  field, never by its value). `apply operator-budget-policy` records `verified` only when the document is the render AND the operator
+  role's attached managed policies are this one alone (another attachment is named by its count); its read denied means the
+  policy is not attached, and is said so. The operator role is granted no write of Budgets, IAM or Cost Explorer: no call of twinctl
+  writes to any of them. Every `budgets` and `ce` call carries --region us-east-1 and every `budgets` call --account-id. The key is
+  BOUND ONCE RECORDED (BUDGET_BOUND, as LATE_BOUND's keys are), and the stop is held to it no more than to those. `plan` holds the
+  calls to the inline and the managed render as one set, and gives the owner's line by hand to the CLI too, holding it to neither
+  policy (it is the owner's, under the owner's identity). `status` says each step in state words only, and reads neither in a
+  trip's proof; `teardown` names both as the owner's to remove by hand; `verify-gone` reads each by name (the budget also when a
+  render of it was printed since its last record) and records it deleted once read as gone, the budget first. Does not
+  demonstrate: anything of the account (what Budgets, IAM and Cost Explorer answer, whether the tag catches the twin's cost: an
+  untagged resource's cost, IoT's messaging among the likeliest, is outside it), the bill, or the spend as it happens (Budgets
+  follows billing data at least once a day). The forms of the calls are the AWS CLI's own service models' (2.35.1) and its
+  examples', read offline; what the models do not settle is from memory.
+
 A RECORD DOES NOT OUTLIVE WHAT IT STOOD ON
   An action's `done` (the dry trip, an alarm's test, the policy attached again) and an owner-made step's `verified`
   are records of the function, the certificate, the alarms as they were then. When a step is deleted or made anew,
@@ -399,6 +436,8 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
+import datetime
+import decimal
 import fnmatch
 import hashlib
 import importlib.util
@@ -414,6 +453,7 @@ import tarfile
 import tempfile
 import time
 import traceback
+import urllib.parse
 import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, NoReturn, Optional, Sequence, Set, Tuple
@@ -487,6 +527,36 @@ ONE_CAR_TIMEOUT_S = 30
 FLEET_TIMEOUT_S = 45
 BREAKER_CALL_S = 2
 BREAKER_RESERVE_S = 8
+# The twin-only budget and its read-back. Its two steps, both the owner's to make by hand from their render; the file of the
+# owner's one CLI line that makes the budget; the cost-allocation tag's name as Budgets' filter takes it (`user:` and the twin's
+# tag key; the form `user:Key$value` is the AWS CLI's own example of create-budget, 2.35.1); the three alerts' thresholds in per
+# cent of the cap and spend's verdict bands (design values); and the service names of S10's always-on set as Cost Explorer's
+# SERVICE dimension words them, FROM MEMORY: no model holds a value of a dimension, so a name here that the reply words otherwise
+# is listed as "not seen", and nothing is concluded from that line.
+E3_STEPS = ("operator-budget-policy", "budget")
+BUDGET_FILE = "budget-by-hand.txt"
+COST_TAG = "user:" + TAG_KEY
+BUDGET_ALERTS: Tuple[int, ...] = (50, 80, 100)
+SPEND_BANDS: Tuple[int, ...] = (50, 80, 100)
+VERDICTS = ("UNDER 50 %", "50 % OR MORE", "80 % OR MORE", "AT OR OVER THE CAP")
+COST_METRIC = "UnblendedCost"                   # Cost Explorer's own word (its model's GetCostAndUsage Metrics), not UNBLENDED_COST
+TWIN_SERVICES: Tuple[str, ...] = ("AWS IoT", "AWS IoT Greengrass", "Amazon Kinesis Firehose", "Amazon Simple Storage Service",
+                                  "Amazon Athena", "AmazonCloudWatch", "AWS Lambda", "Amazon Simple Notification Service",
+                                  "AWS Key Management Service", "Amazon EC2 Container Registry (ECR)")
+# CostTypes as Budgets defaults them (its model's documentation of each member, 2.35.1): the render sets two of them, and the
+# read-back holds every member to the render's value or to this one
+COST_TYPE_DEFAULTS = {"IncludeTax": True, "IncludeSubscription": True, "UseBlended": False, "IncludeRefund": True, "IncludeCredit": True,
+                      "IncludeUpfront": True, "IncludeRecurring": True, "IncludeOtherSubscription": True, "IncludeSupport": True,
+                      "IncludeDiscount": True, "UseAmortized": False}
+DECIMAL_TEXT = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+# Cost Explorer's amounts may also come in exponent form ("0E-10", "4.2E-7": FROM MEMORY, no model holds a value): taken
+# for its per-service amounts only. Budgets' follow its model's NumericValue, which has no exponent
+COST_TEXT = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?")
+AMOUNT_MAX_DIGITS = 12                          # an amount of a trillion dollars or more is no amount of this twin: refused as malformed
+E3_NOT_IN_A_STOP = "not read in a stop's proof"
+# plan's stand-ins for what only a reply or the day gives: the policy's default version (IAM's form, v<n>) and a month
+SAMPLE_VERSION = "v1"
+SAMPLE_PERIOD = ("2026-01-01", "2026-02-01")
 
 
 def fleet_steps(k: int) -> Tuple[str, ...]:
@@ -531,6 +601,10 @@ NOT_FOUND = frozenset((
 # A code that means "not there" only with these words in the message (the code alone is the service's word for any
 # bad request).
 NOT_FOUND_WORDS = {("athena", "InvalidRequestException"): "is not found"}
+# What a read answers when the caller is not allowed it: IAM's code, and the one Budgets' and Cost Explorer's models list
+# (AccessDeniedException, the CLI's service models 2.35.1). Read so only by the two budget steps' reads (Aws.read_or_denied());
+# every other read refuses it by its code as before
+DENIED_CODES = frozenset(("AccessDenied", "AccessDeniedException"))
 # A call that answers a missing thing with a code that also means "denied": the listing settles it. Not listed: not
 # there. Listed: the call was denied, and that is a refusal. (From memory: a rule that does not exist is answered so;
 # the delete is held to the same rule as the read, so that a create that failed can be torn down.)
@@ -764,6 +838,8 @@ NAME_KEYS: Dict[str, Tuple[bool, str]] = {
     "TWIN_ECR": (False, r"[01]"),
     "TWIN_PULL_ROLE": (False, r"[A-Za-z0-9_.-]{8,64}"),
     "TWIN_PULL_THING": (False, r"[A-Za-z0-9_-]{8,128}"),
+    # the twin-only budget: 1 adds the steps operator-budget-policy and budget, and the command spend (the owner adds it by hand)
+    "TWIN_BUDGET": (False, r"[01]"),
 }
 # fleet P2: car k's thing and MQTT client id, in TWIN_THING's form; its signing request and its PEM are PATH_KEYS
 NAME_KEYS.update({"TWIN_FLEET_THING_%d" % k: (False, r"[A-Za-z0-9_-]{8,128}") for k in FLEET_CARS})
@@ -809,6 +885,11 @@ LATE_BOUND: Dict[str, Tuple[str, ...]] = {"TWIN_PULL_ROLE": PULL_STEPS, "TWIN_PU
 # them is on record. A table of its own beside Phase 6's, which a test holds as it is; ALL_LATE_BOUND is what the binding reads
 FLEET_BOUND: Dict[str, Tuple[str, ...]] = {"TWIN_FLEET_THING_%d" % k: fleet_steps(k) for k in FLEET_CARS}
 ALL_LATE_BOUND: Dict[str, Tuple[str, ...]] = dict(LATE_BOUND, **FLEET_BOUND)
+# The twin-only budget: TWIN_BUDGET is bound once one of its two steps is recorded, as LATE_BOUND's keys are, and never with a
+# state's first write: a state made before the key existed stays valid. A table of its own beside the two above, which tests hold
+# as they are; LATE_KEYS is what the binding reads, and what the stop is not held to
+BUDGET_BOUND: Dict[str, Tuple[str, ...]] = {"TWIN_BUDGET": E3_STEPS}
+LATE_KEYS: Dict[str, Tuple[str, ...]] = dict(ALL_LATE_BOUND, **BUDGET_BOUND)
 WINDOWS = sys.platform == "win32"
 
 
@@ -988,6 +1069,11 @@ class Names:
             if not stop:
                 refuse("names-invalid", self.fleet_unfit + " (the value is not printed)")
             self.fleet = {}
+        # The twin-only budget: the switch (a Twin whose state records one of its two steps sets it whatever the key says, as
+        # TWIN_ECR's), the budget's name of the prefix and the managed policy's of the operator role, each masked wherever it is printed
+        self.budget = values.get("TWIN_BUDGET", "0") == "1"
+        self.budget_name = self.prefix + "-twin"
+        self.budget_policy = self.operator_role + "-budget-read"
 
     def _fleet_fault(self) -> str:
         """Why the fleet's things cannot be taken, as a sentence that names keys and no value, or ""."""
@@ -1065,6 +1151,15 @@ class Names:
     def log_group_arn(self, name: str) -> str:
         return self.arn("logs", "log-group:" + name)
 
+    @property
+    def budget_arn(self) -> str:
+        """A budget's ARN has no region (the Service Authorization Reference's form as remembered: not read here)."""
+        return "arn:aws:budgets::%s:budget/%s" % (self.account, self.budget_name)
+
+    @property
+    def budget_policy_arn(self) -> str:
+        return "arn:aws:iam::%s:policy/%s" % (self.account, self.budget_policy)
+
     def path(self, key: str, what: str) -> Path:
         """A file the names file points at; refused by name when the key is unset or the file is not there."""
         if key not in self.v:
@@ -1099,6 +1194,9 @@ class Names:
             # Phase 6: only the new templates use these
             "ECR_REPOSITORIES_ARN": self.arn("ecr", "repository/%s/*" % ECR_NAMESPACE), "ROLE_ALIAS_ARN": self.arn("iot", "rolealias/" + ROLE_ALIAS),
             "PULL_ROLE_ARN": self.role_arn(self.pull_role), "LIFECYCLE_KEEP": LIFECYCLE_KEEP,
+            # only the budget's three templates use these (the notice address is looked up, and refused by its key when it is not given)
+            "BUDGET_NAME": self.budget_name, "BUDGET_ARN": self.budget_arn, "BUDGET_POLICY_ARN": self.budget_policy_arn,
+            "CAP_USD": "%.1f" % DECIDED_CAP_USD, "COST_TAG_FILTER": "%s$%s" % (COST_TAG, self.prefix),
         }
         for key in BREAKER_ALARMS + ("errors", "rule-count"):
             up = key.upper().replace("-", "_")
@@ -1374,6 +1472,10 @@ class Render:
                 self.provisional.add("fleet-certificate-%d" % k)
                 cert = PROVISIONAL_CERT_ID
             return cert if fleet.group(1) == "ID" else n.arn("iot", "cert/" + cert)
+        if name == "NOTICE_ADDRESS":                                # the twin-only budget's alerts go to it
+            if "TWIN_NOTICE_ADDRESS" not in n.v:
+                refuse("names-missing", "TWIN_NOTICE_ADDRESS is not set: the twin-only budget's three alerts go to it by e-mail")
+            return n.v["TWIN_NOTICE_ADDRESS"]
         if name.startswith("THRESHOLD_"):
             key = name[len("THRESHOLD_"):].lower().replace("_", "-")
             if n.rehearsal:
@@ -1549,6 +1651,9 @@ ALLOWS: Dict[str, Tuple[str, ...]] = {
     # for a pull-through cache); the pull certificate's IoT policy takes the role alias's credentials and nothing else
     "pull-role-policy": ("ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"),
     "pull-policy": ("iot:AssumeRoleWithCertificate",),
+    # the twin-only budget: the operator role's managed policy, reads only, each on the narrowest resource (_check_budget_policy())
+    "operator-budget-policy": ("budgets:ViewBudget", "iam:ListAttachedRolePolicies", "iam:GetPolicy", "iam:GetPolicyVersion",
+                               "ce:GetCostAndUsage"),
 }
 DENIES: Dict[str, Tuple[str, ...]] = {"operator-role-policy": OPERATOR_DENY, "bucket-policy": ("s3:*", "s3:PutObject")}
 TRUSTS = {"rule-role-trust": "iot.amazonaws.com", "firehose-role-trust": "firehose.amazonaws.com",
@@ -1621,6 +1726,9 @@ def wildcard_exceptions(n: Names) -> Dict[Tuple[str, str], Tuple[str, ...]]:
     if n.pull_role:
         out[("pull-role-policy", "PullFromTheTwinsRepositories")] = (repositories,)
         out[("pull-role-policy", "GetTheToken")] = ("*",)
+    if n.budget:
+        # Cost Explorer's read takes no resource (INFERRED from memory; the Service Authorization Reference is not read here)
+        out[("operator-budget-policy", "ReadCostByService")] = ("*",)
     return out
 
 
@@ -1964,6 +2072,39 @@ def _check_fleet_device_policy(k: int) -> Callable[[str, Any, Names], None]:
 CHECKS.update({"fleet-device-policy-%d" % k: _check_fleet_device_policy(k) for k in FLEET_CARS})
 
 
+# --- the twin-only budget's documents: each held to the one design value it has
+
+def budget_policy_statements(n: Names) -> List[Dict[str, Any]]:
+    """The managed policy's four statements, the second copy its template is held to."""
+    return [{"Sid": "ReadTheTwinBudget", "Effect": "Allow", "Action": "budgets:ViewBudget", "Resource": n.budget_arn},
+            {"Sid": "ReadTheOperatorRolesAttachments", "Effect": "Allow", "Action": "iam:ListAttachedRolePolicies",
+             "Resource": n.role_arn(n.operator_role)},
+            {"Sid": "ReadThisPolicy", "Effect": "Allow", "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"], "Resource": n.budget_policy_arn},
+            {"Sid": "ReadCostByService", "Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*"}]
+
+
+def _check_budget_policy(doc_id: str, obj: Any, n: Names) -> None:
+    check_policy(doc_id, obj, n)
+    if canon_policy(obj) != canon_policy({"Version": V, "Statement": budget_policy_statements(n)}):
+        refuse("document-refused:" + doc_id, "it is not the managed policy's four reads, each on its one resource: the twin's budget, "
+               "the operator role's attachments, this policy, and Cost Explorer's cost on *")
+
+
+def budget_alerts(n: Names) -> List[Dict[str, Any]]:
+    """The budget's three ACTUAL alerts, each to the notice address by e-mail and to nothing else."""
+    return [{"Notification": {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": p, "ThresholdType": "PERCENTAGE"},
+             "Subscribers": [{"SubscriptionType": "EMAIL", "Address": n.v.get("TWIN_NOTICE_ADDRESS")}]} for p in BUDGET_ALERTS]
+
+
+CHECKS.update({
+    "operator-budget-policy": _check_budget_policy,
+    "budget": _check_exact(lambda n: {"BudgetName": n.budget_name, "BudgetLimit": {"Amount": "%.1f" % DECIDED_CAP_USD, "Unit": "USD"},
+                                      "BudgetType": "COST", "TimeUnit": "MONTHLY", "CostFilters": {"TagKeyValue": ["%s$%s" % (COST_TAG, n.prefix)]},
+                                      "CostTypes": {"IncludeCredit": False, "IncludeRefund": False}}),
+    "budget-notifications": _check_exact(budget_alerts),
+})
+
+
 def check_document(check: str, obj: Any, n: Names) -> None:
     """The check of the document's own kind; a document with none of its own only has to be JSON without a placeholder."""
     if check in CHECKS:
@@ -1985,6 +2126,10 @@ IAM_ACTION = {
     ("apigateway", "get-rest-apis"): "apigateway:GET", ("apigatewayv2", "get-apis"): "apigateway:GET",
     ("ecr", "get-login-password"): "ecr:GetAuthorizationToken",      # Phase 6's push: the CLI's customization over that operation
     ("lambda", "wait"): "lambda:GetFunction",                       # the code update's wait (function-updated-v2) polls get-function
+    # Budgets' three reads are authorised by one action; by their names alone they would be budgets:DescribeBudget and two more,
+    # which are no IAM actions (from memory of the Service Authorization Reference: not read here)
+    ("budgets", "describe-budget"): "budgets:ViewBudget", ("budgets", "describe-notifications-for-budget"): "budgets:ViewBudget",
+    ("budgets", "describe-subscribers-for-notification"): "budgets:ViewBudget",
 }
 IAM_TAGS = {"firehose": "firehose:TagDeliveryStream"}           # a create with tags: every other service's is <service>:TagResource
 # The calls that hand a role to a service (iam:PassRole): the service, and the option that carries the role when the
@@ -2179,6 +2324,19 @@ class Aws:
         if call.write:
             raise AssertionError("a write is not a read")
         reply = self.run(call, label)
+        return self._judged(call, reply, label)
+
+    def read_or_denied(self, call: Call, label: str = "") -> Tuple[Any, bool]:
+        """As read(), and (None, True) when the service answers that the caller is not allowed the read (DENIED_CODES), which the
+        budget's two steps say in its place: for the managed policy's own reads it means that the policy is not attached."""
+        if call.write:
+            raise AssertionError("a write is not a read")
+        reply = self.run(call, label)
+        if reply.rc != 0 and reply.code in DENIED_CODES:
+            return None, True
+        return self._judged(call, reply, label), False
+
+    def _judged(self, call: Call, reply: Reply, label: str) -> Any:
         if reply.rc == 0:
             more = more_marker(reply.obj)
             if more:
@@ -3927,6 +4085,212 @@ def fleet_table(t: "Twin", k: int) -> List[Step]:
     ]
 
 
+# --- the twin-only budget, the operator role's managed policy of reads, and spend's reads
+
+def c_budget_attachments(t: "Twin") -> Call:
+    return R("iam", "list-attached-role-policies", "--role-name", t.n.operator_role)
+
+
+def c_budget_policy(t: "Twin") -> Call:
+    return R("iam", "get-policy", "--policy-arn", t.n.budget_policy_arn)
+
+
+def c_budget_policy_version(t: "Twin", version: str) -> Call:
+    """The document of the version get-policy names as the default: a value only that reply gives (plan's stand-in: SAMPLE_VERSION)."""
+    return R("iam", "get-policy-version", "--policy-arn", t.n.budget_policy_arn, "--version-id", version)
+
+
+def _budgets(op: str, t: "Twin", *args: str) -> Call:
+    """A read of the twin's budget. Budgets is one global endpoint: the CLI's endpoint rules (2.35.1) send a call of any region of the
+    partition there, signed for us-east-1, so the --region is not needed; it is given all the same (GLOBAL_REGION), and every call
+    names the account (--account-id), which a read-back never prints."""
+    return R("budgets", op, "--account-id", t.n.account, "--budget-name", t.n.budget_name, *args, "--region", GLOBAL_REGION)
+
+
+def _number(value: Any) -> str:
+    return "%g" % float(value)
+
+
+def notification_words(alert: Dict[str, Any]) -> str:
+    """An alert as the CLI's shorthand takes it for --notification (the form of its own example of
+    describe-subscribers-for-notification)."""
+    return "NotificationType=%s,ComparisonOperator=%s,Threshold=%s,ThresholdType=%s" % (
+        alert["NotificationType"], alert["ComparisonOperator"], _number(alert["Threshold"]), alert.get("ThresholdType", "PERCENTAGE"))
+
+
+def c_budget(t: "Twin") -> Call:
+    return _budgets("describe-budget", t)
+
+
+def c_budget_notifications(t: "Twin") -> Call:
+    return _budgets("describe-notifications-for-budget", t)
+
+
+def c_budget_subscribers(t: "Twin", alert: Dict[str, Any]) -> Call:
+    return _budgets("describe-subscribers-for-notification", t, "--notification", notification_words(alert))
+
+
+def c_create_budget(t: "Twin", r: Render) -> Call:
+    """THE OWNER'S ONE CALL BY HAND, under the owner's own identity: never sent by twinctl, which holds no Budgets write.
+    It is written into <state>/budget-by-hand.txt, and its argv is in the hash `apply budget` prints."""
+    return W("budgets", "create-budget", "--account-id", t.n.account, "--budget", r.url("budget"), "--notifications-with-subscribers",
+             r.url("budget-notifications"), "--region", GLOBAL_REGION)
+
+
+def c_cost(t: "Twin", start: str, end: str) -> Call:
+    """spend's one Cost Explorer read: [start, end) by day, UnblendedCost, under the twin's tag, by service. The filter is
+    Cost Explorer's own Expression, its tag key without `user:` (the form of the CLI's own example's group-by on a tag; INFERRED for
+    a filter). Cost Explorer's endpoint rules send any region of the partition to us-east-1, as Budgets'; --region is given too."""
+    return R("ce", "get-cost-and-usage", "--time-period", "Start=%s,End=%s" % (start, end), "--granularity", "MONTHLY", "--metrics", COST_METRIC,
+             "--group-by", "Type=DIMENSION,Key=SERVICE",
+             "--filter", json.dumps({"Tags": {"Key": TAG_KEY, "Values": [t.n.prefix]}}, sort_keys=True, separators=(",", ":")),
+             "--region", GLOBAL_REGION)
+
+
+class _Denied(Exception):
+    """A budget step's read that the service answered as not allowed (Aws.read_or_denied()): said in its place, never a value."""
+
+
+def read_allowed(t: "Twin", call: Call, label: str) -> Any:
+    reply, denied = t.aws.read_or_denied(call, label)
+    if denied:
+        raise _Denied()
+    return reply
+
+
+def _decoded(document: Any) -> Any:
+    """A managed policy's document as get-policy-version answers it: the API's is URL-encoded (RFC 3986, the IAM model's documentation)
+    and the CLI decodes it (from memory of botocore's IAM handler); either is taken."""
+    if not isinstance(document, str):
+        return document
+    for text in (document, urllib.parse.unquote(document)):
+        try:
+            return json.loads(text)
+        except ValueError:
+            continue
+    return None
+
+
+def _b_budget_policy(t: "Twin", r: Render) -> Built:
+    r.doc("operator-budget-policy")
+    return Built(reads=[("attached", c_budget_attachments(t)), ("policy", c_budget_policy(t))])
+
+
+def _j_budget_policy(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """Present when get-policy finds it. As rendered when its default version's document is the render AND the operator role's
+    attached managed policies are this one alone: a managed policy attached by hand, of any width, is otherwise invisible to the
+    role's own check (its trust and inline policies). Another attachment is named by its count, never by its ARN."""
+    policy = _policy_of(got["policy"], "Policy")
+    if not isinstance(policy, dict):
+        return False, []
+    diffs = []
+    version = policy.get("DefaultVersionId")
+    document = None
+    if isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*(\.[A-Za-z0-9-]*)?", version):
+        document = _policy_of(read_allowed(t, c_budget_policy_version(t, version), r.step), "PolicyVersion", "Document")
+    if canon_policy(_decoded(document)) != canon_policy(r.obj("operator-budget-policy")):
+        diffs.append("document")
+    attached = [str(p.get("PolicyArn")) for p in (_policy_of(got["attached"], "AttachedPolicies") or []) if isinstance(p, dict)]
+    others = len([a for a in attached if a != t.n.budget_policy_arn])
+    if t.n.budget_policy_arn not in attached:
+        diffs.append("attachments (this policy is not attached to the operator role)")
+    if others:
+        diffs.append("attachments (%d other managed polic%s attached to the operator role)" % (others, "y" if others == 1 else "ies"))
+    return True, diffs
+
+
+def _b_budget(t: "Twin", r: Render) -> Built:
+    r.doc("budget")
+    alerts = r.doc("budget-notifications")
+    return Built(reads=[("budget", c_budget(t)), ("notifications", c_budget_notifications(t))]
+                 + [("subscribers:" + _number(a["Notification"]["Threshold"]), c_budget_subscribers(t, a["Notification"])) for a in alerts])
+
+
+def _same_amount(got: Any, want: str) -> bool:
+    return isinstance(got, str) and bool(DECIMAL_TEXT.fullmatch(got)) and decimal.Decimal(got) == decimal.Decimal(want)
+
+
+def budget_fields(r: Render, budget: Any) -> List[str]:
+    """The fields of the budget's own description that are not the render's, by name, in a fixed order; never a value."""
+    want = r.obj("budget")
+    b: Dict[str, Any] = budget if isinstance(budget, dict) else {}
+    types: Dict[str, Any] = b["CostTypes"] if isinstance(b.get("CostTypes"), dict) else {}
+    filters: Dict[str, Any] = b["CostFilters"] if isinstance(b.get("CostFilters"), dict) else {}
+    checks = [
+        ("name", b.get("BudgetName") == want["BudgetName"]),
+        ("limit", _same_amount(_policy_of(b, "BudgetLimit", "Amount"), want["BudgetLimit"]["Amount"])),
+        ("unit", _policy_of(b, "BudgetLimit", "Unit") == want["BudgetLimit"]["Unit"]),
+        ("time unit", b.get("TimeUnit") == want["TimeUnit"]),
+        ("type", b.get("BudgetType") == want["BudgetType"]),
+        ("filter", {k: sorted(str(x) for x in _listed(v)) for k, v in filters.items()} == {k: sorted(v) for k, v in want["CostFilters"].items()}),
+        ("cost types", all(types.get(k, default) is want["CostTypes"].get(k, default) for k, default in COST_TYPE_DEFAULTS.items())),
+    ]
+    return [field for field, ok in checks if not ok]
+
+
+def _same_alert(got: Any, want: Dict[str, Any]) -> bool:
+    if not isinstance(got, dict):
+        return False
+    try:
+        threshold = float(got["Threshold"]) == float(want["Threshold"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (threshold and got.get("NotificationType") == want["NotificationType"] and got.get("ComparisonOperator") == want["ComparisonOperator"]
+            and got.get("ThresholdType", "PERCENTAGE") == want["ThresholdType"])
+
+
+def _j_budget(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
+    """Present when describe-budget finds it. Every field rendered is held: the budget's own (budget_fields()), each alert, and each
+    alert's subscriber, the one e-mail address; an alert the render does not hold (a forecast among them) is a difference too."""
+    if got["budget"] is None:
+        return False, []
+    diffs = budget_fields(r, _policy_of(got["budget"], "Budget"))
+    alerts = [a["Notification"] for a in r.obj("budget-notifications")]
+    listed = _policy_of(got["notifications"], "Notifications") or []
+    listed = listed if isinstance(listed, list) else []
+    for alert in alerts:
+        at = _number(alert["Threshold"])
+        if not any(_same_alert(x, alert) for x in listed):
+            diffs.append("alert %s %%" % at)
+            continue
+        subscribers = _policy_of(got["subscribers:" + at], "Subscribers")
+        if not isinstance(subscribers, list) or [(s.get("SubscriptionType"), s.get("Address")) for s in subscribers if isinstance(s, dict)] != [
+                ("EMAIL", t.n.v.get("TWIN_NOTICE_ADDRESS"))] or len(subscribers) != 1:
+            diffs.append("subscriber of alert %s %%" % at)
+    if [x for x in listed if not any(_same_alert(x, a) for a in alerts)]:
+        diffs.append("alerts")
+    return True, diffs
+
+
+def budget_table(t: "Twin") -> List[Step]:
+    """The twin-only budget's two steps, after the operator role's (table()): the owner's, never created or deleted here."""
+    return [
+        Step("operator-budget-policy", "E3", "the operator role's managed policy (its name: the role's and -budget-read), reads only: the "
+             "owner makes it from this render and attaches it to the operator role", _b_budget_policy, _j_budget_policy, kind="owner"),
+        Step("budget", "E3", "the twin-only monthly cost budget (its name: the prefix's and -twin) and its three alerts: the owner makes it "
+             "from this render, by the line of budget-by-hand.txt; held by its hash", _b_budget, _j_budget, kind="owner",
+             needs=("operator-budget-policy",)),
+    ]
+
+
+def e3_observe(t: "Twin", rd: "Rendered") -> Tuple[bool, List[str]]:
+    """A budget step's reads and its judge, each read through read_allowed(): a denied read raises _Denied, said in its place."""
+    got = {key: read_allowed(t, call, rd.step.id) for key, call in rd.built.reads}
+    assert rd.step.judge is not None
+    return rd.step.judge(t, rd.render, got)
+
+
+def e3_words(t: "Twin", rd: "Rendered") -> str:
+    """What `status` says of a budget step: state words only, never an amount."""
+    try:
+        present, diffs = e3_observe(t, rd)
+    except _Denied:
+        return "not read (denied)"
+    if not present:
+        return "not found"
+    return "differs (%s)" % ", ".join(diffs) if diffs else "read, as rendered"
+
+
 LISTINGS: Dict[str, Tuple[Call, Callable[[Any], List[str]]]] = {
     "buckets": (R("s3api", "list-buckets"), lambda o: [str(b.get("Name")) for b in o.get("Buckets", []) or []]),
     "log-groups": (R("logs", "describe-log-groups"), lambda o: [str(g.get("logGroupName")) for g in o.get("logGroups", []) or []]),
@@ -4068,6 +4432,10 @@ def _b_other(t: "Twin", r: Render) -> Built:
         writes += fleet_stop_calls(n.fleet_thing(k), n.fleet_policy(k), car_cert, car_arn)
         writes += [W("iot", "attach-policy", "--policy-name", n.fleet_policy(k), "--target", car_arn)]
         reads += [R("iot", "list-attached-policies", "--target", car_arn)] + [c_shadow_read(t, s, k) for s in SHADOWS]
+    if "budget" in t.by_id:
+        # spend's reads (its describe-budget, and Cost Explorer's with a sample month), and the managed policy's own document with
+        # a sample version id: a value only get-policy's reply gives. Only with the switch, so that no render moves without it
+        reads += [c_budget(t), c_cost(t, *SAMPLE_PERIOD), c_budget_policy_version(t, SAMPLE_VERSION)]
     reads += proofs + [call for _key, (call, _names) in sorted(listings_of(t).items())]
     return Built(writes, [("other-%d" % i, call) for i, call in enumerate(reads)], [])
 
@@ -4112,6 +4480,11 @@ def table(t: "Twin") -> List[Step]:
         Step("function-policy", "14", "the function's resource policy: one statement per breaker alarm", _b_function_policy,
              _j_function_policy, needs=("function",)),
     ]
+    # The budget's two steps: right after the operator role's step, so that a teardown reaches them last (it deletes neither). With
+    # the key, and, as the ECR and pull steps are, whatever the names file says once the state records one of them (the key is
+    # bound then: BUDGET_BOUND)
+    if not n.rehearsal and n.budget:
+        steps[1:1] = budget_table(t)
     if n.notice or n.rehearsal:
         steps.append(Step("notice-topic", "15", "the notice topic, its policy and the owner's e-mail subscription (the owner confirms it)",
                           _b_topic, _j_topic, rehearse=True, listing="topics"))
@@ -4246,6 +4619,8 @@ class Twin:
             # Read from the key alone, TWIN_ECR=0 rendered the policy without the grants the steps that stand need. The key takes
             # effect once no ECR step stands
             self.n.ecr = True
+        if not rehearsal and any(self.state.status(s) not in ("absent", "deleted") for s in E3_STEPS):
+            self.n.budget = True                                    # the budget's switch follows the table, as TWIN_ECR does
         # THE CODE UPDATE'S GRANT FOLLOWS ITS NEED (update_grant()): the operator policy's lambda:UpdateFunctionCode, and `plan`'s
         # walk of the update's calls. The rehearsal's set has no function
         self.n.update_code = not rehearsal and update_grant(self.state)
@@ -4310,7 +4685,7 @@ class Twin:
                 # LATE_BOUND: each key held while one of its steps is on record (any record but `absent` and `deleted`), and only once a
                 # state recorded its fingerprint (bind_late())
                 late = self.late_fingerprints()
-                changed |= {k for k, steps in ALL_LATE_BOUND.items() if k in had and had[k] != late[k]
+                changed |= {k for k, steps in LATE_KEYS.items() if k in had and had[k] != late[k]
                             and any(state.status(s) not in ("absent", "deleted") for s in steps)}
             # a stop whose names file gives no usable role (STOP_NEEDS_NOT) binds no state to "no role": the names a state
             # records with its first write are names every command can be held to
@@ -4320,7 +4695,7 @@ class Twin:
     def late_fingerprints(self) -> Dict[str, str]:
         """The present value of each of LATE_BOUND (none given is "", which is a value too), salted and hashed."""
         s = salt(self.top)
-        return {k: fingerprint(s, k, self.n.v.get(k, "")) for k in ALL_LATE_BOUND}
+        return {k: fingerprint(s, k, self.n.v.get(k, "")) for k in LATE_KEYS}
 
     def bind_late(self, step_id: str) -> None:
         """BOUND ONCE RECORDED: when a step of a key of LATE_BOUND is recorded, the state records the value the key gives now (the
@@ -4331,7 +4706,7 @@ class Twin:
         had = self.state.data.get("names")
         if isinstance(had, dict) and not self.state.frozen:
             late = self.late_fingerprints()
-            keys = [k for k, steps in ALL_LATE_BOUND.items() if step_id in steps and had.get(k) != late[k]]
+            keys = [k for k, steps in LATE_KEYS.items() if step_id in steps and had.get(k) != late[k]]
             if keys:
                 had.update({k: late[k] for k in keys})
                 self.state.save()
@@ -4546,7 +4921,7 @@ def hold_names(t: Twin, command: str, again: bool) -> None:
     if command == "trip":
         # nor to Phase 6's pull role and pull thing (LATE_BOUND), nor to the fleet's things (FLEET_BOUND): no call of a stop is made of
         # any of them
-        not_held = STOP_NOT_HELD + tuple(ALL_LATE_BOUND)
+        not_held = STOP_NOT_HELD + tuple(LATE_KEYS)                # the budget's switch too: no call of a stop is made of it
         eased = [k for k in changed if k in not_held]
         eased = [k for k in eased if k in t.n.v]                    # one the names file gives no usable value of is said already (Twin)
         changed = [k for k in changed if k not in not_held]
@@ -4669,6 +5044,10 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
         refuse("step-teardown-only", "this step only exists in teardown")
     rd = t.render(step)
     rd.render.write()
+    if step.id == "budget":
+        return apply_budget(t, rd, approve)
+    if step.id == "operator-budget-policy":
+        return apply_budget_policy(t, rd)
     if step.kind == "owner":
         return apply_owner(t, rd)
     if step.kind == "appears" and not rd.built.creates:
@@ -4831,6 +5210,106 @@ def apply_owner(t: Twin, rd: Rendered) -> int:
         say("it is there and is not the render.", err=True)
         return EXIT_REFUSED
     t.state.record(step.id, status="verified")
+    t.bind_late(step.id)
+    say("%s: read, as rendered; recorded." % step.id)
+    return EXIT_OK
+
+
+def _show_documents(rd: Rendered) -> None:
+    say("%s (row %s): %s" % (rd.step.id, rd.step.row, rd.step.title))
+    for name, text in sorted(rd.render.texts.items()):
+        say("  document %s.json:" % name)
+        say(text, as_json=True)
+
+
+def apply_budget_policy(t: Twin, rd: Rendered) -> int:
+    """`apply operator-budget-policy`, in apply_owner()'s form: the render printed and its unredacted directory named "to make it
+    from"; the operator role's attachments, the policy and its default version read; `verified` only when the document is the
+    render and the attachments are this policy alone. Its own reads denied mean that the policy is not attached, and say so."""
+    step = rd.step
+    _show_documents(rd)
+    say("the unredacted documents, to make it from: %s" % rd.render.dir)
+    require_caller(t)
+    try:
+        present, diffs = e3_observe(t, rd)
+    except _Denied:
+        say("%s: not read (denied): the policy is not attached to the operator role, or its document does not grant its own reads "
+            "(IAM's answer to a read the role is not allowed). "
+            "The owner makes it from this render, attaches it to the operator role, and this is run again; nothing is recorded." % step.id,
+            err=True)
+        return EXIT_REFUSED
+    if not present:
+        say("it is not there yet: the owner makes it from this render and attaches it to the operator role, by hand; this command only "
+            "reads.", err=True)
+        return EXIT_REFUSED
+    if diffs:
+        for d in diffs:
+            say("  - differs: " + d, err=True)
+        say("it is there and is not the render: the owner changes what is named, by hand (the policy's document, or the role's "
+            "attachments: no ARN is printed), and this is run again; nothing is recorded.", err=True)
+        return EXIT_REFUSED
+    t.state.record(step.id, status="verified")
+    t.bind_late(step.id)
+    say("%s: read, as rendered; recorded." % step.id)
+    return EXIT_OK
+
+
+def write_budget_file(t: Twin, call: Call, digest: str) -> Path:
+    """<state>/budget-by-hand.txt: the owner's one CLI line, with the two render files and the account, UNREDACTED, in the
+    form of trip-by-hand.txt (lines to run and comment lines, LF). The file's place is printed, its content never."""
+    lines = ["# twinctl apply budget: the owner's one call by hand, written at %s for the render whose sha256 is %s." % (now(), digest),
+             "# Run it once, under the owner's own identity: the operator role holds no write of Budgets. The two files it names are the",
+             "# render's, unredacted. Then the budget is read back and held to that render: twinctl apply budget --approve budget:%s" % digest,
+             "aws " + shlex.join(call.argv())]
+    path = t.top / BUDGET_FILE
+    write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"))
+    return path
+
+
+def apply_budget(t: Twin, rd: Rendered, approve: Optional[str]) -> int:
+    """`apply budget`, an owner's step HELD BY ITS HASH. Without an approval: the render printed, redacted, with its sha256 (over
+    the owner's one call and the two documents), the file by hand written, nothing read, the printing recorded `shown`. With
+    --approve budget:HASH, after the owner made the budget: the hash held to the render as it is now, the caller to the operator
+    role, the approval spent (one printing, one run), the budget, its alerts and their subscribers read, and `verified` recorded
+    with the approved hash only when every field reads as rendered. A field that differs is named by its field, never by its value,
+    and nothing is recorded. No call of this writes to Budgets: the approval binds the read-back to the render, and grants nothing."""
+    step = rd.step
+    calls = [c_create_budget(t, rd.render)]
+    digest = render_hash(t, rd, "apply", calls)
+    if not approved(t, step.id, "apply", digest, approve):
+        path = write_budget_file(t, calls[0], digest)
+        _show_documents(rd)
+        say("the owner's one call by hand, under the owner's own identity, is in %s: its content is not printed (it holds the account and "
+            "the render's paths, unredacted)" % path)
+        say("the unredacted documents: %s" % rd.render.dir)
+        say("render sha256: %s" % digest)
+        say("to go on, once the owner made the budget from that file's line: twinctl apply %s --approve %s:%s" % (step.id, step.id, digest))
+        note_approval(t, step.id, "apply", digest, "shown")
+        return EXIT_SHOWN
+    for need in step.needs:
+        if t.state.status(need) not in ("created", "verified", "done"):
+            refuse("step-needs", "the step %s is not recorded as made and proven, and this step stands on it" % need)
+    require_operator(t)
+    note_approval(t, step.id, "apply", digest, "used")
+    spend(t, step.id, "apply", digest)
+    try:
+        present, diffs = e3_observe(t, rd)
+    except _Denied:
+        say("%s: not read (denied): the operator role reads the budget only through operator-budget-policy, attached; nothing is recorded, "
+            "and this approval is spent: print and approve again" % step.id, err=True)
+        return EXIT_REFUSED
+    if not present:
+        say("%s: not found: the owner makes it by the one line of %s in the state directory (`twinctl apply %s` writes it again); nothing "
+            "is recorded, and this approval is spent: print and approve again" % (step.id, BUDGET_FILE, step.id), err=True)
+        return EXIT_REFUSED
+    if diffs:
+        for d in diffs:
+            say("  - differs: " + d, err=True)
+        say("%s: it is there and reads otherwise than the render in the field(s) named (no value is printed): each is changed by hand to "
+            "the render's, or the budget is deleted and made again by the line of %s; nothing is recorded, and this approval is spent: "
+            "print and approve again" % (step.id, BUDGET_FILE), err=True)
+        return EXIT_REFUSED
+    t.state.record(step.id, status="verified", render=digest)
     t.bind_late(step.id)
     say("%s: read, as rendered; recorded." % step.id)
     return EXIT_OK
@@ -5382,9 +5861,13 @@ def cmd_teardown(t: Twin, step_id: Optional[str], approve: Optional[str]) -> int
             say("  %-22s row %-5s %-10s %s" % (s.id, s.row, t.state.status(s.id), s.title))
         say("then the owner removes the roles made by hand: %s"
             % ", ".join(s.id for s in reversed(t.steps) if s.kind == "owner" and s.id.endswith("-role")))
-        kept = [s.id for s in t.steps if s.kind == "owner" and not s.id.endswith("-role")]
+        kept = [s.id for s in t.steps if s.kind == "owner" and not s.id.endswith("-role") and s.id not in E3_STEPS]
         if kept:
             say("what was there before the twin and was adopted stays, and is the owner's: %s" % ", ".join(kept))
+        made = [s.id for s in reversed(t.steps) if s.id in E3_STEPS]
+        if made:                                                    # the owner made both from their render, and removes both
+            say("and the owner removes by hand what the owner made from its render, in this order (twinctl deletes neither): %s; `twinctl "
+                "verify-gone` then reads each as not found (the budget while the policy that reads it is still attached)" % ", ".join(made))
         return EXIT_OK
     step = t.step(step_id)
     if step.kind in ("action", "owner"):
@@ -5601,6 +6084,7 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
     seen: Dict[Tuple[str, ...], Tuple[str, str]] = {}
     listed: List[Call] = []                                         # every call this plan lists: what the operator role's policy is held to
     operator: Any = None
+    managed: Any = None                                             # the operator role's managed policy, with the budget's switch alone
     # the code update's calls while the operator policy holds its action (update_grant()), and the configuration update's while it holds
     # its own (config_grant(), fleet P2): as a step's, before OTHER, which is last
     update = ([FUNCTION_CODE] if t.n.update_code and "function" in t.by_id else []) + (
@@ -5620,8 +6104,12 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
         listed += [call for _mode, call in calls]
         if step.id == "operator-role":
             operator = rd.render.obj("operator-role-policy")
+        if step.id == "operator-budget-policy":
+            managed = rd.render.obj("operator-budget-policy")
+        # the budget's line by hand is given to the CLI too, and held to neither policy: it is the owner's, under the owner's identity
+        by_hand = [c_create_budget(t, rd.render)] if step.id == "budget" else []
         failed = 0
-        for _mode, call in calls:
+        for _mode, call in calls + [("by hand", c) for c in by_hand]:
             if env is None:
                 continue
             key = tuple(call.argv())
@@ -5634,10 +6122,13 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
         note = " provisional (%s)" % ", ".join(sorted(rd.render.provisional)) if rd.render.provisional else ""
         say("  %-22s row %-5s %-8s %2d call(s) %2d document(s) %s%s"
             % (step.id, step.row, step.kind, len(calls), len(rd.render.texts), "REFUSED BY THE CLI" if failed else "ok", note))
-        record.append({"id": step.id, "row": step.row, "kind": step.kind, "provisional": sorted(rd.render.provisional),
-                       "documents": sorted(rd.render.texts), "inputs": dict(rd.render.inputs),
-                       "creates": [c.argv() for c in rd.built.creates], "reads": [c.argv() for _k, c in rd.built.reads],
-                       "deletes": [c.argv() for c in rd.built.deletes]})
+        entry = {"id": step.id, "row": step.row, "kind": step.kind, "provisional": sorted(rd.render.provisional),
+                 "documents": sorted(rd.render.texts), "inputs": dict(rd.render.inputs),
+                 "creates": [c.argv() for c in rd.built.creates], "reads": [c.argv() for _k, c in rd.built.reads],
+                 "deletes": [c.argv() for c in rd.built.deletes]}
+        if by_hand:
+            entry["by_hand"] = [c.argv() for c in by_hand]
+        record.append(entry)
     other = record.pop()                                            # OTHER's entry: no step of the table
     if operator is None and t.n.rehearsal:
         # THE REHEARSAL'S CALLS ARE SENT UNDER THE OPERATOR ROLE TOO (A2), and its table holds no role: one call stands in its
@@ -5651,7 +6142,10 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
             pending += 1
             say("  the operator role's policy could not be rendered for the rehearsal's calls (%s): they are held to nothing" % e.name,
                 err=True)
-    # the operator role's policy, held to every call listed above: the owner makes the role from this render by hand
+    # the operator role's policy, held to every call listed above: the owner makes the role from this render by hand. With the budget's switch
+    # its inline policy and its managed one together, as one set of statements: what IAM evaluates is the union of the two
+    if operator is not None and managed is not None:
+        operator = {"Version": operator.get("Version"), "Statement": _listed(operator.get("Statement", [])) + _listed(managed.get("Statement", []))}
     gaps = operator_gaps(operator, listed) if operator is not None else []
     for gap in gaps:
         say("  the operator role's policy: %s" % gap, err=True)
@@ -5717,6 +6211,11 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
             continue
         try:
             rd = t.render(step, strict=False)
+            if step.id in E3_STEPS:
+                # state words only (read, as rendered; differs, by field; not found; not read (denied)), never an amount. In a trip's
+                # proof nothing of the budget is read: the stop sends the same calls with and without the switch
+                say("  %-22s row %-5s %-10s %s" % (step.id, step.row, recorded, E3_NOT_IN_A_STOP if after_trip else e3_words(t, rd)))
+                continue
             if not rd.built.reads:
                 # the certificate without its id, and the steps whose render stands on it: "not found" would be the word of no
                 # read at all (WP6's critic, problem 3)
@@ -6545,6 +7044,64 @@ def cmd_restore(t: Twin) -> int:
     return EXIT_OK
 
 
+def budget_printed_since(t: Twin) -> bool:
+    """A render of the budget was printed (approvals.jsonl's `shown`) at or after the step's last record, or with no record at
+    all: the owner's line of budget-by-hand.txt may have run since, and the budget may stand although nothing records it."""
+    at = str(t.state.data["steps"].get("budget", {}).get("at", ""))
+    return any(e.get("step") == "budget" and e.get("mode") == "apply" and e.get("event") == "shown" and not e.get("rehearsal")
+               and str(e.get("at", "")) >= at for e in approvals(t))
+
+
+def e3_gone(t: Twin) -> int:
+    """verify-gone's reads of both budget steps, by name and never listed (the policy grants no read of any other budget); the count of what is
+    found or not settled. The budget first, as the owner removes it first (teardown's words). The budget is read while it is on
+    record, or while a render of it was printed since its last record (the owner's line may have run); read and not found, it is
+    recorded deleted, and a later run reads it no more; denied, it is NOT settled. The managed policy is read while it is
+    on record; its own reads denied (attached no more: it grants the role nothing) or not found, it is gone, and recorded deleted
+    once the budget is settled. While the budget is not settled the policy is not recorded, so that a read of the budget, the policy
+    attached again, still finds the policy."""
+    found = 0
+    settled = True
+    for sid in ("budget", "operator-budget-policy"):
+        if sid not in t.by_id:
+            continue
+        status = t.state.status(sid)
+        printed = sid == "budget" and budget_printed_since(t)
+        if status in ("absent", "deleted") and not printed:
+            if status == "deleted":
+                say("  by name   %-22s deleted (read as gone before; not read again)" % sid)
+            continue
+        denied = False
+        try:
+            present, _diffs = e3_observe(t, t.render(t.step(sid), strict=False))
+        except _Denied:
+            present, denied = False, True
+        except TwinError as e:
+            say("  by name   %-22s not read (%s)" % (sid, e.name), err=True)
+            found += 1
+            settled = settled and sid != "budget"
+            continue
+        if present:
+            say("  by name   %-22s FOUND" % sid)
+            found += 1
+            settled = settled and sid != "budget"
+        elif sid == "budget" and denied:
+            say("  by name   %-22s not read (denied): NOT settled%s" % (sid, (": printed and never read back (the owner's line may have run; "
+                                                                           "attach operator-budget-policy to read it)") if status in
+                                                                          ("absent", "deleted") else ": attach operator-budget-policy to read it"))
+            found += 1
+            settled = False
+        elif sid == "budget":
+            say("  by name   %-22s not found; recorded deleted" % sid)
+            record_deleted(t, sid)
+        else:
+            words = "not read (denied): not attached to the operator role, which then reads nothing of it" if denied else "not found"
+            say("  by name   %-22s %s%s" % (sid, words, "; recorded deleted" if settled else "; not recorded while the budget is not settled"))
+            if settled:
+                record_deleted(t, sid)
+    return found
+
+
 def cmd_verify_gone(t: Twin, step_id: Optional[str]) -> int:
     """Read-only. Passes only when nothing recorded is found by name, no listing holds a name the baseline lacks, and
     the tag query is empty."""
@@ -6581,6 +7138,7 @@ def cmd_verify_gone(t: Twin, step_id: Optional[str]) -> int:
             found += 1
         elif t.state.status(step.id) == "deleting":
             record_deleted(t, step.id)
+    found += 0 if step_id else e3_gone(t)
     extra = 0
     for key in sorted({s.listing for s in steps if s.listing}):
         call, names = listing_of(key)
@@ -6598,6 +7156,124 @@ def cmd_verify_gone(t: Twin, step_id: Optional[str]) -> int:
         return EXIT_REFUSED
     say("verify-gone: gone. A named shadow is seen by none of these three (its check is in teardown, before the thing); metric history "
         "and the account's event trail remain and cannot be deleted.")
+    return EXIT_OK
+
+
+# --- spend: the twin-only budget's spend against S10's cap, read only
+
+CAP = decimal.Decimal(str(DECIDED_CAP_USD))
+CENT, TENTH = decimal.Decimal("0.01"), decimal.Decimal("0.1")
+
+
+def utc_today() -> datetime.date:
+    """Today in UTC: the month spend reads is the one it falls in (Cost Explorer's dates are UTC)."""
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def month_of(day: datetime.date) -> Tuple[datetime.date, datetime.date]:
+    """The month `day` falls in, as Cost Explorer's [Start, End): its first day and the next month's first (End is exclusive, the
+    model's documentation; an End after today is taken to give the month to date: INFERRED, not read)."""
+    start = day.replace(day=1)
+    return start, (start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1))
+
+
+def usd(amount: decimal.Decimal) -> str:
+    """An amount in dollars and cents, CUT to its cents (never rounded up past a band's edge that the verdict did not reach); a cut
+    to zero is US$0.00, never US$-0.00."""
+    cut = amount.quantize(CENT, rounding=decimal.ROUND_DOWN)
+    return "US$%s" % (cut.copy_abs() if cut == 0 else cut)
+
+
+def share(amount: decimal.Decimal) -> str:
+    return "%s %%" % (amount * 100 / CAP).quantize(TENTH, rounding=decimal.ROUND_DOWN)
+
+
+def spend_verdict(actual: decimal.Decimal) -> str:
+    """spend's verdict: the band the actual stands in, of SPEND_BANDS' per cent of the cap (design values)."""
+    at = actual * 100 / CAP
+    return "verdict: " + VERDICTS[sum(1 for band in SPEND_BANDS if at >= band)]
+
+
+def money(obj: Any, what: str, form: "re.Pattern[str]" = DECIMAL_TEXT) -> decimal.Decimal:
+    """An amount of a reply in USD as a decimal: refused by name when it holds no amount, its unit is not USD, or its amount
+    is no decimal string of `form` (DECIMAL_TEXT, Budgets'; COST_TEXT, Cost Explorer's) or of a trillion dollars or more (nothing
+    printed)."""
+    if not isinstance(obj, dict):
+        refuse("spend-amount-malformed", "%s holds no amount; nothing is concluded" % what)
+    if _policy_of(obj, "Unit") != "USD":
+        refuse("spend-not-usd", "%s is not given in USD: no amount of another currency is held to the cap (the unit is not printed); "
+               "nothing is concluded" % what)
+    amount = _policy_of(obj, "Amount")
+    if not isinstance(amount, str) or not form.fullmatch(amount) or decimal.Decimal(amount).adjusted() >= AMOUNT_MAX_DIGITS:
+        refuse("spend-amount-malformed", "%s is not a decimal string of an amount (the amount is not printed); nothing is concluded" % what)
+    return decimal.Decimal(amount)
+
+
+def utc_words(value: Any) -> str:
+    """A time of the reply in UTC, from the CLI's timestamp (ISO 8601, its default form; or seconds)."""
+    try:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            at = datetime.datetime.fromtimestamp(value, datetime.timezone.utc)
+        elif isinstance(value, str):
+            at = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            at = at.replace(tzinfo=datetime.timezone.utc) if at.tzinfo is None else at.astimezone(datetime.timezone.utc)
+        else:
+            return "not given"
+    except (ValueError, OverflowError, OSError):
+        return "not in a form twinctl reads (not printed)"
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def cmd_spend(t: Twin) -> int:
+    """READ-ONLY: the caller, the budget, and Cost Explorer's month by service under the tag; nothing else. Every line through the
+    printer: no account, no budget's or policy's name, no address, no ARN. The amounts are the account's spend, never a figure of
+    the system, and stay private."""
+    if "budget" not in t.by_id or t.state.status("budget") != "verified":
+        refuse("budget-not-verified", "the step budget is not recorded as verified (TWIN_BUDGET=1, `twinctl apply budget` and its approval "
+               "read it back): no spend is read of a budget that was not held to its render; nothing was sent")
+    rd = t.render(t.step("budget"), strict=False)
+    if render_hash(t, rd, "apply", [c_create_budget(t, rd.render)]) != t.state.data["steps"]["budget"].get("render"):
+        # the hash `apply budget` would print now is not the one the budget was approved under (a template, a name or the
+        # notice address moved): its alerts and subscribers are not read here, so nothing of it is said to be as rendered
+        refuse("budget-render-moved", "the budget's render is not the one it was approved under: `twinctl apply budget` prints it again, "
+               "and its approval reads the budget back whole; nothing was sent")
+    require_caller(t)
+    budget = _policy_of(t.aws.read(c_budget(t), "spend"), "Budget")
+    if not isinstance(budget, dict):
+        refuse("budget-not-found", "the budget is not found, or its reply holds no budget: nothing is concluded")
+    diffs = budget_fields(rd.render, budget)
+    if diffs:
+        refuse("budget-differs", "the budget reads otherwise than its render in: %s (no value is printed): `twinctl apply budget` reads it "
+               "whole; nothing is concluded from its amounts" % ", ".join(diffs))
+    calculated = budget.get("CalculatedSpend")
+    actual = money(_policy_of(calculated, "ActualSpend"), "the budget's actual spend") if isinstance(calculated, dict) else None
+    forecast = (money(calculated["ForecastedSpend"], "the budget's forecast")
+                if isinstance(calculated, dict) and calculated.get("ForecastedSpend") is not None else None)
+    start, end = month_of(utc_today())
+    cost = t.aws.read(c_cost(t, start.isoformat(), end.isoformat()), "spend") or {}
+    if cost.get("NextPageToken"):
+        # get-cost-and-usage has no paginator in the CLI's data (2.35.1): the CLI follows no page of it, and neither does the driver
+        refuse("listing-incomplete", "ce get-cost-and-usage answered one page and says there is more (NextPageToken): half a listing is "
+               "not judged; the reply is in the state directory")
+    by: Dict[str, decimal.Decimal] = {}
+    for period in cost.get("ResultsByTime") or []:
+        for group in (period.get("Groups") or []) if isinstance(period, dict) else []:
+            keys = group.get("Keys") if isinstance(group, dict) else None
+            service = str(keys[0]) if isinstance(keys, list) and keys else "(no service named)"
+            by[service] = by.get(service, decimal.Decimal(0)) + money(_policy_of(group, "Metrics", COST_METRIC), "a service's cost under the tag",
+                                                                      COST_TEXT)
+    approved_render = str(t.state.data["steps"]["budget"].get("render", ""))[:12]
+    say("budget: read, as rendered (step budget verified; approved render %s)" % approved_render)
+    say("period: %s, monthly; the cap %s (S10)" % (start.strftime("%Y-%m"), usd(CAP)))
+    say("actual: %s" % ("%s (%s of the cap)" % (usd(actual), share(actual)) if actual is not None else "none given (Budgets has computed none yet)"))
+    say("forecast: %s" % (usd(forecast) if forecast is not None else "none given"))
+    # Budget.LastUpdatedTime is "The last time that you updated this budget" (the Budgets model, 2.35.1), and no member of
+    # the reply says when the amounts were computed
+    say("budget last changed at: %s (Budgets gives no time for its amounts: it follows billing data at least once a day, so the actual "
+        "lags the spend)" % utc_words(budget.get("LastUpdatedTime")))
+    say("under the tag, by service, month to date (Cost Explorer): %s" % (", ".join("%s: %s" % (s, usd(by[s])) for s in sorted(by)) or "none"))
+    say("services of the twin not seen under the tag: %s" % (", ".join(s for s in TWIN_SERVICES if s not in by) or "none"))
+    say(spend_verdict(actual) if actual is not None else "verdict: none (no actual given)")
     return EXIT_OK
 
 
@@ -7276,6 +7952,7 @@ def parser() -> argparse.ArgumentParser:
     pu.add_argument("--approve", metavar="push:HASH")
     ecf = sub.add_parser("ecr-config", help="the pulling host's file (Phase 6)")
     ecf.add_argument("--out", metavar="FILE", required=True)
+    sub.add_parser("spend", help="the twin-only budget's spend against the cap, read only")
     return ap
 
 
@@ -7379,6 +8056,8 @@ def run(args: argparse.Namespace) -> int:
         return cmd_push(t, args.app, args.version, args.arch, args.store_id, args.config_digest, args.docker, args.approve)
     if args.command == "ecr-config":
         return cmd_ecr_config(t, args.out)
+    if args.command == "spend":
+        return cmd_spend(t)
     raise _Unreadable("no such command")
 
 
