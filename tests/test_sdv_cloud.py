@@ -1068,10 +1068,12 @@ def test_every_template_is_rendered_and_no_placeholder_or_local_path_is_left(pla
     templates = {p.stem for p in TEMPLATES.glob("*.json")}
     # row 19's two wait for A4's readings and the rehearsal's shadow for the rehearsal: each has a test of its own below; and
     # Phase 6's wait for TWIN_ECR and TWIN_PULL_ROLE, the operator policy's two fragments among them (merged into its document,
-    # never a document of their own): the tests of Phase 6 WP4 render them
+    # never a document of their own): the tests of Phase 6 WP4 render them; and the budget's three wait for TWIN_BUDGET
+    # (tests/test_sdv_cloud_budget.py renders them)
     assert templates - rendered == {"alarm-rule-count", "function-policy-rule-count", "shadow-rehearsal", "repository-encryption",
                                     "repository-tags", "repository-lifecycle", "pull-role-trust", "pull-role-policy", "pull-policy",
-                                    "operator-role-policy-ecr", "operator-role-policy-pull"}
+                                    "operator-role-policy-ecr", "operator-role-policy-pull",
+                                    "operator-budget-policy", "budget", "budget-notifications"}
     documents = [p for p in planned.render.rglob("*.json") if p.parent != planned.render and p.parent.name != "offline"]
     assert len(documents) >= 42
     for p in documents:

@@ -52,6 +52,17 @@ push REF` refuses without that file's auth for REF's host, and puts the image in
 registry keeps (`push_digest`, by reference, a test's plant for a registry that keeps another than the store ID). Every
 argv goes to docker.jsonl; stdin never does.
 
+THE BUDGET'S READS (the twin-only budget and `twinctl spend`). `budgets` (by name: `budget`, the Budget as create-budget gave
+it; `notifications`, each alert with its subscribers; and a test's plants `calculated`, what describe-budget answers as
+CalculatedSpend, and `updated`, its LastUpdatedTime) are what Budgets' three reads answer and the owner's create-budget writes;
+`managed_policies` (by ARN: `document`, `default`, the version id get-policy names, and `url_encoded`, a plant: the document as the
+API itself gives it, URL-encoded) and a role's `attached` (a list of ARNs) are IAM's three reads; `cost` (`groups`, service ->
+amount, and `unit`) is what Cost Explorer's get-cost-and-usage answers, one period, grouped by service. Three plants: `denied`
+(a list of "service operation": the call is answered AccessDenied by IAM, AccessDeniedException by the others, as their models
+list), a reply in another currency (`unit`, or the `calculated` spend's own Unit), and a marker that says there is more
+(reply_extra above: NextToken on a budgets read, NextPageToken on Cost Explorer's). The forms are the AWS CLI's own service
+models' and examples' (2.35.1) as far as they go; the replies' values are the test's.
+
 WHAT IT IS NOT. Every reply shape, every error code and every refusal below is written from memory of the
 service's documentation. It shows that the driver is consistent with that reading, never that the reading is
 right: the first contact with the real account is an account-side rehearsal. The same holds for what each call of the
@@ -66,6 +77,7 @@ import os
 import sys
 import tarfile
 import types
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -1096,6 +1108,95 @@ def endpoint(a, o, out):
     return {"endpointAddress": a["endpoint"]}
 
 
+# ------------------------------------------------------------------------------------------------ budgets, IAM's managed policy, ce
+
+def budget_of(a, o):
+    if one(o, "--account-id") != a["account"]:
+        raise Err("AccessDeniedException", "another account's budget")
+    return have(a.get("budgets", {}), one(o, "--budget-name"), "NotFoundException")
+
+
+def budget_create(a, o, out):
+    """The owner's one call by hand: the Budget and its alerts with their subscribers, as the CLI's example of create-budget has them."""
+    if one(o, "--account-id") != a["account"]:
+        raise Err("AccessDeniedException", "another account")
+    budget = js(o, "--budget")
+    fresh(a.setdefault("budgets", {}), budget["BudgetName"], "DuplicateRecordException")
+    a["budgets"][budget["BudgetName"]] = {"budget": budget, "notifications": js(o, "--notifications-with-subscribers")}
+
+
+def budget_describe(a, o, out):
+    b = budget_of(a, o)
+    reply = dict(b["budget"], TimePeriod={"Start": 1764547200.0, "End": 3706473600.0})
+    reply.setdefault("CostTypes", {})
+    reply["CostTypes"] = dict({"IncludeTax": True, "IncludeSubscription": True, "UseBlended": False, "IncludeRefund": True,
+                               "IncludeCredit": True, "IncludeUpfront": True, "IncludeRecurring": True, "IncludeOtherSubscription": True,
+                               "IncludeSupport": True, "IncludeDiscount": True, "UseAmortized": False}, **reply["CostTypes"])
+    if b.get("calculated") is not None:
+        reply["CalculatedSpend"] = b["calculated"]
+    if b.get("updated"):
+        reply["LastUpdatedTime"] = b["updated"]
+    return {"Budget": reply}
+
+
+def budget_notifications(a, o, out):
+    return {"Notifications": [dict(n["Notification"]) for n in budget_of(a, o)["notifications"]]}
+
+
+def shorthand(text):
+    try:
+        return dict(pair.split("=", 1) for pair in text.split(","))
+    except ValueError:
+        raise Err("ParamValidation", "--notification is no shorthand of KEY=VALUE pairs") from None
+
+
+def budget_subscribers(a, o, out):
+    want = shorthand(one(o, "--notification"))
+    for n in budget_of(a, o)["notifications"]:
+        x = n["Notification"]
+        if (x["NotificationType"], x["ComparisonOperator"], float(x["Threshold"]), x.get("ThresholdType", "PERCENTAGE")) == (
+                want.get("NotificationType"), want.get("ComparisonOperator"), float(want.get("Threshold", "nan")), want.get("ThresholdType")):
+            return {"Subscribers": [dict(s) for s in n["Subscribers"]]}
+    raise Err("NotFoundException")
+
+
+def attached_policies(a, o, out):
+    r = have(a["roles"], one(o, "--role-name"), "NoSuchEntity")
+    return {"AttachedPolicies": [{"PolicyName": x.rsplit("/", 1)[-1], "PolicyArn": x} for x in r.get("attached", [])], "IsTruncated": False}
+
+
+def managed_policy(a, o, out):
+    name = one(o, "--policy-arn")
+    p = have(a.get("managed_policies", {}), name, "NoSuchEntity")
+    return {"Policy": {"PolicyName": name.rsplit("/", 1)[-1], "Arn": name, "Path": "/", "DefaultVersionId": p["default"],
+                       "AttachmentCount": sum(name in r.get("attached", []) for r in a["roles"].values()), "IsAttachable": True,
+                       "CreateDate": STAMP, "UpdateDate": STAMP}}
+
+
+def managed_policy_version(a, o, out):
+    name = one(o, "--policy-arn")
+    p = have(a.get("managed_policies", {}), name, "NoSuchEntity")
+    if one(o, "--version-id") != p["default"]:
+        raise Err("NoSuchEntity")
+    doc = p["document"]
+    if p.get("url_encoded"):
+        doc = urllib.parse.quote(json.dumps(doc))
+    return {"PolicyVersion": {"Document": doc, "VersionId": p["default"], "IsDefaultVersion": True, "CreateDate": STAMP}}
+
+
+def cost_and_usage(a, o, out):
+    """One period, grouped by service: the test's `cost` (an account that holds none reads as no cost)."""
+    period = shorthand(one(o, "--time-period"))
+    if "--filter" in o:
+        js(o, "--filter")
+    cost = a.get("cost", {})
+    groups = [{"Keys": [s], "Metrics": {"UnblendedCost": {"Amount": x, "Unit": cost.get("unit", "USD")}}}
+              for s, x in sorted(cost.get("groups", {}).items())]
+    return {"GroupDefinitions": [{"Type": "DIMENSION", "Key": "SERVICE"}], "DimensionValueAttributes": [],
+            "ResultsByTime": [{"TimePeriod": {"Start": period.get("Start"), "End": period.get("End")}, "Total": {}, "Groups": groups,
+                               "Estimated": True}]}
+
+
 def names(table, key, field):
     return lambda a, o, out: {key: [{field: n} for n in sorted(a[table])]}
 
@@ -1243,6 +1344,15 @@ OPS = {
     ("cognito-identity", "list-identity-pools"): (lambda a, o, out: {"IdentityPools": a.get("pools", [])}, False),
     ("apigateway", "get-rest-apis"): (lambda a, o, out: {"items": a.get("rest_apis", [])}, False),
     ("apigatewayv2", "get-apis"): (lambda a, o, out: {"Items": a.get("http_apis", [])}, False),
+    # Budgets' three reads and the owner's create by hand, IAM's three reads of the managed policy, Cost Explorer's one
+    ("budgets", "create-budget"): (budget_create, True),
+    ("budgets", "describe-budget"): (budget_describe, False),
+    ("budgets", "describe-notifications-for-budget"): (budget_notifications, False),
+    ("budgets", "describe-subscribers-for-notification"): (budget_subscribers, False),
+    ("iam", "list-attached-role-policies"): (attached_policies, False),
+    ("iam", "get-policy"): (managed_policy, False),
+    ("iam", "get-policy-version"): (managed_policy_version, False),
+    ("ce", "get-cost-and-usage"): (cost_and_usage, False),
 }
 
 
@@ -1330,6 +1440,8 @@ def main(argv):
                 fault["times"] = fault.get("times", 1) - 1
                 (d / "account.json").write_text(json.dumps(account, indent=1, sort_keys=True), encoding="utf-8")
                 raise Err(fault["code"], "a fault the test planted")
+        if "%s %s" % (service, op) in account.get("denied", []):               # a test's plant: a read the caller is not allowed
+            raise Err("AccessDenied" if service == "iam" else "AccessDeniedException", "the caller is not allowed this call")
         reply = handler(account, opts, out)
     except Err as e:
         entry.update(rc=252 if e.code == "ParamValidation" else 254, code=e.code)
