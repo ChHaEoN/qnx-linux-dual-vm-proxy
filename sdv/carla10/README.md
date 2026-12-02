@@ -3,8 +3,8 @@
 Phase 9 moves the closed loop from CARLA 0.10.0's Python bridge (`sdv/carlaif`) to CARLA 1.0's native ROS 2 interface.
 This directory holds the 1.0 path's files: the client image, which `sdv/stack/images.json` pins beside the server image,
 the vehicle side (the project client, arm A's node, the kinematic state and the publisher checks, with the Autoware
-launch's argument for the SDV diagnostic graph) and the take side, each tool mounted into the client image from the
-export.
+launch's argument for the SDV diagnostic graph), the take side and the re-render, each tool mounted into the client
+image from the export.
 
 CARLA 1.0 drives, their takes, recordings and records are never compared with any CARLA 0.9.16 or 0.10.0 take, recording
 or record. The 0.9.16 and 0.10.0 files stay as they are; for them, see `sdv/carla/README.md`.
@@ -17,6 +17,47 @@ or record. The 0.9.16 and 0.10.0 files stay as they are; for them, see `sdv/carl
 | `odom1_10.py` | arm A's node: one kinematic state per stamp from the e2e glue's two |
 | `launch/sdv_state10.launch.py` | the kinematic state: the e2e glue's two nodes from the Autoware image, and arm A's node |
 | `pubcheck10.py` | the publisher checks of the 1.0 path, read before the first route and after the last drive |
+| `rerender10.py` | the re-render: a 1.0 take's frames, made after the drive on a rendering 1.0 server (below) |
+
+## The re-render
+
+A 1.0 drive renders nothing: its server runs without rendering and no camera rides on any actor. A take's frames are
+made afterwards, never during a drive, by `rerender10.py` on a rendering 1.0 server on the PC's Linux boot: one fresh
+server, with nothing else on the GPU. It runs in a container of the client image, by ID, as `python3` under
+`LAUNCH_ENV`, with the export's tree mounted read-only, the take bound read-only at `/sdv-take` and an empty folder
+bound at `/sdv-frames`, and it connects to 127.0.0.1 only, where the server's ports are published.
+
+    python3 sdv/carla10/rerender10.py check --take DIR
+    python3 sdv/carla10/rerender10.py render --take DIR --out DIR [--host H] [--every N]
+
+`check` reads the take alone and connects to nothing. Before connecting, both refuse a take that is not `follow10.py`'s
+four files with their sums, a completed passive take of the taxi by a 1.0 client and server, named
+`<yyyymmdd>-carla10-<n>[suffix]`, with the transform on every step and its frames consecutive. `render` also refuses an
+output folder that does not exist, is not writable, is not empty or lies inside a work tree. After connecting it refuses
+a server that is not 1.0, a world that already holds a vehicle or a sensor (the server must be fresh; read before any
+`load_world`, which would destroy them, and again after one), a map that is not the take's after one `load_world`, and
+settings that do not read back as synchronous at the take's step with rendering on.
+
+The vehicle, of the take's blueprint under a role of its own (never `ego`, and not registered for Autoware control), is
+spawned half a metre above the first step's transform (a spawn touching the road can be refused),
+with physics off, and set at each step's recorded transform before each tick, its front wheels turned
+only to look right, by `set_wheel_steer_direction` from the recorded steer, where the client has that call. Two cameras
+ride on it, chase and front. Every second step of each view is written as
+an RGB PNG with a band at the bottom that reads SIMULATED with the CARLA credit (CARLA assets, CC-BY); no other value is
+drawn on a frame. `frames.json` lists each frame with its step, the take's frame and its simulated time, and
+`frames.sha256` holds the sum of every file written. At the end the cameras and the vehicle are destroyed and the
+world's settings are put back, whatever ended the render, with a short client timeout; a server that does not answer, or
+a Ctrl-C during that cleanup, skips the server calls left, and the files and the verdict are still written. The last
+line on stdout is the verdict, one JSON object; the exit is 0 when it rendered, 1 when it was refused after connecting
+or failed, 2 when it was refused before connecting, and, as `follow10.py`'s, 130 for a Ctrl-C and 143 for a SIGTERM.
+
+1.0 frames are never compared with any 0.10.0 take or frame, and a 1.0 take is never re-rendered in 0.10.0's world.
+
+**What the re-render does not show.** It was run on a stand-in of the 1.0 client module and synthetic takes only. That a
+rendering 1.0 server answers or renders on the Linux boot, that its cameras deliver their images as the stand-in does,
+that the wheels turn on 1.0, that 1.0 accepts the lifted spawn, or that the client image runs the file is not shown. The
+vehicle is placed, not driven: no physics, Autoware, monitor, or wheel and suspension state the take did not record is
+in a frame. No timing is taken or claimed.
 
 ## The vehicle side
 
