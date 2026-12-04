@@ -163,6 +163,7 @@ def test_the_wheel_goes_into_a_venv_with_the_systems_site_packages_by_the_lock_a
     assert {"--no-index", "--no-deps", "--require-hashes"} <= set(flags), flags
     assert not [f for f in flags if f.startswith(("--index-url", "--extra-index-url", "-i", "--trusted-host"))], flags
     assert m.group(2).endswith("/wheel.lock") and bi().VENV == VENV
+    assert runs.index("rm -rf /tmp/sdv-carla10-wheel") > runs.index("pip install"), "the wheel and the lock leave the image"
 
 
 def test_the_build_imports_carla_once_and_fails_unless_it_is_1_0_from_the_venv():
@@ -205,12 +206,14 @@ def test_the_lock_holds_one_pin_the_cp312_wheel_by_its_sha256():
 
 def test_no_wheel_is_kept_in_the_tree():
     """The wheel is taken from the CARLA image on the PC each time; the tree holds its sha256 only. The whole tree is
-    searched: git ignores no *.whl, so a wheel anywhere in it could be staged."""
+    searched: .gitignore's *.whl keeps a wheel out of a plain git add, not out of the tree, and git add -f still stages
+    it."""
     found: List[str] = []
     for root, dirs, files in os.walk(REPO):
         dirs[:] = [d for d in dirs if d not in (".git", ".mypy_cache", ".ruff_cache", ".pytest_cache", "__pycache__")]
         found += [os.path.join(root, f) for f in files if f.endswith(".whl")]
     assert found == []
+    assert "*.whl" in (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
 # =================================================================================================================
@@ -264,11 +267,22 @@ def test_the_two_entries_are_in_no_group_the_stack_pulls_builds_bundles_or_scans
     readers = [REPO / "sdv" / "stack" / f for f in ("stack.py", "bundle.py", "step3.py")] + [
         REPO / "sdv" / "arm64" / "arm64.py", REPO / "sdv" / "bridge" / "build_image.py",
         REPO / "orin-native" / "gpu-concurrency" / "vss_setup.py"]
-    # the two entries' keys as a reader names them, quoted; the run type carla10-autoware and sdv/carla10/'s module paths
-    # (the stack's log-name tables and its encoder module list) name neither
-    key = re.compile(r"""["'](carla10|carla10client)["']""")
     for f in readers:
-        assert not key.search(f.read_text(encoding="utf-8")), f
+        assert not ENTRY_KEY.search(f.read_text(encoding="utf-8")), f
+
+
+# The two entries' keys as a reader names them, quoted; the run type carla10-autoware and sdv/carla10/'s module paths (the
+# stack's log-name tables and its encoder module list) name neither.
+ENTRY_KEY = re.compile(r"""["'](carla10|carla10client)["']""")
+
+
+def test_the_entry_key_pattern_finds_a_reader_that_names_either_key_quoted_and_no_other_carla10_name(tmp_path):
+    reader = tmp_path / "reader.py"
+    for text in ('IMAGES["carla10"]["amd64"]', "images['carla10client']", "key = 'carla10'"):
+        reader.write_text("%s\n" % text, encoding="utf-8")
+        assert ENTRY_KEY.search(reader.read_text(encoding="utf-8")), text
+    for text in ('RUN_TYPE = "carla10-autoware"', 'MOD = "sdv/carla10/encode10.py"', "carla10 = 1", '"carla10x"'):
+        assert not ENTRY_KEY.search(text), text
 
 
 # The Dockerfile's sha256 as the pinned image was built from it (the build record's dockerfile_sha256). No label covers the
@@ -592,6 +606,46 @@ def test_a_dangling_symlink_copied_to_the_wheels_path_is_removed_and_refused(rig
     assert ["rm", CID] in rig["calls"] and rig["containers"] == {}
 
 
+def test_a_create_that_never_ran_raises_its_oserror_and_no_rm_follows(rig, monkeypatch):
+    b = rig["b"]
+    rigs = b.docker
+
+    def docker(*args: str, timeout: float = 120) -> str:
+        if args[:1] == ("create",):
+            rig["calls"].append(list(args))
+            raise OSError("fake: no docker binary")
+        return rigs(*args, timeout=timeout)
+    monkeypatch.setattr(b, "docker", docker)
+    with pytest.raises(OSError, match="no docker binary"):
+        b.take_wheel(IMAGES, rig["tmp"] / "w")
+    assert not [c for c in rig["calls"] if c[:1] == ["rm"]], rig["calls"]
+
+
+def test_a_symlink_to_a_folder_copied_to_the_wheels_path_is_removed_the_folder_kept_and_refused(rig, monkeypatch):
+    b = rig["b"]
+    rigs = b.docker
+    elsewhere = rig["tmp"] / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "kept").write_bytes(b"a file the link's folder holds")
+
+    def docker(*args: str, timeout: float = 120) -> str:
+        if args[:1] == ("cp",):
+            rig["calls"].append(list(args))
+            Path(args[2], args[1].rsplit("/", 1)[1]).symlink_to(elsewhere, target_is_directory=True)
+            return ""
+        return rigs(*args, timeout=timeout)
+    monkeypatch.setattr(b, "docker", docker)
+    try:
+        with pytest.raises(b.BuildError, match="a regular file"):
+            b.take_wheel(IMAGES, rig["tmp"] / "w")
+    except OSError as err:
+        if "symbolic link" in str(err):
+            raise
+        pytest.skip("this host lets this user make no symlink: %s" % err)
+    assert list((rig["tmp"] / "w").iterdir()) == [] and (elsewhere / "kept").read_bytes() == b"a file the link's folder holds"
+    assert ["rm", CID] in rig["calls"] and rig["containers"] == {}
+
+
 def test_a_copied_wheel_whose_sha256_is_not_the_locks_is_removed_and_refused(rig):
     b = rig["b"]
     rig["cp_bytes"] = b"another wheel"
@@ -627,6 +681,7 @@ def test_the_repo_itself_is_refused_as_a_wheel_folder_before_docker_runs(rig):
     with pytest.raises(b.BuildError, match="inside the repo"):
         b.take_wheel(IMAGES, REPO)
     assert rig["calls"] == [], rig["calls"]
+    assert not b.inside_repo(Path(str(REPO) + "-sibling")), "a sibling whose name begins with the repo's is outside it"
 
 
 def test_the_repo_by_another_spelling_is_refused_as_a_wheel_folder_and_as_the_staging_root(rig, monkeypatch):
@@ -1100,6 +1155,7 @@ def test_the_proof_runs_the_built_image_by_id_under_the_projects_flags_with_only
                                                  "--device"))], argv
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
     assert mounts == ["%s:/sdv-aw:ro" % (b.REPO / "sdv" / "aw")], "the entrypoint's folder only, read-only: no tool is mounted"
+    assert argv.count("-e") == 1 and argv[argv.index("-e") + 1] == "ROS_LOG_DIR=/tmp/ros-log", argv
     assert b.LAUNCH_ENV in " ".join(argv)
     assert record["proof"]["problems"] == [] and record["proof"]["reads"]["carla_version"] == "1.0"
 
@@ -1148,6 +1204,49 @@ def test_a_wheel_command_whose_docker_times_out_exits_1_in_one_line(rig, capsys)
     assert rig["containers"] == {}
 
 
+def test_a_docker_error_over_several_lines_reaches_stderr_as_one_line(rig, monkeypatch, capsys):
+    b = rig["b"]
+    rigs = b.docker
+
+    def docker(*args: str, timeout: float = 120) -> str:
+        if args[:1] == ("create",):
+            raise b.BuildError("docker create: exit 1: first\nsecond")
+        return rigs(*args, timeout=timeout)
+    monkeypatch.setattr(b, "docker", docker)
+    assert b.main(["wheel", "--out", str(rig["tmp"] / "w")]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("build_image: ") and err.count("\n") == 1 and "first second" in err, err
+
+
+FAKE_DOCKER = """#!/bin/sh
+PATH=/usr/bin:/bin
+case "$1" in
+  rm) echo "Error response from daemon: No such container: $2" >&2; exit 1 ;;
+  cp) exec sleep 30 ;;
+  image) echo "a stand-in that knows no image" >&2; exit 1 ;;
+esac
+exit 3
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in docker is a POSIX shell script")
+def test_the_real_docker_and_image_id_keep_stderr_time_out_and_read_the_exit_code(tmp_path, monkeypatch):
+    """docker() and image_id() themselves, never the rig's: a stand-in `docker` alone on PATH (nothing else is found there,
+    so no real docker can run)."""
+    b = bi()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(FAKE_DOCKER, encoding="ascii")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    with pytest.raises(b.BuildError, match="No such container: x"):
+        b.docker("rm", "x")
+    with pytest.raises(subprocess.TimeoutExpired):
+        b.docker("cp", "a:/b", str(tmp_path), timeout=0.5)
+    assert b.image_id("sdv-carla10client:local") is None
+
+
 # =================================================================================================================
 # CI, licences.md and the README
 # =================================================================================================================
@@ -1188,6 +1287,9 @@ def test_licences_names_the_1_0_wheel_lock_and_the_server_image_and_renumbers_no
     row = re.search(r"^\| carla \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", text, re.M)
     assert row is not None
     assert "1.0" in [v.strip() for v in row.group(1).split(",")] and m.group(1) in [g.strip() for g in row.group(2).split(",")]
+    assert m.group(1) == "L17", m.group(1)
+    groups = re.findall(r"^\| (L\d+) \| ", text, re.M)
+    assert all(groups.count(g.strip()) == 1 for g in row.group(2).split(",")), groups
     server = [ln for ln in text.splitlines() if ln.startswith("|") and "carlasim/carla" in ln]
     assert len(server) == 1 and "[images.json](stack/images.json)" in server[0] and "not vendored" in server[0], server
     assert "[wheel.lock](carla10/wheel.lock)" in text

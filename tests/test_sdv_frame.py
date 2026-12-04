@@ -519,11 +519,14 @@ def test_tables_bind_compiled_profiles_only():
     assert p5["compiled"] is True and 5 in t.profiles and 5 in C.COMPILED_PROFILE_IDS
     assert t.profiles[5].ay26_max == p5["ay26_max"] > 0 and t.profiles[5].l_mm == p5["l_mm"] and t.profiles[5].tol26 == p5["tol26"]
     # Profile 6 (the CARLA 1.0 taxi's), uncompiled from its addition in Phase 9 until its freeze, is compiled the same
-    # way, with its own a_y bound (narrowed at the freeze, so not profile 5's) and its own L.
+    # way, with its own a_y bound and its own L.
     p6 = rows[6]
     assert p6["compiled"] is True and 6 in t.profiles and 6 in C.COMPILED_PROFILE_IDS
     assert t.profiles[6].ay26_max == p6["ay26_max"] > 0 and t.profiles[6].l_mm == p6["l_mm"] and t.profiles[6].tol26 == p6["tol26"]
-    assert t.profiles[6].ay26_max != t.profiles[5].ay26_max and t.profiles[6].l_mm != t.profiles[5].l_mm
+    assert t.profiles[6].l_mm != t.profiles[5].l_mm
+    # The generated envelope of every compiled row holds no stand_in key.
+    for pid in C.COMPILED_PROFILE_IDS:
+        assert "stand_in" not in C.ENVELOPES[rows[pid]["envelope"]], (pid, rows[pid]["envelope"])
     syn, sid = uncompiled_contract()
     srow = syn.PROFILES[-1]
     assert sid not in rules.Tables.from_contract(syn).profiles

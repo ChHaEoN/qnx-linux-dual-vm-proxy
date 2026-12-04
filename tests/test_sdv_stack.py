@@ -6066,6 +6066,17 @@ def test_the_guest_build_table_is_every_build_file_that_starts_the_vss_monitor()
     assert all(Path(image).suffix == ".bin" and Path(image).stem == Path(build).stem for image, build in stack.GUEST_IMAGE_BUILDS.items())
 
 
+def test_the_guest_build_tables_comment_names_profile_6_the_carla_1_0_taxi_for_ifs_ctl_p6():
+    lines = (STACK_DIR / "stack.py").read_text(encoding="utf-8").splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.startswith("GUEST_IMAGE_BUILDS = "))
+    block: List[str] = []
+    while lines[at - 1 - len(block)].startswith("#"):
+        block.insert(0, lines[at - 1 - len(block)])
+    comment = " ".join(" ".join(ln.lstrip("#").strip() for ln in block).split())
+    assert ("ifs-ctl-p6.bin SDV Phase 9's, ifs-ctl-p5.bin's twin whose monitor compiles kind 4's profile 6, the CARLA 1.0 taxi"
+            in comment), comment
+
+
 def _s2_cache(cache):
     """The stage-1 S2 check's two files loadcheck reads, synthetic, under cache/s2-check."""
     (cache / "s2-check").mkdir(parents=True, exist_ok=True)
@@ -8713,7 +8724,8 @@ def test_the_carla10_autoware_run_type_is_passive_and_its_encoder_modules_are_en
     assert stack.PASSIVE_ENCODERS == AW_ENCODERS
     assert all(stack.PASSIVE_ENCODER_MODULES[rt][0] == AW_ENCODERS[rt] for rt in stack.PASSIVE_RUN_TYPES), "each list leads with its encoder"
     assert stack.is_passive(AW) and stack.is_passive(AW10)
-    for other in ("sigsim", "carla", "planning-sim", None, "carla10", "carla10-Autoware", ["carla10-autoware"]):
+    for other in ("sigsim", "carla", "planning-sim", None, "carla10", "carla10-Autoware", ["carla10-autoware"], "carla11-autoware",
+                  "carla-x-autoware"):
         assert not stack.is_passive(other), other
     assert {rt: stack.can_path_check(rt) for rt in stack.PASSIVE_RUN_TYPES} == AW_CHECKS and stack.CAN_PATH_CHECK == AW_CHECKS[AW]
     assert AW10 in stack.RUN_TYPE_CHOICES and AW10 in attr.CARLA_RUN_TYPES
@@ -8910,6 +8922,22 @@ def test_the_readme_and_the_docstring_say_how_a_carla10_autoware_recording_is_re
             assert words.lower() in text, words
     readme = " ".join((REPO / "sdv" / "carla" / "README.md").read_text(encoding="utf-8").split())
     assert "`carla10-autoware`" in readme and "`sdv/carla10/encode10.py`" in readme
+    assert "under profile 6" in readme
+
+
+def test_the_texts_that_name_carla_autoware_beside_it_name_carla10_autoware(capsys, monkeypatch):
+    """The --seed help, the ros feed's run-type refusal (its message, the module docstring and README.md's refusal line) and
+    README.md's exit-status line each name carla10-autoware beside carla-autoware."""
+    monkeypatch.setenv("COLUMNS", "1000")
+    with pytest.raises(SystemExit) as e:
+        stack.main(["replay", "--help"])
+    assert e.value.code == 0
+    assert "a carla-autoware or carla10-autoware recording has no seed" in " ".join(capsys.readouterr().out.split())
+    drive = "a carla-autoware or carla10-autoware drive's standard signals come from the CAN path"
+    assert drive in stack.ROS_NEEDS_PLANNING_SIM and drive in " ".join(stack.__doc__.split())
+    readme = " ".join((STACK_DIR / "README.md").read_text(encoding="utf-8").split())
+    assert drive.replace("carla-autoware", "`carla-autoware`").replace("carla10-autoware", "`carla10-autoware`") in readme
+    assert "A `carla-autoware` or `carla10-autoware` replay has no decisions or lights gate" in readme
 
 
 @NEEDS_GEN

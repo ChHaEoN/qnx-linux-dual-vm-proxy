@@ -16,7 +16,7 @@ the tests of the /proc read itself, a stand-in for its listener read.
   stand-in /proc tree, and once this process's own); the refusals before connecting (the name, the host, Linux, the take
   root, the take directory, the contract); the take name pattern against 0.10.0's and Phase 7's, both ways.
 - npc10.py: npc010.py's place, hold, gap and destroy for 1.0 (role `npc`, the ego by role `ego`, `vehicle.lincoln.mkz`, never
-  the ego's blueprint, never registered for Autoware control), its refusals, its ends, its FORBIDDEN.
+  the ego's blueprint, its `ros2_autoware_control` set false and read back so), its refusals, its ends, its FORBIDDEN.
 - sensors10.py: D21's rule (the two native sensors on the base_link actor whose parent is the one ego, nothing else), its
   judge on documents, its read on the fake world, its refusals, its FORBIDDEN.
 - A SIGTERM, docker stop's signal, sent to a child process running follow10.py's take or npc10.py's place on the fake
@@ -310,6 +310,12 @@ def test_a_frame_whose_throttle_brake_or_gear_is_not_zero_refuses_the_take_at_th
     assert len(steps) == 50 and all((s["throttle"], s["brake"], s["gear"]) == (0.0, 0.0, 0) for s in steps)
 
 
+def test_reverse_is_recorded_on_its_frame_and_never_judged(tmp_path):
+    rc, carla, take = run_follow(tmp_path, control_at={50: {"reverse": True}})
+    steps = read_steps(take)
+    assert rc == 0 and [s["i"] for s in steps if s["reverse"]] == [50], read_capture(take)["refused"]
+
+
 def test_control_problem_names_each_field_that_is_not_zero_and_passes_a_zero_control():
     assert follow.control_problem(9, 0.0, 0.0, 0) is None
     said = follow.control_problem(9, 0.5, 0.25, 2)
@@ -396,6 +402,18 @@ def test_a_listening_socket_of_the_followers_at_the_start_or_the_end_refuses_the
     assert rc == 1 and cap["refused"] and "listens at the %s" % when in cap["refused"], cap["refused"]
     assert cap["listeners"][when] == ["0.0.0.0:8000"] and len(reads) == 2
     assert ("on_tick" in carla.sim.calls) == (when == "end")
+
+
+def test_an_end_listener_on_a_take_already_refused_keeps_the_first_refusal(tmp_path):
+    reads: List[str] = []
+
+    def heard():
+        reads.append("x")
+        return [{"address": "0.0.0.0", "port": 8000}] if len(reads) == 2 else []
+    rc, carla, take = run_follow(tmp_path, listeners=heard, control_at={50: {"throttle": 0.25}})
+    cap = read_capture(take)
+    assert rc == 1 and "throttle" in cap["refused"] and "listens at the end" not in cap["refused"], cap["refused"]
+    assert cap["listeners"]["end"] == ["0.0.0.0:8000"]
 
 
 def test_a_listener_read_that_fails_refuses_the_take_and_is_never_none(tmp_path):
@@ -612,10 +630,28 @@ def test_each_steps_transform_and_vectors_are_its_own_ticks_even_when_its_callba
     assert steps[k]["transform"] != pytest.approx(sim.truth[k + 1])
 
 
+def test_each_steps_forward_vector_is_its_own_ticks_even_when_its_callback_runs_late(tmp_path):
+    k = 80
+    rc, carla, take = run_follow(tmp_path, late_callback_at=k)
+    steps, sim = read_steps(take), carla.sim
+    assert rc == 0, read_capture(take)["refused"]
+    for i in (k, k + 1):
+        t = sim.truth[i]
+        fv = fake.Transform(fake.Location(t[0], t[1], t[2]), fake.Rotation(pitch=t[4], yaw=t[5], roll=t[3])).get_forward_vector()
+        assert steps[i]["fwd"] == pytest.approx([fv.x, fv.y, fv.z]), i
+
+
 def test_the_take_ends_after_max_frames(tmp_path):
     rc, carla, take = run_follow(tmp_path, extra=("--max-frames", "37"))
     cap = read_capture(take)
     assert rc == 0 and cap["end"] == "max-frames" and len(read_steps(take)) == 37 and cap["world_settings"][-1]["at"] == "end"
+
+
+def test_a_wall_gap_shorter_than_idle_timeout_s_does_not_end_the_take(tmp_path):
+    gap = int(follow.IDLE_TIMEOUT_S * 1e9 / 2)
+    rc, carla, take = run_follow(tmp_path, tick_wall_ns=lambda k: gap if k == 100 else fake.TICK_WALL_NS)
+    cap = read_capture(take)
+    assert rc == 0 and cap["end"] == "idle" and len(read_steps(take)) == carla.sim.ticks_planned, (cap["end"], cap["refused"])
 
 
 def test_max_frames_below_one_is_refused_before_connecting(tmp_path):
@@ -949,6 +985,35 @@ def test_destroy_takes_every_actor_of_role_npc_and_no_other(tmp_path, capsys):
     assert not set(carla.sim.calls) & set(fake.FORBIDDEN)
 
 
+def test_destroy_exits_1_when_the_server_answers_false(tmp_path):
+    actors = (EGO_ONLY, ("vehicle.lincoln.mkz", {"role_name": "npc"}, None))
+    carla = fake.make(actors=actors, destroy_answers_false=True)
+    assert npc.main(["destroy"], carla=carla) == 1 and carla.sim.destroyed == [101]
+
+
+@pytest.mark.parametrize("refused", [101, 102])
+def test_destroy_exits_1_when_one_of_two_npcs_answers_false(monkeypatch, capsys, refused):
+    """The fake's destroy_answers_false holds for every actor, so one actor's destroy is wrapped here instead."""
+    npc_row = ("vehicle.lincoln.mkz", {"role_name": "npc"}, None)
+    carla = fake.make(actors=(EGO_ONLY, npc_row, npc_row))
+    one = carla.sim.actors.find(refused)
+    real = one.destroy
+
+    def answers_false() -> bool:
+        real()
+        return False
+
+    monkeypatch.setattr(one, "destroy", answers_false)
+    assert npc.main(["destroy"], carla=carla) == 1 and carla.sim.destroyed == [101, 102]
+    assert "destroyed 1 of 2 actors" in capsys.readouterr().out
+
+
+def test_the_end_line_says_not_destroyed_when_the_server_answers_false(tmp_path):
+    rc, carla, out = run_npc(tmp_path, extra=("--hold-s", "3"), destroy_answers_false=True)
+    end = npc_lines(out)[-1]
+    assert rc == 1 and end["reason"] == "hold-limit" and end["npc_destroyed_here"] is False, end
+
+
 def test_the_npc_imports_without_carla_and_uses_the_standard_library_and_frameset_only():
     src = NPC.read_text(encoding="utf-8")
     assert not re.search(r"^(import carla|from carla)\b", src, re.M) and "fwcheck" not in src
@@ -1045,6 +1110,13 @@ def test_a_base_link_named_by_role_name_is_the_base_link_as_one_named_by_ros_nam
     actors = (EGO_ONLY, ("util.actor.empty", {"role_name": "base_link"}, 0), (VS, {}, 1))
     rc, carla, out = run_sensors(tmp_path, actors=actors)
     assert rc == 0, json.loads(out.read_text(encoding="ascii"))["problems"]
+
+
+def test_an_unnamed_empty_on_the_ego_is_no_base_link(tmp_path):
+    actors = (EGO_ONLY, ("util.actor.empty", {"role_name": "", "ros_name": ""}, 0), (VS, {}, 1))
+    rc, carla, out = run_sensors(tmp_path, actors=actors)
+    problems = json.loads(out.read_text(encoding="ascii"))["problems"]
+    assert rc == 1 and any("0 base_link actors" in p for p in problems), problems
 
 
 WORLD_FAULTS = {
@@ -1249,6 +1321,12 @@ def test_the_readme_has_the_take_side_between_the_client_image_and_what_this_doe
     for words in ("does not show", "<yyyymmdd>-carla10-<n>[suffix]", "/proc", "--network host", "LAUNCH_ENV", "127.0.0.1",
                   "vehicle.lincoln.mkz", "sensor.other.vehicle_status", "sensor.other.autoware_gnss", "base_link", "/sdv-takes",
                   "never compared", "teardown form", "`ego-gone`", "`idle`", "`max-frames`", "SIGTERM", "143"):
+        assert words in sec, words
+
+
+def test_the_readme_keeps_the_npc_rows_read_back_and_the_teardown_forms_limit():
+    sec = " ".join(_section(README.read_text(encoding="utf-8"), "The take side").split())
+    for words in ("read back so after its spawn", "no longer shows that the world stayed synchronous"):
         assert words in sec, words
 
 

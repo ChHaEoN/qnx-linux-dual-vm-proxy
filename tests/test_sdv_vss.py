@@ -1764,7 +1764,8 @@ _FC_ROW_WORDS = {
     "accel_while_steering": ("the v-skew row", "inside rule 26's window", "the owner's reading", "after the reads"),
     "launch_accel": ("launch from rest", "without the interface's first steps from rest", "the owner's reading",
                      "after the reads", "v_tol 1.0 covers launches up to 4 m/s^2 over AGE_MAX"),
-    "understeer_gradient": ("understeer row", "absolute", "extrapolates it linearly up to the a_y bound", "the law's own error"),
+    "understeer_gradient": ("understeer row", "absolute", "extrapolates it linearly up to the a_y bound",
+                            "it carries the law's own error"),
 }
 # A take's or a record's name (a date, then "-carla" or "T-"), and a figure with its unit when it has one.
 _TAKE_OR_RECORD = re.compile(r"\d{8}(?:-carla|T)")
@@ -2011,7 +2012,8 @@ def test_the_carla10_envelope_holds_its_four_probed_rows_and_no_stand_in():
     head = " ".join(ln[2:] for ln in text.split("\n[envelopes.carla10]\n", 1)[1].split("\nbudget = ", 1)[0].splitlines())
     for words in ("CARLA 1.0", "were stand-ins", "no 0.10.0 value goes on the 1.0 path", "Phase 9's C5c read them on the CARLA 1.0 takes",
                   "carla10_iso.py's delta source", "C5d froze them", "the readings are local, never here",
-                  "since the joint grid evaluates them only there", "chosen before the reads"):
+                  "since the joint grid evaluates them only there", "chosen before the reads",
+                  "for the carla010 envelope it was chosen after them"):
         assert words in head, (words, head)
     # As the rows: no figure with a unit, and no decimal but the two CARLA versions ("rule 26" is a name).
     assert not _TAKE_OR_RECORD.search(head), head
@@ -2028,7 +2030,8 @@ _C5D_ROW_WORDS = {
                              "the reading chosen before the reads"),
     "launch_accel": ("launch from rest", "without the steps below rule 26's window", "the reading chosen before the reads",
                      "v_tol 1.0 covers launches up to 4 m/s^2 over AGE_MAX"),
-    "understeer_gradient": ("understeer row", "absolute", "extrapolates it linearly up to the a_y bound", "the law's own error"),
+    "understeer_gradient": ("understeer row", "absolute", "extrapolates it linearly up to the a_y bound",
+                            "it carries the law's own error"),
 }
 
 

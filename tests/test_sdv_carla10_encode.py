@@ -405,6 +405,38 @@ def test_the_manifest_line_is_run_type_carla10_autoware_under_profile_6_with_fiv
 
 
 @NEEDS_CONTRACT
+def test_the_manifest_line_names_the_path_record_is_given_and_the_log_itself_when_none_is(tmp_path, stand_ins):
+    rc, take = make_take(tmp_path)
+    out = tmp_path / "rec" / NAME
+    res = enc.record(take, out, NAME, manifest_path="recordings/%s/carla.log" % NAME, contract=synthetic_contract(compiled=True))
+    assert res["recorded"] is True, res["verify"]["ok_terms"]
+    line = json.loads((out / "manifest-line.json").read_text(encoding="ascii"))
+    assert line["recording"]["path"] == "recordings/%s/carla.log" % NAME and line["recording"]["sha256"] == _sha(out / "carla.log")
+
+
+@NEEDS_CONTRACT
+def test_the_trips_duration_is_the_last_frames_time_on_the_logs_clock(tmp_path, stand_ins):
+    rc, take = make_take(tmp_path)
+    res, out = record(tmp_path, take)
+    stamps = [ln.split(")")[0].lstrip("(") for ln in (out / "carla.log").read_text(encoding="ascii").splitlines()]
+    last = max(int(sec) * 1000 + int(usec) // 1000 for sec, usec in (t.split(".") for t in stamps))
+    assert res["trip"]["duration_ms"] == last and last != len(stamps), (res["trip"]["duration_ms"], last, len(stamps))
+
+
+@NEEDS_CONTRACT
+def test_a_live_default_of_another_id_whose_row_is_the_taxis_names_that_id_in_the_manifest_and_the_trip(tmp_path, stand_ins):
+    rc, take = make_take(tmp_path)
+    ns = synthetic_contract(compiled=False)
+    other = max(int(r["id"]) for r in ns.PROFILES) + 1
+    ns.PROFILES = tuple(ns.PROFILES) + (dict(ROW6, id=other, compiled=False),)
+    ns.LIVE_DEFAULT_PROFILE = dict(ns.LIVE_DEFAULT_PROFILE, **{RUN_TYPE: other})
+    res, out = record(tmp_path, take, contract=ns)
+    assert res["recorded"] is True, res["verify"]["ok_terms"]
+    assert res["trip"]["profile_id"] == other and res["verify"]["profile_id"] == other
+    assert json.loads((out / "manifest-line.json").read_text(encoding="ascii"))["profile_id"] == other
+
+
+@NEEDS_CONTRACT
 def test_the_manifest_line_s_rtf_is_the_capture_s_when_its_mean_is_not_its_max(tmp_path, stand_ins):
     """One tick 60 ms after the last (under the repeat cap, so no gap): the mean RTF falls below the max, and the manifest
     line and the trip carry the capture's min, mean and max, each its own."""
@@ -874,6 +906,33 @@ def test_verify_fails_the_term_a_damaged_log_breaks(tmp_path, stand_ins, fault, 
     log.write_text("".join(lines), encoding="ascii")
     v = enc.verify(out, synthetic_contract(compiled=True))
     assert v["ok_terms"][term] is False and v["ok"] is False
+
+
+@NEEDS_CONTRACT
+def test_verify_fails_within_half_lsb_on_a_value_three_quarters_of_an_lsb_off(tmp_path, stand_ins):
+    """A take with no steer and no yaw rate holds YawRate at zero in every frame, exactly; one frame decoded 0.75 LSB off it
+    is past half an LSB and inside a whole one."""
+    rc, take = make_take(tmp_path)
+    retake(take, edit_steps=lambda steps: [s.update(steer=0.0, w=[0.0, 0.0, 0.0]) for s in steps])
+    res, out = record(tmp_path, take)
+    assert res["verify"]["ok_terms"]["within_half_lsb"] is True, res["verify"]["cantools_decode"]
+    pol = policy()
+    db = tsc.FakeDb()
+    dyn = db.get_message_by_name(pol.dyn_msg)
+    lsb = next(sig.scale for sig in dyn.signals if sig.name == "YawRate")
+    seen: List[int] = []
+
+    class OffDb(tsc.FakeDb):
+        def decode_message(self, fid, data, decode_choices=False):
+            got = tsc.FakeDb.decode_message(self, fid, data, decode_choices)
+            if fid == dyn.frame_id:
+                seen.append(fid)
+                if len(seen) == 3:
+                    got = dict(got, YawRate=float(got["YawRate"]) + 0.75 * lsb)
+            return got
+    stand_ins.setattr(enc, "load_dbc", lambda contract, path=None: OffDb())
+    v = enc.verify(Path(res["dir"]), synthetic_contract(compiled=True))
+    assert len(seen) > 3 and v["ok_terms"]["within_half_lsb"] is False and v["ok"] is False, v["cantools_decode"]
 
 
 @NEEDS_CONTRACT

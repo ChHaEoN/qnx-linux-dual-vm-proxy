@@ -170,6 +170,7 @@ results/orin-native-port/*/s1/
 __pycache__/
 *.pyc
 *.pyo
+*.whl
 .venv/
 venv/
 

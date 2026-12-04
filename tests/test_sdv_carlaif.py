@@ -1327,7 +1327,8 @@ def _yaml(text: str) -> Any:
 
 
 def _graph_text() -> str:
-    return SDV_GRAPH.read_text(encoding="utf-8")
+    """The graph's text as its bytes hold it: read_text would turn a CRLF into LF, and no carriage return check could fail."""
+    return SDV_GRAPH.read_bytes().decode("utf-8")
 
 
 def _header_and_body(text: str) -> tuple:
@@ -1388,7 +1389,7 @@ def test_the_sdv_graph_header_names_its_source_image_licence_and_both_changes():
     for word in ("autoware_launch 0.52.0", "config/system/diagnostics/autoware-main.yaml", "Apache-2.0", DELEGATE, "timeout: 3.0",
                  "autoware-carla.yaml", "diagnostic_updater", "$(dirname)", "/autoware/modes/stop", "default of 1.0 seconds",
                  "Autoware Foundation", "this modified copy is under the same licence", "after its name: line", GRAPH_IMAGE_DIR.rstrip("/"),
-                 "ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["index_digest"]):
+                 "ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["index_digest"], "equal to the period of its publisher"):
         assert word in header, word
 
 
@@ -2251,6 +2252,7 @@ def test_the_readmes_file_table_names_every_file_of_the_directory_once():
     assert sorted(named) == sorted(set(CARLAIF_FILES) - {"README.md"}), sorted(set(named) ^ (set(CARLAIF_FILES) - {"README.md"}))
     lines = [ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `config/autoware-main-sdv.yaml`")]
     assert len(lines) == 1 and "Apache-2.0" in lines[0], lines
+    assert "`timeout: 3.0`" in lines[0] and "`/adapi/mrm_request/delegate`" in lines[0], lines
 
 
 LICENCES = REPO / "sdv" / "licences.md"
@@ -2271,6 +2273,7 @@ def test_licences_names_the_vendored_graph_its_source_and_apache_2_0_in_one_row(
     assert source == "autoware_launch `config/system/diagnostics/autoware-main.yaml`", source
     assert "0.52.0" in pin and "[images.json](stack/images.json)" in pin, pin
     assert licence.startswith("Apache-2.0") and "declared as Apache License 2.0" in licence, licence
+    assert licence.split(";")[0] == "Apache-2.0, declared as Apache License 2.0 in autoware_launch's package.xml", licence
     assert "LICENSE-Apache-2.0.txt" in licence and "ships no NOTICE" in licence, licence
     assert use.startswith("Vendored, modified, at [carlaif/config/autoware-main-sdv.yaml](carlaif/config/autoware-main-sdv.yaml)")
     assert "the changes stated in its header" in use, use

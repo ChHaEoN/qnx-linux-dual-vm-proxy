@@ -32,10 +32,10 @@ later Python. Run by the harness, one subcommand per call:
   log --dir D
         a recording directory's log by its manifest line (SDV Phase 7 WP3b): the basename of the line's
         recording.path when it is its source.generator's (LOG_NAMES: sigsim.log for sigsim, carla.log for carla, for
-        carla-autoware and for carla10-autoware); prints it. A line that cannot be read, is no JSON object, or pairs a generator with another log
-        (another name, another generator) prints its refusal on one line, naming both, and exits 1. run-vss-setup.sh
-        stages each rec-*.tar by it, and run-vss-suite.sh's PLAN=carla preflight (vss_suite.py recordings) reads it the
-        same way.
+        carla-autoware and for carla10-autoware); prints it. A line that cannot be read, is no JSON object, or pairs a
+        generator with another log (another name, another generator) prints its refusal on one line, naming both, and
+        exits 1. run-vss-setup.sh stages each rec-*.tar by it, and run-vss-suite.sh's PLAN=carla preflight (vss_suite.py
+        recordings) reads it the same way.
   smoke   latency_probe.py's output on stdin; prints `result_line yes|no`, `bad N|none`, `rej N|none` and nothing else:
         the probe's latency fields never leave this process.
   bundle --facts D --prefix P

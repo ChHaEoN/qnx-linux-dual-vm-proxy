@@ -139,7 +139,8 @@ def test_the_world_settings_are_judged_synchronous_at_the_step():
     assert c.settings_problems({"synchronous_mode": True, "fixed_delta_seconds": c.STEP_S}) == []
     for bad in ({"synchronous_mode": False, "fixed_delta_seconds": c.STEP_S}, {"synchronous_mode": True, "fixed_delta_seconds": None},
                 {"synchronous_mode": True, "fixed_delta_seconds": c.STEP_S * 2}, {"synchronous_mode": True, "fixed_delta_seconds": True},
-                {"synchronous_mode": 1, "fixed_delta_seconds": c.STEP_S}, {}):
+                {"synchronous_mode": 1, "fixed_delta_seconds": c.STEP_S}, {},
+                {"synchronous_mode": True, "fixed_delta_seconds": c.STEP_S + 1e-6}):
         assert c.settings_problems(bad), bad
 
 
@@ -180,7 +181,7 @@ def test_the_teleports_height_is_the_targets_road_plus_the_egos_height_over_its_
 @pytest.mark.parametrize("frame, values", [
     ("odom", (1.0, 2.0, 0.0, 0.0, 0.0, 1.0)), ("", (1.0, 2.0, 0.0, 0.0, 0.0, 1.0)),
     ("map", (float("nan"), 2.0, 0.0, 0.0, 0.0, 1.0)), ("map", (1.0, float("inf"), 0.0, 0.0, 0.0, 1.0)),
-    ("map", (1.0, 2.0, 0.0, 0.0, 0.0, 0.0)),
+    ("map", (1.0, 2.0, 0.0, 0.0, 0.0, 0.0)), ("map", (1.0, 2.0, 0.0, 0.0, 0.0, 0.5)), ("map", (1.0, 2.0, 0.0, 0.0, 0.0, 1.01)),
 ])
 def test_a_pose_not_in_the_map_frame_or_not_finite_or_with_no_rotation_is_refused(frame, values):
     assert client().pose_problem(frame, values) is not None
@@ -644,6 +645,18 @@ def test_the_client_connects_to_the_given_host_and_port_with_the_rpc_timeout_and
     assert ros.node(client().NODE_NAME).kw == {"start_parameter_services": False, "use_global_arguments": False}
 
 
+def test_rclpy_is_started_with_the_program_name_alone_never_the_clients_arguments(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["client10.py", "--scenario", "t1", "--max-ticks", "1"])
+    rc, _sim, ros, _clk = run_client(monkeypatch, args=("--scenario", "t1", "--max-ticks", "1"))
+    assert rc == 0 and ros.init_calls[0]["args"] == ["client10.py"], ros.init_calls
+
+
+def test_the_docstring_says_the_end_lines_tick_count_holds_the_setups_and_the_teardowns_ticks():
+    doc = " ".join((client().__doc__ or "").split())
+    assert ("Its tick count is every tick the client made, the setup's and the teardown's included; the drive failure's is every"
+            " tick before the failure, the setup's included: neither is the drive's alone") in doc
+
+
 def test_a_world_that_holds_a_vehicle_of_any_role_is_refused_with_nothing_applied(monkeypatch):
     rc, sim, _ros, _clk = run_client(monkeypatch, vehicles=[("vehicle.lincoln.mkz", "npc")])
     assert rc == 2 and not {"apply_settings", "set_publish_tf", "try_spawn_actor", "tick"} & set(sim.names())
@@ -1093,6 +1106,7 @@ def test_item_2_takes_the_ad_api_reader_in_a_namespace_given_with_a_trailing_sla
     ep("vehicle_command", "/", ACTUATION_TYPE), ep("vehicle_command", "/adapi", ACTUATION_TYPE),
     ep("vehicle_command", "/x/adapi/node", ACTUATION_TYPE), ep("node", "/adapi", ACTUATION_TYPE),
     ep("vehicle_command_x", "/adapi/node", ACTUATION_TYPE), bare(ACTUATION_TYPE),
+    ep("vehicle_command", "/ADAPI/node", ACTUATION_TYPE), ep("Vehicle_Command", "/adapi/node", ACTUATION_TYPE),
 ])
 def test_a_reader_on_the_actuation_command_that_is_not_the_ad_api_node_by_its_full_name_fails_item_2(reader):
     g = good_graph()
@@ -1155,6 +1169,15 @@ def test_any_endpoint_under_steershim_still_fails_item_2_the_ad_api_nodes_too(ki
     _set(g, kind, topic, [who])
     problems = _item_2(g)
     assert len(problems) == 1 and topic in problems[0] and "(%s)" % pc().name_of(who) in problems[0], problems
+    assert problems[0] == "item 2: 1 endpoints on %s (%s): no converter and no shim on the 1.0 path" % (topic, pc().name_of(who))
+
+
+@pytest.mark.parametrize("topic", ["/sdv/steershim", "/sdv/steershim/actuation_cmd"])
+def test_a_topic_under_steershim_with_no_endpoint_is_no_item_2_problem(topic):
+    g = good_graph()
+    _set(g, "publishers", topic, [])
+    _set(g, "subscriptions", topic, [])
+    assert pc().judge(g, good_log()) == []
 
 
 def test_a_topic_that_only_begins_with_steershims_name_is_not_under_it():
@@ -1316,6 +1339,21 @@ def test_pubcheck_main_judges_the_graph_and_writes_its_record(monkeypatch, tmp_p
     assert rec["tf_static_publishers"] == ["/robot_state_publisher"]
     (node,) = ros.nodes
     assert node.name == "sdv_pubcheck10" and node.destroyed and node.publishers == [] and node.subscriptions == []
+    assert node.kw == {"start_parameter_services": False, "use_global_arguments": False}
+
+
+def test_pubcheck_main_spins_the_node_until_the_settle_has_passed_and_then_reads_the_graph(monkeypatch, tmp_path):
+    log = tmp_path / "client.log"
+    log.write_text(good_log(), encoding="utf-8")
+    ros = _install_graph(monkeypatch, good_graph())
+    reads: List[float] = []
+
+    def monotonic() -> float:
+        reads.append(0.1 * len(reads))
+        return reads[-1]
+    monkeypatch.setattr(pc(), "time", type("T", (), {"monotonic": staticmethod(monotonic)}))
+    assert pc().main(["--log", str(log), "--settle-s", "0.35"]) == 0
+    assert ros.spins == 3 and len(reads) == 5, (ros.spins, reads)
 
 
 def test_pubcheck_main_returns_1_for_a_problem(monkeypatch, tmp_path, capsys):
@@ -1337,6 +1375,9 @@ def test_pubcheck_main_refuses_with_2(monkeypatch, tmp_path):
     bad = tmp_path / "list.json"
     bad.write_text("[1, 2]", encoding="utf-8")
     assert pc().main(["--log", str(log), "--capture", str(bad), "--settle-s", "0"]) == 2
+    null = tmp_path / "null.json"
+    null.write_text("null", encoding="utf-8")
+    assert pc().main(["--log", str(log), "--capture", str(null), "--settle-s", "0"]) == 2, "null is no take, never no capture"
     assert pc().main(["--log", str(log), "--settle-s", "0", "--out", str(tmp_path / "no" / "such" / "r.json")]) == 2
     ros = _install_graph(monkeypatch, good_graph())
     ros.init_fails = RuntimeError("no context")
@@ -1409,6 +1450,7 @@ def test_the_readme_names_the_vehicle_files_and_its_section_stands_before_the_se
     "no actuation command", "MKZ", "tighter than Autoware's model", "spawns the two sensors", "publishes the objects",
     "teleports the ego", "one kinematic state per stamp", "empty cloud", "never PARK", "no GPU device", "BASE_LINK_OFFSET_M",
     "Town10HD-aw-n28", "not compared with any 0.10.0 run", "MRM", "autoware_carla_interface", "p3_teleport.py",
+    "get_control()`'s gear reads 0", "the later with the next",
 ])
 def test_the_readme_states_the_records_sentences_and_the_clients_names(words):
     assert words in README.read_text(encoding="utf-8"), words

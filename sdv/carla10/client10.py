@@ -67,7 +67,9 @@ on the MRM stops. Exit 0 when the run ended by a signal (before the setup too: n
 and the teardown held; 1 when anything in the drive (a tick, a teleport, the objects) or the teardown failed; 2 for a
 refusal (an argument, rclpy, the server, the world, the settings, the spawn, the curve), and for any other error before the
 drive (a time-out of the server's, a failed spawn, a blueprint the server lacks: the line names its type), after what was
-spawned is destroyed and the settings are put back. The end line's rc is the exit code.
+spawned is destroyed and the settings are put back. The end line's rc is the exit code. Its tick count is every tick the
+client made, the setup's and the teardown's included; the drive failure's is every tick before the failure, the setup's
+included: neither is the drive's alone.
 
 DOES NOT SHOW: that the 1.0 server takes these calls as the tests' stand-in does, that a teleport at the lane's height
 settles without a jolt, that an empty object list changes nothing on a drive, that the pose of an object matches what the
