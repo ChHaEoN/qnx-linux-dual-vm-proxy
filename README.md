@@ -1,37 +1,41 @@
 # qnx-linux-dual-vm-proxy
 
-A study of a QNX safety partition beside Linux on one SoC, a Jetson Orin Nano: Linux (L4T) keeps the metal and the
-GPU, and QNX SDP 8.0 runs beside it as a KVM guest with a safety monitor. Nothing in it is certified, and no measured
-result is published (see [Limits](#limits-and-results-policy)).
+A study of a QNX safety partition beside Linux, across three boards and a cloud twin: a Jetson Orin Nano runs the
+ADAS side on Linux, a Raspberry Pi 4 runs the QNX Hypervisor with a QNX and a Linux guest, and a
+Raspberry Pi 5 runs Android Automotive. Earlier, QNX SDP 8.0 ran beside Linux on the Orin as a KVM guest with a
+safety monitor; those outcomes stand. Nothing here is certified, and no measured result is published (see
+[Limits](#limits-and-results-policy)).
 
 <!-- The Phase badge is generated from the Status table by scripts/ci/render_badges.py and checked by
      .github/workflows/claims-gate.yml. Change the table and re-run `python scripts/ci/render_badges.py --write`.
      This file is overwrite-only: replace sentences, never strike them through. -->
-![Phase](https://img.shields.io/badge/Phase-3b-blue)
+![Phase](https://img.shields.io/badge/Phase-6-blue)
 [![tooling](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/tooling.yml/badge.svg)](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/tooling.yml)
 [![claims-gate](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/claims-gate.yml/badge.svg)](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/claims-gate.yml)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Arch](https://img.shields.io/badge/arch-aarch64-lightgrey)
 
-![Layered view of the arrangement](docs/architecture.png)
+![The three boards on one switch, with the cloud twin](docs/architecture.png)
 
 ---
 
 ## What runs on it
 
-On the Jetson Orin Nano, with the QNX guest booted under KVM:
+- **Jetson Orin Nano.** Linux (L4T) on the metal with the GPU runs Autoware's planning simulator, the SDV stack and a
+  vision-language model.
+- **Raspberry Pi 4.** The QNX Hypervisor 8.0, built from QNX's public
+  [Pi 4 sample](https://gitlab.com/qnx/hypervisor/getting-started) with the project's changes, hosts a QNX and a Linux
+  guest at once. The Linux guest boots on a virtual GICv2 from the project's guest configuration, and the QNX guest
+  reaches it over virtio-net. The safety monitor's guest image is built and has not yet run.
+- **Raspberry Pi 5.** Android Automotive (AAOS 17), built from source, boots natively with its GPU through Mesa's V3D
+  driver. Over the boards' switch, its reference vehicle HAL answers a property set from its debug command.
 
-- **Model answers.** A vision-language model on the GPU answers; each answer is judged in the guest, with a liveness
-  deadline per stream.
-- **Driving commands.** Autoware's planning simulator runs in containers; each control command after Autoware's own
-  gate is judged in the guest.
-- **Vehicle signals.** Simulated CAN data or a recorded CARLA drive flows through a KUKSA databroker as COVESA VSS
-  signals; the latest signals are judged in the guest.
-- **Transports.** Claims travel over TCP, UDP, SOME/IP and shared memory.
-- **Software updates.** An over-the-air drill moves a databroker app through versions and refusals.
+The three boards share one switch with no uplink and have not yet run together, and no exchange
+between them has run.
 
-The same image also boots on AWS bare-metal Arm instances as a test bed. These are functional outcomes of the
-project's own code.
+Under the earlier arrangement, QNX SDP 8.0 booted as a KVM guest beside L4T on the Orin, and its monitor judged the
+model's answers with a liveness deadline, Autoware's control commands and VSS vehicle signals, over TCP, UDP, SOME/IP
+and shared memory; the same image booted on AWS bare-metal Arm instances as a test bed.
 
 ---
 
@@ -39,7 +43,7 @@ project's own code.
 
 | Part | Where |
 |---|---|
-| The partition: QEMU with KVM on L4T hosting the QNX guest, with a `startup-qemu-virt` rebuilt from board source | [`orin-native/`](orin-native/), [`scripts/orin/`](scripts/orin/) |
+| The earlier partition: QEMU with KVM on L4T hosting the QNX guest, with a `startup-qemu-virt` rebuilt from board source | [`orin-native/`](orin-native/), [`scripts/orin/`](scripts/orin/) |
 | The safety monitor: pure POSIX C, ACCEPT or REJECT with a named reason for each claim in a fixed frame, plus a liveness deadline | [`ipc-test/qnx-safety-monitor/`](ipc-test/qnx-safety-monitor/) |
 | IPC across the boundary: TCP and UDP over virtio-net; shared memory over `ivshmem`, polled or notified (virtio console, doorbell, MSI-X through the GIC ITS); SOME/IP with vsomeip; a Cyclone DDS variant | [`ipc-test/`](ipc-test/), [`orin-native/someip/`](orin-native/someip/) |
 | The SDV slice: a VSS contract generated from pinned inputs, a claim bridge and claim node, a CARLA 1.0 path over its native ROS 2 interface, recorded and replayed under a monitor profile of its own, a first app, digest-pinned containers with an OTA updater, a minimal AWS IoT twin, a lane claim kind, and a std-only Rust port of the kind 4 codec | [`sdv/`](sdv/) |
@@ -48,20 +52,18 @@ project's own code.
 | Bare-metal AWS tooling for test sessions | [`scripts/aws/`](scripts/aws/) |
 | A CI gate over the repo's own prose: no figure, no unsupported claim, no run record in the tree | [`scripts/ci/`](scripts/ci/) |
 
-Earlier architectures, including a native QNX Hypervisor port, are recorded in
-[the plan](docs/orin-native-port-plan.md) and [architecture.md](docs/architecture.md).
-
 ---
 
 ## Limits and results policy
 
 - Not certified and not a safety case: QNX SDP 8.0 is not QNX OS for Safety.
-- No isolation claim: under KVM, Linux owns the guest's memory. No real-time guarantee and no GPU for QNX.
-- The guest's startup is rebuilt by this project, so this is not a QNX-supported configuration.
+- No isolation claim: under KVM, Linux owned the guest's memory. No real-time guarantee and no GPU for QNX.
+- The KVM guest's startup was rebuilt by this project: not a QNX-supported configuration, and no timing claim
+  attaches to its boot.
 - Clause 4.6(i) of the QNX Development License Agreement bars publishing evaluation results without BlackBerry's
   approval, so no measured result or run record is published; they are held locally.
-
-The full comparison with DRIVE OS is in [drive-os-comparison.md](docs/drive-os-comparison.md).
+- The three boards are separate machines on a switch: no partition, isolation or timing claim between them; the Pi 4's
+  QNX Hypervisor is uncertified.
 
 ---
 
@@ -75,25 +77,24 @@ The full comparison with DRIVE OS is in [drive-os-comparison.md](docs/drive-os-c
 | **1** — Cloud twin bring-up: QHV `qvm` + QNX guest under TCG | ✅ closed as A1 history; results held locally | [ADR-002](docs/phase2-topology-decision.md) |
 | **2** — Cloud twin IPC + latency | ✅ closed as A1 history; results held locally | [digital-twin-design.md](docs/digital-twin-design.md) |
 | **3** — Hardware twin port (Orin Nano) | ✅ closed as A2 history; results held locally | [orin-port.md](docs/orin-port.md) |
-| **3b** — Native QNX on the Orin, then A6 | 🟡 in progress; results held locally | [the plan](docs/orin-native-port-plan.md) |
+| **3b** — Native QNX on the Orin, then A6 | ✅ closed as A4-A6 history; results held locally | [the plan](docs/orin-native-port-plan.md) |
 | **4** — Twin diff + DRIVE OS comparison | ✅ closed; results held locally | [drive-os-comparison.md](docs/drive-os-comparison.md) |
 | **5** — FuSa & Cybersecurity overlay | ⬜ not started as a dedicated phase | [fusa/](docs/fusa/), [cyber/](docs/cyber/) |
 | **6** — Polish, public README | 🟡 in progress | — |
-| **7** _(stretch)_ — Multi-SoC / domain convergence | ⬜ feasibility frozen, not built | [future-multi-soc.md](docs/future-multi-soc.md) |
+| **7** _(stretch)_ — Multi-SoC / domain convergence | 🟡 in progress: three boards, each run on its own; not yet together | [architecture.md](docs/architecture.md#three-boards) |
 
 ---
 
 ## Setup
 
-Walkthrough: [scripts/README.md](scripts/README.md). You must obtain your own QNX licence and install QNX SDP 8.0;
-this repo ships no QNX component. Board work needs a 3.3 V USB-TTL adapter on the Orin's J14 header and someone at
-the plug: a hung run after `kexec` needs a physical power cycle.
+Walkthrough: [scripts/README.md](scripts/README.md). QNX SDP 8.0 needs your own licence; this repo ships no
+QNX component. Board work needs a 3.3 V USB-TTL adapter on the Orin's J14 header and someone at
+the plug to power-cycle a hung run.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| [`docs/`](docs/) | design, decisions and the dated record ([findings.md](docs/findings.md)) |
 | [`orin-native/`](orin-native/) | native-port source, the A6 harnesses, the edge-AI service, SOME/IP tooling |
 | [`sdv/`](sdv/) | the software-defined-vehicle slice |
 | [`ipc-test/`](ipc-test/) | the safety monitor, servers, clients and the shared frame (C99) |

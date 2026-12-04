@@ -22,5 +22,5 @@ cannot be re-derived from committed data fails here too.
 settings action, so a drift failure tells the owner to go and fix it by hand.
 
 ```text
-A study of a QNX safety partition beside Linux on one SoC, a Jetson Orin Nano: L4T keeps the metal and the GPU, and QNX SDP 8.0 is a KVM guest beside it, started with a startup-qemu-virt rebuilt from source (not a QNX-supported configuration). Code and design only; measured results are held locally under the QNX licence.
+A study of a QNX safety partition beside Linux across three boards and a cloud twin: a Jetson Orin Nano on Linux for the ADAS side, a Raspberry Pi 4 under the QNX Hypervisor with a QNX and a Linux guest, a Raspberry Pi 5 on Android Automotive. Code and design only; measured results are held locally under the QNX licence.
 ```
