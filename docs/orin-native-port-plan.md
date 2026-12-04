@@ -19,6 +19,10 @@ directory or file name only (§9).
 named host) may be stated publicly without figures. This rests on the owner's reading of 4.6(i), not on the
 rights holder's approval. Functional findings about QNX's own components, run records, CSVs and logs stay local.
 
+**2026-12-03 (owner):** a QNX component's functional outcome may be stated too (that it boots and runs, where,
+with which guests), without figures or comparisons; on the owner's reading of 4.6(i), not on the rights
+holder's approval. Run records, CSVs, logs and QNX material stay local.
+
 Evidence classes are used on every load-bearing statement: **VERIFIED** (seen — file:line, command output,
 live-board capture), **VENDOR_CLAIM** (a document says so), **HYPOTHESIS** (reasoned, untested),
 **UNKNOWN**. Redaction throughout: `<user>`, `<orin-ip>`, `<orin-key>`.
@@ -88,7 +92,7 @@ as a third bundle ([§6](#architecture-versions-and-the-measurement-freeze-decid
 is now withdrawn.** M3, M4-F, M5-F and S1-F ran (their outcomes are held locally), but no QHV figure was ever
 published, and v1 -- the campaign that was to publish them -- was superseded before it was ever frozen (under a
 native QNX Hypervisor no OS can use the GPU on Tegra234). **No hardware-timed hypervisor number exists anywhere in
-this project**, and A6, the current direction, has no QNX Hypervisor leg at all: QHV needs EL2 and ARM KVM does not
+this project**, and A6, the direction until 2026-12-04, had no QNX Hypervisor leg at all: QHV needs EL2 and ARM KVM does not
 nest on A78AE.
 
 **Non-goals.** No storage, network, USB, display, GPU, SMMU or PCIe drivers; ~~no Linux guest on the native
@@ -612,7 +616,7 @@ Records made before v1 keep the id of the architecture they ran on. None of them
 | A4 | Native QHV on the Orin (this plan). Entered by kexec from L4T, no QEMU. M1 and M2 run at EL1. M1b runs the VHE host at EL2 on six cores. M3 runs native qvm on four cores with the byte-identical cloud-leg guest and its disk, IPC over virtio-console. L4T is gone while QNX runs. **2026-09-13:** M5-F adds a second, attended entry path beside kexec: the firmware's UEFI Shell launches our loader `M5LOAD.EFI`, carrying the one-core M1b host image. One session; no qvm and no guest; outcome held locally. The M path has ended. | ADR-003 accepted 2026-09-09; M0 2026-09-09; M1, M2, M1b and M3 2026-09-10; M4-F 2026-09-11; M5-F 2026-09-13 | QEMU is gone; the hypervisor runs on silicon | [ADR-003](adr-003-hardware-timed-qhv.md); M0-M3 below; the M4-F and M5-F blocks below ([m4-design.md](../results/orin-native-port/20260909T1100Z/m4-design.md) §14.8-14.9, [m5-design.md](../results/orin-native-port/20260909T1100Z/m5-design.md) §14); [findings.md](findings.md), 2026-09-10 entries, the 2026-09-11 M4-F entry and the 2026-09-13 M5-F entry |
 | A5 | ~~Owner target.~~ **Owner target until 2026-09-18, when A6 superseded it for the same reason as v1: under a native QHV host no OS can use the GPU (this section's A6 block).** The native QHV host at EL2 plus a Linux guest under qvm: first without a GPU (S1), GPU pass-through later. It descends from ADR-002 Option B. | planned; on 2026-09-11 S1 was placed before the freeze; **2026-09-13:** checklist 11c done. The quiesce frees no RAM window. Candidate second window `0x100000000-0x249ffffff`; K5 is still a HYPOTHESIS, and a QNX boot with it is still owed. The S1-F design is next | Adds a Linux guest, a second RAM window and a new core split | [ADR-002](phase2-topology-decision.md) Option B; the research track, summarised under S1-F below |
 | **v1** | Reference architecture v1: A4's native host with S1's Linux guest, fixed by the manifest below, plus two TCG twin legs that boot v1's guests in a QHV host image under QEMU, as A3 does. **2026-09-13:** the freeze now also chooses between the two entry paths that have been run, kexec and UEFI (attended, one session, the one-core M1b image only; not with a qvm host image), or keeps both for M5's comparison (freeze gate item 3) | ~~not frozen~~ **never frozen; superseded by decision 2026-09-18 (owner)** | ~~Every measurement from here on is stamped with it~~ **2026-09-18: superseded by A6 before it was ever frozen. The reason is the GPU: v1's host is the native QNX Hypervisor, and on Tegra234 the iGPU has no SMMU stream and its clock/reset/power go through BPMP, for which QNX has no client — so under v1 no OS can use the GPU. A6 keeps the GPU with L4T. v1's own guest-set choice (OD1, Linux only) had already been reopened the same week by OD9, so its settled choices were unstable before this. Kept in full, not rewritten.** | this section |
-| **A6** | **L4T on the metal, QNX as a KVM guest beside it (current direction, owner 2026-09-18).** Linux owns the machine and the GPU natively; QNX SDP 8.0 runs as a hardware-virtualised guest under `-enable-kvm -cpu host` on an IFS carrying a `startup-qemu-virt` **we rebuilt** with `-fno-auto-inc-dec` (board source at `orin-native/startup/qemu-virt/`; the SDP ships the binary without it). No QHV, no pass-through, no vGPU, no emulation. | 2026-09-18 | Inverts the ownership of A4/A5: the hypervisor is gone and Linux, not QNX, owns the machine — so the GPU stays usable, which is why the owner chose it. The isolation story inverts with it: the largest TCB owns the QNX guest's memory. | [findings.md](findings.md), 2026-09-18 (three entries); the `orin-kvm-*` boot logs and record `20260918T-kvm-gpu` (held locally) |
+| **A6** | **L4T on the metal, QNX as a KVM guest beside it (the direction from 2026-09-18 to 2026-12-04, owner; since then the Orin runs no QNX guest and the QNX partition is a Raspberry Pi 4 under the QNX Hypervisor, [architecture.md](architecture.md#three-boards)).** Linux owned the machine and the GPU natively; QNX SDP 8.0 ran as a hardware-virtualised guest under `-enable-kvm -cpu host` on an IFS carrying a `startup-qemu-virt` **we rebuilt** with `-fno-auto-inc-dec` (board source at `orin-native/startup/qemu-virt/`; the SDP ships the binary without it); that rebuild is not a QNX-supported configuration, and no timing claim attaches to the guest's boot. No QHV, no pass-through, no vGPU, no emulation. | 2026-09-18 | Inverts the ownership of A4/A5: the hypervisor is gone and Linux, not QNX, owns the machine — so the GPU stays usable, which is why the owner chose it. The isolation story inverts with it: the largest TCB owns the QNX guest's memory. | [findings.md](findings.md), 2026-09-18 (three entries); the `orin-kvm-*` boot logs and record `20260918T-kvm-gpu` (held locally) |
 
 #### Measurement inventory
 
@@ -1097,6 +1101,10 @@ file name only and are held locally.
 **Owner decision, 2026-11-03:** a functional outcome of the project's own code (what it does, and that it works on
 a named host) may be stated publicly without figures, on the owner's reading of 4.6(i), not on the rights holder's
 approval. Functional findings about QNX's own components, run records, CSVs and logs stay local.
+
+**2026-12-03 (owner):** a QNX component's functional outcome may be stated too (that it boots and runs, where,
+with which guests), without figures or comparisons; on the owner's reading of 4.6(i), not on the rights
+holder's approval. Run records, CSVs, logs and QNX material stay local.
 
 - **4.1(iii)** — modifying Source-Code-supplied Software for a Non-Commercial Target System, with no hardware
   list, covers the whole board directory and any local patch to Apache-2.0-headed library sources. The result

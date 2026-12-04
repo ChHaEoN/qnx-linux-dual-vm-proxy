@@ -15,8 +15,8 @@ and which are off-limits.
 > figure, and every verdict that rests on one, is held locally with its
 > evidence. Since 2026-11-03 a functional outcome of the project's own code is
 > stated without figures, on the owner's reading of the clause, not on the
-> rights holder's approval; functional findings about QNX's own components stay
-> local. What remains here is the design: what DRIVE OS does, what this
+> rights holder's approval; since 2026-12-03 a QNX component's functional
+> outcome may be stated too, without figures or comparisons. What remains here is the design: what DRIVE OS does, what this
 > project built, and the verdicts that follow from design alone.
 > OD10 (2026-09-20) settled the campaign's shape (A6 measures under KVM only,
 > the TCG twin legs are withdrawn) and OD11 (2026-09-21) its sample sizes.
@@ -59,10 +59,12 @@ Columns are the project's architecture ids, from the plan's
   BPMP, for which QNX has no client driver). The two-guest arrangement (a Linux
   guest and the QNX guest under one `qvm`) is **S1-F/B5**, which the plan
   assigns to **A5**, not A4.
-- **A6** — **current**: L4T on the metal owning the GPU, QNX as a **KVM guest**
-  beside it.
+- **A6** — the arrangement until 2026-12-04: L4T on the metal owning the GPU, QNX as a **KVM guest**
+  beside it, started with a `startup-qemu-virt` rebuilt by this project: not a QNX-supported configuration, and no
+  timing claim attaches to its boot. Since then the Orin runs no QNX guest
+  ([architecture.md](architecture.md#three-boards)); the table describes A6 as it ran.
 
-| Concept | DRIVE OS | A6 — current (QNX as a KVM guest on the Orin) | Verdict |
+| Concept | DRIVE OS | A6 — the earlier arrangement (QNX as a KVM guest on the Orin) | Verdict |
 |---|---|---|---|
 | **VM partitioning** | Type-1 hypervisor on a Tegra SoC, safety-certified | QNX as a KVM guest (`-cpu host -enable-kvm`, 2 of 6 vCPU) beside L4T: a hardware EL2/EL1 boundary, but **Linux is the supervisor and owns the guest's memory**. No Type-1 layer; QHV cannot run under KVM. | **Verdict and evidence held locally.** Whatever it is, the arrangement is **uncertified** — SDP 8.0 is not QNX OS for Safety — **no isolation, containment or freedom-from-interference result exists**, and no QHV number exists or ever will (OD10). |
 | **Same Tegra silicon family** | Yes (Orin / Thor) | Both partitions on Tegra234: L4T on the metal with the real Ampere iGPU, QNX on 2 of 6 A78AE cores under `-cpu host` — no emulated CPU. The guest still sees QEMU's generic `virt` machine. | **Verdict and evidence held locally.** By design the board is a 6-core Jetson SKU (not DRIVE Orin's 12, and nothing here touches Thor), and the guest sits behind `virt`: no Tegra peripheral, no BPMP, no SMMU, no GPU. **Not a QNX-supported configuration** — every A6 arm uses a `startup-qemu-virt` rebuilt in this repo, not the one QNX ships. |

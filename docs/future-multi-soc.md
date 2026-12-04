@@ -1,8 +1,11 @@
 # Future scope — Multi-SoC domain-controller extension (Phase 7)
 
-> **Status:** design exploration. Frozen here so Phase 7 has a starting
-> point when Phase 1–6 land. Not on the active roadmap; do not work on
-> this until at least Phase 4 (twin diff) is delivered.
+> **Status:** design exploration, kept as written. Phase 7 is in progress
+> in a smaller form than planned here: three boards, each run on its own
+> and not yet together ([architecture.md](architecture.md#three-boards)).
+> Where KVM is mentioned below: the `startup-qemu-virt` that booted the
+> QNX guest under KVM on the Orin was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to that boot.
 >
 > **2026-07-29 addition:** a second, DENSO-PoC-aligned track — "Phase
 > 7-alt — Single-SoC domain convergence (NVIDIA-primary)" — is now
