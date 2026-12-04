@@ -5,6 +5,10 @@ name: tooling
 # no timing claim attaches to that boot.
 # Ruff and mypy's command lines define their coverage. Recorded source copies
 # under results/ and scripts/twin/time-kvm-boot.py remain outside that coverage.
+# pytest runs in six jobs side by side, each on its own runner, each running the share of the
+# test files scripts/ci/pytest-shards.txt lists for it (planned privately; the list holds no
+# time). The last shard also runs every test the list does not name. A last job checks that
+# every collected test ran in exactly one shard and runs the twin gate on the merged report.
 
 on:
   push:
@@ -52,6 +56,28 @@ jobs:
             mypy --no-incremental "$f"
           done
 
+  pytest:
+    # Each shard has the same runner, env, pins and generated inputs as the run before the split.
+    # Pinned to the lint job's runner, for its reason.
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      SDV_REQUIRE_GEN: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Pinned so a new release cannot turn a green PR red without a commit.
+      - name: Install tooling
+        run: python -m pip install --disable-pip-version-check ruff==0.16.8 pytest==9.1.1 mypy==1.18.2
+
       - name: Read the VSS archive pin
         id: vss-source
         run: |
@@ -77,17 +103,119 @@ jobs:
           "$HOME/sdv-venv/bin/python" -B sdv/connector/gen_allowlist.py
           "$HOME/sdv-venv/bin/python" -B sdv/connector/gen_allowlist.py --check
 
-      - name: pytest
-        # These opt-in files and the Windows-only case skip by their own marks;
-        # they are left out here so the hosted report lists only tests that can run.
-        # Git tests DO run here: a checkout on GitHub has usable native git.
+      - name: Select this shard's tests
+        # The collection uses pytest's flags, ignores and deselect below, so the shard's list
+        # is cut from what this run collects; a listed file that is gone is skipped with a warning.
         run: |
-          pytest -q -rfEs -o addopts= -p no:cacheprovider --junitxml=sdv-out/pytest.xml \
+          set -euo pipefail
+          pytest --collect-only -q -o addopts= -p no:cacheprovider \
             --ignore=tests/test_sdv_connector_probe.py \
             --ignore=tests/test_sdv_connector_broker.py \
             --ignore=tests/test_sdv_burst_broker.py \
             --ignore=tests/test_sdv_fleet_broker.py \
-            --deselect=tests/test_sdv_cloud.py::test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and_for_no_other
+            --deselect=tests/test_sdv_cloud.py::test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and_for_no_other > sdv-out/collected.txt
+          python -B scripts/ci/pytest_shards.py select scripts/ci/pytest-shards.txt --shard ${{ matrix.shard }} \
+            --of ${{ strategy.job-total }} < sdv-out/collected.txt > sdv-out/shard.args
+
+      - name: pytest
+        # These opt-in files and the Windows-only case skip by their own marks;
+        # they are left out here so the hosted report lists only tests that can run.
+        # Git tests DO run here: a checkout on GitHub has usable native git.
+        # A shard the list leaves with no test writes an empty report: pytest given no
+        # argument would run the whole suite.
+        run: |
+          set -euo pipefail
+          if [ ! -s sdv-out/shard.args ]; then
+            echo '<testsuites />' > sdv-out/pytest-${{ matrix.shard }}.xml
+            exit 0
+          fi
+          pytest -q -rfEs -o addopts= -p no:cacheprovider --junitxml=sdv-out/pytest-${{ matrix.shard }}.xml \
+            --ignore=tests/test_sdv_connector_probe.py \
+            --ignore=tests/test_sdv_connector_broker.py \
+            --ignore=tests/test_sdv_burst_broker.py \
+            --ignore=tests/test_sdv_fleet_broker.py \
+            --deselect=tests/test_sdv_cloud.py::test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and_for_no_other \
+            @sdv-out/shard.args
+
+      - name: Strip every time from the report
+        # The report is the merge job's only input: no time a run took leaves the job. The stripped
+        # copy is the only file uploaded, and a report strip cannot read leaves no copy.
+        if: ${{ !cancelled() }}
+        run: python -B scripts/ci/pytest_shards.py strip sdv-out/pytest-${{ matrix.shard }}.xml sdv-out/stripped/pytest-${{ matrix.shard }}.xml
+
+      - name: Hand the stripped report to the merge job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-${{ matrix.shard }}
+          path: sdv-out/stripped/pytest-${{ matrix.shard }}.xml
+          retention-days: 1
+          if-no-files-found: error
+
+  pytest-merge:
+    # Runs when a shard failed too, so a missing or doubled test is named either way.
+    needs: pytest
+    if: ${{ !cancelled() }}
+    # Pinned to the lint job's runner, for its reason.
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      SDV_REQUIRE_GEN: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Pinned so a new release cannot turn a green PR red without a commit.
+      - name: Install tooling
+        run: python -m pip install --disable-pip-version-check ruff==0.16.8 pytest==9.1.1 mypy==1.18.2
+
+      - name: Read the VSS archive pin
+        id: vss-source
+        run: |
+          python -c 'import ast; from pathlib import Path; t = ast.parse(Path("sdv/vss/generate.py").read_text()); print("sha256=" + next(ast.literal_eval(n.value) for n in t.body if isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id == "ARCHIVE_SHA256" for x in n.targets)))' >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pinned VSS archive and wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/sdv-cache/vss-v6.0.tar.gz
+            ~/.cache/pip
+          key: ${{ runner.os }}-py312-vss-${{ steps.vss-source.outputs.sha256 }}-${{ hashFiles('sdv/vss/requirements.lock') }}
+
+      - name: Generate the VSS contracts and twin allowlist
+        # The generator checks the source-tag archive's SHA and embedded
+        # commit before extraction. Dependencies come only from the hash lock.
+        run: |
+          set -euo pipefail
+          python -m venv "$HOME/sdv-venv"
+          "$HOME/sdv-venv/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes --no-deps --only-binary=:all: -r sdv/vss/requirements.lock
+          "$HOME/sdv-venv/bin/python" -B sdv/vss/generate.py
+          "$HOME/sdv-venv/bin/python" -B sdv/connector/gen_allowlist.py
+          "$HOME/sdv-venv/bin/python" -B sdv/connector/gen_allowlist.py --check
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pytest-*
+          path: sdv-out/junit
+          merge-multiple: true
+
+      - name: Every collected test ran in exactly one shard
+        run: |
+          set -euo pipefail
+          pytest --collect-only -q -o addopts= -p no:cacheprovider \
+            --ignore=tests/test_sdv_connector_probe.py \
+            --ignore=tests/test_sdv_connector_broker.py \
+            --ignore=tests/test_sdv_burst_broker.py \
+            --ignore=tests/test_sdv_fleet_broker.py \
+            --deselect=tests/test_sdv_cloud.py::test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and_for_no_other > sdv-out/collected.txt
+          python -B scripts/ci/pytest_shards.py check scripts/ci/pytest-shards.txt --collected sdv-out/collected.txt --junit sdv-out/junit
+
+      - name: Merge the shards' reports
+        run: python -B scripts/ci/pytest_shards.py merge sdv-out/pytest.xml sdv-out/junit/pytest-*.xml
 
       - name: Require the twin exclusion tests and monitor guard
         run: python -B tests/twin_gate.py sdv-out/pytest.xml

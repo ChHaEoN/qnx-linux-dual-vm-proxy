@@ -37,7 +37,7 @@ input has no licence, or that one licence covers a whole container.
 | python-build-standalone | Runtime supplied to the setup harness in the upload bundle | to be confirmed, including its bundled libraries | Python environment unpacked outside the repo; no interpreter vendored. |
 | OpenCV and NumPy for camera-file tests | Pins below; the camera path also uses the host's python3-opencv package | to be confirmed | Installed into the test venv or supplied by the host; no package vendored. |
 | AWS CLI, Docker Engine / containerd, host Python and native C toolchain | Host-provided; Docker's required major is checked by the harness | to be confirmed, per component | Operator/host tools; no executable or SDK vendored. |
-| GitHub checkout, setup-python and cache actions | v4, v5 and v4 in [tooling.yml](../.github/workflows/tooling.yml) | to be confirmed | CI actions fetched by GitHub, not copied into the repository. |
+| GitHub checkout, setup-python, cache, upload-artifact and download-artifact actions | v4, v5, v4, v4 and v4 in [tooling.yml](../.github/workflows/tooling.yml) | to be confirmed | CI actions fetched by GitHub, not copied into the repository. |
 | ruff, pytest and mypy | 0.16.8, 9.1.1 and 1.18.2 | to be confirmed | Installed only in the CI tooling environment. |
 | Rust toolchain (rustc, cargo, rust-std, clippy, rustfmt) and rustup | 1.100.0, pinned in [rust-toolchain.toml](claimrs/rust-toolchain.toml); rustup-init from static.rust-lang.org | to be confirmed | Host-provided build tool for sdv/claimrs, installed in WSL only; nothing from it is vendored or redistributed. |
 | Android Emulator | Operator-supplied SDK tool | to be confirmed | Emulator host for the AAOS bridge; no executable vendored. |
