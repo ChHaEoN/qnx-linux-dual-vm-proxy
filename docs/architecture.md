@@ -105,15 +105,22 @@ target), built from source on the build PC, boots natively on the Pi 5 to the
 car launcher, with the GPU through Mesa's V3D driver. It is reached by adb over
 the boards' switch, and its reference VHAL is listed and answers a property set
 through its debug command. The boot needs a small device-side workaround of the
-project's, kept outside this repo. What it does not show: the AAOS bridge in
-[`sdv/aaos/`](../sdv/aaos/) does not yet drive the board's VHAL; nothing
-partitions AAOS from QNX; no real head unit, vehicle network or Google services
-are involved.
+project's, kept outside this repo. The AAOS bridge in
+[`sdv/aaos/`](../sdv/aaos/) has a board form beside its emulator form: every
+board value is the board's own, read from its VHAL's debug command over adb, and
+an unset value refuses the form. Driven from the build PC over the boards'
+switch, the board form's start check and its file mode ran on the Pi 5, its live
+mode ran beside a demo replay, and its sink reconnected after one restart of the
+adb server and after one reboot of the board. What it does not show: not every
+term of those runs was read, and what was not is not claimed; the reboot case
+relied on the board's address restored by hand; the Orin's SDV stack has not
+driven the board; nothing partitions AAOS from QNX; no real head unit, vehicle
+network or Google services are involved.
 
 **Not yet run:** the Orin and the Pi 4 on the boards' switch; the twin fed from
 the Orin; the three boards at once; any exchange between boards, the
 Orin's claims to the Pi 4's QNX guest among them; the safety monitor in a Pi 4
-QNX guest; the SDV stack driving the Pi 5's VHAL. The picture draws these
+QNX guest; the Orin's SDV stack driving the Pi 5's VHAL. The picture draws these
 dashed.
 
 **How it relates to the pattern proxied.** On the Pi 4 a QNX guest and a Linux
