@@ -294,6 +294,10 @@ class FakeDevice:
         self.calls.append("services")
         return list(self.services_list)
 
+    def connect(self):
+        self.calls.append("connect")
+        return True
+
     def open_shell(self):
         self.calls.append("open_shell")
         sh = FakeShell(self)
@@ -1534,7 +1538,7 @@ def test_sdv_aaos_holds_the_library_files_and_no_init():
 
 
 def test_the_modules_import_the_standard_library_and_each_other_only():
-    own = {"vhal_map", "vhal_core"}
+    own = {"vhal_map", "vhal_core", "vhal_form"}
     for name in ("vhal_map.py", "vhal_core.py"):
         tree = ast.parse((AAOS / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

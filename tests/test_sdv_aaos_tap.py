@@ -1822,7 +1822,7 @@ def test_with_a_stub_docker_on_path_the_line_is_printed_and_nothing_runs(tmp_pat
 # --- the package -----------------------------------------------------------------------------------------------------
 
 def test_the_new_modules_import_the_standard_library_and_sdv_aaos_only():
-    own = {"vhal_map", "vhal_core"}
+    own = {"vhal_map", "vhal_core", "vhal_form"}
     for name in ("vhal_sink.py", "vhal_launch.py"):
         tree = ast.parse((AAOS / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

@@ -12,7 +12,8 @@ show integration with the emulator.
 
 | file | what it is |
 |---|---|
-| `vhal_map.py` | The map (`ROWS`, `ORDER`, `SOURCES`, `NOT_WRITTEN`), the conversions (`convert`, `OutOfRange`), the command text (`set_command`, `get_command`, the markers, `shell_line` and its character check), the reply rules (`set_outcome`, `get_outcome`) and the meta check (`meta_check`). Pure: no process, no clock. |
+| `vhal_map.py` | The map (`ROWS`, `ORDER`, `SOURCES`, `NOT_WRITTEN`), the conversions (`convert`, `OutOfRange`), the command text (`set_command`, `get_command`, the markers, `shell_line` and its character check), the reply rules (`set_outcome`, `get_outcome`, `get_value_kind`) and the meta check (`meta_check`). Pure: no process, no clock. |
+| `vhal_form.py` | The two forms, the emulator's (`EMULATOR`) and the board's (`board_form`, from the table `BOARD`), and the SERIAL rule (`serial_kind`, `check_serial`). |
 | `vhal_core.py` | The sink (`Sink`): the start checks, `offer`, `maybe_tick` and `tick`, the reconnect path, `source_lost`, `close` and its counters. It drives three interfaces, `Device`, `Shell` and `Clock`, so it runs on fakes in the tests and on the adb interfaces in vhal_sink.py. |
 | `vhal_tap.py` | The tap, run in the recorder image: one JSON line per value on stdout. |
 | `vhal_sink.py` | The CLI: live mode on stdin and `--from-witness`, with the real adb `Device` and `Shell`. |
@@ -60,12 +61,12 @@ One line per tick holds each changed row's command, each after a marker, and the
 
 ## The sink
 
-- **The start** refuses, before any effect it would have: a `--meta FILE` that disagrees with the table (before any
-  adb call), no adb at its path, no device with the serial, `adb root` refused (a `user` build), a boot not complete
-  within `BOOT_WAIT_S` (300 seconds), no `IVehicle/default` in `dumpsys -l`. Then it asks each row's property with
-  `--get`: one the image does not know is named once and never written. An adb call that raises instead of answering
-  refuses the start too, naming the call. The sink starts once; a refused start leaves no shell open and may be tried
-  again. The CLI starts the sink before it opens the source.
+- **The start** refuses, before any effect it would have: a `--meta FILE` that disagrees with the table (before any adb
+  call), no adb at its path, no device with the serial, `adb root` refused (a `user` build), a boot not complete within
+  `BOOT_WAIT_S` (300 seconds), no `IVehicle/default` in `dumpsys -l`. Then it asks each row's property with `--get`: one
+  the image does not know is named once and never written (the board form refuses instead: see below). An adb call that
+  raises instead of answering refuses the start too, naming the call. The sink starts once; a refused start leaves no
+  shell open and may be tried again. The CLI starts the sink before it opens the source.
 - **The tick**, every `TICK_S` (a tenth of a second): the latest value per source path, values in between coalesced and
   counted, never queued. A row is written only when its converted value differs from the last one sent through the
   current shell, floats compared exactly, in the fixed order R4, R5, R1, R2, R3, R6 (the gear first).
@@ -91,6 +92,46 @@ Every rate, timeout and interval here is a design value.
 `android.hardware.automotive.vehicle-types-meta.json`: each row's id listed once, its `data_enum` the one the row
 assumes, and each enum value the row writes defined with that value. A mismatch refuses the start. The tests run it on a
 small stand-in written for them, and on the image's own file when `AAOS_META` names it; without it that test skips.
+
+## The board form
+
+The bridge also drives AAOS built from source and booted natively on a Raspberry Pi 5 (AOSP 17). That form stands
+beside the emulator form, never in place of it: `--form emulator` stays the default, and its command text is unchanged.
+
+- **Per-form values.** The VHAL's debug service, the debug command's verbs and flags, the reply strings a command is
+  judged by, each row's property id and whether the board supports each row are the form's own. The emulator form's are
+  the map's above. In `vhal_form.BOARD` every board value is read on the board over adb (its first reads on its first
+  day, its refused-write reads on the next), each with a comment naming the read it came from. They equal the emulator form's, so the
+  tests that catch a fallback to an emulator value run on a made-up table whose every value differs. A value unset (None
+  or `UNVERIFIED`) refuses the board form, naming it, and the code never falls back to the emulator's. The board's
+  values must also be in a fixed character set, since the service, verbs and flags reach the shell.
+- **A row the board names unsupported** is named once at the start, never asked and never written, as a row the image
+  does not know is on the emulator.
+- **The start check** stands in for the meta file: before the first write the sink sends one `--get` per supported row
+  and refuses the start, naming the row, when the reply holds neither the board's value mark nor its no-property
+  string (the board did not take the form's debug syntax), when it is `No property` (the table names the row
+  supported), or when its value is not the row's kind: one value in `int32Values` for an int row, in `floatValues`
+  for a float row, written as a number of that kind, with nothing in `int64Values` or `byteValues`. A value line that
+  does not end in `}` or holds the board's `failed to set property` is a failure echoing a value and refuses the start
+  too. The parser is held by tests on the board's own reply shapes. The check does not hold the reply's `status`,
+  its `prop` number, or a failure in other words that ends as a value line does. The reconnect path asks nothing
+  again: the first write after a lost shell or the board's reboot is not checked.
+- **The meta check** reads the board build's own `vehicle-types-meta.json`, which cannot be had: `--meta FILE` is
+  optional for `--form board`. When it is given, the meta check runs as before, on the board's own ids, and the start
+  check runs after it all the same.
+- **SERIAL** is an emulator's or a device's serial, or HOST:PORT in `adb connect` form (an IPv4 address and a port, or
+  `localhost:PORT` for an emulator reached with `adb connect`). Anything else is refused. `--form board` takes an IPv4
+  HOST:PORT only. The sink and the launcher take a serial at an IPv4 address only with `--form` named: it may be the
+  board, and a forgotten flag must not run the emulator form there. A network serial is connected with `adb connect`
+  before anything else is asked, again after `adb root` restarts adbd, and on every try of the reconnect path: the adb
+  server may forget a network device after `adb kill-server` or `adb reboot` of the board. The reconnect was read on
+  the board: one `adb kill-server` and one reboot, each followed by the sink's reconnect. The reboot
+  case relied on the board's address restored by hand before the reconnect, and on `persist.adb.tcp.port`, set for
+  that step and cleared after.
+- **The route** is the PC's own sink over the boards' switch, which has no uplink, from the PC's own Ethernet port to
+  the board; never the home Wi-Fi. No check in the code can tell which network an address is on: that is the
+  operator's. The sink's log lines name SERIAL, in this form an address, so a capture of its output is redacted before
+  it is kept.
 
 ## Where it runs
 
@@ -201,6 +242,13 @@ of it, and the sink on a fake adb whose shell answers each line from a script: s
 protocol success and failure prefixes, the failure strings, silence, a trailing CR, output with no LF at its end,
 an EOF, a hang, a broken pipe and adb calls that raise, on a fake clock. Each failure row has a test.
 
+[tests/test_sdv_aaos_board.py](../../tests/test_sdv_aaos_board.py) holds the board form the same way: the forms
+against a made-up board table whose every value differs from the emulator's, each unset or bad value refused, the SERIAL
+rule, `adb connect` on an injected runner, and the sink's reconnect after `adb kill-server` or `adb reboot` on a fake
+network device. It holds the board's reply shapes as well: a `--get` whose value mark stands on a later line takes the
+row as known, a reply holding neither the value mark nor the no-property string refuses the start, and a reply string
+of spaces only refuses the board form.
+
 [tests/test_sdv_aaos_tap.py](../../tests/test_sdv_aaos_tap.py) holds the tap and CLI the same way. The tap runs on fake grpc and
 kuksa modules; the live and file modes run on a scripted stdin and a small witness log written in the test, on a fake
 clock, and end to end on the real `Sink`. The real adb runs on an injected runner and a child Python process standing
@@ -213,11 +261,16 @@ the clean-up by the launch's label, and the signals passed on.
 
 - **Anything on the emulator.** No test runs adb or starts the emulator or a container; the numeric `--set`, a negative
   value after `-f`, the persistent shell through WSL interop and each row's support on the image remain unverified.
+- **Anything on the board beyond the board form's runs.** Read on the board: the board form's start check and the file
+  mode, the live mode beside a demo replay, and the sink's reconnect after one `adb kill-server` and after one reboot.
+  Not every term of the file-mode run and the live-mode run was read; what was not is not claimed. Not shown: that every
+  value arrived, the hazard ON, any other row or recording, more than one reconnect of each kind, or a reboot without
+  the board's address restored by hand.
 - **A real head unit or a vehicle network** behind the VHAL: the image's back end is the emulator's fake one.
 - **That the image behaves as a production AAOS build**: it is a `userdebug` SDK image.
 - **That every value reached the VHAL**: values are coalesced by design, and a write's success is the debug command's
   own report.
 - **Any timing**: no latency, rate or frame of the bridge, adb or the emulator.
-- **Any partition between AAOS and QNX, any GPU partitioning, or any safety property.** Everything runs on the PC, the QNX monitor is not in
+- **Any partition between AAOS and QNX, any GPU partitioning, or any safety property.** Everything runs on the PC, or on the PC and the Pi 5 in the board form; the QNX monitor is not in
   the path, and the UX restrictions are a UX policy, not a safety mechanism.
 - **That the map is complete**: it holds the six rows above, for the stack's own signals.

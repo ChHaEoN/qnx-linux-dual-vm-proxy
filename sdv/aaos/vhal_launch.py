@@ -3,7 +3,7 @@
 Standard library only; run in WSL with its own python3 (the bridge specification, the project's local design notes,
 sections 6.2 and 10; not in this tree):
 
-    python3 sdv/aaos/vhal_launch.py --beside demo|lab [--serial S] [--adb PATH] [--meta FILE] [--instance K]
+    python3 sdv/aaos/vhal_launch.py --beside demo|lab [--form F] [--serial S] [--adb PATH] [--meta FILE] [--instance K]
                                     [--per-tick-shell] [--print]
 
 It checks the rule of where the bridge runs, then starts the sink and, once the sink's start checks have passed, one
@@ -46,9 +46,18 @@ included, is the operator's. Refused, each before anything starts, in this order
   - no recorder image by its tag, or an ID that is not a sha256 digest.
 The checks are made once, at the start; a run started later is not seen.
 
+THE FORM. `--form emulator` (the default; SERIAL by default emulator-5554) or `--form board` (vhal_form.py), which
+takes `--serial HOST:PORT` only; a serial of neither kind, one the form does not take, or one at an IPv4 address with
+no `--form` (vhal_form.resolve), is a usage error (exit 2) before any check. `--meta FILE` is optional in both forms
+and handed to the sink when given; a form that needs it (neither form does) without it is a usage error too. The board
+form while a value of its table is unset is refused (exit 1) before any check, and so no container starts. The form
+and the serial are handed to the sink (`--form` only for the board or for a serial at an IPv4 address, so the
+emulator's own line is unchanged). Which network the address is on (never the home Wi-Fi) is the
+operator's: no check here can tell.
+
 THE START. The sink starts first, with `--ready-fd N`: it writes one byte on that pipe once its start checks (adb, the
-device, root, the boot, the VHAL) have passed. A sink that refuses closes it unwritten, and no container starts. Only
-then is the tap started, its stdout the pipe into the sink's stdin.
+device, root, the boot, the VHAL, the `--get` of each supported row) have passed. A sink that refuses closes it
+unwritten, and no container starts. Only then is the tap started, its stdout the pipe into the sink's stdin.
 
 THE END. SIGTERM, SIGINT and SIGHUP are passed on to the sink and the tap as SIGTERM (handlers set before either
 starts; a signal before the tap starts means it never does). The launcher waits for the sink; then it stops the tap
@@ -77,6 +86,9 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, IO, List, Optional, Sequence, Tuple
+
+sys.dont_write_bytecode = True     # no __pycache__ beside the module it imports
+import vhal_form as vf  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -155,7 +167,8 @@ def tap_argv(docker: str, image_id: str, uid: int, gid: int, port: int, tap_file
                "--entrypoint", "python", image_id, "/vhal_tap.py", "%s:%d" % (BROKER_HOST, port)])
 
 
-def sink_argv(python: str, sink_file: str, serial: str, adb: Optional[str], meta: Optional[str], per_tick: bool) -> List[str]:
+def sink_argv(python: str, sink_file: str, serial: str, adb: Optional[str], meta: Optional[str], per_tick: bool,
+              form: str = "emulator") -> List[str]:
     argv = [python, sink_file, "--serial", serial]
     if adb:
         argv += ["--adb", adb]
@@ -163,6 +176,8 @@ def sink_argv(python: str, sink_file: str, serial: str, adb: Optional[str], meta
         argv += ["--meta", meta]
     if per_tick:
         argv.append("--per-tick-shell")
+    if form != "emulator" or vf.needs_form(serial):      # the emulator's own line stays unchanged
+        argv += ["--form", form]
     return argv
 
 
@@ -363,7 +378,11 @@ def run_pipe(tap: List[str], sink: List[str], popen: Callable[..., Any], run: Ru
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="vhal_launch.py", description="The AAOS emulator bridge's launcher, form A (sdv/aaos).")
     ap.add_argument("--beside", required=True, help="what the bridge runs beside: demo or lab (%s)" % RULE)
-    ap.add_argument("--serial", default="emulator-5554", help="the emulator's adb serial (default %(default)s)")
+    ap.add_argument("--form", choices=vf.FORMS, default=None,
+                    help="the sink's form: emulator (the default for an emulator's serial) or board; a serial at an IPv4 "
+                         "address needs it named")
+    ap.add_argument("--serial", default=None,
+                    help="the adb serial: the emulator's (default emulator-5554) or HOST:PORT; the board form needs HOST:PORT")
     ap.add_argument("--adb", default=None, help="adb's path, handed to the sink")
     ap.add_argument("--meta", default=None, help="the image's types-meta JSON, handed to the sink")
     ap.add_argument("--instance", type=int, default=None, help="a fleet instance's databroker (port %d + K)" % FLEET_BROKER_PORT_BASE)
@@ -381,8 +400,19 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[Runner] = None, pop
     args = ap.parse_args(argv)
     if args.instance is not None and args.instance < 0:
         ap.error("--instance K: a fleet instance is 0 or more")
+    try:
+        args.form, args.serial = vf.resolve(args.form, args.serial, "emulator-5554")
+    except vf.FormRefused as exc:
+        ap.error(str(exc))
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
+    try:
+        form = vf.form_named(args.form)
+    except vf.FormRefused as exc:
+        print("vhal_launch: refused: %s" % exc, file=err, flush=True)
+        return 1
+    if form.needs_meta and args.meta is None:
+        ap.error("--form %s needs --meta FILE, the %s build's own vehicle-types-meta.json" % (form.name, form.name))
     run = run or _run
     popen = popen or subprocess.Popen
     try:
@@ -409,7 +439,7 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[Runner] = None, pop
         return 1
     word = nonce()
     tap = tap_argv(docker, image_id, uid, gid, broker_port(args.instance), str(TAP_FILE), word)
-    sink = sink_argv(sys.executable, str(SINK_FILE), args.serial, args.adb, args.meta, args.per_tick_shell)
+    sink = sink_argv(sys.executable, str(SINK_FILE), args.serial, args.adb, args.meta, args.per_tick_shell, args.form)
     if args.print:
         print(shlex.join(tap) + " | " + shlex.join(sink), file=out, flush=True)
         print("vhal_launch: the line is for reading, not for running by hand: run so, the tap starts before the sink's "

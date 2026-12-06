@@ -4,8 +4,16 @@ Standard library only, in WSL's own python3; it drives vhal_core.Sink (the start
 vhal_map's map and command text, and gives them the real adb (the bridge specification, the project's local design
 notes, sections 5.3, 6.2, 6.4 and 8; not in this tree):
 
-    vhal_tap.py's lines | python3 sdv/aaos/vhal_sink.py [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
-    python3 sdv/aaos/vhal_sink.py --from-witness FILE [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
+    vhal_tap.py's lines | python3 sdv/aaos/vhal_sink.py [--form F] [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
+    python3 sdv/aaos/vhal_sink.py --from-witness FILE [--form F] [--serial S] [--adb PATH] [--meta FILE] [--per-tick-shell]
+
+THE FORM (vhal_form.py). `--form emulator` (the default, SERIAL by default emulator-5554) or `--form board`, which
+takes `--serial HOST:PORT` only (the board's adb address in `adb connect` form). `--meta FILE` (the image's own
+vehicle-types-meta.json) is optional in both forms; in the board form the start check's `--get` of each supported row
+stands in for it (vhal_core, THE START). A serial of neither kind, or one the form does not take, is a usage error,
+and so is a serial at an IPv4 address with no `--form`: it may be the board (vhal_form.resolve). The board form is
+refused, exit 1, before any adb call while a value of its table is unset (vhal_form.BOARD, read on the board). The first
+log line names the form and SERIAL.
 
 vhal_launch.py runs the first form as its own pipe, never through PowerShell, whose pipes re-encode text; it hands
 the sink `--ready-fd N`, a pipe on which the sink writes one byte once its start checks have passed, and starts the tap
@@ -29,7 +37,12 @@ THE TWO MODES
 
 THE REAL ADB (vhal_core's Device and Shell). AdbDevice runs `adb -s SERIAL ...` (adb.exe through WSL interop; --adb,
 or SDV_AAOS_ADB, or `adb.exe` on PATH): get-state; root, then wait-for-device and `shell id -u`, which must answer 0
-(a `user` build refuses root); `shell getprop sys.boot_completed`; `shell dumpsys -l`. Each call is bounded by
+(a `user` build refuses root); `shell getprop sys.boot_completed`; `shell dumpsys -l`. A network serial (HOST:PORT) is
+also connected, `adb connect HOST:PORT` (no `-s`), which must answer the line `connected to HOST:PORT` or `already
+connected to HOST:PORT` of that serial, never another device's; after
+`adb root`, whose restart of adbd may drop the connection (`adb root` ran in each of the board form's sink runs;
+whether adbd restarted or the connection dropped there was not read), it is connected again, up to ROOT_CONNECT_TRIES
+times ROOT_CONNECT_GAP_S apart, before wait-for-device. Each call is bounded by
 ADB_CALL_S (wait-for-device by ROOT_WAIT_S); one that times out raises, and the Sink names it. The persistent shell is
 `adb -s SERIAL shell` with pipes (AdbShell): one reader thread cuts its output at each LF (a CR stays; the Sink strips
 it), and the end of its output is the shell's end. With --per-tick-shell each tick's line is one
@@ -43,11 +56,14 @@ start: a signal during the start refuses it at the boot's poll (exit 1), or ends
 line goes to stderr.
 
 DESIGN VALUES: POLL_S (the loop's longest wait), LINE_MAX, READ_CHUNK, DRAIN_IN_MAX (lines read between two ticks),
-ADB_CALL_S, ROOT_WAIT_S; vhal_core's TICK_S, ACK_TIMEOUT_S, RECONNECT_S, BOOT_WAIT_S.
+ADB_CALL_S, ROOT_WAIT_S, ROOT_CONNECT_TRIES, ROOT_CONNECT_GAP_S; vhal_core's TICK_S, ACK_TIMEOUT_S, RECONNECT_S,
+BOOT_WAIT_S.
 
-Does not demonstrate: adb.exe through WSL interop, its line ends, or the per-tick form on a device; that
-every value reached the VHAL (values are coalesced by design); that the replay keeps the drive's timing (it paces by t
-on this host's clock, and no timing is claimed).
+Does not demonstrate: adb.exe through WSL interop, its line ends, or the per-tick form on a device; a restart of adbd by
+`adb root` over the network, or a connection it dropped (neither read on the board); the board's adb port across a
+reboot without its address restored by hand; anything on the board beyond the board form's runs (README, What this does
+not demonstrate); that every value reached the VHAL (values are coalesced by design); that the replay keeps the drive's
+timing (it paces by t on this host's clock, and no timing is claimed).
 """
 from __future__ import annotations
 
@@ -66,6 +82,7 @@ from typing import Any, Callable, Dict, IO, List, Optional, Sequence, Tuple, Uni
 
 sys.dont_write_bytecode = True     # no __pycache__ beside the modules it imports
 import vhal_core as vc  # noqa: E402
+import vhal_form as vf  # noqa: E402
 import vhal_map as vm  # noqa: E402
 
 POLL_S = 0.02          # design: the loop waits at most this long for input before it looks at the tick
@@ -74,6 +91,9 @@ READ_CHUNK = 65536     # design: the most stdin's reader takes in one read
 DRAIN_IN_MAX = 1000    # design: input lines taken between two looks at the tick
 ADB_CALL_S = 30.0      # design: one adb call
 ROOT_WAIT_S = 60.0     # design: wait-for-device after `adb root` restarts adbd
+ROOT_CONNECT_TRIES = 5      # design: connects of a network serial after `adb root`, before wait-for-device
+ROOT_CONNECT_GAP_S = 1.0    # design: the wait between two of them
+CONNECTED = ("connected to ", "already connected to ")   # adb's answers to a connect that holds
 ADB_ENV = "SDV_AAOS_ADB"
 DEFAULT_SERIAL = "emulator-5554"   # the emulator's first console port's serial
 
@@ -203,12 +223,13 @@ class AdbDevice:
     """vhal_core's Device over `adb -s SERIAL`. `run` and `popen` stand in for subprocess in the tests."""
 
     def __init__(self, adb_path: str, serial: str, run: Optional[Runner] = None, popen: Optional[Callable[..., Any]] = None,
-                 per_tick: bool = False) -> None:
+                 per_tick: bool = False, sleep: Callable[[float], None] = time.sleep) -> None:
         self.adb_path = adb_path
         self.serial = serial
         self._run = run or _run
         self._popen = popen or subprocess.Popen
         self.per_tick = per_tick
+        self._sleep = sleep
 
     def _pre(self) -> List[str]:
         return [self.adb_path, "-s", self.serial]
@@ -221,12 +242,24 @@ class AdbDevice:
             return True
         return os.sep not in self.adb_path and "/" not in self.adb_path and shutil.which(self.adb_path) is not None
 
+    def connect(self) -> bool:
+        """`adb connect HOST:PORT`, a server command, so without `-s`: True when adb answers it connected."""
+        rc, text = self._run([self.adb_path, "connect", self.serial], ADB_CALL_S)
+        held = [prefix + self.serial for prefix in CONNECTED]       # a line naming this serial, never another device
+        return rc == 0 and any(ln.strip() in held for ln in text.splitlines())
+
     def get_state(self) -> str:
         rc, text = self._adb("get-state")
         return text.strip() if rc == 0 else " ".join(text.split())
 
     def root(self) -> bool:
         self._adb("root")
+        if vf.is_network(self.serial):
+            for i in range(ROOT_CONNECT_TRIES):
+                if i:
+                    self._sleep(ROOT_CONNECT_GAP_S)
+                if self.connect():
+                    break
         self._adb("wait-for-device", timeout=ROOT_WAIT_S)
         rc, text = self._adb("shell", "id", "-u")
         return rc == 0 and text.strip() == "0"
@@ -489,8 +522,12 @@ def run_file(sink: Any, w: Witness, clock: vc.Clock, stop: Callable[[], bool], l
 # --- the CLI ---------------------------------------------------------------------------------------------------------
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="vhal_sink.py", description="The AAOS emulator bridge's sink (sdv/aaos).")
-    ap.add_argument("--serial", default=DEFAULT_SERIAL, help="the emulator's adb serial (default %(default)s)")
+    ap = argparse.ArgumentParser(prog="vhal_sink.py", description="The AAOS bridge's sink (sdv/aaos).")
+    ap.add_argument("--form", choices=vf.FORMS, default=None,
+                    help="the emulator's form (the default for an emulator's serial) or the board's, which takes "
+                         "--serial HOST:PORT only; a serial at an IPv4 address needs it named")
+    ap.add_argument("--serial", default=None,
+                    help="the adb serial: the emulator's (default %s) or HOST:PORT in adb connect form" % DEFAULT_SERIAL)
     ap.add_argument("--adb", default=None, help="adb's path (default: $%s, else adb.exe on PATH)" % ADB_ENV)
     ap.add_argument("--meta", default=None, help="the image's types-meta JSON: the start is refused when the table disagrees")
     ap.add_argument("--from-witness", default=None, metavar="FILE", help="replay a finished run's witness log instead of stdin")
@@ -516,12 +553,25 @@ def _ready(fd: Optional[int], ok: bool) -> None:
 
 def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = None, stdin: Optional[IO[bytes]] = None,
          out: Optional[IO[str]] = None, err: Optional[IO[str]] = None, install_signals: bool = True) -> int:
-    args = parser().parse_args(argv)
+    ap = parser()
+    args = ap.parse_args(argv)
+    try:
+        form_name, serial = vf.resolve(args.form, args.serial, DEFAULT_SERIAL)
+    except vf.FormRefused as exc:
+        ap.error(str(exc))
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
 
     def log(msg: str) -> None:
         print("vhal_sink: " + msg, file=err, flush=True)
+
+    try:
+        form = vf.form_named(form_name)
+    except vf.FormRefused as exc:
+        log("refused: %s" % exc)
+        _ready(args.ready_fd, False)
+        return 1
+    log("form %s on %s" % (form.name, serial))
 
     clock = clock if clock is not None else RealClock()
     witness: Optional[Witness] = None
@@ -543,7 +593,7 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
             return 1
         stdin = sys.stdin.buffer
     if device is None:
-        device = AdbDevice(adb_path_of(args.adb), args.serial, per_tick=args.per_tick_shell)
+        device = AdbDevice(adb_path_of(args.adb), serial, per_tick=args.per_tick_shell)
     stopping: List[int] = []
     old: Dict[int, Any] = {}
     if install_signals:
@@ -551,7 +601,7 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
             old[s] = signal.signal(s, lambda n, _f: stopping.append(n))
     try:
         start_clock = StartClock(clock, stopping)
-        sink = vc.Sink(device, start_clock, log, meta=args.meta)
+        sink = vc.Sink(device, start_clock, log, meta=args.meta, form=form)
         try:
             sink.start()
         except vc.Refused as exc:

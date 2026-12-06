@@ -10,6 +10,7 @@ THE INTERFACES (the CLI implements them over adb.exe; the tests over fakes):
 
     Device.serial, Device.adb_path      the serial the bridge drives, and adb's path (named in a refusal)
     Device.tool_present() -> bool       adb exists at adb_path
+    Device.connect() -> bool            `adb connect SERIAL` answered connected; asked of a network serial only
     Device.get_state() -> str           `adb -s SERIAL get-state`'s answer; "device" when the device is there
     Device.root() -> bool               `adb -s SERIAL root`, then the device back; True when adbd runs as root
     Device.boot_completed() -> bool     `getprop sys.boot_completed` is 1
@@ -30,12 +31,24 @@ behind the same interface.
 The Sink is not thread-safe: offer, maybe_tick, tick, source_lost and close are called from one thread; only a Shell's
 own reader may run beside it.
 
-THE START (`start`, once, never after `close`), refused with Refused, each check before the next effect: the meta check
-when a file is named (no adb call before it), adb at its path, the device by its serial, `adb root` (a `user` build
-refuses it), the boot (polled every BOOT_POLL_S for at most BOOT_WAIT_S), the VHAL's service in `dumpsys -l`; then the
-shell, and one `--get` per row through it: a row whose property the image does not know (`No property`) is named once
-and never written, and the start is refused when no row is left. A refused start leaves no shell open and may be tried
-again; each try asks every row afresh. The CLI calls `start` before it opens the source.
+THE FORM (vhal_form.py): the emulator's by default, or the board's. It gives the VHAL's service, the debug command's
+syntax, the reply strings and each row's id; the sink takes every one of them from its form, never from another.
+
+THE START (`start`, once, never after `close`), refused with Refused, each check before the next effect: the serial by
+the SERIAL rule and the form (the board form takes HOST:PORT only), a meta file named when the form's needs_meta is set
+(it is set in neither form; `--meta FILE` is optional in both), the meta check on the form's ids when a file
+is named (no adb call before any of these), adb at its path, `adb connect` for a network serial, the device by its
+serial, `adb root` (a `user` build refuses it), the boot (polled every BOOT_POLL_S for at most BOOT_WAIT_S), the form's
+VHAL service in `dumpsys -l`; then the shell, and the start check through it, one `--get` per supported row before the
+first write: a row the form names unsupported is named once and never asked. In the emulator form a row whose property
+the image does not know (the form's `No property`) is named once and never written, and the start is refused when no row
+is left. In the board form the start check stands in for the meta file and refuses the start, naming the row, on a reply
+that holds neither a value line of the form's value mark nor its no-property string (the board did not take the form's
+get, or a failure echoed a value), on `No property` (the board's table names the row supported), and on a value that
+is not the row's kind (one value in `int32Values` for an int row, in `floatValues` for a float row; vhal_form, THE
+BOARD'S GET), with `--meta` given or not. A refused start leaves no shell open and may be tried again; each try asks
+every row afresh. The reconnect path asks nothing again: the first write after a lost shell or the board's reboot is
+not checked. The CLI calls `start` before it opens the source.
 
 THE TICK (`maybe_tick` every TICK_S, or `tick`). `offer(path, value)` keeps the latest value per source path; a value
 replaced before a tick took it is coalesced and counted, never queued. On a tick each supported row with a value is
@@ -49,13 +62,16 @@ for the next tick), which finds a shell that ended while nothing changed. Device
 other character as `?`), cut to LOG_TEXT_MAX, and each log line is capped as a failure is; empty lines are skipped.
 
 THE FAILURES. No marker within ACK_TIMEOUT_S: the shell is killed. The shell ended: the same. Then the
-reconnect path, every RECONNECT_S: get-state, root, the boot (one probe), the VHAL's service, a new shell; after it every
-row with a value is written once, whatever was sent before. The source lost (`source_lost`): the VHAL holds the
+reconnect path, every RECONNECT_S: `adb connect` for a network serial (the adb server may forget a network device when
+it restarts or the board reboots), get-state, root, the boot (one probe), the VHAL's service, a new shell; after it every
+row with a value is written once, whatever was sent before. The reconnect was read on the board: one
+`adb kill-server` and one reboot, each followed by the sink's reconnect; the reboot case relied on the board's address
+restored by hand before the reconnect. The source lost (`source_lost`): the VHAL holds the
 last values, nothing is written in their place, and the report gives the time since the last value. `close` (on SIGINT
 or SIGTERM, from the CLI) closes the shell and gives the counters: per row written, coalesced, failed and out of range,
 local run output printed at exit, never a record figure.
 
-Every rate, timeout and interval here is a design value. Standard library only, and vhal_map.
+Every rate, timeout and interval here is a design value. Standard library only, vhal_map and vhal_form.
 """
 from __future__ import annotations
 
@@ -63,6 +79,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple, TypeVar, Union
 
+import vhal_form as vf
 import vhal_map as vm
 
 TICK_S = 0.1           # the design
@@ -110,6 +127,8 @@ class Device(Protocol):
     adb_path: str
 
     def tool_present(self) -> bool: ...
+
+    def connect(self) -> bool: ...
 
     def get_state(self) -> str: ...
 
@@ -165,6 +184,9 @@ class _Checked:
     def tool_present(self) -> bool:
         return self._call("tool_present", self.dev.tool_present)
 
+    def connect(self) -> bool:
+        return self._call("connect", self.dev.connect)
+
     def get_state(self) -> str:
         return self._call("get_state", self.dev.get_state)
 
@@ -191,13 +213,14 @@ class Counts:
 
 class Sink:
     def __init__(self, device: Device, clock: Clock, log: Callable[[str], None],
-                 meta: Optional[Union[str, Path]] = None) -> None:
+                 meta: Optional[Union[str, Path]] = None, form: Optional[vf.Form] = None) -> None:
         self.device = device
         self._dev = _Checked(device)
         self.clock = clock
         self.log = log
         self.meta = meta
-        self.counts: Dict[str, Counts] = {r.name: Counts() for r in vm.ROWS}
+        self.form = form if form is not None else vf.EMULATOR
+        self.counts: Dict[str, Counts] = {r.name: Counts() for r in self.form.rows}
         self.unsupported: Set[str] = set()
         self._shell: Optional[Shell] = None
         self._started = False
@@ -229,14 +252,23 @@ class Sink:
             raise Refused("%s on %s: the start is refused" % (exc, self.device.serial)) from None
 
     def _start(self) -> None:
+        form = self.form
+        try:
+            network = vf.check_serial(form, self.device.serial) == "network"
+        except vf.FormRefused as exc:
+            raise Refused(str(exc)) from None
+        if form.needs_meta and self.meta is None:
+            raise Refused("the %s form needs --meta FILE, the %s build's own vehicle-types-meta.json" % (form.name, form.name))
         if self.meta is not None:
-            problems = vm.meta_check(self.meta)
+            problems = vm.meta_check(self.meta, rows=[r for r in form.rows if r.name not in form.unsupported])
             if problems:
                 raise Refused("the meta check refuses %s: %s"
                               % (self.meta, "; ".join(_printable(p[:LOG_TEXT_MAX]) for p in problems)))
         dev = self._dev
         if not dev.tool_present():
             raise Refused("adb not found at %s" % dev.adb_path)
+        if network and not dev.connect():
+            raise Refused("adb connect %s failed: no device with serial %s" % (dev.serial, dev.serial))
         state = dev.get_state()
         if state != "device":
             raise Refused("no device with serial %s (get-state: %s)"
@@ -249,7 +281,7 @@ class Sink:
                 raise Refused("the boot of %s is not complete after BOOT_WAIT_S (%.0f s)" % (dev.serial, BOOT_WAIT_S))
             self.clock.sleep(BOOT_POLL_S)
         if not self._vhal_listed():
-            raise Refused("%s is not in dumpsys -l on %s: no AIDL VHAL to write" % (vm.SERVICE, dev.serial))
+            raise Refused("%s is not in dumpsys -l on %s: no AIDL VHAL to write" % (self.form.service, dev.serial))
         shell = dev.open_shell()
         try:
             self._check_rows(shell)
@@ -261,13 +293,22 @@ class Sink:
         self._next_tick = self.clock.monotonic()
 
     def _vhal_listed(self) -> bool:
-        return vm.SERVICE in [s.strip() for s in self._dev.services()]
+        return self.form.service in [s.strip() for s in self._dev.services()]
 
     def _check_rows(self, shell: Shell) -> None:
-        rows = [vm.row(n) for n in vm.ORDER]
+        form = self.form
         self.unsupported.clear()
+        for n in vm.ORDER:
+            if n in form.unsupported:
+                r = form.row(n)
+                self.unsupported.add(n)
+                self.log("%s %s %s: unsupported in the %s form's table; never written"
+                         % (r.name, r.prop, vm.format_id(r.prop_id), form.name))
+        rows = [form.row(n) for n in vm.ORDER if n not in form.unsupported]
+        if not rows:
+            raise Refused("no row is left to write")
         self._seq += 1
-        line = vm.shell_line(self._seq, [(r.prop_id, vm.get_command(r.prop_id)) for r in rows])
+        line = vm.shell_line(self._seq, [(r.prop_id, form.get_command(r.prop_id)) for r in rows])
         try:
             shell.send(line)
         except SHELL_ENDS:
@@ -280,13 +321,23 @@ class Sink:
             lines = segs.get(r.prop_id)
             if lines is None:
                 raise Refused("the start check's reply has no marker for %s" % r.name)
-            known, other = vm.get_outcome(lines)
+            verdict, other = form.get_reply(lines, r)
             self._log_unexpected(r.name, other)
-            if not known:
+            head = "%s %s %s" % (r.name, r.prop, vm.format_id(r.prop_id))
+            if verdict == "not understood":
+                raise Refused("%s: the %s form's get was not understood (its reply holds neither a value line of '%s'"
+                              " nor '%s')" % (head, form.name, form.get_value_mark, form.no_property))
+            if verdict == "wrong kind":
+                raise Refused("%s: the %s form's get holds no single %s value (%s), the row's kind"
+                              % (head, form.name, r.vhal_type, vm.VALUE_FIELDS[r.vhal_type]))
+            if verdict == "unknown" and form.strict_get:
+                raise Refused("%s: the %s form's get answered '%s', but the %s form's table names the row supported"
+                              % (head, form.name, form.no_property, form.name))
+            if verdict == "unknown":
                 self.unsupported.add(r.name)
                 self.log("%s %s %s: unsupported by the image (%s); never written"
-                         % (r.name, r.prop, vm.format_id(r.prop_id), vm.NO_PROPERTY))
-        if len(self.unsupported) == len(rows):
+                         % (r.name, r.prop, vm.format_id(r.prop_id), form.no_property))
+        if len(self.unsupported) == len(form.rows):
             raise Refused("no row's property is known to the image")
 
     # --- the source ----------------------------------------------------------------------------------------------
@@ -299,7 +350,7 @@ class Sink:
                 self.log("ignored: %s is not a source of the map" % path)
             return
         if path in self._pending:
-            for r in vm.ROWS:
+            for r in self.form.rows:
                 if r.source == path:
                     self.counts[r.name].coalesced += 1
         self._pending[path] = value
@@ -342,7 +393,7 @@ class Sink:
         self._pending.clear()
         writes: List[Tuple[vm.Row, vm.Value]] = []
         for name in vm.ORDER:
-            r = vm.row(name)
+            r = self.form.row(name)
             if name in self.unsupported or r.source not in self._latest:
                 continue
             try:
@@ -361,7 +412,7 @@ class Sink:
             self._drain(shell)
             return
         self._seq += 1
-        line = vm.shell_line(self._seq, [(r.prop_id, vm.set_command(r, v)) for r, v in writes])
+        line = vm.shell_line(self._seq, [(r.prop_id, self.form.set_command(r, v)) for r, v in writes])
         for r, v in writes:
             self._sent[r.name] = v
         try:
@@ -375,7 +426,7 @@ class Sink:
         self._log_unexpected("tick", stray)
         for r, _v in writes:
             lines = segs.get(r.prop_id)
-            outcome, other = vm.set_outcome(lines) if lines is not None else ("none", [])
+            outcome, other = self.form.set_outcome(lines) if lines is not None else ("none", [])
             self._log_unexpected(r.name, other)
             if outcome == "ok":
                 self.counts[r.name].written += 1
@@ -455,14 +506,16 @@ class Sink:
         dev = self._dev
         step = ""
         try:
-            if dev.get_state() != "device":
+            if vf.is_network(dev.serial) and not dev.connect():
+                step = "adb connect %s failed" % dev.serial
+            elif dev.get_state() != "device":
                 step = "no device with serial %s" % dev.serial
             elif not dev.root():
                 step = "adb root refused"
             elif not dev.boot_completed():
                 step = "the boot is not complete"
             elif not self._vhal_listed():
-                step = "%s is not listed" % vm.SERVICE
+                step = "%s is not listed" % self.form.service
             else:
                 self._shell = dev.open_shell()
         except DeviceFailed as exc:
@@ -486,7 +539,7 @@ class Sink:
 
     def counters_text(self) -> str:
         lines = []
-        for r in vm.ROWS:
+        for r in self.form.rows:
             c = self.counts[r.name]
             lines.append("%s %s %s: written %d, coalesced %d, failed %d, out of range %d%s"
                          % (r.name, r.prop, vm.format_id(r.prop_id), c.written, c.coalesced, c.failed,

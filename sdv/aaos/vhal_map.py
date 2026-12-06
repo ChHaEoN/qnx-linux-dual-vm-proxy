@@ -41,10 +41,20 @@ never swallowed by the text before it (the empty line it leaves is skipped, as e
 THE REPLIES. Between two markers is one command's output. A trailing CR is stripped and empty lines skipped. A
 `--set` succeeded when a line starts `Set property: `; `failed to set property` and `No property` are the reference
 VHAL's failure strings; anything else is unexpected. A `--get` answering `No property` marks its row unsupported.
+`get_value_kind` reads the kind of the one value a `--get` printed, from the RawPropValues fields on the lines that
+hold the value mark: INT32 when `int32Values` holds one value and `floatValues` none, FLOAT the other way round, and
+None for anything else (no such line, a field missing or named twice, both or neither holding a value, two values, a
+value not written as a number of the row's kind, `int64Values` or `byteValues` holding a value, or lines of two
+kinds). The field names are the AIDL RawPropValues' (the board's `--get` replies print them), not a form's. It does not
+read the line's `status` or its `prop` number.
 
 THE META CHECK. `meta_check(FILE)` holds the table to the image's types-meta JSON: each row's id listed once, its
 `data_enum` the one the row assumes (none for a float row), and each enum value the row writes defined with that value.
 Properties are matched by id: the metadata's names are not always the constants'.
+
+THE FORMS. The service, the verbs, the flags, the reply strings and the ids above are the emulator form's, and the
+defaults of set_command, get_command, set_outcome, get_outcome and meta_check; vhal_form.py hands them a form's own
+(the board's), so this module holds no board value.
 
 Standard library only; nothing here imports another sdv package. Its numbers are facts of the sources above or the
 specification's design; it holds no result.
@@ -67,7 +77,16 @@ TICK_MARK = "__vhb_t"
 SUCCESS_PREFIX = "Set property: "                                    # reference VHAL success prefix
 NO_PROPERTY = "No property"                                          # protocol failure prefix
 FAILURE_STRINGS = ("failed to set property", NO_PROPERTY)            # protocol failure strings
+GET_VALUE_MARK = "VehiclePropValue{"                                 # what a --get answers with a value
+SET_VERB, GET_VERB = "--set", "--get"                                # the reference VHAL's debug commands
+FLOAT_FLAG, INT_FLAG = "-f", "-i"                                    # their value arguments
 SHELL_ALLOWED = re.compile(r"[0-9a-zA-Z._ /;$-]*\Z")                # the design
+VALUE_FIELDS: Dict[str, str] = {"INT32": "int32Values", "FLOAT": "floatValues"}   # RawPropValues' field per row kind
+OTHER_VALUE_FIELDS: Tuple[str, ...] = ("int64Values", "byteValues")              # RawPropValues' fields no row fills
+VALUE_TEXT: Dict[str, re.Pattern[str]] = {                          # one value, a number of the row's kind
+    "INT32": re.compile(r"[-+]?\d+\Z"),
+    "FLOAT": re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\Z|[-+]?(nan|inf)\Z", re.I),
+}
 
 # VehicleGear
 VEHICLE_GEAR: Dict[str, int] = {
@@ -230,20 +249,22 @@ def format_id(prop_id: int) -> str:
     return "0x%08x" % prop_id
 
 
-def format_value(r: Row, value: Value) -> str:
+def format_value(r: Row, value: Value, float_flag: str = FLOAT_FLAG, int_flag: str = INT_FLAG) -> str:
     if r.vhal_type == "FLOAT":
-        return "-f " + format_float(float(value))
+        return "%s %s" % (float_flag, format_float(float(value)))
     if type(value) is not int:
         raise ValueError("%s takes an int" % r.name)
-    return "-i %d" % value
+    return "%s %d" % (int_flag, value)
 
 
-def set_command(r: Row, value: Value) -> str:
-    return "%s %s --set %s %s" % (DUMPSYS, SERVICE, format_id(r.prop_id), format_value(r, value))
+def set_command(r: Row, value: Value, service: str = SERVICE, verb: str = SET_VERB, float_flag: str = FLOAT_FLAG,
+                int_flag: str = INT_FLAG) -> str:
+    """The --set of row r's value; the keywords are a form's own syntax (vhal_form.py), the reference VHAL's by default."""
+    return "%s %s %s %s %s" % (DUMPSYS, service, verb, format_id(r.prop_id), format_value(r, value, float_flag, int_flag))
 
 
-def get_command(prop_id: int) -> str:
-    return "%s %s --get %s" % (DUMPSYS, SERVICE, format_id(prop_id))
+def get_command(prop_id: int, service: str = SERVICE, verb: str = GET_VERB) -> str:
+    return "%s %s %s %s" % (DUMPSYS, service, verb, format_id(prop_id))
 
 
 def prop_mark_line(prop_id: int) -> str:
@@ -293,15 +314,16 @@ def _clean(lines: Sequence[str]) -> List[str]:
     return out
 
 
-def set_outcome(lines: Sequence[str]) -> Tuple[str, List[str]]:
-    """('ok' | 'failed' | 'none', the unexpected lines) for one --set's output."""
+def set_outcome(lines: Sequence[str], success: str = SUCCESS_PREFIX,
+                failures: Sequence[str] = FAILURE_STRINGS) -> Tuple[str, List[str]]:
+    """('ok' | 'failed' | 'none', the unexpected lines) for one --set's output; a form's own strings, else these."""
     ok = False
     failed = False
     other = []
     for s in _clean(lines):
-        if any(f in s for f in FAILURE_STRINGS):
+        if any(f in s for f in failures):
             failed = True
-        elif s.startswith(SUCCESS_PREFIX):
+        elif s.startswith(success):
             ok = True
         else:
             other.append(s)
@@ -310,16 +332,44 @@ def set_outcome(lines: Sequence[str]) -> Tuple[str, List[str]]:
     return ("ok" if ok else "none"), other
 
 
-def get_outcome(lines: Sequence[str]) -> Tuple[bool, List[str]]:
+def get_outcome(lines: Sequence[str], no_property: str = NO_PROPERTY,
+                value_mark: str = GET_VALUE_MARK) -> Tuple[bool, List[str]]:
     """(the property is known to the image, the unexpected lines) for one --get's output."""
     known = True
     other = []
     for s in _clean(lines):
-        if NO_PROPERTY in s:
+        if no_property in s:
             known = False
-        elif "VehiclePropValue{" not in s:
+        elif value_mark not in s:
             other.append(s)
     return known, other
+
+
+def _line_kind(line: str) -> Optional[str]:
+    """The kind of the one value on one line, or None (a field missing or named twice, both or neither filled, more
+    than one value, a value not a number of the field's kind, or a field no row fills holding a value)."""
+    if any(x.strip() for other in OTHER_VALUE_FIELDS for x in re.findall(r"\b%s: \[([^\]]*)\]" % other, line)):
+        return None
+    kind = None
+    for k, field in VALUE_FIELDS.items():
+        found = re.findall(r"\b%s: \[([^\]]*)\]" % field, line)
+        if len(found) != 1:
+            return None
+        items = found[0].strip()
+        if not items:
+            continue
+        if kind is not None or not VALUE_TEXT[k].match(items):
+            return None
+        kind = k
+    return kind
+
+
+def get_value_kind(lines: Sequence[str], value_mark: str = GET_VALUE_MARK) -> Optional[str]:
+    """'INT32' or 'FLOAT', the kind of the one value a --get printed on its value-mark lines; None else."""
+    kinds = {_line_kind(s) for s in _clean(lines) if value_mark in s}
+    if len(kinds) != 1:
+        return None
+    return kinds.pop()
 
 
 # --- the meta check --------------------------------------------------------------------------------------------------
@@ -372,10 +422,11 @@ def meta_problems(doc: object, rows: Sequence[Row] = ROWS) -> List[str]:
     return problems
 
 
-def meta_check(path: Union[str, Path]) -> List[str]:
-    """meta_problems of the file at path (read as UTF-8 bytes, whatever the locale), or why it cannot be read."""
+def meta_check(path: Union[str, Path], rows: Sequence[Row] = ROWS) -> List[str]:
+    """meta_problems of the file at path for rows (a form's; the map's by default), read as UTF-8 bytes whatever the
+    locale, or why it cannot be read."""
     try:
         doc = json.loads(Path(path).read_bytes())
     except (OSError, ValueError) as exc:
         return ["the metadata %s cannot be read: %s" % (path, exc.__class__.__name__)]
-    return meta_problems(doc)
+    return meta_problems(doc, rows)
