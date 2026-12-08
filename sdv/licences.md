@@ -3,16 +3,17 @@
 The repository keeps project source, pins and build recipes. Third-party
 archives, wheels, images, maps and generated catalogues are fetched or supplied
 at build/run time and are not vendored here; one third-party file is vendored,
-modified, and has its own row below (Autoware's diagnostic graph). MIT in
-[LICENSE](../LICENSE) and the scope note in [NOTICE](../NOTICE) do not relicense
-those inputs.
+modified, in two versions, each with its own row below (Autoware's diagnostic
+graph, autoware_launch 0.52.0 and 0.53.0). MIT in [LICENSE](../LICENSE) and the
+scope note in [NOTICE](../NOTICE) do not relicense those inputs.
 
-Except for the vendored diagnostic graph below, every licence cell in these
-tables is **to be confirmed**: those rows have not been checked against the
-pinned project's own licence files, its image's component notices or its bundled
-dependencies' licences. No image was pulled or built for this inventory. The
-tables record each input's pin and use. "To be confirmed" is not a claim that an
-input has no licence, or that one licence covers a whole container.
+Except for the two vendored diagnostic graph rows below, every licence cell in
+these tables is **to be confirmed**: those rows have not been checked against
+the pinned project's own licence files, its image's component notices or its
+bundled dependencies' licences. No image was pulled or built for this
+inventory. The tables record each input's pin and use. "To be confirmed" is not
+a claim that an input has no licence, or that one licence covers a whole
+container.
 
 ## Catalogues, images and source inputs
 
@@ -25,8 +26,10 @@ input has no licence, or that one licence covers a whole container.
 | kuksa-mock-provider | 0.4.1; revision `eb60bbff8451d14537f0c56a173c6e927e80b859`, image digest in [images.json](stack/images.json) | to be confirmed | Pulled by digest for the slice stack; not vendored. |
 | Python / Debian base image | 3.12.14-slim-trixie; digest in [images.json](stack/images.json) | to be confirmed, per bundled component | Pulled at local image build time; base and OS packages not vendored. |
 | Eclipse Mosquitto | 2.0.22; test_only digest in [images.json](stack/images.json) | to be confirmed | Optional local broker tests; not a deployed stack component. |
-| Autoware universe / ROS Jazzy | 1.9.0; index `sha256:2c3ae9b76b205f2bad7b4906e2096cd9929f44627aa87813faa6e366c21cc274` in [images.json](stack/images.json) | to be confirmed, per package | Pulled for planning simulation and as rosvss/carlaif/carla10's image base; no image vendored. |
+| Autoware universe / ROS Jazzy | 1.9.0; index `sha256:2c3ae9b76b205f2bad7b4906e2096cd9929f44627aa87813faa6e366c21cc274` in [images.json](stack/images.json) | to be confirmed, per package | Pulled for planning simulation and as rosvss/carlaif's image base; no image vendored. |
 | autoware_launch `config/system/diagnostics/autoware-main.yaml` | 0.52.0, as the Autoware image above holds it (its index digest in [images.json](stack/images.json)) | Apache-2.0, declared as Apache License 2.0 in autoware_launch's package.xml; [licence text](carlaif/config/LICENSE-Apache-2.0.txt). The installed package ships no NOTICE file. | Vendored, modified, at [carlaif/config/autoware-main-sdv.yaml](carlaif/config/autoware-main-sdv.yaml), the changes stated in its header (its `files:` by absolute path in the image, one `timeout: 3.0`); the diagnostic graph the CARLA 1.0 runs are to take. |
+| Autoware universe / ROS Jazzy | 2.1.0; index `sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba` in [images.json](stack/images.json) (its `autoware2` entry) | to be confirmed, per package | Pulled by its index digest, amd64 only, for the CARLA 1.0 path's planning simulation, as carla10's client image base and as ctlcpp's image base (the C++ claim node links its rclcpp, std_msgs, nav_msgs and autoware_control_msgs); no image vendored. |
+| autoware_launch `config/system/diagnostics/autoware-main.yaml` | 0.53.0, as the Autoware 2.1.0 image above holds it (its index digest in [images.json](stack/images.json)) | Apache-2.0, declared as Apache License 2.0 in autoware_launch's package.xml; [licence text](carlaif/config/LICENSE-Apache-2.0.txt), the file the 0.52.0 copy's row names. The installed package ships no NOTICE file. | Vendored, modified, at [carlaif/config/autoware-main-sdv2.yaml](carlaif/config/autoware-main-sdv2.yaml), the changes stated in its header (its `files:` by absolute path in the image, one `timeout: 3.0`); the diagnostic graph the CARLA 1.0 runs on Autoware 2.1.0 are to take. |
 | autoware_carla_interface | commit `94b8fbd3a8e4df661568270494369b06eb913d66`, tree `472ed962c44bdd6da71d32a5b8253a7fee6a5fc4`, [pin.json](carlaif/pin.json) | to be confirmed | Pinned package supplied to the interface build; source is staged outside the repo. |
 | CARLA server, client and simulation assets | 0.9.16, 0.10.0 and 1.0; client wheel hashes in [requirements-live.lock](feeder/requirements-live.lock), [wheel.lock](carlaif/wheel.lock) and [wheel.lock](carla10/wheel.lock) | to be confirmed separately for code, engine and assets | Simulator supplied outside the repo; wheels installed at build/run time. Map/frame fixtures carry names and hashes, not assets. |
 | CARLA 1.0 server image (`carlasim/carla`) | release 1.0; manifest and config digests in [images.json](stack/images.json) | to be confirmed separately for code, engine and assets | Pulled once by tag and run by digest as a server; its client wheel is copied out of it for the 1.0 client image; not vendored, bundled or pushed. |
@@ -39,6 +42,7 @@ input has no licence, or that one licence covers a whole container.
 | AWS CLI, Docker Engine / containerd, host Python and native C toolchain | Host-provided; Docker's required major is checked by the harness | to be confirmed, per component | Operator/host tools; no executable or SDK vendored. |
 | GitHub checkout, setup-python, cache, upload-artifact and download-artifact actions | v4, v5, v4, v4 and v4 in [tooling.yml](../.github/workflows/tooling.yml) | to be confirmed | CI actions fetched by GitHub, not copied into the repository. |
 | ruff, pytest and mypy | 0.16.8, 9.1.1 and 1.18.2 | to be confirmed | Installed only in the CI tooling environment. |
+| C++ toolchain of the Autoware image (g++, CMake, colcon, libstdc++) | The Autoware 2.1.0 image's own, by its amd64 manifest digest in [images.json](stack/images.json) (its `autoware2` entry), colcon-core 0.21.3 among them; versions recorded as the sdv-ctlcpp image's labels | to be confirmed | Host-provided build tool for sdv/ctlcpp, used inside a local image; libstdc++ and libgcc are linked statically into local test drivers only; not redistributed or vendored. |
 | Rust toolchain (rustc, cargo, rust-std, clippy, rustfmt) and rustup | 1.100.0, pinned in [rust-toolchain.toml](claimrs/rust-toolchain.toml); rustup-init from static.rust-lang.org | to be confirmed | Host-provided build tool for sdv/claimrs, installed in WSL only; nothing from it is vendored or redistributed. |
 | Android Emulator | Operator-supplied SDK tool | to be confirmed | Emulator host for the AAOS bridge; no executable vendored. |
 | Android SDK Platform-Tools (`adb`) | Operator-supplied SDK tool | to be confirmed | Bridge-to-emulator transport; no executable vendored. |

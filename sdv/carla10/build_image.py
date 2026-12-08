@@ -23,12 +23,12 @@ file of the wheel's name already there is never overwritten.
 
 THE BUILD, on sdv/carlaif/build_image.py's pattern without its pin, amd64 only. --wheels is a folder holding the wheel
 wheel.lock names; its sha256 must be the lock's. Nothing is fetched: the base must already be in the image store (read
-with `docker image inspect` by images.json's autoware index digest), and the build runs with --pull=false and
+with `docker image inspect` by images.json's autoware2 index digest), and the build runs with --pull=false and
 --network=none. It stages a context outside the repo (under ~/sdv-cache/carla10client-build/, SDV_CACHE moves the root;
 removed after the build): the Dockerfile, wheel.lock, sdv/aw/aw-entrypoint.sh as aw-entrypoint.sh and wheels/<the wheel>
 (hashed again as staged), and nothing else: every project tool the image runs is mounted from the export. Before building
 it checks that the Dockerfile's one FROM (its keyword read in any case and after leading whitespace, as docker reads it)
-is the Autoware image by images.json's autoware.amd64 manifest digest (never a tag) and that no other line names an image
+is the Autoware image by images.json's autoware2.amd64 manifest digest (never a tag) and that no other line names an image
 (a COPY or ADD --from=, a RUN --mount from= that is not a stage name, a `# syntax=` directive), and reads the host check
 (sdv/aw/hostcheck.sh); a reading that fails stops it. It builds with `docker build -q --provenance=false --sbom=false
 --pull=false --network=none` (check_build_argv refuses an argument vector with provenance or an SBOM other than false, or
@@ -46,12 +46,15 @@ the runs take by its ID and which stays until a re-pin; nothing else is pruned.
 THE PROOF (--proof, or the proof command on an image already built), read inside the image by its ID under the project's
 flags (--rm --network none --pull never --platform linux/amd64 --user aw --cap-drop ALL --security-opt no-new-privileges
 --entrypoint /sdv-aw/aw-entrypoint.sh, the tree's sdv/aw mounted read-only and nothing else) and with the environment a
-run gives (LAUNCH_ENV: the venv's bin first), in one Python process: which python3 runs, carla's version, module and
-client version, rclpy and the message modules the 1.0 client and its nodes import (MSG_MODULES), the distributions the
-venv holds, what /opt/sdv-carla10 holds and whether /sdv exists; proof_problems judges them. The tree's sdv/aw is mounted
-over /sdv-aw, as every run mounts it, so the entrypoint that runs is the tree's: the baked entrypoint is never run, and
-the build holds it instead, its bytes by the sources label (the staged file's sha256), its path by the config's entrypoint
-and its mode by the Dockerfile's chmod. The record is a functional result: it stays with the run, never in a tree file.
+run gives (LAUNCH_ENV: the venv's bin first), in one Python process: which python3 runs, the venv's base prefix (the
+system's install under /usr; it does not tell which python3 made the venv, since a venv the base image's own
+/opt/autoware-venv/bin/python3 makes has the same one) and the command its pyvenv.cfg records (VENV_COMMAND: the
+system's /usr/bin/python3, the one line where the two venvs differ), carla's version, module and client version, rclpy
+and the message modules the 1.0 client and its nodes import (MSG_MODULES), the distributions the venv holds, what
+/opt/sdv-carla10 holds and whether /sdv exists; proof_problems judges them. The tree's sdv/aw is mounted over /sdv-aw,
+as every run mounts it, so the entrypoint that runs is the tree's: the baked entrypoint is never run, and the build
+holds it instead, its bytes by the sources label (the staged file's sha256), its path by the config's entrypoint and its
+mode by the Dockerfile's chmod. The record is a functional result: it stays with the run, never in a tree file.
 
 Standard library only (and sdv/arm64/a64scan.py, loaded by its file, for the save stream). Does not demonstrate: that the
 client reaches a 1.0 server, that a project tool mounted into the image runs, or anything on an arm64 host (no arm64
@@ -89,6 +92,7 @@ DOCKERFILE = HERE / "Dockerfile"
 LOCK = HERE / "wheel.lock"
 LOCK_REL = "sdv/carla10/wheel.lock"
 BASE_REPO = "ghcr.io/autowarefoundation/autoware"
+BASE_ENTRY = "autoware2"                                    # images.json's entry of the base: Autoware 2.1.0
 SERVER_REPO = "carlasim/carla"
 WHEEL_DIR_IN_SERVER = "/workspace/PythonAPI/carla/dist"     # where the server image keeps its client wheels
 WHEEL_CONTAINER_PREFIX = "sdv-carla10-wheel-"               # take_wheel's container names: this, the process ID, 8 random hex
@@ -115,13 +119,23 @@ LABEL_KEYS = ("sdv.carla10client.base_digest", "sdv.carla10client.sources_sha256
 # detected objects, /initialpose's pose, and the odometry of arm A's node.
 MSG_MODULES = ("geometry_msgs.msg", "nav_msgs.msg", "autoware_perception_msgs.msg")
 VENV_DISTS = ("carla", "pip")                               # what the venv may hold: the wheel, and the pip venv made
+# The venv's sys.base_prefix: the system's install under /usr. It does not tell which python3 made the venv: a base
+# prefix is never a venv, so a venv the base's own venv's python3 makes (/opt/autoware-venv, first on PATH by the base's
+# ENV) reads /usr too. The command line its pyvenv.cfg records does tell: the Dockerfile names /usr/bin/python3.
+VENV_BASE_PREFIX = "/usr"
+VENV_COMMAND = "/usr/bin/python3 -m venv --system-site-packages " + VENV
 CACHE = Path(os.environ.get("SDV_CACHE", "~/sdv-cache")).expanduser()
 SAVE_BLOB_LIMIT = 4 << 20       # a save stream's blobs kept to read the manifest and its config (sdv/stack/stack.py's bound)
 LOCK_RE = re.compile(r"^([a-z0-9-]+)==(\S+) \\\n\s+--hash=sha256:([0-9a-f]{64})\n\s+# (\S+\.whl)$", re.M)
 # The proof's reads, by /usr/bin/env python3 under LAUNCH_ENV, in one process: one JSON line between two marker lines.
 PROOF_PY = r"""
 import importlib, importlib.metadata, json, os, shutil, sys, sysconfig
-out = {"python3": shutil.which("python3"), "executable": sys.executable}
+out = {"python3": shutil.which("python3"), "executable": sys.executable, "base_prefix": sys.base_prefix}
+try:
+    with open(os.path.join(sys.prefix, "pyvenv.cfg"), encoding="utf-8") as cfg:
+        out["venv_command"] = [ln.split("=", 1)[1].strip() for ln in cfg if ln.split("=", 1)[0].strip() == "command"]
+except Exception as err:
+    out["venv_command"] = "error: %s: %s" % (type(err).__name__, err)
 import carla
 out["carla_file"] = carla.__file__
 out["carla_version"] = importlib.metadata.version("carla")
@@ -201,9 +215,9 @@ def sources_sha256() -> str:
 
 
 def labels(images: Dict[str, Any]) -> Dict[str, str]:
-    """The three labels: the base digest (images.json's autoware.amd64 manifest digest), the staged project files' digest,
+    """The three labels: the base digest (images.json's autoware2.amd64 manifest digest), the staged project files' digest,
     the wheel's sha256 (the lock's)."""
-    return {"sdv.carla10client.base_digest": images["autoware"]["amd64"]["manifest_digest"],
+    return {"sdv.carla10client.base_digest": images[BASE_ENTRY]["amd64"]["manifest_digest"],
             "sdv.carla10client.sources_sha256": sources_sha256(), "sdv.carla10client.wheel_sha256": read_lock()["sha256"]}
 
 
@@ -256,14 +270,14 @@ def other_images(text: str) -> List[str]:
 
 
 def check_inputs(images: Dict[str, Any]) -> str:
-    """The Dockerfile's one FROM, which must be BASE_REPO@<images.json's autoware.amd64 manifest digest> (never a tag), and
+    """The Dockerfile's one FROM, which must be BASE_REPO@<images.json's autoware2.amd64 manifest digest> (never a tag), and
     no other image named in it (other_images); every project file present. Returns the FROM's reference."""
-    want = "%s@%s" % (BASE_REPO, images["autoware"]["amd64"]["manifest_digest"])
+    want = "%s@%s" % (BASE_REPO, images[BASE_ENTRY]["amd64"]["manifest_digest"])
     text = DOCKERFILE.read_text(encoding="utf-8")
     found = (FROM_RE.match(ln) for ln in text.splitlines())
     froms = [(m.group(1) or "").strip() for m in found if m is not None]
     if froms != [want]:
-        raise BuildError("the Dockerfile's FROM lines are %s, not the one %s (images.json's autoware.amd64 manifest digest)" % (froms, want))
+        raise BuildError("the Dockerfile's FROM lines are %s, not the one %s (images.json's %s.amd64 manifest digest)" % (froms, want, BASE_ENTRY))
     others = other_images(text)
     if others:
         raise BuildError("the Dockerfile names another image beside its FROM (by tag or digest, a second base nothing pins): %s"
@@ -320,11 +334,11 @@ def _store_id(ref: str) -> str:
 
 
 def check_base(images: Dict[str, Any]) -> str:
-    """The base in the image store, read by images.json's autoware index digest (under the containerd store a pulled
+    """The base in the image store, read by images.json's autoware2 index digest (under the containerd store a pulled
     image's ID is its index digest): absent, it is refused and nothing is pulled."""
-    ref = "%s@%s" % (BASE_REPO, images["autoware"]["index_digest"])
+    ref = "%s@%s" % (BASE_REPO, images[BASE_ENTRY]["index_digest"])
     got = _store_id(ref)
-    if got != images["autoware"]["index_digest"]:
+    if got != images[BASE_ENTRY]["index_digest"]:
         raise BuildError("the base %s is not in the image store (read %r): nothing is pulled; the base is kept, never fetched" % (ref, got))
     return ref
 
@@ -563,6 +577,11 @@ def proof_problems(reads: Dict[str, Any]) -> List[str]:
         out.append("carla's module %r is not the venv's (%s)" % (reads.get("carla_file"), VENV))
     if reads.get("python3") != VENV + "/bin/python3" or not under(reads.get("executable"), VENV):
         out.append("python3 resolves to %r (%r), not the venv's %s/bin/python3" % (reads.get("python3"), reads.get("executable"), VENV))
+    if reads.get("base_prefix") != VENV_BASE_PREFIX:
+        out.append("the venv's base prefix is %r, not the system's install under %s" % (reads.get("base_prefix"), VENV_BASE_PREFIX))
+    if reads.get("venv_command") != [VENV_COMMAND]:
+        out.append("the venv was made by %r, not by the one command %r (a venv /opt/autoware-venv/bin/python3 makes differs "
+                   "from it in this line alone)" % (reads.get("venv_command"), VENV_COMMAND))
     if not under(reads.get("rclpy_file"), "/opt/ros/jazzy"):
         out.append("rclpy is %r, not ROS 2 Jazzy's under /opt/ros/jazzy in the same process" % reads.get("rclpy_file"))
     read_mods = reads.get("msg_modules")

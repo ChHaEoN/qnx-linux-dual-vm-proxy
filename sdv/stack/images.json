@@ -151,6 +151,25 @@
     },
     "entrypoint": "never run (2.12)"
   },
+  "autoware2": {
+    "about": "Autoware's Jazzy universe image, release 2.1.0 (the Autoware 2.x upgrade of the CARLA 1.0 path), beside the autoware entry, which every other path keeps: the 0.10.0 path, G1 and the edge, the feeder (rosvss) and the 0.10.0 interface (carlaif) stay on 1.9.0. Pinned by its index digest (an OCI image index with a linux/amd64 and a linux/arm64 member), trust on first use: the first pull, of the amd64 member, was by its index digest. Under the containerd image store the image ID is the index digest. The image carries no revision label, as the 1.9.0 one carries none, so the entry has no revision field. Its config's ENV puts its own venv, /opt/autoware-venv, first on PATH. Run only as repo@sha256:<digest>, only under the project entrypoint and flags (the image's own entrypoint never runs); the stack never pulls, bundles, deploys or scans it as a slice image. CARLA 1.0's client image (carla10client) is built from its amd64 manifest. The arm64 member is named and not pulled: no leg runs 2.x on arm64.",
+    "repo": "ghcr.io/autowarefoundation/autoware",
+    "tag": "universe-jazzy-2.1.0",
+    "release": "2.1.0",
+    "trust": "first-use",
+    "index_digest": "sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba",
+    "amd64": {
+      "manifest_digest": "sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2",
+      "image_id": "sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba",
+      "store": "containerd",
+      "pulled": "2026-11-27"
+    },
+    "arm64": {
+      "manifest_digest": "sha256:119d5b1a08269b323753ea80a1a845f2b93fb047581365548fdf53148de6aa24",
+      "pulled": null
+    },
+    "entrypoint": "never run (2.12)"
+  },
   "rosvss": {
     "about": "The ROS->VSS feeder's image (sdv/rosvss/build_image.py; SDV Phase 8 WP3d), in the bridge entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the lock's sha256 and the digest of the staged sources, so a changed module, entrypoint or lock means a rebuild and a new pin. Built locally and never pushed; in no bundle and no deploy set; the stack starts it by this ID in a ros run only.",
     "amd64": {
@@ -166,18 +185,18 @@
     }
   },
   "ctlcpp": {
-    "about": "The C++ claim node's image (sdv/ctlcpp/build_image.py; the C++ claim node's CP2), in the rosvss entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, the colcon package sdv_ctlcpp (ctlcore, its three drivers and the rclcpp node ctl_claim_node_cpp) built into an install prefix of its own, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files and the compiler, CMake and colcon versions read in a container of the base before the build, so a changed source or entrypoint means a rebuild and a new pin (sdv/ctlcpp/build_image.py pin). The node runs in it, by this ID only, never by tag; the drivers are copied out of it for the tests in WSL. Built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
+    "about": "The C++ claim node's image (sdv/ctlcpp/build_image.py; the C++ claim node's CP2), in the rosvss entry's shape, amd64 only: built FROM the autoware2 entry's amd64 manifest digest (Autoware 2.1.0, since the Autoware 2.x upgrade; the image built before it on the autoware entry's 1.9.0 is the one the exports before this one pin), the colcon package sdv_ctlcpp (ctlcore, its three drivers and the rclcpp node ctl_claim_node_cpp) built into an install prefix of its own, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files and the compiler, CMake and colcon versions read in a container of the base before the build, so a changed source or entrypoint means a rebuild and a new pin (sdv/ctlcpp/build_image.py pin). The node runs in it, by this ID only, never by tag; the drivers are copied out of it for the tests in WSL. Built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
     "amd64": {
-      "id": "sha256:a372f2f0c3435b5a761122e54ce1151f6a93d2a67cc3db39bbe8651d62a0efda",
-      "config_digest": "sha256:f0e597cabdac144a24400398bcf50f37a645abc46eb60c0246f773ea10817780",
+      "id": "sha256:1d9b20d6164e3afe3e247af4acfdc13a9b1581819d6c546253c8aa30c28845a5",
+      "config_digest": "sha256:a4a60144cac96b5e9a65e96affd74d6e4b79bb7482da0d8a687f9d6d0b922f1e",
       "tag": "sdv-ctlcpp:local"
     },
     "labels": {
-      "sdv.ctlcpp.base_digest": "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b",
-      "sdv.ctlcpp.sources_sha256": "7dffad01431714507b0154497e6d2b60b4c9b4b96e5696e85cb3c87973669dc0",
+      "sdv.ctlcpp.base_digest": "sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2",
+      "sdv.ctlcpp.sources_sha256": "c756c3d22e64b9efb06f4c0614b70be9823f73d33eefd825e9ee3cf7500bfe97",
       "sdv.ctlcpp.gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
       "sdv.ctlcpp.cmake": "3.28.3",
-      "sdv.ctlcpp.colcon": "0.21.0"
+      "sdv.ctlcpp.colcon": "0.21.3"
     }
   },
   "carlaif": {
@@ -210,15 +229,15 @@
     "entrypoint": "none: the server runs ./CarlaUnreal.sh with its arguments, as the image's own user carla"
   },
   "carla10client": {
-    "about": "CARLA 1.0's client image (sdv/carla10/build_image.py; SDV Phase 9's CARLA 1.0 switch, C1a), in the rosvss entry's shape, amd64 only: built FROM the autoware entry's amd64 manifest digest, the CARLA 1.0 cp312 client wheel (sdv/carla10/wheel.lock, copied out of the carla10 image) in a venv with the system's site packages, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. It carries the venv and the entrypoint only: every project tool it runs is mounted read-only from the export. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files (the entrypoint and the lock) and the wheel's sha256, so a changed lock or entrypoint means a rebuild and a new pin. Run by this ID only, never by tag; built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
+    "about": "CARLA 1.0's client image (sdv/carla10/build_image.py; SDV Phase 9's CARLA 1.0 switch, C1a), in the rosvss entry's shape, amd64 only: built FROM the autoware2 entry's amd64 manifest digest (Autoware 2.1.0, since the Autoware 2.x upgrade; the image built before it on the autoware entry's 1.9.0 is the one the exports before this one pin), the CARLA 1.0 cp312 client wheel (sdv/carla10/wheel.lock, copied out of the carla10 image) in a venv with the system's site packages, its ENTRYPOINT the project's (sdv/aw/aw-entrypoint.sh copied in), its user aw. It carries the venv and the entrypoint only: every project tool it runs is mounted read-only from the export. Its ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes. The labels are the base digest, the digest of the staged project files (the entrypoint and the lock) and the wheel's sha256, so a changed lock or entrypoint means a rebuild and a new pin. Run by this ID only, never by tag; built locally and never pushed; in no bundle and no deploy set; the stack never starts it.",
     "amd64": {
-      "id": "sha256:015f26151ed11b835fc9c158cc2b5b7b5aced35acceae1f673aff5e9b764bb4e",
-      "config_digest": "sha256:b61ca6fbd1d9953f46957afb1d5ed68004c91320c5c22594ffba79c3546ba65b",
+      "id": "sha256:b4bc1ffa51dd9d772a79995b4cf857c1d95eb3e7b817d2eaae40a504ac5dd721",
+      "config_digest": "sha256:0605cd8ee6725b934a3795ed3d07d1999f27aa9f1ed3c0543e3efd49b4d850c1",
       "tag": "sdv-carla10client:local",
       "lock": "sdv/carla10/wheel.lock"
     },
     "labels": {
-      "sdv.carla10client.base_digest": "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b",
+      "sdv.carla10client.base_digest": "sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2",
       "sdv.carla10client.sources_sha256": "bb0d1fcf0d7a174c1aaf89548e4a4ba25204da3787ab41b9be435e2e9cbbaca5",
       "sdv.carla10client.wheel_sha256": "1e64ee929f942c218d5f580d19575d02730021e7177074fc6e31653b462eb7f6"
     }

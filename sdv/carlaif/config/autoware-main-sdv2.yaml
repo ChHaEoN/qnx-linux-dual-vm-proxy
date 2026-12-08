@@ -1,0 +1,96 @@
+# autoware-main-sdv2.yaml - the diagnostic graph the CARLA 1.0 runs on Autoware 2.1.0 give Autoware's diagnostic graph
+# aggregator (sdv/carlaif), through sdv_autoware2.launch.xml's sdv_graph_path argument.
+#
+# Source: autoware_launch 0.53.0, config/system/diagnostics/autoware-main.yaml, as it stands in the image
+# ghcr.io/autowarefoundation/autoware@sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba
+# (sdv/stack/images.json's autoware2 entry). The original is licensed under the Apache License, Version 2.0
+# (Apache-2.0), by the Autoware Foundation; this modified copy is under the same licence. Below this header it is
+# that file with two changes and no other:
+#
+# - Each files: entry names upstream's component file by its absolute path in that image,
+#   /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics, where upstream's $(dirname) would
+#   name this file's own directory.
+# - The unit /adapi/mrm_request/delegate gains the line timeout: 3.0, after its name: line. That unit alone makes up
+#   /autoware/modes/stop. With no timeout it takes the aggregator's default of 1.0 seconds, equal to the period of its
+#   publisher, /adapi/node/mrm_request, at diagnostic_updater's default, so the stop mode could go stale between two
+#   reports. 3.0 is the value upstream's own autoware-carla.yaml sets on this unit.
+#
+# Every unit it links is defined in those component files, and every diag unit they define is linked, as that image's
+# aggregator requires: its loader treats a dead link or an unlinked diag unit as an error.
+
+files:
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/control.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/localization.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/map.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/perception.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/planning.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/system.yaml }
+  - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/vehicle.yaml }
+
+units:
+  - path: /autoware/modes/local
+    type: and
+    list:
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+      - { type: link, link: /autoware/control/local }
+      - { type: link, link: /adapi/mrm_request/delegate }
+
+  - path: /autoware/modes/remote
+    type: and
+    list:
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+      - { type: link, link: /autoware/control/remote }
+      - { type: link, link: /adapi/mrm_request/delegate }
+
+  - path: /autoware/modes/stop
+    type: and
+    list:
+      - { type: link, link: /adapi/mrm_request/delegate }
+
+  - path: /autoware/modes/autonomous
+    type: and
+    list:
+      - { type: link, link: /autoware/map }
+      - { type: link, link: /autoware/localization }
+      - { type: link, link: /autoware/planning }
+      - { type: link, link: /autoware/perception }
+      - { type: link, link: /autoware/control }
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+      - { type: link, link: /adapi/mrm_request/delegate }
+
+  - path: /autoware/modes/pull_over
+    type: and
+    list:
+      - { type: link, link: /autoware/map }
+      - { type: link, link: /autoware/localization }
+      - { type: link, link: /autoware/planning }
+      - { type: link, link: /autoware/perception }
+      - { type: link, link: /autoware/control }
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+
+  - path: /autoware/modes/comfortable_stop
+    type: and
+    list:
+      - { type: link, link: /autoware/map }
+      - { type: link, link: /autoware/localization }
+      - { type: link, link: /autoware/planning }
+      - { type: link, link: /autoware/perception }
+      - { type: link, link: /autoware/control }
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+
+  - path: /autoware/modes/emergency_stop
+    type: and
+    list:
+      - { type: link, link: /autoware/vehicle }
+      - { type: link, link: /autoware/system }
+
+  - path: /adapi/mrm_request/delegate
+    type: diag
+    node: /adapi/node/mrm_request
+    name: delegate
+    timeout: 3.0

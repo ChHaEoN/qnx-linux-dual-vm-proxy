@@ -10,8 +10,10 @@ described below. This directory provides no harness for a complete drive.
 | `wheel.lock` | the CARLA 0.10.0 client wheel, `carla-0.10.0-cp312-cp312-linux_x86_64.whl`, by its sha256 |
 | `launch/sdv_carla.launch.xml` | the vehicle side: the interface's node and Autoware's actuation converter |
 | `launch/sdv_autoware.launch.xml` | the Autoware side: `autoware.launch.xml` in planning-simulation mode, the simulator component without its dummies, `twist2accel` |
+| `launch/sdv_autoware2.launch.xml` | the Autoware side on Autoware 2.1.0: the same `autoware.launch.xml` include, the simulator component's nine arguments with `launch_fault_injection` false, the perception simulation with `map_based_prediction`'s three `lane_change_path_suppression` parameters set, `twist2accel` |
 | `config/autoware-main-sdv.yaml` | the CARLA 1.0 runs' `sdv_graph_path`: Autoware's `autoware-main.yaml` (Apache-2.0) with `timeout: 3.0` on `/adapi/mrm_request/delegate`, its `files:` by path in the image |
-| `config/LICENSE-Apache-2.0.txt` | the Apache License 2.0 text for the modified diagnostic graph |
+| `config/autoware-main-sdv2.yaml` | the CARLA 1.0 runs' `sdv_graph_path` on Autoware 2.1.0: autoware_launch 0.53.0's `autoware-main.yaml` (Apache-2.0) with the same `timeout: 3.0` and `files:` by path in the image |
+| `config/LICENSE-Apache-2.0.txt` | the Apache License 2.0 text for the two modified diagnostic graphs |
 | `config/sensor_mapping_sdv.yaml` | the interface's sensor mapping: an IMU and a GNSS, nothing else |
 | `pubcheck.py` | the publisher checks, read before a run's first route and after its last drive |
 | `empty_cloud.py` | an empty obstacle cloud for the perception path |
@@ -57,6 +59,22 @@ as upstream's E2E simulator launch: that launch, with sensing, localization and 
 no tracker, no prediction and no `twist2accel`. Every argument `planning_simulator.launch.xml` passes to its two includes
 is passed at its value there, but for this launch's changes; no upstream launch or parameter file is changed.
 
+`sdv_autoware2.launch.xml` is the same Autoware side for the CARLA 1.0 runs on Autoware 2.1.0 (`images.json`'s
+`autoware2` entry), on autoware_launch 0.53.0, beside `sdv_autoware.launch.xml`, which stays byte for byte as it was for
+the 1.9.0 runs. 0.53.0 moved the perception simulation out of the simulator component into
+`planning_simulator/perception_simulation.launch.xml`, and the component now declares nine arguments, none defaulted,
+which an include must give in its own arguments: the launch gives them at the kept launch's values, with
+`launch_fault_injection` false, as `planning_simulator.launch.xml` passes it when `scenario_simulation` is false. It
+includes `perception_simulation.launch.xml` as that file does, with its seven arguments: no dummy perception, object
+recognition (the tracker and prediction) and the occupancy grid map on, the kept launch's dummy perception values; the
+file's other arguments keep their defaults. Ahead of that include its group sets `map_based_prediction`'s three
+`lane_change_path_suppression` parameters at the node's own defaults, as 0.53.0's config yaml for the node lacks that
+block and the node aborts at start without it. The three reach every node launched after them in the file,
+`twist2accel`'s included, and the other nodes leave them unused. The launch's graph, `autoware-main-sdv2.yaml`, is
+0.53.0's `autoware-main.yaml` with the kept graph's two changes and no other: 0.53.0 no longer defines the service log
+checker's unit the 0.52.0 graph linked, and the 2.1.0 image's aggregator treats a dead link or an unlinked diag unit as
+an error, so the kept graph is for 1.9.0 only.
+
 ## The checks and the two small nodes
 
 `pubcheck.py --log FILE [--capture FILE]` reads the graph and judges 2.6's six items (one publisher on each of nine topics,
@@ -82,7 +100,9 @@ advances and holds the last sim time across such a stall.
 
 ## What this does NOT show
 
-That the image builds or runs anywhere but where its proof was read; that the interface drives a 0.10.0 server or the
-taxi; that the grid node makes a grid from an empty cloud; that the publisher checks see an endpoint discovery has not
-shown; that the global sim time reaches the simulator's nodes (INFERRED from the launch files' scopes); anything on an
-arm64 host (no arm64 client wheel exists); any timing, isolation or safety property.
+That the image builds or runs anywhere but where its proof was read; that the second launch or graph meets any of
+Autoware 2.1.0's load rules but those the tests mirror (the tests read the files and run no launch or loader); that the
+interface drives a 0.10.0 server or the taxi; that the grid node makes a grid from an empty cloud; that the publisher
+checks see an endpoint discovery has not shown; that the global sim time reaches the simulator's nodes (INFERRED from the
+launch files' scopes); anything on an arm64 host (no arm64 client wheel exists); any timing, isolation or safety
+property.

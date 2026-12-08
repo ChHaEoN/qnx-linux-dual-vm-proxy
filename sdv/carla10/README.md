@@ -63,8 +63,9 @@ in a frame. No timing is taken or claimed.
 
 The 1.0 path has no Python bridge and no actuation converter: the server's native ROS 2 interface takes Autoware's
 `control_cmd` and publishes `/clock`, the GNSS pose and the six vehicle reports itself. Three project files and two
-upstream nodes give it the rest. Each runs in a container of the client image (the state launch also runs in the Autoware
-image the client image is built on), with the export's tree mounted read-only, so a change to one rebuilds nothing.
+upstream nodes give it the rest. Each runs in a container of the client image, but for the state launch, which runs in
+the run's Autoware image (`images.json`'s `autoware` entry on 1.9.0, and on 2.1.0 its `autoware2` entry, the client
+image's base); each has the export's tree mounted read-only, so a change to one rebuilds nothing.
 
 `client10.py --scenario {t1,t3,t4,t5}` is the project client, one process with the carla 1.0 client and rclpy. It waits
 for the server's version answer (an open port proves nothing) and refuses a server or a client module that is not 1.0, a
@@ -94,12 +95,18 @@ the world back to asynchronous mode. It holds no gear and applies no control of 
 `/tf`'s map to base_link stays with it. Beside them it runs arm A's node, `odom1_10.py`. `carla_state_publisher` publishes
 two messages for most stamps, the later carrying the next stamp's twist, so `twist2accel` would read a velocity step with
 no time step; the node republishes, once per stamp, the message whose twist equals the velocity converter's twist of that
-stamp, by value, not by order, so every reader sees one kinematic state per stamp. Autoware runs by
-`sdv/carlaif/launch/sdv_autoware.launch.xml`, with its existing launch behaviour (it has one more argument,
-`sdv_graph_path`, whose default is upstream's graph, so a run that passes none behaves as before; the graph the 1.0 runs
-are to take is `sdv/carlaif/config/autoware-main-sdv.yaml`): no Autoware parameter changes but that graph's one timeout,
-and there is no `sdv_carla.launch.xml` on the 1.0 path. The kinematic state's twist carries the lateral velocity of the
-point the server's velocity report is taken at, not base_link's.
+stamp, by value, not by order, so every reader sees one kinematic state per stamp. On Autoware 1.9.0 (`images.json`'s
+`autoware` entry), Autoware runs by `sdv/carlaif/launch/sdv_autoware.launch.xml`, with its existing launch behaviour (it
+has one more argument, `sdv_graph_path`, whose default is upstream's graph, so a run that passes none behaves as before;
+the graph the 1.0 runs are to take is `sdv/carlaif/config/autoware-main-sdv.yaml`): no Autoware parameter changes but
+that graph's one timeout, and there is no `sdv_carla.launch.xml` on the 1.0 path. On Autoware 2.1.0 (`images.json`'s
+`autoware2` entry, the client image's base), Autoware runs by `sdv/carlaif/launch/sdv_autoware2.launch.xml` instead, with
+the graph `sdv/carlaif/config/autoware-main-sdv2.yaml`, autoware_launch 0.53.0's graph with the same changes as the 1.9.0
+graph; for `map_based_prediction` the launch also sets its three `lane_change_path_suppression` parameters at the node's
+own defaults, which 0.53.0's config yaml for the node lacks (they reach every node launched after them in that file, and
+the other nodes leave them unused). The 1.9.0 launch and graph stay as they were, and
+[sdv/carlaif/README.md](../carlaif/README.md) says how the two launches differ. The kinematic state's twist carries the
+lateral velocity of the point the server's velocity report is taken at, not base_link's.
 
 `pubcheck10.py --log FILE [--capture FILE]` reads the ROS graph once everything is up and again after the last drive, as
 `sdv/carlaif/pubcheck.py` does on 0.10.0, and exits as that file does: 0, 1 for a problem, 2 for a refusal. Its seven
@@ -154,9 +161,11 @@ create or the copy, a timeout or an interrupt included; when a create gave no ID
 must have the lock's sha256, and a copy that fails leaves nothing behind.
 
 `build_image.py build --wheels DIR [--proof]` builds the image in WSL from the repo root. `--wheels` holds the wheel,
-checked against `wheel.lock`'s sha256. Nothing is fetched: the base is Autoware's Jazzy 1.9.0 image by its amd64
-manifest digest, kept in the image store, and the build runs with `--pull=false` and `--network=none`. The context holds
-the Dockerfile, the lock, the entrypoint and the wheel, and nothing else.
+checked against `wheel.lock`'s sha256. Nothing is fetched: the base is Autoware's Jazzy 2.1.0 image by its amd64
+manifest digest (`images.json`'s `autoware2.amd64.manifest_digest`), read in the image store by `autoware2`'s index
+digest and never pulled, and the build runs with `--pull=false` and `--network=none`. The base's ENV puts its own venv,
+`/opt/autoware-venv`, first on PATH, so the client's venv is made by `/usr/bin/python3`, named by its path. The context
+holds the Dockerfile, the lock, the entrypoint and the wheel, and nothing else.
 
 The wheel goes into a venv, `/opt/sdv-carla10/venv`, with the system's site packages, installed with `--no-index
 --no-deps --require-hashes`, and the build imports it once and fails unless it is 1.0 from the venv. The image's

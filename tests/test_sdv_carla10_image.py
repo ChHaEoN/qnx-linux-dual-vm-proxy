@@ -1,20 +1,25 @@
 """CARLA 1.0's client image and server pin (sdv/carla10: Dockerfile, build_image.py, wheel.lock, README.md) and
-images.json's two entries for it (carla10, carla10client): SDV Phase 9's CARLA 1.0 switch (the switch's
-specification, its 4.1, 4.2 and 4.3 and the client-image requirements; the project's local design notes, not in this
-tree).
+images.json's entries for it (carla10, carla10client) and for its base (autoware2): SDV Phase 9's CARLA 1.0 switch (the
+switch's specification, its 4.1, 4.2 and 4.3 and the client-image requirements) and the Autoware 2.x upgrade (the client
+image rebuilt on Autoware 2.1.0; the 1.9.0 entry kept for every other image); the project's local design notes, not in
+this tree.
 
 What is tested, and how. Docker, ROS, CARLA and the network are stand-ins in every test: nothing here builds an image,
 creates or starts a container, copies a wheel out of an image or reads the CARLA image, the wheel or the base.
 
-- The Dockerfile read as text: one FROM, the Autoware image by images.json's autoware.amd64 manifest digest (never a tag);
-  the project entrypoint sdv/aw/aw-entrypoint.sh copied in and the image's ENTRYPOINT; USER aw after every RUN; the wheel
-  into a venv with --system-site-packages, pip with --no-index --no-deps --require-hashes, and the one import check (1.0,
-  from the venv); the three labels from build arguments; nothing copied in but the entrypoint, the lock and the wheel.
+- The Dockerfile read as text: one FROM, the Autoware image by images.json's autoware2.amd64 manifest digest (never a
+  tag); the project entrypoint sdv/aw/aw-entrypoint.sh copied in and the image's ENTRYPOINT; USER aw after every RUN; the
+  wheel into a venv the system's /usr/bin/python3 makes with --system-site-packages (the base's ENV puts its own venv
+  first on PATH), pip with --no-index --no-deps --require-hashes, and the one import check (1.0, from the venv); the three
+  labels from build arguments; nothing copied in but the entrypoint, the lock and the wheel.
 - wheel.lock's one pin: carla 1.0's cp312 wheel by the sha256 of the wheel inside the CARLA image (held once more in READ).
-- images.json: carla10 (the server: repo, release, trust on first use, the manifest digest, which is the store's ID, and
-  the config digest, amd64 only) and carla10client (the rosvss shape, by ID, its labels this tree's), both before zenoh,
-  in no group the stack pulls, builds, bundles or scans; the Dockerfile, which no label covers, held to the sha256 of the
-  text the pinned image was built from.
+- images.json: autoware2 (Autoware 2.1.0 by its index and amd64 digests, the index digest the store's ID, no revision
+  field, the arm64 member named and not pulled), straight after the 1.9.0 entry autoware, which stays as it was, with the
+  feeder's and the 0.10.0 interface's base labels on it; carla10 (the server: repo, release, trust on first use, the
+  manifest digest, which is the store's ID, and the config digest, amd64 only) and carla10client (the rosvss shape, by
+  ID, its labels this tree's, its base autoware2's amd64 manifest), both before zenoh, in no group the stack pulls,
+  builds, bundles or scans; the Dockerfile, which no label covers, held to the sha256 of the text the pinned image was
+  built from.
 - build_image.py on stand-ins: `wheel` (the server by digest, docker create with --pull never under the script's own
   name, docker cp of the one wheel, docker rm whatever ended the create or the copy, a timeout and an interrupt included,
   by ID or by name, the sha256 the lock's, a failed copy leaving nothing, a folder in the repo refused, by its spelling or
@@ -69,6 +74,13 @@ WHEEL_DIR_IN_SERVER = "/workspace/PythonAPI/carla/dist"
 SERVER_REF = "carlasim/carla@" + READ["manifest_digest"]
 VENV = "/opt/sdv-carla10/venv"
 TAG = "sdv-carla10client:local"
+# READ (registry metadata and the store, the reads that made the pin, 2026-11-27): Autoware 2.1.0's image, an OCI index
+# with a linux/amd64 and a linux/arm64 member, the amd64 one pulled by the index digest, which is the store's ID.
+AW2 = {"tag": "universe-jazzy-2.1.0", "release": "2.1.0",
+       "index_digest": "sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba",
+       "amd64": "sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2",
+       "arm64": "sha256:119d5b1a08269b323753ea80a1a845f2b93fb047581365548fdf53148de6aa24", "pulled": "2026-11-27"}
+AW19_AMD64 = "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b"     # the 1.9.0 entry's amd64 manifest
 LABEL_KEYS = ("sdv.carla10client.base_digest", "sdv.carla10client.sources_sha256", "sdv.carla10client.wheel_sha256")
 
 
@@ -118,11 +130,23 @@ def _instructions(path: Path = DOCKERFILE) -> List[List[str]]:
 # The Dockerfile
 # =================================================================================================================
 
-def test_the_dockerfile_builds_from_the_autoware_amd64_manifest_digest_never_a_tag():
+def test_the_dockerfile_builds_from_the_autoware2_amd64_manifest_digest_never_a_tag():
     froms = [rest for word, rest in _instructions() if word == "FROM"]
-    assert froms == ["ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["amd64"]["manifest_digest"]], froms
+    assert froms == ["ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware2"]["amd64"]["manifest_digest"]], froms
     assert ":" not in froms[0].split("@", 1)[0].split("/", 1)[1], "a tag beside the digest: %s" % froms[0]
-    assert froms[0].split("@", 1)[1] == "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b"
+    assert froms[0].split("@", 1)[1] == AW2["amd64"] != AW19_AMD64
+    assert bi().BASE_ENTRY == "autoware2"
+
+
+def test_the_dockerfiles_words_name_the_2_1_0_base_and_its_venv_not_1_9_0s():
+    """The base's Python is no longer pip-less: the 2.1.0 image's ENV puts /opt/autoware-venv first on PATH. The comments
+    say what the base is, and the 1.9.0 base's words are gone."""
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert "has no pip" not in text and "1.9.0" not in text and "0.52.0" not in text, "the 1.9.0 base's words"
+    flat = " ".join(text.split())
+    for words in ("Autoware's Jazzy 2.1.0 image", "images.json's autoware2.amd64.manifest_digest", "/opt/autoware-venv",
+                  "/usr/bin/python3"):
+        assert words in flat, words
 
 
 def test_the_entrypoint_is_sdv_aws_script_copied_in_so_the_bases_never_runs():
@@ -156,7 +180,9 @@ def test_nothing_is_copied_in_but_the_entrypoint_the_lock_and_the_wheel():
 
 def test_the_wheel_goes_into_a_venv_with_the_systems_site_packages_by_the_lock_and_no_index():
     runs = " ".join(rest for word, rest in _instructions() if word == "RUN")
-    assert "python3 -m venv --system-site-packages %s" % VENV in runs, runs
+    # by the system's interpreter by its path: the base's ENV puts /opt/autoware-venv/bin first, whose python3 a bare
+    # `python3` would be
+    assert " /usr/bin/python3 -m venv --system-site-packages %s " % VENV in " %s " % runs, runs
     m = re.search(r"%s/bin/pip install (.*?)-r (\S+)" % re.escape(VENV), runs)
     assert m is not None, runs
     flags = m.group(1).split()
@@ -247,18 +273,65 @@ def test_the_carla10client_entry_is_the_rosvss_shape_amd64_only_run_by_id_and_it
     assert set(pin) == {"id", "config_digest", "tag", "lock"}
     assert SHA.fullmatch(pin["id"]) and SHA.fullmatch(pin["config_digest"]) and pin["id"] != pin["config_digest"], "run by ID"
     assert pin["tag"] == TAG == bi().TAG and pin["lock"] == "sdv/carla10/wheel.lock"
+    # the 1.9.0-built image: the re-pin names a new image, not that one
+    assert pin["id"] != "sha256:015f26151ed11b835fc9c158cc2b5b7b5aced35acceae1f673aff5e9b764bb4e"
+    assert pin["config_digest"] != "sha256:b61ca6fbd1d9953f46957afb1d5ed68004c91320c5c22594ffba79c3546ba65b"
     lbl = e["labels"]
     assert set(lbl) == set(LABEL_KEYS)
-    assert lbl["sdv.carla10client.base_digest"] == IMAGES["autoware"]["amd64"]["manifest_digest"]
+    assert lbl["sdv.carla10client.base_digest"] == IMAGES["autoware2"]["amd64"]["manifest_digest"] == AW2["amd64"]
     assert lbl["sdv.carla10client.wheel_sha256"] == WHEEL_SHA256
     assert lbl["sdv.carla10client.sources_sha256"] == bi().sources_sha256(), "a changed staged source needs a rebuild and a re-pin"
     assert bi().labels(IMAGES) == lbl
     assert "never pushed" in e["about"] and "the stack never starts it" in e["about"] and "mounted read-only" in e["about"]
+    assert "built FROM the autoware2 entry's amd64 manifest digest" in e["about"], "the about names the base it was built on"
+    # what the tree holds of the image built before it on 1.9.0: the exports before this one pin it. Whether this PC's
+    # store still holds it, and under which tag, is the store's state, not the tree's
+    assert "the exports before this one pin" in e["about"] and "pre-u2a" not in json.dumps(IMAGES), e["about"]
 
 
 def test_the_two_entries_stand_before_zenoh_which_stays_the_last_key():
     keys = list(IMAGES)
     assert keys[-4:] == ["carlaif", "carla10", "carla10client", "zenoh"], keys
+
+
+def test_the_autoware2_entry_pins_2_1_0_by_its_index_and_amd64_digests_the_index_digest_the_stores_id():
+    """The 1.9.0 entry's shape, by the registry and store reads that made the pin: an OCI index whose digest is the
+    store's ID, the amd64 member pulled, the arm64 member named and not pulled (no leg runs 2.x on arm64), the first pull
+    by digest. No revision field: the image carries no revision label, as the 1.9.0 one does not."""
+    e, old = IMAGES["autoware2"], IMAGES["autoware"]
+    assert set(e) == {"about", "repo", "tag", "release", "trust", "index_digest", "amd64", "arm64", "entrypoint"}, set(e)
+    assert "revision" not in e and set(e) == set(old)
+    assert (e["repo"], e["tag"], e["release"], e["trust"]) == (old["repo"], AW2["tag"], AW2["release"], "first-use")
+    assert e["index_digest"] == AW2["index_digest"]
+    assert e["amd64"] == {"manifest_digest": AW2["amd64"], "image_id": AW2["index_digest"], "store": "containerd",
+                          "pulled": AW2["pulled"]}, e["amd64"]
+    assert e["arm64"] == {"manifest_digest": AW2["arm64"], "pulled": None}, e["arm64"]
+    assert e["entrypoint"] == old["entrypoint"] == "never run (2.12)"
+    for words in ("release 2.1.0", "by its index digest", "the image ID is the index digest", "no revision label",
+                  "/opt/autoware-venv", "carla10client", "the autoware entry"):
+        assert words in e["about"], words
+
+
+def test_the_autoware2_entry_stands_straight_after_the_1_9_0_entry_before_carlaif():
+    keys = list(IMAGES)
+    assert keys.index("autoware2") == keys.index("autoware") + 1 < keys.index("carlaif"), keys
+    assert keys.index("ctlcpp") + 1 == keys.index("carlaif"), "the entries after it keep their order"
+
+
+# The 1.9.0 entry's bytes in images.json as they stood before the upgrade (its lines, from `  "autoware": {` to its closing
+# `  },` and the line end): every path but the CARLA 1.0 one keeps it.
+AW19_ENTRY_SHA256 = "f05b06a26eb45435d1e5a95d6054373c9d4fc8f559529040f5c2ea63babead36"
+
+
+def test_the_1_9_0_entry_byte_for_byte_and_the_feeder_and_the_0_10_0_interface_keep_it_as_their_base():
+    raw = (REPO / "sdv" / "stack" / "images.json").read_bytes()
+    start = raw.index(b'\n  "autoware": {\n') + 1
+    block = raw[start:raw.index(b"\n  },\n", start) + len(b"\n  },\n")]
+    assert hashlib.sha256(block).hexdigest() == AW19_ENTRY_SHA256, "the 1.9.0 entry changed: %r" % block[:200]
+    e = IMAGES["autoware"]
+    assert (e["tag"], e["amd64"]["manifest_digest"]) == ("universe-jazzy-1.9.0", AW19_AMD64)
+    for entry in ("rosvss", "carlaif"):
+        assert IMAGES[entry]["labels"]["sdv.%s.base_digest" % entry] == AW19_AMD64, entry
 
 
 def test_the_two_entries_are_in_no_group_the_stack_pulls_builds_bundles_or_scans_and_nothing_there_reads_them():
@@ -287,7 +360,7 @@ def test_the_entry_key_pattern_finds_a_reader_that_names_either_key_quoted_and_n
 
 # The Dockerfile's sha256 as the pinned image was built from it (the build record's dockerfile_sha256). No label covers the
 # Dockerfile (the labels name the base, the staged project sources and the wheel), so its text is held here.
-PINNED_DOCKERFILE_SHA256 = "721dd73b331b277f3fa6b59ec8afb2a2ffb31b49dc011ee0cba398be8605f806"
+PINNED_DOCKERFILE_SHA256 = "bff4443534663550df8a08cc37c30ecb3a22f53684bd6cbf36eac03ada0a296b"
 
 
 def test_the_dockerfile_is_the_text_the_pinned_image_was_built_from():
@@ -373,7 +446,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(b, "LOCK", tmp_path / "wheel.lock")
     monkeypatch.setattr(b, "CACHE", tmp_path / "cache")
     state: Dict[str, Any] = {"calls": [], "readings": [HOST, HOST], "tagged": None, "staged": None, "modes": None,
-                             "base": IMAGES["autoware"]["index_digest"], "server": READ["manifest_digest"], "wheels": wheels,
+                             "base": IMAGES["autoware2"]["index_digest"], "server": READ["manifest_digest"], "wheels": wheels,
                              "wsha": wsha, "proof_out": None, "cp_bytes": SYN_WHEEL, "cp_fails": False, "cp_dir": False,
                              "create_fails": None, "rm_fails": False, "cp_link": False, "containers": {}}
     data, md, cd = _save_stream(labels=b.labels(IMAGES))
@@ -771,9 +844,10 @@ def test_a_provenance_or_sbom_argument_given_twice_is_refused():
 def test_a_dockerfile_from_a_tag_or_another_digest_is_refused_before_docker_runs(rig, monkeypatch, tmp_path):
     b = rig["b"]
     text = DOCKERFILE.read_text(encoding="utf-8")
-    pinned = IMAGES["autoware"]["amd64"]["manifest_digest"]
-    for other in (text.replace("@" + pinned, ":universe-jazzy-1.9.0"), text.replace(pinned, IMAGES["autoware"]["index_digest"]),
-                  text + "from ubuntu:24.04\n", text.replace("ghcr.io/autowarefoundation/autoware@", "carlasim/carla@")):
+    pinned = IMAGES["autoware2"]["amd64"]["manifest_digest"]
+    for other in (text.replace("@" + pinned, ":universe-jazzy-2.1.0"), text.replace(pinned, IMAGES["autoware2"]["index_digest"]),
+                  text.replace(pinned, AW19_AMD64), text + "from ubuntu:24.04\n",
+                  text.replace("ghcr.io/autowarefoundation/autoware@", "carlasim/carla@")):
         f = tmp_path / "Dockerfile"
         f.write_text(other, encoding="utf-8")
         monkeypatch.setattr(b, "DOCKERFILE", f)
@@ -849,13 +923,13 @@ def test_a_lock_with_a_second_requirement_line_is_refused_before_docker_runs(rig
 
 def test_a_base_missing_from_the_store_or_answered_with_another_id_is_refused_nothing_is_pulled(rig):
     b = rig["b"]
-    for answer in (None, "sha256:" + "2" * 64):
+    for answer in (None, "sha256:" + "2" * 64, IMAGES["autoware"]["index_digest"]):     # the 1.9.0 base is not this one's
         rig["base"] = answer
         with pytest.raises(b.BuildError, match="not in the image store"):
             _build(rig)
     assert _no_docker_build(rig) and not [c for c in rig["calls"] if c[:1] == ["pull"]], rig["calls"]
     inspects = [c for c in rig["calls"] if c[:2] == ["image", "inspect"]]
-    assert inspects and all(c[-1] == "ghcr.io/autowarefoundation/autoware@" + IMAGES["autoware"]["index_digest"] for c in inspects)
+    assert inspects and all(c[-1] == "ghcr.io/autowarefoundation/autoware@" + AW2["index_digest"] for c in inspects)
 
 
 def test_the_host_check_is_read_before_and_after_and_a_changed_setting_fails_the_build(rig):
@@ -1002,10 +1076,11 @@ MSG_FILES = {"geometry_msgs.msg": "/opt/ros/jazzy/lib/python3.12/site-packages/g
 
 
 def _proof_doc(**over: Any) -> Dict[str, Any]:
-    base = {"python3": VENV + "/bin/python3", "executable": VENV + "/bin/python3",
+    base = {"python3": VENV + "/bin/python3", "executable": VENV + "/bin/python3", "base_prefix": "/usr",
             "carla_file": VENV + "/lib/python3.12/site-packages/carla/__init__.py", "carla_version": "1.0", "client_version": "1.0",
             "rclpy_file": "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", "msg_modules": dict(MSG_FILES),
-            "venv_dists": ["carla", "pip"], "opt_sdv_carla10": ["venv"], "sdv_dir": False}
+            "venv_dists": ["carla", "pip"], "opt_sdv_carla10": ["venv"], "sdv_dir": False,
+            "venv_command": ["/usr/bin/python3 -m venv --system-site-packages " + VENV]}
     base.update(over)
     return base
 
@@ -1021,6 +1096,8 @@ def test_the_proofs_judge_passes_carla_1_0_from_the_venv_beside_rclpy_in_one_pro
     ({"carla_file": "/usr/lib/python3/dist-packages/carla/__init__.py"}, "venv"),
     ({"python3": "/usr/bin/python3"}, "python3"),
     ({"executable": "/usr/bin/python3.12"}, "python3"),
+    ({"base_prefix": "/opt/autoware-venv"}, "base"),
+    ({"base_prefix": None}, "base"),
     ({"rclpy_file": "error: ModuleNotFoundError: No module named 'rclpy'"}, "rclpy"),
     ({"rclpy_file": VENV + "/lib/python3.12/site-packages/rclpy/__init__.py"}, "rclpy"),
     ({"msg_modules": dict(MSG_FILES, **{"nav_msgs.msg": "error: ModuleNotFoundError: No module named 'nav_msgs'"})}, "nav_msgs"),
@@ -1030,7 +1107,14 @@ def test_the_proofs_judge_passes_carla_1_0_from_the_venv_beside_rclpy_in_one_pro
     ({"venv_dists": ["carla", "numpy", "pip"]}, "numpy"),
     ({"venv_dists": ["pip"]}, "carla"),
     ({"opt_sdv_carla10": ["venv", "client10.py"]}, "/opt/sdv-carla10"),
-    ({"sdv_dir": True}, "/sdv")])
+    ({"sdv_dir": True}, "/sdv"),
+    # the venv's pyvenv.cfg 'command' line, the one read that tells which python3 made it: a venv the base image's
+    # /opt/autoware-venv/bin/python3 makes has the same base prefix, home and executable lines
+    ({"venv_command": ["/opt/autoware-venv/bin/python3 -m venv --system-site-packages " + VENV]}, "made by"),
+    ({"venv_command": ["/usr/bin/python3 -m venv " + VENV]}, "made by"),
+    ({"venv_command": []}, "made by"),
+    ({"venv_command": "error: FileNotFoundError: pyvenv.cfg"}, "made by"),
+    ({"base_prefix": "/usr/local"}, "base")])
 def test_the_proofs_judge_names_each_way_the_image_would_not_be_the_venvs_carla_and_the_entrypoint_only(over, why):
     problems = bi().proof_problems(_proof_doc(**over))
     assert problems and any(why in p for p in problems), problems
@@ -1043,11 +1127,22 @@ def test_the_launch_environment_puts_the_venv_first():
 def test_the_proof_script_reads_every_key_its_judge_reads():
     """The reads and the judge must name the same keys."""
     b = bi()
-    for key in ("python3", "executable", "carla_file", "carla_version", "client_version", "rclpy_file", "msg_modules", "venv_dists",
-                "opt_sdv_carla10", "sdv_dir"):
+    for key in ("python3", "executable", "base_prefix", "carla_file", "carla_version", "client_version", "rclpy_file", "msg_modules", "venv_dists",
+                "opt_sdv_carla10", "sdv_dir", "venv_command"):
         assert '"%s"' % key in b.PROOF_PY, key
     assert "import rclpy" in b.PROOF_PY and "import carla" in b.PROOF_PY
     assert repr(b.MSG_MODULES) in b.PROOF_PY and repr(b.OPT_DIR) in b.PROOF_PY
+
+
+def test_the_proof_says_the_base_prefix_does_not_tell_which_python3_made_the_venv_and_the_command_line_does():
+    """A venv the base image's /opt/autoware-venv/bin/python3 makes has the system's /usr as its base prefix too: sys.base_prefix
+    is never a venv. The words say what the read holds, and the judge wants the pyvenv.cfg line the system's python3 writes."""
+    b = bi()
+    doc = " ".join((b.__doc__ or "").split())
+    assert "does not tell which python3 made the venv" in doc and "not the base image's own venv" not in doc, doc
+    assert b.VENV_COMMAND == "/usr/bin/python3 -m venv --system-site-packages " + VENV
+    words = " ".join(b.proof_problems(_proof_doc(base_prefix="/opt/autoware-venv")))
+    assert "such as the base image's" not in words and "/opt/autoware-venv" in words, words
 
 
 STANDIN_CARLA = '''"""A stand-in for the CARLA client module: no server is reached, and the client's own version is not the dist-info's."""
@@ -1116,6 +1211,9 @@ def test_the_proof_script_reads_the_layout_it_runs_in(tmp_path, monkeypatch):
     record = b.proof(ID)
     r = record["reads"]
     assert r["python3"] == str(venv / "bin" / "python3") == r["executable"], r
+    assert r["base_prefix"] == sys.base_prefix, "the throwaway venv's base is the interpreter that made it"
+    (made,) = r["venv_command"]
+    assert made.startswith(sys.executable + " -m venv ") and made.endswith(" " + str(venv)) and "--without-pip" in made, made
     assert r["carla_file"] == str(site / "carla" / "__init__.py")
     assert (r["carla_version"], r["client_version"]) == ("1.0.post9", "client-of-the-stand-in"), "the dist-info's, then the client's own"
     assert r["rclpy_file"] == str(ros / "rclpy" / "__init__.py")
@@ -1295,8 +1393,8 @@ def test_licences_names_the_1_0_wheel_lock_and_the_server_image_and_renumbers_no
     assert "[wheel.lock](carla10/wheel.lock)" in text
     (cells,) = [ln.split("|") for ln in text.splitlines() if ln.startswith("| CARLA server, client and simulation assets |")]
     assert re.search(r"\b1\.0\b", cells[2]), "the CARLA row's version cell names 1.0: %s" % cells[2]
-    (aw,) = [ln for ln in text.splitlines() if ln.startswith("| Autoware universe / ROS Jazzy |")]
-    assert "carla10" in aw, "the Autoware row names carla10's base"
+    aws = [ln for ln in text.splitlines() if ln.startswith("| Autoware universe / ROS Jazzy |")]
+    assert aws and any("carla10" in ln for ln in aws), "an Autoware row names carla10's base"
 
 
 def test_the_readme_names_each_file_of_the_directory_and_the_never_compared_rule():

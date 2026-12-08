@@ -6,16 +6,17 @@
 # carla10), and builds with --provenance=false --sbom=false --pull=false --network=none. Run by image ID
 # (sdv/stack/images.json's carla10client.amd64), never by tag.
 #
-# The base is Autoware's Jazzy 1.9.0 image by its amd64 manifest digest (images.json's autoware.amd64.manifest_digest,
-# as sdv/rosvss/Dockerfile and sdv/carlaif/Dockerfile), kept in the image store and never pulled. It holds ROS 2 Jazzy,
-# Autoware 0.52.0's packages and Python 3.12, for which the CARLA image carries a cp312 wheel.
+# The base is Autoware's Jazzy 2.1.0 image by its amd64 manifest digest (images.json's autoware2.amd64.manifest_digest;
+# the Autoware 2.x upgrade, U2a), kept in the image store and never pulled. It holds ROS 2 Jazzy, Autoware 0.53.0's
+# packages and Python 3.12, for which the CARLA image carries a cp312 wheel. Its ENV puts its own venv, /opt/autoware-venv
+# (made with the system's site packages, holding pip), first on PATH, so a bare python3 here would be that venv's.
 #
 # The image carries the wheel's venv and the project entrypoint only. Every project tool the 1.0 path runs in it is
 # mounted read-only from the export, as the bridge's pubcheck.py, empty_cloud.py and clock_sampler.py are, so that a
-# change to a tool rebuilds nothing. The wheel goes into a venv made with --system-site-packages (the base's Python is
-# externally managed and has no pip; rclpy and the message packages come through the PYTHONPATH the setup files set),
-# installed from the context alone and hash-checked, and the build imports it once and fails unless it is 1.0 from the
-# venv.
+# change to a tool rebuilds nothing. The wheel goes into a venv the system's Python, named by its path /usr/bin/python3,
+# makes with --system-site-packages (that Python is externally managed; rclpy and the message packages come through the
+# PYTHONPATH the setup files set), installed from the context alone and hash-checked, and the build imports it once and
+# fails unless it is 1.0 from the venv.
 #
 # The image's own entrypoint never runs (2.12): this image's ENTRYPOINT is the project's, sdv/aw/aw-entrypoint.sh, which
 # sources the two setup files and execs its command. The venv is put first on PATH by the command a run gives, as
@@ -24,7 +25,7 @@
 #
 # Labels (from build arguments, so the image ID names them): the base digest, the digest of the staged project files
 # (build_image.py's sources_sha256) and the wheel's sha256.
-FROM ghcr.io/autowarefoundation/autoware@sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b
+FROM ghcr.io/autowarefoundation/autoware@sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2
 
 ARG SDV_BASE_DIGEST=unset
 ARG SDV_SOURCES_SHA256=unset
@@ -48,7 +49,7 @@ COPY aw-entrypoint.sh /sdv-aw/aw-entrypoint.sh
 COPY wheel.lock /tmp/sdv-carla10-wheel/wheel.lock
 COPY wheels/ /tmp/sdv-carla10-wheel/wheels/
 RUN chmod 0755 /sdv-aw/aw-entrypoint.sh \
- && python3 -m venv --system-site-packages /opt/sdv-carla10/venv \
+ && /usr/bin/python3 -m venv --system-site-packages /opt/sdv-carla10/venv \
  && /opt/sdv-carla10/venv/bin/pip install --no-index --no-deps --require-hashes --find-links /tmp/sdv-carla10-wheel/wheels -r /tmp/sdv-carla10-wheel/wheel.lock \
  && rm -rf /tmp/sdv-carla10-wheel \
  && /opt/sdv-carla10/venv/bin/python -c "import carla, importlib.metadata as m; v = m.version('carla'); assert v == '1.0', v; assert carla.__file__.startswith('/opt/sdv-carla10/venv/'), carla.__file__"

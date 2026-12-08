@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  sdv_autoware2.launch.xml - the Autoware side of the CARLA 1.0 closed loop on Autoware 2.1.0 (sdv/carlaif).
+
+  The launch rules are in the project's local design notes, not in this tree.
+  Run in aw-sim, a container of the Autoware 2.1.0 image (sdv/stack/images.json's autoware2 entry) by its digest, under
+  the project entrypoint:
+
+      ros2 launch /sdv/sdv/carlaif/launch/sdv_autoware2.launch.xml map_path:=MAP_FOLDER
+
+  The same Autoware side as sdv_autoware.launch.xml, which the Autoware 1.9.0 runs keep, on autoware_launch 0.53.0. That
+  release moved the perception simulation out of the simulator component into
+  planning_simulator/perception_simulation.launch.xml, and this launch follows it; the rest is as there.
+  autoware.launch.xml is included as planning_simulator.launch.xml includes it, inside an unscoped group ahead of the
+  simulator component's include, with the same arguments at the same values; the same two lets and scenario_simulation
+  false; twist2accel as there.
+
+  The simulator component declares nine arguments, none with a default, and an include must give each in its own
+  arguments: a launch configuration of this file does not count for it, and a missing one fails the load. They are given
+  at the values sdv_autoware.launch.xml gives them, and launch_fault_injection, the one that launch does not give, is
+  false, the value planning_simulator.launch.xml passes with scenario_simulation false. So again: no dummy vehicle or
+  dummy doors, localization by the API (the pose initializer), the scenario simulator's adapter off, no fault injection.
+
+  The perception simulation is included as planning_simulator.launch.xml includes it, with the seven arguments that file
+  passes: no dummy perception, object recognition on (the tracker and prediction), the occupancy grid map on, and the
+  dummy perception values sdv_autoware.launch.xml gave the simulator component. Its other arguments keep their defaults.
+  It also starts the dummy traffic-light publisher and the perception analytics publisher. No upstream launch or
+  parameter file is changed.
+
+  In 0.53.0, autoware_perception_config's map_based_prediction.param.yaml, the file the perception simulation passes to
+  map_based_prediction, lacks the lane_change_path_suppression block the node declares, and the node aborts at start on
+  an unset parameter. The perception group therefore sets the three, enable, keep_when_lane_ends and
+  lane_end_rescue_time_horizon, at the node's own defaults (its package's own yaml) ahead of the include. The three
+  reach every node launched after them in this file, twist2accel's included, though the group is scoped, and the other
+  nodes leave them unused.
+
+  twist2accel then gives /localization/acceleration from the interface's kinematic state, by its package's own launch and
+  parameter file, under sim time.
+
+  sdv_graph_path is the diagnostic graph passed on as diagnostic_graph_aggregator_graph_path, by default the value
+  planning_simulator.launch.xml passes (upstream's graph); the graph the CARLA 1.0 runs on 2.1.0 are to take is
+  sdv/carlaif/config/autoware-main-sdv2.yaml. Its sdv_ prefix keeps it off every name an included file may declare, as
+  each of them sees this launch's configurations.
+-->
+<launch>
+  <arg name="map_path" description="the Autoware map folder"/>
+  <arg name="sdv_graph_path" default="$(find-pkg-share autoware_launch)/config/system/diagnostics/autoware-main.yaml" description="the diagnostic graph file"/>
+
+  <let name="rviz_initial_pose_auto_fix_target" value="vector_map"/>
+  <let name="gnss_initial_pose_auto_fix_target" value="vector_map"/>
+  <let name="scenario_simulation" value="false"/>
+
+  <group scoped="false">
+    <include file="$(find-pkg-share autoware_launch)/launch/autoware.launch.xml">
+      <arg name="map_path" value="$(var map_path)"/>
+      <arg name="vehicle_model" value="sample_vehicle"/>
+      <arg name="sensor_model" value="sample_sensor_kit"/>
+      <arg name="data_path" value="$(env HOME)/autoware_data/ml_models"/>
+      <arg name="planning_module_preset" value="default"/>
+      <arg name="control_module_preset" value="default"/>
+      <arg name="launch_sensing" value="false"/>
+      <arg name="launch_sensing_driver" value="false"/>
+      <arg name="launch_localization" value="false"/>
+      <arg name="launch_perception" value="false"/>
+      <arg name="launch_vehicle" value="true"/>
+      <arg name="launch_vehicle_interface" value="false"/>
+      <arg name="system_run_mode" value="planning_simulation"/>
+      <arg name="launch_system_monitor" value="false"/>
+      <arg name="launch_dummy_diag_publisher" value="true"/>
+      <arg name="diagnostic_graph_aggregator_graph_path" value="$(var sdv_graph_path)"/>
+      <arg name="lanelet2_map_file" value="lanelet2_map.osm"/>
+      <arg name="pointcloud_map_file" value="pointcloud_map.pcd"/>
+      <arg name="rviz" value="false"/>
+      <arg name="rviz_config" value="$(find-pkg-share autoware_launch)/rviz/autoware.rviz"/>
+      <arg name="rviz_respawn" value="true"/>
+      <arg name="enable_all_modules_auto_mode" value="false"/>
+      <arg name="is_simulation" value="true"/>
+      <arg name="use_sim_time" value="true"/>
+    </include>
+  </group>
+
+  <group>
+    <include file="$(find-pkg-share autoware_launch)/launch/components/tier4_simulator_component.launch.xml">
+      <arg name="launch_dummy_vehicle" value="false"/>
+      <arg name="launch_fault_injection" value="false"/>
+      <arg name="localization_sim_mode" value="api"/>
+      <arg name="launch_dummy_doors" value="false"/>
+      <arg name="launch_scenario_simulator_v2_adapter" value="false"/>
+      <arg name="vehicle_model" value="sample_vehicle"/>
+      <arg name="initial_engage_state" value="true"/>
+      <arg name="vehicle_info_param_file" value="$(find-pkg-share sample_vehicle_description)/config/vehicle_info.param.yaml"/>
+      <arg name="raw_vehicle_cmd_converter_param_path" value="$(find-pkg-share autoware_launch)/config/vehicle/raw_vehicle_cmd_converter/raw_vehicle_cmd_converter.param.yaml"/>
+    </include>
+  </group>
+
+  <group>
+    <set_parameter name="lane_change_path_suppression.enable" value="true"/>
+    <set_parameter name="lane_change_path_suppression.keep_when_lane_ends" value="true"/>
+    <set_parameter name="lane_change_path_suppression.lane_end_rescue_time_horizon" value="5.0"/>
+    <include file="$(find-pkg-share autoware_launch)/launch/planning_simulator/perception_simulation.launch.xml">
+      <arg name="launch_dummy_perception" value="false"/>
+      <arg name="perception/enable_detection_failure" value="true"/>
+      <arg name="perception/enable_object_recognition" value="true"/>
+      <arg name="perception/use_base_link_z" value="true"/>
+      <arg name="dummy_traffic_light_mode" value="empty"/>
+      <arg name="sensing/visible_range" value="300.0"/>
+      <arg name="launch_occupancy_grid_map" value="true"/>
+    </include>
+  </group>
+
+  <group>
+    <set_parameter name="use_sim_time" value="true"/>
+    <include file="$(find-pkg-share autoware_twist2accel)/launch/twist2accel.launch.xml">
+      <arg name="in_odom" value="/localization/kinematic_state"/>
+      <arg name="out_accel" value="/localization/acceleration"/>
+    </include>
+  </group>
+</launch>

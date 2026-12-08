@@ -25,15 +25,24 @@ only).
   alone differs, by timeout 3.0; its header holds no number but its versions, digest and the two timeouts; the reader
   refuses text outside its subset. The Autoware launch passes sdv_graph_path on, defaulting to upstream's graph, and its
   own arguments but map_path carry the sdv_ prefix; the CARLA 1.0 texts say which graph those runs are to take.
+- Autoware 2.1.0's launch and graph beside the kept ones (the Autoware 2.x upgrade): the graph is autoware_launch 0.53.0's
+  autoware-main.yaml by sha256 with the same two changes; with 0.53.0's component files (unit and link names read in the
+  2.1.0 image) every link resolves and every diag unit is linked, and the kept graph fails that check on its one dead
+  link. The launch takes the kept autoware.launch.xml include, the simulator component's nine declared arguments with
+  launch_fault_injection false in the include's own, and the perception simulation with planning_simulator.launch.xml's
+  seven arguments at the kept values; every passed argument is declared by its file. The kept launch, graph, licence
+  text and e2e glue by sha256; the licences rows and the two READMEs' parts.
 - The README's file table names every file of the directory; sdv/licences.md names the vendored graph, its source and
-  Apache-2.0 in one row, and its opening allows that one vendored file.
+  Apache-2.0 in one row, and its opening allows that one vendored file in its two versions; NOTICE's scope note names
+  both copies, and the one licence text, as outside the MIT License.
 - pubcheck's judge on stand-in graphs: a good graph passes, each item fails alone; item 5's take in the shape
   sdv/carla/follow010.py writes it (the curve as read after the client class's default prefix, the own points, the
   refusal, the settings at attach); its main on a stand-in rclpy, a failing rclpy or record a refusal. The two small
   nodes' pure parts and their mains on a stand-in rclpy; the sampler's three columns across a stalled clock.
 
 What this does NOT show: that the image builds or runs (the build is a run on the PC and its proof stays local), that ROS's
-launch reads the files as these tests do, that the interface drives the taxi, that the grid node makes a grid from an
+launch reads the files as these tests do, that the aggregator of the 2.1.0 image loads the new graph or that its checks
+are only the ones mirrored here, that the interface drives the taxi, that the grid node makes a grid from an
 empty cloud, or that the publisher checks see every endpoint (only those discovery has shown); any timing.
 """
 import enum
@@ -1444,6 +1453,448 @@ def test_the_carla10_texts_name_the_sdv_graph_as_the_runs_to_take_and_no_unchang
 
 
 # =================================================================================================================
+# Autoware 2.1.0: the second launch and graph, beside the kept ones (the Autoware 2.x upgrade)
+# =================================================================================================================
+
+LAUNCH_AW2 = CARLAIF / "launch" / "sdv_autoware2.launch.xml"
+SDV_GRAPH2 = CARLAIF / "config" / "autoware-main-sdv2.yaml"
+PERC_INCLUDE = "$(find-pkg-share autoware_launch)/launch/planning_simulator/perception_simulation.launch.xml"
+# READ (registry metadata and the store): Autoware 2.1.0's index digest, images.json's autoware2.index_digest where the
+# tree has that entry. This test reads neither the image nor the store.
+AW2_INDEX = "sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba"
+# sha256 of upstream's config/system/diagnostics/autoware-main.yaml, autoware_launch 0.53.0, as the 2.1.0 image holds it
+# (equal to the tag's raw file; the project's local notes, not in this tree).
+UPSTREAM_GRAPH2_SHA256 = "1675ca5573db5958701c80ff577e144195511de52c8ae9c69e34db0997361778"
+# 0.53.0's units: 0.52.0's less /autoware/debug/tools, whose one link, the service log checker's unit, 0.53.0's
+# system.yaml no longer defines.
+GRAPH2_UNITS = ["/autoware/modes/local", "/autoware/modes/remote", "/autoware/modes/stop", "/autoware/modes/autonomous",
+                "/autoware/modes/pull_over", "/autoware/modes/comfortable_stop", "/autoware/modes/emergency_stop", DELEGATE]
+# READ in the 2.1.0 image: the units of the seven component files its autoware-main.yaml names (each file byte-identical to
+# autoware_launch 0.53.0's by git blob id), unit path to the link targets anywhere in its list, None for a diag unit.
+# Names only. Universe 0.53.1's loader fails the load on a dead link or a diag unit no unit links.
+COMPONENT_UNITS_053: Dict[str, Dict[str, Optional[List[str]]]] = {
+    "control": {
+        "/autoware/control": [
+            "/autoware/control/topic_rate_check/trajectory_follower", "/autoware/control/topic_rate_check/control_command",
+            "/autoware/control/node_alive_monitoring/command_gate", "/autoware/control/emergency_braking",
+            "/autoware/control/performance_monitoring/lane_departure", "/autoware/control/performance_monitoring/control_state",
+        ],
+        "/autoware/control/node_alive_monitoring/command_gate": [
+            "/autoware/control/node_alive_monitoring/vehicle_cmd_gate", "/autoware/control/node_alive_monitoring/control_command_gate",
+        ],
+        "/autoware/control/local": [
+            "/autoware/control/topic_rate_check/external_cmd_selector", "/autoware/control/topic_rate_check/external_cmd_converter",
+        ],
+        "/autoware/control/remote": [
+            "/autoware/control/topic_rate_check/external_cmd_selector", "/autoware/control/topic_rate_check/external_cmd_converter",
+        ],
+        "/autoware/control/topic_rate_check/trajectory_follower": None,
+        "/autoware/control/topic_rate_check/control_command": None,
+        "/autoware/control/node_alive_monitoring/vehicle_cmd_gate": None,
+        "/autoware/control/node_alive_monitoring/control_command_gate": None,
+        "/autoware/control/emergency_braking": None,
+        "/autoware/control/performance_monitoring/lane_departure": None,
+        "/autoware/control/performance_monitoring/control_state": None,
+        "/autoware/control/topic_rate_check/external_cmd_selector": None,
+        "/autoware/control/topic_rate_check/external_cmd_converter": None,
+    },
+    "localization": {
+        "/autoware/localization": [
+            "/autoware/localization/state", "/autoware/localization/topic_rate_check/transform",
+            "/autoware/localization/topic_rate_check/pose_twist_fusion", "/autoware/localization/scan_matching_status",
+            "/autoware/localization/accuracy", "/autoware/localization/sensor_fusion_status",
+        ],
+        "/autoware/localization/state": None,
+        "/autoware/localization/topic_rate_check/transform": None,
+        "/autoware/localization/topic_rate_check/pose_twist_fusion": None,
+        "/autoware/localization/scan_matching_status": None,
+        "/autoware/localization/accuracy": None,
+        "/autoware/localization/sensor_fusion_status": None,
+    },
+    "map": {
+        "/autoware/map": ["/autoware/map/topic_rate_check/vector_map", "/autoware/map/topic_rate_check/pointcloud_map"],
+        "/autoware/map/topic_rate_check/vector_map": None,
+        "/autoware/map/topic_rate_check/pointcloud_map": None,
+    },
+    "perception": {
+        "/autoware/perception": ["/autoware/perception/topic_rate_check/objects", "/autoware/perception/topic_rate_check/pointcloud"],
+        "/autoware/perception/topic_rate_check/objects": None,
+        "/autoware/perception/topic_rate_check/pointcloud": None,
+    },
+    "planning": {
+        "/autoware/planning": [
+            "/autoware/planning/routing/state", "/autoware/planning/topic_rate_check/route", "/autoware/planning/topic_rate_check/trajectory",
+            "/autoware/planning/trajectory_validation",
+        ],
+        "/autoware/planning/trajectory_validation": [
+            "/autoware/planning/trajectory_validation/finite", "/autoware/planning/trajectory_validation/interval",
+            "/autoware/planning/trajectory_validation/curvature", "/autoware/planning/trajectory_validation/angle",
+            "/autoware/planning/trajectory_validation/lateral_acceleration", "/autoware/planning/trajectory_validation/acceleration",
+            "/autoware/planning/trajectory_validation/deceleration", "/autoware/planning/trajectory_validation/steering",
+            "/autoware/planning/trajectory_validation/steering_rate", "/autoware/planning/trajectory_validation/velocity_deviation",
+            "/autoware/planning/trajectory_validation/trajectory_shift",
+        ],
+        "/autoware/planning/routing/state": None,
+        "/autoware/planning/topic_rate_check/route": None,
+        "/autoware/planning/topic_rate_check/trajectory": None,
+        "/autoware/planning/trajectory_validation/finite": None,
+        "/autoware/planning/trajectory_validation/interval": None,
+        "/autoware/planning/trajectory_validation/curvature": None,
+        "/autoware/planning/trajectory_validation/angle": None,
+        "/autoware/planning/trajectory_validation/lateral_acceleration": None,
+        "/autoware/planning/trajectory_validation/acceleration": None,
+        "/autoware/planning/trajectory_validation/deceleration": None,
+        "/autoware/planning/trajectory_validation/steering": None,
+        "/autoware/planning/trajectory_validation/steering_rate": None,
+        "/autoware/planning/trajectory_validation/velocity_deviation": None,
+        "/autoware/planning/trajectory_validation/trajectory_shift": None,
+    },
+    "system": {
+        "/autoware/system": [
+            "/autoware/system/duplicated_node_checker", "/autoware/system/topic_rate_check/emergency_control_command",
+            "/autoware/system/emergency_stop_operation",
+        ],
+        "/autoware/system/emergency_stop_operation": [
+            "/autoware/system/emergency_stop_operation/vehicle_cmd_gate", "/autoware/system/emergency_stop_operation/control_command_gate",
+        ],
+        "/autoware/system/duplicated_node_checker": None,
+        "/autoware/system/topic_rate_check/emergency_control_command": None,
+        "/autoware/system/emergency_stop_operation/vehicle_cmd_gate": None,
+        "/autoware/system/emergency_stop_operation/control_command_gate": None,
+    },
+    "vehicle": {
+        "/autoware/vehicle": ["/autoware/vehicle/topic_rate_check/velocity", "/autoware/vehicle/topic_rate_check/steering"],
+        "/autoware/vehicle/topic_rate_check/velocity": None,
+        "/autoware/vehicle/topic_rate_check/steering": None,
+    },
+}
+
+
+def _graph2_text() -> str:
+    return SDV_GRAPH2.read_text(encoding="utf-8")
+
+
+def _unit_links(item: Dict[str, Any]) -> List[str]:
+    """Every link target in a unit's list, nested and/or lists included."""
+    out: List[str] = []
+    for entry in item.get("list", []):
+        if entry.get("type") == "link":
+            out.append(entry["link"])
+        out += _unit_links(entry)
+    return out
+
+
+def _graph_problems(graph: Dict[str, Any]) -> List[str]:
+    """The loader's checks of #13402 on a main graph and 0.53.0's component files: a unit path defined twice, a link to no
+    unit, a diag unit no unit links, a files: entry that is not one of the seven components."""
+    units: Dict[str, Optional[List[str]]] = {}
+    problems: List[str] = []
+    named = [f["path"].rsplit("/", 1)[-1] for f in graph["files"]]
+    if [f["path"] for f in graph["files"]] != [GRAPH_IMAGE_DIR + c + ".yaml" for c in GRAPH_COMPONENTS]:
+        problems.append("files: %r" % named)
+    for name in named:
+        for path, links in COMPONENT_UNITS_053.get(name[:-len(".yaml")], {}).items():
+            if path in units:
+                problems.append("defined twice: " + path)
+            units[path] = links
+    for u in graph["units"]:
+        if u["path"] in units:
+            problems.append("defined twice: " + u["path"])
+        units[u["path"]] = None if u["type"] == "diag" else _unit_links(u)
+    linked = {t for links in units.values() if links for t in links}
+    problems += ["dead link: " + t for t in sorted(linked) if t not in units]
+    problems += ["dead diag: " + p for p, links in sorted(units.items()) if links is None and p not in linked]
+    return problems
+
+
+def test_the_2_1_0_graph_parses_as_yaml_into_files_and_units():
+    g = _yaml(_graph2_text())
+    assert set(g) == {"files", "units"}
+    assert [f for f in g["files"]] == [{"path": GRAPH_IMAGE_DIR + c + ".yaml"} for c in GRAPH_COMPONENTS]
+    assert [u["path"] for u in g["units"]] == GRAPH2_UNITS
+
+
+def test_the_2_1_0_graph_less_its_header_its_timeout_and_its_absolute_paths_is_0_53_0s_by_sha256():
+    text = _graph2_text()
+    assert "\r" not in text and text.endswith("\n")
+    up = _back_to_upstream(text)
+    assert hashlib.sha256(up.encode("utf-8")).hexdigest() == UPSTREAM_GRAPH2_SHA256
+    assert "$(dirname)" not in _header_and_body(text)[1], "no path left relative to this file's directory"
+
+
+def test_only_the_delegate_unit_of_the_2_1_0_graph_differs_from_0_53_0s_and_only_by_timeout_3_0():
+    text = _graph2_text()
+    ours, up = _yaml(text), _yaml(_back_to_upstream(text))
+    assert len(ours["units"]) == len(up["units"]) == len(GRAPH2_UNITS)
+    diff = [(a, b) for a, b in zip(ours["units"], up["units"]) if a != b]
+    assert len(diff) == 1, diff
+    a, b = diff[0]
+    assert a["path"] == DELEGATE and a["type"] == "diag" and "timeout" not in b
+    assert {k: v for k, v in a.items() if k != "timeout"} == b and a["timeout"] == 3.0
+    assert [k for k in a] == ["path", "type", "node", "name", "timeout"], "the line after its name: line"
+    stop = [u for u in ours["units"] if u["path"] == "/autoware/modes/stop"]
+    assert stop and stop[0]["list"] == [{"type": "link", "link": DELEGATE}], "the stop mode is that unit alone"
+
+
+def test_every_link_of_the_2_1_0_graph_resolves_and_every_diag_unit_is_linked_with_0_53_0s_components():
+    assert _graph_problems(_yaml(_graph2_text())) == []
+
+
+def test_the_kept_graph_with_0_53_0s_components_fails_the_check_on_its_one_dead_link():
+    """The check has teeth: the 1.9.0 runs' graph, loaded on 0.53.0's component files, links the unit 0.53.0 removed."""
+    assert _graph_problems(_yaml(_graph_text())) == ["dead link: /autoware/system/service_log_checker"]
+
+
+@pytest.mark.parametrize("change", ["dead-link", "unlinked-diag", "twice", "files"])
+def test_the_graph_check_names_each_way_a_graph_would_fail_the_load(change):
+    g = _yaml(_graph2_text())
+    if change == "dead-link":
+        g["units"][0]["list"].append({"type": "link", "link": "/autoware/nowhere"})
+        want = ["dead link: /autoware/nowhere"]
+    elif change == "unlinked-diag":
+        for u in g["units"]:
+            u["list"] = [e for e in u.get("list", []) if e.get("link") != DELEGATE]
+        want = ["dead diag: " + DELEGATE]
+    elif change == "twice":
+        g["units"].append({"path": "/autoware/vehicle", "type": "and", "list": [{"type": "link", "link": t} for t in
+                                                                                COMPONENT_UNITS_053["vehicle"]["/autoware/vehicle"] or []]})
+        want = ["defined twice: /autoware/vehicle"]
+    else:
+        g["files"] = g["files"][:-1]
+        want = ["files: %r" % [c + ".yaml" for c in GRAPH_COMPONENTS[:-1]], "dead link: /autoware/vehicle"]
+    assert _graph_problems(g) == want
+
+
+def test_the_2_1_0_graph_header_names_its_source_image_licence_and_both_changes():
+    header = " ".join(ln.lstrip("#").strip() for ln in _header_and_body(_graph2_text())[0])
+    assert IMAGES.get("autoware2", {}).get("index_digest", AW2_INDEX) == AW2_INDEX, "images.json's autoware2 entry is this index"
+    for word in ("autoware_launch 0.53.0", "config/system/diagnostics/autoware-main.yaml", "Apache-2.0", DELEGATE, "timeout: 3.0",
+                 "autoware-carla.yaml", "diagnostic_updater", "$(dirname)", "/autoware/modes/stop", "default of 1.0 seconds",
+                 "Autoware Foundation", "this modified copy is under the same licence", "after its name: line", GRAPH_IMAGE_DIR.rstrip("/"),
+                 "ghcr.io/autowarefoundation/autoware@" + AW2_INDEX, "images.json's autoware2 entry", "sdv_autoware2.launch.xml",
+                 "Autoware 2.1.0"):
+        assert word in header, word
+    assert "that file with two changes and no other" in header
+    assert "0.52.0" not in header and IMAGES["autoware"]["index_digest"] not in header, "the 1.9.0 graph's source"
+
+
+# The words of the 2.1.0 graph's header that hold a digit: the CARLA and Autoware versions, the source's version, the
+# digest, the licence's version, the aggregator's default and the value set, and three names (the file, the launch, the
+# images.json entry).
+HEADER2_DIGIT_WORDS = {"1.0", "2.1.0", "0.53.0", "ghcr.io/autowarefoundation/autoware@" + AW2_INDEX, "Apache-2.0", "2.0", "3.0",
+                       "autoware-main-sdv2.yaml", "sdv_autoware2.launch.xml's", "autoware2"}
+
+
+def test_the_2_1_0_graph_header_holds_no_number_but_its_versions_digest_and_the_two_timeouts():
+    words = " ".join(_header_and_body(_graph2_text())[0]).replace("#", " ").split()
+    found = {w.strip("(),;:") for w in words if re.search(r"[0-9]", w)}
+    found = {w[:-1] if w.endswith(".") and w[:-1] in HEADER2_DIGIT_WORDS else w for w in found}
+    assert found <= HEADER2_DIGIT_WORDS, sorted(found - HEADER2_DIGIT_WORDS)
+
+
+# READ in the 2.1.0 image (autoware_launch 0.53.0's launch files): what each included file declares, and what
+# planning_simulator.launch.xml passes to the includes the new launch takes after it.
+AW_DECLARED_053 = {"map_path", "vehicle_model", "sensor_model", "pointcloud_container_name", "data_path", "planning_setting",
+                   "planning_module_preset", "control_module_preset", "launch_vehicle", "launch_system", "launch_map", "launch_sensing",
+                   "launch_sensing_driver", "launch_localization", "launch_perception", "launch_planning", "launch_control", "launch_api",
+                   "use_sim_time", "vehicle_id", "launch_vehicle_interface", "check_external_emergency_heartbeat", "lanelet2_map_file",
+                   "pointcloud_map_file", "system_run_mode", "launch_system_monitor", "launch_dummy_diag_publisher",
+                   "diagnostic_graph_aggregator_graph_path", "rviz", "rviz_config_name", "rviz_config", "rviz_respawn",
+                   "traffic_light_recognition/use_high_accuracy_detection", "enable_all_modules_auto_mode", "is_simulation"}
+AW_REQUIRED_053 = {"map_path"}
+PS_AW_ARGS_053 = {"map_path", "vehicle_model", "sensor_model", "data_path", "planning_module_preset", "control_module_preset",
+                  "launch_sensing", "launch_localization", "launch_perception", "launch_vehicle_interface", "system_run_mode",
+                  "launch_system_monitor", "launch_dummy_diag_publisher", "diagnostic_graph_aggregator_graph_path", "lanelet2_map_file",
+                  "pointcloud_map_file", "rviz", "rviz_config", "rviz_respawn", "enable_all_modules_auto_mode", "is_simulation"}
+# The simulator component declares nine arguments, none with a default: ROS 2 launch's include counts only its own
+# arguments for them, never a configuration the including scope holds.
+SIM_DECLARED_053 = ["launch_dummy_vehicle", "launch_fault_injection", "localization_sim_mode", "launch_dummy_doors",
+                    "launch_scenario_simulator_v2_adapter", "vehicle_model", "initial_engage_state", "vehicle_info_param_file",
+                    "raw_vehicle_cmd_converter_param_path"]
+# Every argument of perception_simulation.launch.xml has a default.
+PERC_DECLARED_053 = {"perception_config_pkg", "launch_dummy_perception", "perception/enable_detection_failure",
+                     "perception/enable_object_recognition", "perception/enable_object_tracking", "perception/enable_object_prediction",
+                     "perception/enable_elevation_map", "perception/use_base_link_z", "dummy_traffic_light_mode", "launch_occupancy_grid_map",
+                     "occupancy_grid_map_updater", "use_pointcloud_container", "pointcloud_container_name", "use_perception_online_evaluator",
+                     "use_perception_analytics_publisher", "sensing/visible_range", "input/vector_map", "input/obstacle_pointcloud",
+                     "input/raw_pointcloud", "output/traffic_signals", "output/occupancy_grid_map", "output/detected_objects",
+                     "output/tracked_objects", "output/predicted_objects", "laserscan_based_occupancy_grid_map_param_path",
+                     "occupancy_grid_map_updater_param_path", "object_recognition_tracking_multi_object_tracker_data_association_matrix_param_path",
+                     "object_recognition_tracking_multi_object_tracker_input_channels_param_path",
+                     "object_recognition_tracking_multi_object_tracker_node_param_path",
+                     "object_recognition_prediction_map_based_prediction_param_path",
+                     "obstacle_segmentation_ground_segmentation_elevation_map_param_path"}
+PS_PERC_ARGS_053 = ["launch_dummy_perception", "perception/enable_detection_failure", "perception/enable_object_recognition",
+                    "perception/use_base_link_z", "dummy_traffic_light_mode", "sensing/visible_range", "launch_occupancy_grid_map"]
+T2A_DECLARED = {"param_file", "in_odom", "in_twist", "out_accel"}
+# The new launch's values: the simulator component's nine, launch_fault_injection false (planning_simulator.launch.xml's
+# value with scenario_simulation false) and the eight others at the kept launch's; the perception simulation's seven.
+SIM2_ARGS = {"launch_dummy_vehicle": "false", "launch_fault_injection": "false", "localization_sim_mode": "api", "launch_dummy_doors": "false",
+             "launch_scenario_simulator_v2_adapter": "false", "vehicle_model": "sample_vehicle", "initial_engage_state": "true",
+             "vehicle_info_param_file": SIM_UPSTREAM["vehicle_info_param_file"],
+             "raw_vehicle_cmd_converter_param_path": SIM_UPSTREAM["raw_vehicle_cmd_converter_param_path"]}
+PERC2_ARGS = {"launch_dummy_perception": "false", "perception/enable_detection_failure": "true", "perception/enable_object_recognition": "true",
+              "perception/use_base_link_z": "true", "dummy_traffic_light_mode": "empty", "sensing/visible_range": "300.0",
+              "launch_occupancy_grid_map": "true"}
+# The kept launch's simulator arguments 0.53.0's component no longer declares
+SIM_DROPPED_053 = ["launch_dummy_perception", "perception/enable_detection_failure", "perception/enable_object_recognition",
+                   "perception/enable_traffic_light", "dummy_traffic_light_mode", "perception/use_base_link_z", "sensing/visible_range", "data_path"]
+
+
+def test_the_2_1_0_launch_takes_the_kept_autoware_include_and_planning_simulators_arguments():
+    root, kept = _xml(LAUNCH_AW2), _xml(LAUNCH_AW)
+    args = _include_args(_include(root, AW_INCLUDE))
+    assert args == _include_args(_include(kept, AW_INCLUDE)), "the same autoware.launch.xml include"
+    assert set(args) == PS_AW_ARGS_053 | AW_ADDED, set(args) ^ (PS_AW_ARGS_053 | AW_ADDED)
+    assert args["diagnostic_graph_aggregator_graph_path"] == "$(var sdv_graph_path)"
+
+
+def test_the_2_1_0_simulator_include_passes_its_nine_declared_arguments_launch_fault_injection_false_among_them():
+    args = _include_args(_include(_xml(LAUNCH_AW2), SIM_INCLUDE))
+    assert list(args) == SIM_DECLARED_053, list(args)
+    assert args == SIM2_ARGS
+    assert args["launch_fault_injection"] == "false", "passed in the include's own arguments: the load fails without it"
+    kept = _include_args(_include(_xml(LAUNCH_AW), SIM_INCLUDE))
+    assert {k: v for k, v in kept.items() if k in args} == {k: v for k, v in args.items() if k != "launch_fault_injection"}
+    assert [k for k in kept if k not in SIM_DECLARED_053] == SIM_DROPPED_053
+
+
+def test_the_2_1_0_perception_include_passes_planning_simulators_seven_arguments_at_the_kept_values():
+    args = _include_args(_include(_xml(LAUNCH_AW2), PERC_INCLUDE))
+    assert list(args) == PS_PERC_ARGS_053, list(args)
+    assert args == PERC2_ARGS
+    kept = _include_args(_include(_xml(LAUNCH_AW), SIM_INCLUDE))
+    assert {k: kept[k] for k in args if k in kept} == {k: v for k, v in args.items() if k in kept}, "today's perception values"
+    for name in ("perception_config_pkg", "perception/enable_elevation_map", "use_perception_online_evaluator"):
+        assert name not in args, "%s keeps its default" % name
+
+
+def test_every_argument_the_2_1_0_launch_passes_is_declared_and_each_required_one_is_passed():
+    root = _xml(LAUNCH_AW2)
+    for inc, declared, required in ((AW_INCLUDE, AW_DECLARED_053, AW_REQUIRED_053), (SIM_INCLUDE, set(SIM_DECLARED_053), set(SIM_DECLARED_053)),
+                                    (PERC_INCLUDE, PERC_DECLARED_053, set()), (T2A_INCLUDE, T2A_DECLARED, set())):
+        args = set(_include_args(_include(root, inc)))
+        assert args <= declared, (inc, args - declared)
+        assert required <= args, (inc, required - args)
+    assert len(AW_DECLARED_053) == 35 and len(SIM_DECLARED_053) == 9
+
+
+def test_the_2_1_0_launch_passes_the_kept_simulators_dropped_arguments_to_the_perception_include_or_nowhere():
+    root = _xml(LAUNCH_AW2)
+    perc = _include_args(_include(root, PERC_INCLUDE))
+    sim = _include(root, SIM_INCLUDE)
+    for name in SIM_DROPPED_053:
+        assert name not in _include_args(sim), name
+        users = [a for a in root.iter("arg") if a.get("name") == name]
+        assert all(_parents(root)[a].get("file") in (PERC_INCLUDE, AW_INCLUDE) for a in users), name
+        assert name in perc or name not in PERC_DECLARED_053, name
+    assert "perception/enable_traffic_light" not in LAUNCH_AW2.read_text(encoding="utf-8"), "no 0.53.0 file declares it"
+
+
+def test_the_2_1_0_launchs_lets_arguments_groups_and_four_includes():
+    root = _xml(LAUNCH_AW2)
+    assert [(a.get("name"), a.get("default")) for a in root.findall("arg")] == [("map_path", None), ("sdv_graph_path", AW_GRAPH_DEFAULT)]
+    lets = [(e.get("name"), e.get("value")) for e in root.findall("let")]
+    assert lets == [(e.get("name"), e.get("value")) for e in _xml(LAUNCH_AW).findall("let")]
+    assert not list(root.iter("node")) and len(list(root.iter("include"))) == 4
+    parents = _parents(root)
+    incs = [_include(root, f) for f in (AW_INCLUDE, SIM_INCLUDE, PERC_INCLUDE, T2A_INCLUDE)]
+    groups = [parents[i] for i in incs]
+    assert [c.tag for c in root] == ["arg", "arg", "let", "let", "let", "group", "group", "group", "group"], [c.tag for c in root]
+    assert [c for c in root if c.tag == "group"] == groups, "one group each, in this order"
+    assert groups[0].get("scoped") == "false" and [c for c in groups[0]] == [incs[0]], "planning_simulator.launch.xml's form"
+    assert all(g.get("scoped") in (None, "true") for g in groups[1:])
+    assert all(set(g.attrib) <= {"scoped"} for g in groups) and all(set(i.attrib) == {"file"} for i in incs), "no condition on a group or an include"
+    assert [c.tag for c in groups[3]] == ["set_parameter", "include"], "sim time set ahead of twist2accel, nothing else in its group"
+    assert [c for c in groups[1]] == [incs[1]]
+    assert [c.tag for c in groups[2]] == ["set_parameter"] * 3 + ["include"], "the prediction's three set ahead of the perception include"
+    assert _include_args(incs[3]) == _include_args(_include(_xml(LAUNCH_AW), T2A_INCLUDE))
+    assert [(s.get("name"), s.get("value")) for s in groups[3].findall("set_parameter")] == [("use_sim_time", "true")]
+
+
+# map_based_prediction's lane_change_path_suppression block, at the node's own defaults in the 2.1.0 image: 0.53.0's
+# autoware_perception_config yaml for the node lacks the block the node declares, so the node aborts at start without it
+# (the project's local notes, not in this tree).
+PREDICTION2_PARAMS = [("lane_change_path_suppression.enable", "true"), ("lane_change_path_suppression.keep_when_lane_ends", "true"),
+                      ("lane_change_path_suppression.lane_end_rescue_time_horizon", "5.0")]
+
+
+def test_the_2_1_0_perception_group_alone_sets_map_based_predictions_three_missing_parameters_and_1_9_0s_launch_does_not():
+    """The perception group alone sets the three, ahead of its include and nowhere else in the file. A set_parameter
+    reaches every node launched after it in the file, though its group is scoped, so twist2accel's node is handed them
+    too and leaves them unused, as the header says (the form only; not read on a running graph)."""
+    root = _xml(LAUNCH_AW2)
+    perc = _parents(root)[_include(root, PERC_INCLUDE)]
+    assert perc.get("scoped") in (None, "true"), "the perception group is written scoped, as the header says"
+    sets = perc.findall("set_parameter")
+    assert [(s.get("name"), s.get("value")) for s in sets] == PREDICTION2_PARAMS
+    assert all(set(s.attrib) == {"name", "value"} for s in sets)
+    assert list(perc).index(_include(root, PERC_INCLUDE)) == len(sets), "set ahead of the include"
+    named = [s for s in root.iter("set_parameter") if "lane_change" in (s.get("name") or "")]
+    assert named == sets and not root.findall("set_parameter"), "in the perception group only, none at the root"
+    assert hashlib.sha256(LAUNCH_AW.read_bytes()).hexdigest() == KEPT_SHA256[LAUNCH_AW]
+    for other in sorted((CARLAIF / "launch").glob("*.launch.xml")):
+        if other != LAUNCH_AW2:
+            assert "lane_change_path_suppression" not in other.read_text(encoding="utf-8"), "no other launch is given them: " + other.name
+    text = LAUNCH_AW2.read_text(encoding="utf-8")
+    header = " ".join(text[:text.index("<launch>")].split())
+    for words in ("map_based_prediction", "0.53.0", "In 0.53.0,", "lane_change_path_suppression", "the node's own defaults", "aborts at start",
+                  "lacks the lane_change_path_suppression block",
+                  "The three reach every node launched after them in this file, twist2accel's included"):
+        assert words in header, words
+    assert "no other component is given them" not in header, "the form alone does not show what a running graph hands out"
+    paras = [" ".join(p.split()) for p in text[:text.index("<launch>")].split("\n\n")]
+    perc_para = [p for p in paras if p.startswith("The perception simulation is included")]
+    assert len(perc_para) == 1 and perc_para[0].endswith("No upstream launch or parameter file is changed."), "the perception paragraph's last"
+    rows = {ln.split("|")[1].strip(): ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `")}
+    assert "`map_based_prediction`" in rows["`launch/sdv_autoware2.launch.xml`"]
+    assert "three `lane_change_path_suppression`" in rows["`launch/sdv_autoware2.launch.xml`"]
+    paras2 = [" ".join(p.split()) for p in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n\n")]
+    aw2_para = [p for p in paras2 if p.startswith("`sdv_autoware2.launch.xml` is the same Autoware side")]
+    assert len(aw2_para) == 1 and re.search(r"`map_based_prediction`[^.]*0\.53\.0[^.]*lacks", aw2_para[0]), "the 2.1.0 paragraph says why"
+
+
+def test_the_2_1_0_launch_passes_graph_path_to_the_include_alone_and_keeps_the_preflight_checks():
+    root = _xml(LAUNCH_AW2)
+    users = [e for e in root.iter() for v in e.attrib.values() if "$(var sdv_graph_path)" in v]
+    assert len(users) == 1 and users[0].get("name") == "diagnostic_graph_aggregator_graph_path"
+    text = LAUNCH_AW2.read_text(encoding="utf-8")
+    assert text.count("autoware-main.yaml") == 1 and "autoware-main-sdv2.yaml" in text, "upstream's graph as the default; ours named"
+    for el in root.iter():
+        n, v = el.get("name") or "", el.get("value")
+        if "rviz" in n and n not in ("rviz_config", "rviz_respawn", "rviz_initial_pose_auto_fix_target"):
+            assert str(v).lower() == "false", n
+    for word in ("use_e2e_planning", "launch_simulator_interface", "e2e_simulator.launch", "use_control_command_gate"):
+        assert word not in text, word
+    assert "\r" not in text and all(ord(c) < 128 for c in text)
+
+
+# The kept files, by sha256: the 1.9.0 runs' launch and graph and the licence text, and the e2e glue, which the
+# upgrade leaves unchanged.
+KEPT_SHA256 = {CARLAIF / "launch" / "sdv_autoware.launch.xml": "f69b44554be7fe352641e2d2ef4d562f7327a32852a2a565d0187093164efddf",
+               CARLAIF / "config" / "autoware-main-sdv.yaml": "7a7244e5690706db336cdbeb72a897f9f7f3d3351284644b8f41f9b360c506ab",
+               CARLAIF / "config" / "LICENSE-Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+               REPO / "sdv" / "carla10" / "launch" / "sdv_state10.launch.py":
+                   "009dc5cc4df7760d2187592ffba513793afac8503b63757141a770a96fdd4f5e"}
+
+
+@pytest.mark.parametrize("path", list(KEPT_SHA256), ids=lambda p: p.name)
+def test_the_kept_launch_graph_licence_and_e2e_glue_are_byte_identical(path):
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == KEPT_SHA256[path]
+
+
+def test_the_carla10_readme_names_the_2_1_0_base_by_its_entry_and_the_venvs_python():
+    text = (REPO / "sdv" / "carla10" / "README.md").read_text(encoding="utf-8")
+    para = [p for p in text.split("\n\n") if p.startswith("`build_image.py build --wheels DIR")]
+    assert len(para) == 1
+    flat = " ".join(para[0].replace("`", "").split())
+    for words in ("Autoware's Jazzy 2.1.0 image", "images.json's autoware2.amd64.manifest_digest", "by autoware2's index digest",
+                  "never pulled", "/opt/autoware-venv", "first on PATH", "/usr/bin/python3", "--pull=false", "--network=none"):
+        assert words in flat, words
+    assert "Jazzy 1.9.0" not in text and "universe-jazzy" not in text, "no 1.9.0 base and no store tag named"
+
+
+# =================================================================================================================
 # The sensor mapping (2.4)
 # =================================================================================================================
 
@@ -2234,8 +2685,8 @@ def test_no_module_here_shares_a_name_with_a_module_ci_type_checks_beside_it():
 
 
 CARLAIF_FILES = ["Dockerfile", "README.md", "build_image.py", "clock_sampler.py", "config/LICENSE-Apache-2.0.txt", "config/autoware-main-sdv.yaml",
-                 "config/sensor_mapping_sdv.yaml", "empty_cloud.py", "launch/sdv_autoware.launch.xml", "launch/sdv_carla.launch.xml",
-                 "pin.json", "pubcheck.py", "wheel.lock"]
+                 "config/autoware-main-sdv2.yaml", "config/sensor_mapping_sdv.yaml", "empty_cloud.py", "launch/sdv_autoware.launch.xml",
+                 "launch/sdv_autoware2.launch.xml", "launch/sdv_carla.launch.xml", "pin.json", "pubcheck.py", "wheel.lock"]
 
 
 def test_the_directory_holds_2_2s_files_and_no_file_of_the_pins_tree():
@@ -2279,4 +2730,81 @@ def test_licences_names_the_vendored_graph_its_source_and_apache_2_0_in_one_row(
     assert "the changes stated in its header" in use, use
     assert (LICENCES.parent / "carlaif" / "config" / "autoware-main-sdv.yaml").is_file()
     opening = " ".join(text.split("\n\n")[1].split())
-    assert "are not vendored here; one third-party file is vendored, modified, and has its own row below" in opening, opening
+    assert ("one third-party file is vendored, modified, in two versions, each with its own row below "
+            "(Autoware's diagnostic graph, autoware_launch 0.52.0 and 0.53.0)") in opening, opening
+    assert "Except for the two vendored diagnostic graph rows below, every licence cell" in " ".join(text.split())
+
+
+def test_licences_names_the_vendored_0_53_0_graph_under_the_same_licence_file_in_one_row_after_the_2_1_0_image():
+    text = LICENCES.read_text(encoding="utf-8")
+    rows = [ln for ln in text.split("\n") if ln.startswith("| ") and "carlaif/config/autoware-main-sdv2.yaml" in ln]
+    assert len(rows) == 1, rows
+    lines = text[text.index("## Catalogues, images and source inputs"):text.index("## Locked Python distributions")].split("\n")
+    assert rows[0] in lines, "the row is in the inputs' table"
+    cells = [c.strip() for c in rows[0].strip().strip("|").split("|")]
+    assert len(cells) == 4, cells
+    source, pin, licence, use = cells
+    assert source == "autoware_launch `config/system/diagnostics/autoware-main.yaml`", source
+    assert "0.53.0" in pin and "2.1.0" in pin and "[images.json](stack/images.json)" in pin and "0.52.0" not in pin, pin
+    assert licence.startswith("Apache-2.0") and "declared as Apache License 2.0" in licence, licence
+    assert "[licence text](carlaif/config/LICENSE-Apache-2.0.txt)" in licence and "ships no NOTICE" in licence, licence
+    assert use.startswith("Vendored, modified, at [carlaif/config/autoware-main-sdv2.yaml](carlaif/config/autoware-main-sdv2.yaml)")
+    assert "the changes stated in its header" in use and "Autoware 2.1.0" in use, use
+    image = [i for i, ln in enumerate(lines) if ln.startswith("| Autoware universe / ROS Jazzy | 2.1.0;")]
+    assert len(image) == 1 and lines.index(rows[0]) == image[0] + 1, "straight after the 2.1.0 image's row"
+
+
+def test_notice_names_both_vendored_graphs_outside_mit_and_the_one_apache_licence_file():
+    """NOTICE's scope note says which files the MIT License does not cover: with the 0.53.0 copy vendored beside the
+    0.52.0 one, both graphs by their paths, and the one Apache-2.0 text they share."""
+    text = (REPO / "NOTICE").read_text(encoding="utf-8")
+    joined = " ".join(text.split())
+    assert "Two files are not covered by the MIT License:" in joined and "One file is not covered" not in joined, joined
+    scope = joined[joined.index("Two files are not covered by the MIT License:"):]
+    for path in ("`sdv/carlaif/config/autoware-main-sdv.yaml`", "`sdv/carlaif/config/autoware-main-sdv2.yaml`",
+                 "`sdv/carlaif/config/LICENSE-Apache-2.0.txt`"):
+        assert path in scope, path
+    assert "versions 0.52.0 and 0.53.0 of the same file" in scope and "Apache License, Version 2.0" in scope, scope
+    for rel in ("sdv/carlaif/config/autoware-main-sdv.yaml", "sdv/carlaif/config/autoware-main-sdv2.yaml",
+                "sdv/carlaif/config/LICENSE-Apache-2.0.txt"):
+        assert (REPO / rel).is_file(), rel
+
+
+def test_licences_has_a_2_1_0_autoware_row_naming_carla10_and_the_1_9_0_row_no_longer_names_it():
+    text = LICENCES.read_text(encoding="utf-8")
+    aws = [ln for ln in text.split("\n") if ln.startswith("| Autoware universe / ROS Jazzy |")]
+    assert len(aws) == 2, aws
+    old, new = aws
+    assert old.startswith("| Autoware universe / ROS Jazzy | 1.9.0; index `%s`" % IMAGES["autoware"]["index_digest"]), old
+    # the images still built on 1.9.0: rosvss and carlaif; ctlcpp moved to 2.1.0 with the Autoware 2.x upgrade
+    assert "carla10" not in old and "as rosvss/carlaif's image base" in old, "the 1.9.0 row keeps the images still built on it"
+    assert "ctlcpp" not in old and "C++ claim node" not in old, old
+    assert new.startswith("| Autoware universe / ROS Jazzy | 2.1.0; index `%s`" % AW2_INDEX), new
+    assert "[images.json](stack/images.json)" in new and "`autoware2`" in new and "carla10" in new, new
+    cells = [c.strip() for c in new.strip().strip("|").split("|")]
+    assert len(cells) == 4 and cells[2] == "to be confirmed, per package" and "no image vendored" in cells[3], cells
+    assert "carla10's client image base" in cells[3], cells[3]
+    assert "as ctlcpp's image base (the C++ claim node links its rclcpp, std_msgs, nav_msgs and autoware_control_msgs)" \
+        in cells[3], cells[3]
+    for word in ("rosvss", "carlaif", "arm64 pulled"):
+        assert word not in cells[3], word
+    lines = text.split("\n")
+    assert lines.index(new) == lines.index(old) + 2, "after the 1.9.0 image's row and its graph's"
+
+
+def test_the_readmes_file_table_says_what_the_two_2_1_0_files_are():
+    rows = {ln.split("|")[1].strip(): ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `")}
+    launch, graph = rows["`launch/sdv_autoware2.launch.xml`"], rows["`config/autoware-main-sdv2.yaml`"]
+    for words in ("Autoware 2.1.0", "`launch_fault_injection` false", "perception simulation", "`twist2accel`"):
+        assert words in launch, words
+    for words in ("Autoware 2.1.0", "0.53.0", "Apache-2.0", "`sdv_graph_path`", "`timeout: 3.0`"):
+        assert words in graph, words
+    text = (CARLAIF / "README.md").read_text(encoding="utf-8")
+    launches = " ".join(text[text.index("\n## The launches\n"):text.index("\n## The checks")].split())
+    for words in ("`sdv_autoware2.launch.xml`", "`launch_fault_injection` false", "`perception_simulation.launch.xml`",
+                  "`autoware-main-sdv2.yaml`", "byte for byte", "for 1.9.0 only"):
+        assert words in launches, words
+    shown = " ".join(text[text.index("\n## What this does NOT show\n"):].split())
+    assert ("that the second launch or graph meets any of Autoware 2.1.0's load rules but those the tests mirror "
+            "(the tests read the files and run no launch or loader)") in shown
+    assert "the two modified diagnostic graphs" in text
