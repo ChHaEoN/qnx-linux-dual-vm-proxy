@@ -3,7 +3,7 @@
 A study of a QNX safety partition beside Linux, across three boards and a cloud twin: a Jetson Orin Nano runs the
 ADAS side on Linux, a Raspberry Pi 4 runs the QNX Hypervisor with a QNX and a Linux guest, and a
 Raspberry Pi 5 runs Android Automotive. Earlier, QNX SDP 8.0 ran beside Linux on the Orin as a KVM guest with a
-safety monitor; those outcomes stand. Nothing here is certified, and no measured result is published (see
+safety monitor. Nothing here is certified, and no measured result is published (see
 [Limits](#limits-and-results-policy)).
 
 <!-- The Phase badge is generated from the Status table by scripts/ci/render_badges.py and checked by
@@ -21,17 +21,16 @@ safety monitor; those outcomes stand. Nothing here is certified, and no measured
 
 ## What runs on it
 
-- **Jetson Orin Nano.** Linux (L4T) on the metal with the GPU runs Autoware's planning simulator, the SDV stack and a
+- **Jetson Orin Nano.** Linux (L4T) runs natively with GPU access and hosts Autoware's planning simulator, the SDV stack and a
   vision-language model.
 - **Raspberry Pi 4.** The QNX Hypervisor 8.0, built from QNX's public
-  [Pi 4 sample](https://gitlab.com/qnx/hypervisor/getting-started) with the project's changes, hosts a QNX and a Linux
-  guest at once. The Linux guest boots on a virtual GICv2 from the project's guest configuration, and the QNX guest
+  [Pi 4 sample](https://gitlab.com/qnx/hypervisor/getting-started) with the project's changes, hosts QNX and Linux
+  guests concurrently. The Linux guest boots on a virtual GICv2 from the project's guest configuration, and the QNX guest
   reaches it over virtio-net. The safety monitor's guest image is built and has not yet run.
 - **Raspberry Pi 5.** Android Automotive (AAOS 17), built from source, boots natively with its GPU through Mesa's V3D
   driver. Over the boards' switch, its reference vehicle HAL answers a property set from its debug command.
 
-The three boards share one switch with no uplink and have not yet run together, and no exchange
-between them has run.
+The three boards share one switch with no uplink. Joint operation and communication between boards remain untested.
 
 Under the earlier arrangement, QNX SDP 8.0 booted as a KVM guest beside L4T on the Orin, and its monitor judged the
 model's answers with a liveness deadline, Autoware's control commands and VSS vehicle signals, over TCP, UDP, SOME/IP
@@ -46,7 +45,9 @@ and shared memory; the same image booted on AWS bare-metal Arm instances as a te
 | The earlier partition: QEMU with KVM on L4T hosting the QNX guest, with a `startup-qemu-virt` rebuilt from board source | [`orin-native/`](orin-native/), [`scripts/orin/`](scripts/orin/) |
 | The safety monitor: pure POSIX C, ACCEPT or REJECT with a named reason for each claim in a fixed frame, plus a liveness deadline | [`ipc-test/qnx-safety-monitor/`](ipc-test/qnx-safety-monitor/) |
 | IPC across the boundary: TCP and UDP over virtio-net; shared memory over `ivshmem`, polled or notified (virtio console, doorbell, MSI-X through the GIC ITS); SOME/IP with vsomeip; a Cyclone DDS variant | [`ipc-test/`](ipc-test/), [`orin-native/someip/`](orin-native/someip/) |
-| The SDV slice: a VSS contract generated from pinned inputs, a claim bridge and claim node, a CARLA 1.0 path over its native ROS 2 interface, recorded and replayed under a monitor profile of its own, a first app, digest-pinned containers with an OTA updater, a minimal AWS IoT twin, a lane claim kind, and a std-only Rust port of the kind 4 codec | [`sdv/`](sdv/) |
+| SDV data and claims: a VSS contract from pinned inputs, a claim bridge and node, lane claims, and a standard-library-only Rust kind 4 codec | [`sdv/`](sdv/) |
+| SDV simulation and app: CARLA 1.0 via native ROS 2, recording and replay with a dedicated monitor profile, and a first app | [`sdv/`](sdv/) |
+| SDV deployment and cloud: digest-pinned containers, an OTA updater, and a minimal AWS IoT twin | [`sdv/`](sdv/) |
 | An edge-AI service on the Linux side: a resident vision-language model on the GPU | [`orin-native/edge-llm/`](orin-native/edge-llm/) |
 | A measurement method with pre-registered predictions per harness | [measurement-design.md](docs/measurement-design.md) |
 | Bare-metal AWS tooling for test sessions | [`scripts/aws/`](scripts/aws/) |
@@ -71,14 +72,17 @@ and shared memory; the same image booted on AWS bare-metal Arm instances as a te
 
 ✅ closed · 🟡 in progress · ⬜ not started
 
+Results for closed phases are held locally under the [results policy](#limits-and-results-policy).
+Closing a phase does not imply that all its targets were met.
+
 | Phase | Status | Where to read |
 |---|---|---|
 | **0** — Bootstrap, BSP research, twin re-scope | ✅ closed | [bsp-selection.md](docs/bsp-selection.md) |
-| **1** — Cloud twin bring-up: QHV `qvm` + QNX guest under TCG | ✅ closed as A1 history; results held locally | [ADR-002](docs/phase2-topology-decision.md) |
-| **2** — Cloud twin IPC + latency | ✅ closed as A1 history; results held locally | [digital-twin-design.md](docs/digital-twin-design.md) |
-| **3** — Hardware twin port (Orin Nano) | ✅ closed as A2 history; results held locally | [orin-port.md](docs/orin-port.md) |
-| **3b** — Native QNX on the Orin, then A6 | ✅ closed as A4-A6 history; results held locally | [the plan](docs/orin-native-port-plan.md) |
-| **4** — Twin diff + DRIVE OS comparison | ✅ closed; results held locally | [drive-os-comparison.md](docs/drive-os-comparison.md) |
+| **1** — Cloud twin bring-up: QHV `qvm` + QNX guest under TCG | ✅ closed as A1 history | [ADR-002](docs/phase2-topology-decision.md) |
+| **2** — Cloud twin IPC + latency | ✅ closed as A1 history | [digital-twin-design.md](docs/digital-twin-design.md) |
+| **3** — Hardware twin port (Orin Nano) | ✅ closed as A2 history | [orin-port.md](docs/orin-port.md) |
+| **3b** — Native QNX on the Orin, then A6 | ✅ closed as A4-A6 history | [the plan](docs/orin-native-port-plan.md) |
+| **4** — Twin diff + DRIVE OS comparison | ✅ closed | [drive-os-comparison.md](docs/drive-os-comparison.md) |
 | **5** — FuSa & Cybersecurity overlay | ⬜ not started as a dedicated phase | [fusa/](docs/fusa/), [cyber/](docs/cyber/) |
 | **6** — Polish, public README | 🟡 in progress | — |
 | **7** _(stretch)_ — Multi-SoC / domain convergence | 🟡 in progress: three boards, each run on its own; not yet together | [architecture.md](docs/architecture.md#three-boards) |

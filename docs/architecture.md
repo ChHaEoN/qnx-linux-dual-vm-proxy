@@ -1,16 +1,17 @@
 # Architecture
 
-The structural picture: what is being proxied, the three boards of the current
-direction, the earlier arrangements and how each was put together, and what the
-IPC path physically is on each one.
+The reference pattern, current three-board setup, earlier architectures and their IPC paths.
+
+Evaluation records are held locally under NC QDL v7 clause 4.6(i); see the
+[results policy](../README.md#limits-and-results-policy). Nothing here is certified
+or constitutes a safety case; QNX SDP 8.0 is not QNX OS for Safety.
 
 - The **three boards** — the Orin, a Raspberry Pi 4 and a Raspberry Pi 5 on one
   switch, with the cloud twin — are in [Three boards](#three-boards), with the
   system picture [architecture.png](architecture.png). The earlier A6
   arrangement's layered picture is [a6-layers.png](a6-layers.png).
 - The **verdicts** — what this validates against DRIVE OS and what it cannot —
-  are in [drive-os-comparison.md](drive-os-comparison.md). There is one
-  comparison table in this repo and it lives there.
+  are in [drive-os-comparison.md](drive-os-comparison.md). That document holds the comparison table.
 - The **twin methodology** is in [digital-twin-design.md](digital-twin-design.md).
 - The **architecture table**, with dates and sources for every version, is in
   [the plan](orin-native-port-plan.md#architecture-versions).
@@ -45,7 +46,7 @@ beside a Linux guest is the pattern this project proxies, not a documented
 DRIVE OS configuration; DRIVE OS is the reference for the pieces
 [drive-os-comparison.md](drive-os-comparison.md) compares one by one.
 
-Three things make that real and are absent here: a **certified** Type-1
+Three reference features are absent here: a **certified** Type-1
 partitioner enforcing mixed-criticality isolation, **FSI lockstep and camera
 ingest** in the hardware, and an IPC path that is **shared memory between VMs,
 with a notification mechanism, not a network**. (A6's `ivshmem` slot was
@@ -79,23 +80,18 @@ boards are separate machines on one Ethernet switch with no uplink.
                            Ethernet switch, no uplink
 ```
 
-**Jetson Orin Nano.** L4T on the metal keeps the GPU and runs the ADAS side:
+**Jetson Orin Nano.** L4T runs natively with GPU access and hosts the ADAS side:
 Autoware's planning simulator, the SDV stack and a vision-language model. QNX no
 longer runs on the Orin; [A6](#a6--the-earlier-arrangement-qnx-as-a-kvm-guest-on-the-orin)
-below is the earlier arrangement in which it did. The Orin has not yet run on
-the boards' switch.
+describes the earlier arrangement.
 
 **Raspberry Pi 4.** The QNX Hypervisor 8.0 host boots on the Pi 4 from an image
 the project builds on the PC from QNX's public
 [Pi 4 sample](https://gitlab.com/qnx/hypervisor/getting-started), with the
 project's changes; the host is hardened with its own credentials, no remote
-target agent and a static address. A QNX guest boots under it. A Linux guest, a
-kernel built by the project, boots under it on a virtual GICv2 interrupt
-controller that the project's guest configuration presents. Both guests run at
-once, and the QNX guest reaches the Linux guest over virtio-net. None of the
-sample's files, the build files or the images are in this repo. What it does not
-show: the safety monitor has not yet run in the QNX guest (its guest image is
-built, never booted); the result is functional only, with no timing (see
+target agent and a static address. It boots QNX and Linux guests concurrently. The project builds the Linux
+kernel and configures its virtual GICv2 interrupt controller, and the QNX guest reaches the Linux guest over virtio-net. None of the
+sample's files, the build files or the images are in this repo. Validation is functional only, with no timing (see
 [A4 and A5](#a4-and-a5--the-hypervisor-on-silicon-and-why-it-is-not-the-direction));
 no shared memory between the guests is claimed; this QNX Hypervisor is
 uncertified, and no GPU use is claimed on the Pi 4.
@@ -111,21 +107,19 @@ board value is the board's own, read from its VHAL's debug command over adb, and
 an unset value refuses the form. Driven from the build PC over the boards'
 switch, the board form's start check and its file mode ran on the Pi 5, its live
 mode ran beside a demo replay, and its sink reconnected after one restart of the
-adb server and after one reboot of the board. What it does not show: not every
-term of those runs was read, and what was not is not claimed; the reboot case
-relied on the board's address restored by hand; the Orin's SDV stack has not
-driven the board; nothing partitions AAOS from QNX; no real head unit, vehicle
-network or Google services are involved.
+adb server and after one reboot of the board. Validation covers only the observed parts of those runs; the reboot case
+required manual restoration of the board's address. AAOS has no partition
+boundary with QNX, and no real head unit, vehicle network or Google services
+are involved.
 
 **Not yet run:** the Orin and the Pi 4 on the boards' switch; the twin fed from
 the Orin; the three boards at once; any exchange between boards, the
 Orin's claims to the Pi 4's QNX guest among them; the safety monitor in a Pi 4
-QNX guest; the Orin's SDV stack driving the Pi 5's VHAL. The picture draws these
+QNX guest (its image is built but has never booted); the Orin's SDV stack driving the Pi 5's VHAL. The picture draws these
 dashed.
 
 **How it relates to the pattern proxied.** On the Pi 4 a QNX guest and a Linux
-guest share one SoC under a Type-1 hypervisor, which is the pattern's shape —
-uncertified and with no GPU use claimed. The ADAS side that the
+guest share one SoC under a Type-1 hypervisor, matching the pattern's topology within the limits above. The ADAS side that the
 pattern puts in the Linux partition now runs on a separate board, so the
 Orin-to-Pi-4 path, once it runs, crosses a switch between machines, not a
 partition boundary. An ADAS board beside a board running AAOS echoes the
@@ -138,11 +132,9 @@ property.
 
 ## A6 — the earlier arrangement: QNX as a KVM guest on the Orin
 
-A6 was the arrangement on the Orin until the direction moved the QNX partition
-to the Pi 4 (2026-12-04). What ran under it stays true as stated here and in
-README, in the past tense; QNX no longer runs on the Orin.
+A6 ran on the Orin until the QNX partition moved to the Pi 4 on 2026-12-04.
 
-Linux was on the metal and kept the GPU. QNX was a KVM guest beside it. The
+Linux ran natively and owned the GPU. QNX was a KVM guest beside it. The
 boundary was real hardware EL2/EL1, but **the supervisor was Linux**: there was
 no Type-1 layer, because QHV needs EL2 and ARM KVM does not nest on A78AE.
 
@@ -211,8 +203,8 @@ under it (M3), then a stock Linux kernel (S1-F), then both at once (B5).
  └──────────────────────────────────────────────────────────┘
 ```
 
-**Every rung's record is held locally** under NC QDL v7 4.6(i). It is not
-withdrawn — it stopped being the direction because **under it no OS can use the GPU** on Tegra234: the iGPU has
+The A4/A5 records remain held locally. This approach was superseded because
+**no OS under it can use the GPU** on Tegra234: the iGPU has
 no SMMU stream ID, and its clock, reset and power go through BPMP, for which
 QNX has no client driver. That is about the Orin: the QNX Hypervisor of the current
 direction runs on the Pi 4 ([Three boards](#three-boards)).
