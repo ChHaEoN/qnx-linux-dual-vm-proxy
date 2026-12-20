@@ -1,0 +1,5 @@
+body{margin:0;font:18px/1.5 sans-serif;background:#10181f;color:#e8f0f4}
+main{max-width:34em;margin:2em auto;padding:0 1em}
+h1{font-size:1.4em}small{color:#9fb3c0;font-weight:normal}
+dl{display:grid;grid-template-columns:9em 1fr;gap:.4em 1em}dt{color:#9fb3c0}dd{margin:0;font-variant-numeric:tabular-nums}
+.missing{color:#ff917f}.live{color:#7ce6ce}
