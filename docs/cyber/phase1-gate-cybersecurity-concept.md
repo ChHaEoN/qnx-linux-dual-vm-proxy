@@ -4,6 +4,9 @@
 > illustrative; a real programme would have a far more developed
 > key-management story.**
 
+> Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to the boot.
+
 **Discipline / role:** Cyber-Design (ISO/SAE 21434 §9 Cybersecurity
 Concept; §10 product-development requirement decomposition).
 **Date:** 2026-06-11.
@@ -11,6 +14,7 @@ Concept; §10 product-development requirement decomposition).
 the **Phase-1 Gate Addendum (2026-06-11)** in
 [../tara/phase1-cloud-tara.md](../tara/phase1-cloud-tara.md) (threats
 **T29–T34**, assets **A12–A17**, open questions **OQ-11…OQ-16**).
+§6 (2026-12-20) adds goals for T35–T50 of the TARA's three-board addendum.
 
 This artefact **designs** mitigations for threats already found by
 Cyber-Analysis. It does **not** find new threats (that was the TARA's
@@ -49,7 +53,7 @@ one or more TCRs against each:
 
 - TARA gate addendum AA–AH: boundary delta, assets A12–A17, threats
   T29–T34, risk table AE, open questions OQ-11…OQ-16.
-- The as-built boot log `qhv-tcg-host-and-guest-boot.log` is held locally
+- The as-built boot log `qhv-tcg-host-and-guest-boot.log` is not given here
   (NC QDL v7 4.6(i)); this concept cites no outcome from it.
 - [security-model.md](../security-model.md) §3 secure-boot gap table
   (currently "Guest IPL signature check: No") and §4 NCEULA audit.
@@ -525,3 +529,36 @@ FuSa-Analysis** (do not resolve unilaterally):
 3. **TCR-HYP-001 / T30** — least-vdev minimisation must not strip a
    safety-relevant device; agree the vdev list with FuSa-Design.
 ```
+
+---
+
+## 6. Three-board addendum (2026-12-20): goals only
+
+> **Study-level only; not 21434 evidence.** No TCR is written for these
+> threats yet: this section names a goal per threat and the project mechanism
+> that stands against it, so the gap is visible.
+
+The TARA's [three-board addendum](../tara/phase1-cloud-tara.md#three-board-addendum-2026-12-20--the-switch-updates-and-the-cloud-link)
+adds threats **T35–T50** for the three boards on one switch, the update paths,
+the cloud link, the boards' time and S-CORE's files. The TCRs of §3 cover T29–T34 only.
+
+| Threat | Cybersecurity goal | What stands against it now | Gap |
+|---|---|---|---|
+| T35, T37 | A value the cluster or the cockpit shows comes from the Orin, unaltered | the feed's drop and order rules | no sender authentication on the switch (OQ-17) |
+| T36 | A flood on the switch does not take the cluster's feed away | none against the flood; the cluster shows NO DATA, not an old value | no rate limit or port separation on the Pi 4 |
+| T38 | Only an authorised party writes the Pi 5's VHAL and payload slots | the bridge's refusals bound what the bridge writes | adb root on a development build (OQ-18) |
+| T39 | A compromise from the cloud link does not reach the switch | none | no filtering between the Orin's link and the switch (OQ-20) |
+| T40 | Only the owner can release an image | the release kind needs a cloud gate's PASS record; one ledger per key and kind | the key is a file on the build PC (OQ-19) |
+| T41 | No older or expired release runs | a sequence per kind; an expiry; test statements refused while a release is installed | a freeze within a statement's validity; the Pi 5's verifier checks neither sequence nor expiry |
+| T42 | Only an image the manifest lists or a statement names runs on the Orin | the digest in the manifest or the signed statement | the Pi 4's guest has no statement (T48) |
+| T43 | An interrupted or failing update leaves a known app running | the Orin and the Pi 4's guest: journal, reconcile, rollback; the Pi 5: a trial start and two fallbacks | no OS image is updated or protected by slots |
+| T44 | The cloud cannot make the vehicle run or show what the owner did not release or allow | an image must still be listed in the manifest or named in a statement; allowlisted, range-checked cockpit keys; a local change wins; the cockpit part off by default | desired documents are unsigned (OQ-21) |
+| T45, T46 | The twin holds only what the vehicle sent, and only allowlisted signals | mutual TLS; the frozen allowlist | device credentials are files on the Orin |
+| T47 | One foothold does not reach all three boards | none | the build PC on the switch (OQ-22) |
+| T48 | Only the owner can change what the Pi 4's guest runs | SSH access by key; images named by digest in the manifest | the updates are not signed (OQ-23) |
+| T49 | The boards' time cannot be set by another host | the clients take time from the Orin's address only | NTP has no authentication (OQ-24) |
+| T50 | Only the feed's own processes write the feed inside a board | none | S-CORE's files are open to every local user (OQ-25) |
+
+What this section does not show: that any mechanism named holds against an
+attacker, or that the goals are complete. Cyber-Verification has not run
+against any of them.

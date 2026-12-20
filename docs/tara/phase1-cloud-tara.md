@@ -3,6 +3,9 @@
 > **Study-level only; not 21434 evidence. TARA here is illustrative,
 > not the work-product a real programme would audit.**
 
+> Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to the boot.
+
 Owner: Cyber-Analysis Agent. Scope: Phase 1 cloud-twin bring-up
 (QNX SDP 8.0 aarch64 IFS + Ubuntu 22.04 cloudimg under QEMU/KVM
 on AWS Graviton, with virtio-net IPC over `br0` + `tap-qnx` +
@@ -638,7 +641,7 @@ T23 (AV quarantines IFS mid-build) is the most novel addition — it is a *non-m
 
 This addendum reconciles the Phase-1 TARA with what was **actually
 built** at the Phase-1 gate (the 2026-06-11 findings entry; its boot log
-`qhv-tcg-host-and-guest-boot.log` is held locally under NC QDL v7 4.6(i),
+`qhv-tcg-host-and-guest-boot.log` is not given here, NC QDL v7 4.6(i),
 and this addendum cites no outcome from it).
 The TARA body (§1–§9) and the 2026-05-07 amendment (§A–§H) analysed an
 architecture that the as-built configuration **partly departs from**. Per the
@@ -787,7 +790,7 @@ Windows build/runtime machine (the §A–§H foothold model).
   host keys / weak session crypto at boot (A17).* The as-built
   configuration starts sshd early in boot on **both host and guest**, on a
   virtual platform whose entropy sources have to be provisioned
-  explicitly; whether this image does so is recorded locally (NC QDL v7
+  explicitly; whether this image does so is not given here (NC QDL v7
   4.6(i)) and is not cited here. An sshd that generates or uses host keys /
   session material while the PRNG is unseeded can produce **low-entropy,
   predictable, or cross-boot-repeating key material**. The classic damage
@@ -992,3 +995,191 @@ strongest cyber-FuSa joins for the parallel FuSa-Analysis HARA:
   build-completeness issue (a missing package), or both? Coordinate with
   FuSa-Design (loss-of-Safety-partition availability overlaps T4 /
   HE-02/03/06).
+
+---
+
+## Three-board addendum (2026-12-20) — the switch, updates and the cloud link
+
+> **Study-level only; not 21434 evidence. TARA here is illustrative,
+> not the work-product a real programme would audit.**
+
+The body, the 2026-05-07 amendment and the Phase-1 Gate Addendum analyse the
+cloud twin and the build host. The current direction
+([architecture.md](../architecture.md#three-boards)) adds three boards on one
+Ethernet switch with no uplink, update paths and a cloud link. This addendum
+extends the TARA to them in the same structure: item
+delta, assets, threats, damage, feasibility, risk, cyber-FuSa candidates,
+honest framing and open questions. The STRIDE view of the same threats is the
+[security model's 2026-12-20 amendment](../security-model.md#2026-12-20-amendment--three-boards-the-switch-updates-and-the-cloud-link).
+
+### BA. Item / boundary delta
+
+- **The Orin** runs the ADAS side on L4T: the SDV stack, the updater
+  (`ota-lite`) and the AAOS bridge. The twin's connector is built for it. It is
+  the only board with a cloud link, and the boards take their time from it.
+- **The Raspberry Pi 4** runs the QNX Hypervisor. Its QNX host draws the
+  instrument cluster from a UDP feed, and one Debian guest runs containers. The
+  host and the guest reach the switch through the host's one Ethernet port. No
+  QNX guest and no safety monitor is part of it.
+- **The Raspberry Pi 5** runs Android Automotive natively. Its reference VHAL
+  is written and read over adb from the switch.
+- **The switch** is an ordinary one with no uplink. The build PC joins it on
+  board days.
+- **The update paths.** The owner signs a release statement on the build PC (an
+  Ed25519 key held in a file, one ledger per key and kind); the updater on the
+  Orin installs an app image only when its manifest lists the image, or under a
+  statement that verifies against a key pinned in its manifest, and rolls back
+  to the recorded image when a start or check fails. The Pi 5's payload is pushed from the Orin over adb into the
+  inactive of two slots: one trial start, then the previous slot, then the vendor
+  copy. The Pi 4's guest runs the same updater, but its images and manifest
+  come from the build PC over SSH and are **not signed**.
+- **The cloud link.** The connector on the Orin speaks MQTT over mutual TLS to
+  the twin. The twin's desired state can request an image, a scenario, a rate or
+  a narrowing of the allowlist, and a limited set of cockpit settings for the
+  Pi 5, which is off by default.
+- **Time.** The QNX host and the guest follow the Orin over NTP, with no
+  authentication; the Pi 5's clock is set from the Orin over adb.
+- **S-CORE.** Where the feed goes through S-CORE, its shared-memory and
+  discovery files are open to every local user of the Orin and of the QNX host.
+
+New trust boundaries: the switch between machines (no partition, no
+authentication); adb into the Pi 5; SSH into the Pi 4's guest; the build PC to
+the Orin (statements), to the guest (updates) and to the Pi 5 (adb); the cloud to
+the Orin (desired state).
+
+### BB. Asset list (A18–A28)
+
+| ID | Asset | Where | C | I | A | Au | Az | NR |
+|----|-------|-------|---|---|---|----|----|----|
+| A18 | The boards' switch and its one L2 segment | the switch | L | **H** | **H** | M | M | L |
+| A19 | The cluster's feed and backup ports | the Pi 4's QNX host | L | **H** | **H** | **H** | M | L |
+| A20 | adb on the Pi 5 and the VHAL's properties | the Pi 5 | L | **H** | M | **H** | **H** | L |
+| A21 | The release signing keys and their ledgers | files on the build PC | **H** | **H** | M | **H** | **H** | **H** |
+| A22 | The updater's manifest (pinned keys), state and journal | the Orin | L | **H** | M | **H** | M | M |
+| A23 | The Pi 5's payload slots and verifier | the Pi 5's data partition and vendor image | L | **H** | M | **H** | M | L |
+| A24 | The twin's device credentials and its desired state | the Orin; the cloud account | **H** | **H** | M | **H** | **H** | M |
+| A25 | The Orin's cloud link | the Orin | M | M | M | M | M | L |
+| A26 | The guest's updater, manifest and images, and the SSH key that writes them | the Pi 4's Linux guest; the build PC | M | **H** | M | **H** | **H** | M |
+| A27 | The boards' common time | the Orin; its clients on the switch | L | **H** | M | **H** | L | L |
+| A28 | S-CORE's shared-memory and discovery files | the Orin; the Pi 4's QNX host | L | **H** | M | M | **H** | L |
+
+### BC. Threat scenarios (T35–T50)
+
+Attacker model, unless stated: **a host on the switch** (a compromised board,
+or a device plugged in). For T40, T47 and T48, a foothold on the build PC (the
+§A–§H model); for T44 and T45, the cloud account or the Orin; for T50, a local
+user of the Orin or of the QNX host.
+
+| ID | Scenario | Attack path |
+|----|----------|-------------|
+| T35 [S][CFI] | Spoofed vehicle values to the cluster | craft a datagram with a newer sequence, send it to the feed's port |
+| T36 [D][CFI] | Flood on the Pi 4's one port: the cluster loses its feed and the guest its network | send at line rate to the host's address |
+| T37 [T][I][CFI] | Man in the middle on the switch | ARP spoofing between two boards; the feed, adb and values are clear text |
+| T38 [E][CFI] | Root over adb on the Pi 5 | `adb connect`, `adb root`; write VHAL properties, the slots, the verifier's inputs |
+| T39 [E][CFI] | The Orin as a pivot from its cloud link to the switch | remote compromise of the Orin, then any host on the switch |
+| T40 [T][CFI] | A release key stolen or misused | foothold on the PC; read the key file; sign under the next sequence |
+| T41 [T] | Replay, downgrade or freeze of statements | resend an older statement; withhold a newer one |
+| T42 [T][CFI] | A substituted image | swap the image in the registry or on the path |
+| T43 [D][CFI] | An update cut by power loss, or a failing image (non-malicious) | cut power mid-switch; ship an image that fails its check |
+| T44 [T] | Malicious desired state | write the shadow with the operator's credentials |
+| T45 [S] | A false vehicle in the twin | copy the device certificate and key from the Orin |
+| T46 [I] | Disclosure on the uplink | read what the twin receives |
+| T47 [E][CFI] | The build PC on the switch: one foothold, three boards | from the PC, adb to the Pi 5, SSH to the Pi 4's guest, statements to the Orin, consoles to all |
+| T48 [T] | An unsigned update to the Pi 4's guest | take the guest's SSH key from the PC; write an image and a manifest that names it |
+| T49 [S][T] | A false time for the boards | take the Orin's address on the switch and answer NTP, or spoof the Orin's own network sources |
+| T50 [T][D][CFI] | S-CORE's files written by another local user | a foothold on the Orin or the QNX host; write the control file or plant an offer |
+
+### BD. Damage scenarios
+
+| Threat | S | F | O | P | Notes |
+|--------|---|---|---|---|-------|
+| T35 | M (CFI: a false value on the cluster) | L | M | L | The cluster checks form and order, not sender. |
+| T36 | **H** (CFI: common-cause loss of the cluster's feed and the Linux guest) | L | **H** | L | The pattern of T4 and T34, now across a physical switch; the cluster then shows NO DATA. |
+| T37 | M (CFI) | L | M | L | |
+| T38 | **H** (CFI: false cockpit values, the payload check bypassed) | L | **H** | L | Root writes behind every check on the board. |
+| T39 | **H** (CFI) | M | **H** | M | |
+| T40 | **H** (CFI: a validly signed malicious image) | M | **H** | L | Chains T16, T21, T28. |
+| T41 | M | L | M | L | |
+| T42 | **H** (CFI) | L | **H** | L | |
+| T43 | M (CFI: wrong or no app) | L | M | L | |
+| T44 | M | M | M | L | Bounded by the manifest, the statement and the allowlist. |
+| T45 | L | L | L | L | The twin only. |
+| T46 | L | L | L | L | Simulated signals. |
+| T47 | **H** (CFI) | M | **H** | M | T28's blast radius, extended to the boards. |
+| T48 | L | L | M | L | The guest's apps only; the cluster is not drawn there. |
+| T49 | L | L | M | L | Can make a lapsed statement look valid (T41). |
+| T50 | M (CFI: a false or missing feed) | L | M | L | Local to one board. |
+
+### BE. Feasibility and risk
+
+Same 5-factor scheme as §5 and the same Impact × Feasibility matrix as §6.
+
+| Threat | ET | SE | KoT | WoO | Eq | Feasibility | Impact | **Risk** | CFI |
+|--------|----|----|-----|-----|----|-------------|--------|----------|-----|
+| T36 | L | L | L | L | L | High | H | **5** | YES |
+| T38 | L | L | L | L | L | High | H | **5** | YES |
+| T35 | L | L | M | L | L | High | M | **4** | YES |
+| T37 | L | L | M | L | L | High | M | **4** | YES |
+| T49 | L | L | M | L | L | High | M | **4** | NO |
+| T40 | M | M | M | M | L | Medium | H | **4** | YES |
+| T43 | L | L | L | L | L | High | M | **4** | YES |
+| T47 | M | M | M | M | L | Medium | H | **4** | YES |
+| T39 | H | M | M | M | M | Low | H | **3** | YES |
+| T42 | H | M | M | M | M | Low | H | **3** | YES |
+| T48 | M | M | M | M | L | Medium | M | **3** | NO |
+| T50 | M | L | M | M | L | Medium | M | **3** | YES |
+| T45 | M | M | M | M | L | Medium | L | **2** | NO |
+| T44 | H | M | M | M | L | Low | M | **2** | NO |
+| T41 | H | M | M | M | L | Low | M | **2** | NO |
+| T46 | M | L | L | M | L | Medium | L | **2** | NO |
+
+"High" for T35–T38 and T49 assumes the attacker is already on the switch; reaching
+it (a plugged-in device, or a compromised board) is the gate, and the switch
+has no uplink. T41 and T42 are Low on the Orin because the updater's checks stand in
+the path; the Pi 5's verifier checks neither sequence nor expiry, and T38 shows
+that a board-level root reaches behind such checks there. T42 does not cover the
+Pi 4's guest, whose updates are unsigned (T48).
+
+### BF. Cyber-FuSa interaction candidates (additions)
+
+- **T36 ↔ T4 / T34**: loss of availability on the QNX side, now through a
+  physical port the cluster's feed shares with the Linux guest.
+- **T38**: the cockpit's displayed values come from a writable store; a
+  false hazard or telltale value is a safety-relevant display fault.
+- **T40 / T42 / T43**: the wrong app running on the ADAS board.
+- **T35 / T50**: a false value that the cluster draws as a good one.
+
+### BG. What this addendum does NOT demonstrate
+
+- **Enumerated, not attempted.** No threat was exercised: no spoofing, flood,
+  ARP or adb attack, no key theft, no fuzzing. The ratings are expert
+  judgement.
+- **Mechanisms are credited as the project's code is written**: the updater's
+  checks, the Pi 5's slots, the connector's mutual TLS and allowlist, the
+  cockpit settings' rules and the breaker. None is shown here to hold against an
+  attacker.
+- **No isolation between boards** is claimed: an ordinary switch gives none,
+  and no board has a secure-boot chain.
+- **No production OTA claim**: no OS image is updated, nothing follows UNECE
+  R155 or R156, and desired documents are not signed.
+- No net verdict against the earlier arrangements.
+
+### BH. Open questions for Cyber-Design (additions)
+
+- **OQ-17**: Should the cluster's feed carry an authenticator (T35, T37), and
+  where would its key live on the QNX side?
+- **OQ-18**: What narrows adb on the Pi 5 (T38): a user build with adb keys,
+  or no adb at all, and what then carries the VHAL writes and the payload?
+- **OQ-19**: Should a release key be bound to hardware (T40), and should a
+  second party countersign a release?
+- **OQ-20**: What separates the Orin's cloud link from the switch (T39), and
+  should the switch be split per path?
+- **OQ-21**: Should desired documents be signed end to end (T44), or is the
+  allowlist, with the manifest and the signed statement, enough for a study?
+- **OQ-22**: Should the build PC leave the switch outside board days (T47)?
+- **OQ-23**: Should the guest's updates carry the same signed statement as the
+  Orin's (T48)?
+- **OQ-24**: Should the boards' time be authenticated (T49), and how would a
+  statement's expiry be judged without a trusted clock?
+- **OQ-25**: Should S-CORE's files be closed to one user per board, with named
+  providers and consumers (T50)?

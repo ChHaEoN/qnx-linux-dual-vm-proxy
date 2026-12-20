@@ -7,14 +7,14 @@
   <text x="95" y="55" font-size="15" font-weight="bold" fill="#1b2430" text-anchor="middle">Build PC</text>
   <line x1="170" y1="50" x2="190" y2="50" stroke="#4a5563" stroke-width="2"/>
   <rect x="190" y="30" width="1310" height="40" fill="#d9dde3" stroke="#6b7480" stroke-width="2" rx="4"/>
-  <text x="845" y="55" font-size="15" font-weight="bold" fill="#1b2430" text-anchor="middle">Ethernet switch, no uplink · the three boards have not yet run together</text>
+  <text x="845" y="55" font-size="15" font-weight="bold" fill="#1b2430" text-anchor="middle">Ethernet switch</text>
 
   <!-- links from the switch to the boards -->
-  <line x1="395" y1="70" x2="395" y2="110" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
-  <line x1="850" y1="70" x2="850" y2="110" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
+  <line x1="395" y1="70" x2="395" y2="110" stroke="#4a5563" stroke-width="2"/>
+  <line x1="850" y1="70" x2="850" y2="110" stroke="#4a5563" stroke-width="2"/>
   <line x1="1300" y1="70" x2="1300" y2="110" stroke="#4a5563" stroke-width="2"/>
 
-  <!-- the cloud twin: its device has run on the PC, not yet on the Orin (dashed) -->
+  <!-- the cloud twin: linked from the Orin only, when it is run (dashed) -->
   <rect x="20" y="203" width="150" height="80" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
   <text x="32" y="230" font-size="15" font-weight="bold" fill="#1b2430">Cloud twin</text>
   <text x="32" y="252" font-size="13" fill="#4a5563">AWS IoT, minimal</text>
@@ -31,11 +31,11 @@
   <rect x="400" y="182" width="185" height="34" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
   <text x="412" y="205" font-size="14" font-weight="bold" fill="#1b2430">VLM on the GPU</text>
   <rect x="205" y="224" width="380" height="38" fill="#ffffff" stroke="#c0392b" stroke-width="3" rx="4"/>
-  <text x="217" y="248" font-size="14" font-weight="bold" fill="#1b2430">SDV stack and claim bridge</text>
+  <text x="217" y="248" font-size="14" font-weight="bold" fill="#1b2430">SDV stack, cluster feeder, AAOS bridge</text>
 
   <rect x="205" y="274" width="380" height="60" fill="#d7ece6" stroke="#3f8a73" stroke-width="2" rx="4"/>
   <text x="217" y="298" font-size="15" font-weight="bold" fill="#1b2430">KUKSA databroker</text>
-  <text x="217" y="319" font-size="13" fill="#4a5563">COVESA VSS signals</text>
+  <text x="217" y="319" font-size="13" fill="#4a5563">COVESA VSS signals; S-CORE can carry the cluster's feed</text>
 
   <rect x="205" y="346" width="380" height="70" fill="#1f4e79" stroke="#1f4e79" stroke-width="2" rx="4"/>
   <text x="217" y="372" font-size="15" font-weight="bold" fill="#ffffff">Linux kernel (L4T)</text>
@@ -48,36 +48,37 @@
   <rect x="205" y="510" width="380" height="42" fill="#d9dde3" stroke="#6b7480" stroke-width="2" rx="4"/>
   <text x="217" y="536" font-size="14" font-weight="bold" fill="#1b2430">Tegra234 · Cortex-A78AE · Ampere iGPU</text>
 
-  <!-- Raspberry Pi 4: the QNX partition -->
+  <!-- Raspberry Pi 4: the QNX Hypervisor host with the cluster, and one Linux guest -->
   <rect x="620" y="110" width="460" height="455" fill="#fafbfc" stroke="#d3d8de" stroke-width="2"/>
   <rect x="620" y="110" width="460" height="38" fill="#1b2430"/>
   <text x="636" y="135" font-size="17" font-weight="bold" fill="#ffffff">Raspberry Pi 4</text>
-  <text x="635" y="170" font-size="13" font-weight="bold" fill="#4a5563">The QNX partition: QNX Hypervisor, two guests</text>
+  <text x="635" y="170" font-size="13" font-weight="bold" fill="#4a5563">QNX draws the cluster, beside one Linux guest</text>
 
-  <rect x="635" y="182" width="190" height="234" fill="#ffffff" stroke="#1f4e79" stroke-width="2" rx="4"/>
-  <text x="647" y="207" font-size="15" font-weight="bold" fill="#1b2430">QNX guest</text>
-  <rect x="645" y="220" width="170" height="62" fill="#ffffff" stroke="#c0392b" stroke-width="3" stroke-dasharray="8 5"/>
-  <text x="655" y="243" font-size="14" font-weight="bold" fill="#1b2430">Safety monitor</text>
-  <text x="655" y="264" font-size="12" fill="#4a5563">designed, not yet run</text>
-  <rect x="645" y="346" width="170" height="60" fill="#1f4e79" rx="4"/>
-  <text x="655" y="372" font-size="14" font-weight="bold" fill="#ffffff">QNX microkernel</text>
-  <text x="655" y="392" font-size="13" fill="#dce6f0">boots under the host</text>
+  <rect x="635" y="182" width="215" height="80" fill="#ffffff" stroke="#c0392b" stroke-width="3" rx="4"/>
+  <text x="647" y="207" font-size="15" font-weight="bold" fill="#1b2430">Instrument cluster</text>
+  <text x="647" y="228" font-size="12" fill="#4a5563">drawn by the QNX host,</text>
+  <text x="647" y="246" font-size="12" fill="#4a5563">restarted if it dies or freezes</text>
+  <rect x="635" y="274" width="215" height="60" fill="#d7ece6" stroke="#3f8a73" stroke-width="2" rx="4"/>
+  <text x="647" y="298" font-size="15" font-weight="bold" fill="#1b2430">Cluster feed</text>
+  <text x="647" y="319" font-size="12" fill="#4a5563">plain UDP, or through S-CORE</text>
+  <!-- the host is the hypervisor: one block under its own programs and under the guest -->
+  <polygon points="635,346 850,346 850,428 1065,428 1065,498 635,498" fill="#1f4e79" stroke="#d9962b" stroke-width="3" stroke-linejoin="round"/>
+  <text x="647" y="372" font-size="15" font-weight="bold" fill="#ffffff">QNX Hypervisor 8.0 host</text>
+  <text x="647" y="395" font-size="13" fill="#dce6f0">microkernel and hypervisor</text>
+  <text x="647" y="412" font-size="13" fill="#dce6f0">are one system</text>
+  <text x="647" y="454" font-size="13" fill="#dce6f0">runs the cluster as its own program and the guest in a qvm process;</text>
+  <text x="647" y="475" font-size="13" fill="#dce6f0">built from QNX's public Pi 4 sample, with the project's changes</text>
 
-  <rect x="875" y="182" width="190" height="234" fill="#ffffff" stroke="#1f4e79" stroke-width="2" rx="4"/>
-  <text x="887" y="207" font-size="15" font-weight="bold" fill="#1b2430">Linux guest</text>
-  <rect x="885" y="220" width="170" height="62" fill="none" stroke="#c0392b" stroke-width="2.5"/>
-  <text x="895" y="243" font-size="12" fill="#4a5563">virtual GICv2 from the</text>
-  <text x="895" y="261" font-size="12" fill="#4a5563">project's guest config</text>
-  <rect x="885" y="346" width="170" height="60" fill="#1f4e79" rx="4"/>
-  <text x="895" y="372" font-size="14" font-weight="bold" fill="#ffffff">Linux kernel</text>
-  <text x="895" y="392" font-size="13" fill="#dce6f0">built by the project</text>
-
-  <rect x="810" y="290" width="80" height="28" fill="#d7ece6" stroke="#3f8a73" stroke-width="2" rx="4"/>
-  <text x="850" y="309" font-size="12" font-weight="bold" fill="#1b2430" text-anchor="middle">virtio-net</text>
-
-  <rect x="635" y="428" width="430" height="70" fill="#f6e3c6" stroke="#b8862f" stroke-width="2" rx="4"/>
-  <text x="647" y="454" font-size="15" font-weight="bold" fill="#1b2430">QNX Hypervisor 8.0 host</text>
-  <text x="647" y="477" font-size="13" fill="#4a5563">built from QNX's public Pi 4 sample, with the project's changes</text>
+  <rect x="865" y="182" width="200" height="234" fill="#ffffff" stroke="#1f4e79" stroke-width="2" rx="4"/>
+  <text x="877" y="207" font-size="15" font-weight="bold" fill="#1b2430">Linux guest, Debian 12</text>
+  <rect x="875" y="220" width="180" height="62" fill="none" stroke="#c0392b" stroke-width="2.5"/>
+  <text x="885" y="243" font-size="14" font-weight="bold" fill="#1b2430">App updater</text>
+  <text x="885" y="264" font-size="12" fill="#4a5563">containers, with rollback</text>
+  <rect x="875" y="294" width="180" height="40" fill="#d7ece6" stroke="#3f8a73" stroke-width="2" rx="4"/>
+  <text x="885" y="319" font-size="13" font-weight="bold" fill="#1b2430">KUKSA databroker</text>
+  <rect x="875" y="346" width="180" height="60" fill="#1f4e79" rx="4"/>
+  <text x="885" y="372" font-size="14" font-weight="bold" fill="#ffffff">Linux kernel</text>
+  <text x="885" y="392" font-size="13" fill="#dce6f0">built by the project</text>
 
   <rect x="635" y="510" width="430" height="42" fill="#d9dde3" stroke="#6b7480" stroke-width="2" rx="4"/>
   <text x="647" y="536" font-size="14" font-weight="bold" fill="#1b2430">BCM2711 · Cortex-A72</text>
@@ -88,13 +89,13 @@
   <text x="1116" y="135" font-size="17" font-weight="bold" fill="#ffffff">Raspberry Pi 5</text>
   <text x="1115" y="170" font-size="13" font-weight="bold" fill="#4a5563">Android Automotive, native</text>
 
-  <rect x="1115" y="182" width="370" height="80" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
-  <text x="1127" y="207" font-size="15" font-weight="bold" fill="#1b2430">Car launcher</text>
-  <text x="1127" y="228" font-size="13" fill="#4a5563">AAOS 17, built from source</text>
+  <rect x="1115" y="182" width="370" height="80" fill="#ffffff" stroke="#c0392b" stroke-width="3" rx="4"/>
+  <text x="1127" y="207" font-size="15" font-weight="bold" fill="#1b2430">Cockpit app</text>
+  <text x="1127" y="228" font-size="13" fill="#4a5563">on AAOS 17, built from source</text>
 
   <rect x="1115" y="274" width="370" height="60" fill="#d7ece6" stroke="#3f8a73" stroke-width="2" rx="4"/>
   <text x="1127" y="298" font-size="15" font-weight="bold" fill="#1b2430">Reference VHAL</text>
-  <text x="1127" y="319" font-size="13" fill="#4a5563">vehicle HAL, reached over the switch</text>
+  <text x="1127" y="319" font-size="13" fill="#4a5563">vehicle HAL, written by the Orin's bridge</text>
 
   <rect x="1115" y="346" width="370" height="70" fill="#1f4e79" stroke="#1f4e79" stroke-width="2" rx="4"/>
   <text x="1127" y="372" font-size="15" font-weight="bold" fill="#ffffff">Android's Linux kernel</text>
@@ -107,33 +108,33 @@
   <rect x="1115" y="510" width="370" height="42" fill="#d9dde3" stroke="#6b7480" stroke-width="2" rx="4"/>
   <text x="1127" y="536" font-size="14" font-weight="bold" fill="#1b2430">BCM2712 · Cortex-A76 · V3D GPU</text>
 
-  <!-- designed, not yet run: the Orin to the other boards -->
-  <polyline points="270,565 270,598 730,598 730,577" fill="none" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="8 5"/>
-  <polygon points="730,566 724,578 736,578" fill="#c0392b"/>
-  <text x="290" y="591" font-size="12" fill="#4a5563">not yet run: claims from the Orin to the Pi 4's safety monitor</text>
-  <polyline points="230,565 230,630 1300,630 1300,577" fill="none" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
-  <polygon points="1300,566 1294,578 1306,578" fill="#4a5563"/>
-  <text x="290" y="623" font-size="12" fill="#4a5563">not yet run: the Orin's SDV stack to the Pi 5's VHAL</text>
+  <!-- what the Orin sends to the other boards, over the switch -->
+  <polyline points="270,565 270,598 730,598 730,577" fill="none" stroke="#1f4e79" stroke-width="2.5"/>
+  <polygon points="730,566 724,578 736,578" fill="#1f4e79"/>
+  <text x="290" y="591" font-size="12" fill="#4a5563">the cluster's feed, from the Orin to the Pi 4's QNX host</text>
+  <polyline points="230,565 230,630 1300,630 1300,577" fill="none" stroke="#1f4e79" stroke-width="2.5"/>
+  <polygon points="1300,566 1294,578 1306,578" fill="#1f4e79"/>
+  <text x="290" y="623" font-size="12" fill="#4a5563">vehicle values, from the Orin's SDV stack to the Pi 5's VHAL</text>
 
   <!-- legend -->
   <rect x="20" y="663" width="18" height="14" fill="#d9dde3" stroke="#6b7480" stroke-width="1.5"/>
   <text x="46" y="675" font-size="13" fill="#4a5563">hardware</text>
   <rect x="140" y="663" width="18" height="14" fill="#1f4e79"/>
   <text x="166" y="675" font-size="13" fill="#4a5563">OS kernel</text>
-  <rect x="262" y="663" width="18" height="14" fill="#f6e3c6" stroke="#b8862f" stroke-width="1.5"/>
-  <text x="288" y="675" font-size="13" fill="#4a5563">virtualization</text>
+  <rect x="262" y="662" width="20" height="16" fill="none" stroke="#d9962b" stroke-width="3"/>
+  <text x="290" y="675" font-size="13" fill="#4a5563">hypervisor</text>
   <rect x="410" y="663" width="18" height="14" fill="#d7ece6" stroke="#3f8a73" stroke-width="1.5"/>
   <text x="436" y="675" font-size="13" fill="#4a5563">middleware</text>
   <rect x="540" y="663" width="18" height="14" fill="#ffffff" stroke="#7d8896" stroke-width="1.5"/>
   <text x="566" y="675" font-size="13" fill="#4a5563">application</text>
   <rect x="672" y="662" width="20" height="16" fill="none" stroke="#c0392b" stroke-width="3"/>
   <text x="700" y="675" font-size="13" fill="#4a5563">project code</text>
-  <line x1="820" y1="670" x2="860" y2="670" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="8 5"/>
-  <text x="868" y="675" font-size="13" fill="#4a5563">claim path</text>
-  <line x1="970" y1="670" x2="1010" y2="670" stroke="#4a5563" stroke-width="2"/>
-  <text x="1018" y="675" font-size="13" fill="#4a5563">has run on that board</text>
-  <line x1="1170" y1="670" x2="1210" y2="670" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
-  <text x="1218" y="675" font-size="13" fill="#4a5563">designed, not yet run</text>
+  <line x1="820" y1="670" x2="860" y2="670" stroke="#1f4e79" stroke-width="2.5"/>
+  <text x="868" y="675" font-size="13" fill="#4a5563">data sent over the switch</text>
+  <line x1="1060" y1="670" x2="1100" y2="670" stroke="#4a5563" stroke-width="2"/>
+  <text x="1108" y="675" font-size="13" fill="#4a5563">Ethernet</text>
+  <line x1="1200" y1="670" x2="1240" y2="670" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
+  <text x="1248" y="675" font-size="13" fill="#4a5563">cloud link, only when run</text>
 
-  <text x="20" y="712" font-size="14" fill="#4a5563">Separate boards on an ordinary switch: no partition or isolation between them. The figure shows the design; README says what has run.</text>
+  <text x="20" y="712" font-size="14" fill="#4a5563">Separate boards on an ordinary switch: no partition or isolation between them.</text>
 </svg>

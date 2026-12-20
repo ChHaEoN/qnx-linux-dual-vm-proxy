@@ -3,9 +3,11 @@
 > **Study-level only; not 21434 evidence. TARA here is illustrative,
 > not the work-product a real programme would audit.**
 
-> **Status:** scaffold. Phase 5 starts after Phase 4 (twin diff)
-> lands so the threat model can be applied to a *measured* system,
-> not a hypothetical one. §2 below has been pre-populated with a
+> Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to the boot.
+
+> **Status:** study-level scaffold. Phase 4 has closed; Phase 5 has not started as a
+> dedicated phase. §2 below has been pre-populated with a
 > Phase 1 starting-point TARA (cloud twin only, pre-IPC) by the
 > Cyber-Analysis agent — see [tara/phase1-cloud-tara.md](tara/phase1-cloud-tara.md)
 > for the full underlying analysis. Likelihood/Impact ratings are
@@ -44,8 +46,9 @@ Boundary of the system under analysis:
 Out of scope:
 
 - AWS account-level security (IAM, network ACLs) — repo policy only states "do not commit `.pem`/`.env`"
-- Physical security of the Orin Nano dev kit
-- Any hypothetical CAN / Ethernet / wireless attack surface (none in this design)
+- Physical security of the boards (the Orin, the Pi 4 and the Pi 5) and of their switch
+- Any CAN or vehicle-network attack surface (none in this design); the boards' Ethernet switch and the Orin's
+  cloud link are in scope from the 2026-12-20 amendment below
 - DRIVE OS production security posture (this is a personal project, not a customer engagement)
 
 ---
@@ -231,3 +234,93 @@ the primary path (Windows build host) is in use*. The fallback path
 - It remains a **study-level** STRIDE delta, not 21434 audit evidence.
 - The new Windows-native ratings are **enumerated, not measured**. T23 (AV quarantine), T24 (cloud-sync), T26 (NTFS ACL drift), and T27 (SmartScreen submission) have not been verified against a default-configured Windows 11 build host in this repo. The ratings are expert-judgement, consistent with the rest of §2.
 - The **net security delta** vs. the old EC2 topology has not been quantified. This amendment lists added surfaces; the TARA amendment §H lists removed surfaces. They are **not** netted into a single verdict, because doing so would require a probability-weighted attack-tree model the project does not have. The honest framing is: the pivot is a cost / friction optimisation whose security effect is non-obvious, and the single biggest open concern is the topology blast-radius concentration captured in T28.
+
+---
+
+## 2026-12-20 amendment — three boards, the switch, updates and the cloud link
+
+> **Study-level only; not 21434 evidence. TARA here is illustrative,
+> not the work-product a real programme would audit.**
+
+The current direction spreads the study over three boards on one Ethernet
+switch with no uplink ([architecture.md](architecture.md#three-boards)). The
+Orin runs the ADAS side on L4T and is the only board with a cloud link. The
+Raspberry Pi 4 runs the QNX Hypervisor: its QNX host draws the instrument
+cluster, and one Debian guest runs containers. The Raspberry Pi 5 runs Android
+Automotive and is reached over adb. The build PC joins the switch on board days.
+These paths are new to this model:
+
+- vehicle values that cross the switch between machines: the cluster's feed and
+  its backup to the Pi 4, and the VHAL's values to the Pi 5;
+- updates: release statements signed by the owner and checked by the updater on
+  the Orin; a payload with two slots and a fallback on the Pi 5; and an unsigned
+  app update pushed over SSH into the Pi 4's Linux guest;
+- a cloud link on the Orin, with the twin's desired state as a downlink and a
+  limited set of cockpit settings in it;
+- one time for the boards, taken from the Orin over NTP;
+- S-CORE's shared-memory files inside the Orin and inside the QNX host.
+
+The §2 tables above cover none of them. The rows below are the STRIDE view;
+threat IDs **T35–T50**, assets **A18–A28**, feasibility and risk are in the
+[TARA's three-board addendum](tara/phase1-cloud-tara.md#three-board-addendum-2026-12-20--the-switch-updates-and-the-cloud-link).
+
+Assumptions the rows rest on: the switch is an ordinary one with no port
+security, and any host on it reaches every other; the cluster's feed is not
+authenticated (the cluster checks a datagram's form and order, not its sender);
+the Pi 5 runs a development build whose adb can give a root shell, and no project
+mechanism is credited for narrowing who may connect; the project enables no
+secure-boot feature on any of the three boards.
+
+### Boards' switch and the cluster's feed (A18, A19, A27)
+
+| Threat | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| Any host on the switch sends the cluster's feed or its backup to the Pi 4's QNX host (T35) | **S**poofing | H — for a host on the switch; reaching the switch is the gate | M — a well-formed false value is drawn; *cyber-FuSa candidate* | none credited; the drop rules reject malformed datagrams only, and SIM marks every picture as simulated |
+| A flood from the switch on the Pi 4 host's one port (T36) | **D**enial of Service | H — for a host on the switch | H — the cluster's feed and the Linux guest share the host's port: common-cause loss of both; *cyber-FuSa candidate* | none credited against the flood; without a feed the cluster shows NO DATA, not an old value |
+| ARP spoofing or a man in the middle between the Orin, the Pi 4 and the Pi 5 (T37) | **T**ampering / **I**nformation disclosure | H — for a host on the switch | M — the feed, adb traffic and VHAL values are clear text; *cyber-FuSa candidate* | none credited |
+| A host on the switch answers as the Orin's time server, or the Orin's own network sources are spoofed (T49) | **S**poofing / **T**ampering | H — for a host on the switch | M — the boards share a false time; a lapsed release statement can pass its expiry check | none credited: NTP here has no authentication; the boards take time from the Orin's address only, which a host on the switch can take |
+
+### Pi 5: adb and the VHAL (A20, A23)
+
+| Threat | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| A root shell over adb from any host on the switch writes VHAL properties, the payload slots and the verifier's inputs (T38) | **E**levation of Privilege | H — a development build, no key check credited | H — the cockpit can show false values, and the payload's signature check is bypassed by writing behind it; *cyber-FuSa candidate* | none credited; the bridge's own refusals bound only what the bridge writes |
+
+### Update paths (A21, A22, A23, A26)
+
+| Threat | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| Theft or misuse of a release signing key, a file on the build PC (T40) | **T**ampering | M — a foothold on the PC (T16, T21, T28) | H — a validly signed statement for a malicious image; *cyber-FuSa candidate* | the release kind is signed only after a cloud gate's PASS record; one ledger per key and kind; neither binds the key to hardware |
+| Replay of an older valid statement, a downgrade, or a freeze (T41) | **T**ampering | L — with the updater's checks | M — an older app runs, or a fix is withheld until a statement expires | a sequence per kind (anti-rollback), an expiry (`not_after`), a test statement refused while a release is installed, on the Orin; the Pi 5's verifier checks neither sequence nor expiry, so an older signed payload can be pushed again |
+| A substituted image in the registry or on the path (T42) | **T**ampering | L — the manifest or the statement names the image by digest | H — *cyber-FuSa candidate* | images pinned by digest, listed in the updater's manifest or named in a signed statement |
+| An update cut by power loss, or an image that fails its start or check (T43) | **D**enial of Service (non-malicious) | H — a power cut needs no attacker | M — the wrong app, or none, runs; *cyber-FuSa candidate* | the Orin and the Pi 4's guest: a journal, a reconcile step and rollback to the recorded image; the Pi 5: one trial start, then the previous slot, then the vendor copy. No OS image has A/B slots |
+| Whoever holds the guest's SSH key writes its manifest, its images and its updater (T48) | **T**ampering | M — a foothold on the PC that holds the key | M — any image runs in the Linux guest | none against the key's holder: the guest's updates are not signed; the manifest's digests bind an image to what that holder wrote, no more |
+
+### Cloud link and downlink (A24, A25)
+
+| Threat | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| A compromised operator or account writes the twin's desired state: an image request, a rate, a narrowing, a scenario, or a cockpit setting (T44) | **T**ampering | L — needs the operator's credentials | M — bounded: an image must still be listed in the updater's manifest or named in a signed statement; cockpit keys are allowlisted and range-checked, a local change wins, a stale value expires, and the cockpit part is off by default | the allowlist and the checks named; no signing of desired documents |
+| Theft of the twin's device credentials on the Orin, then a false vehicle in the twin (T45) | **S**poofing | M — a foothold on the Orin | L — the twin only, no vehicle effect | mutual TLS to the broker; the breaker cuts the twin's traffic on an alarm (for cost, not trust) |
+| The Orin as a pivot between its cloud link and the switch (T39) | **E**levation of Privilege | L — a remote compromise of the Orin first | H — every host on the switch is then reachable; *cyber-FuSa candidate* | none credited between the link and the switch |
+| What the uplink discloses (T46) | **I**nformation disclosure | M — read access to the cloud account | L — allowlisted signals of a simulated drive | the frozen allowlist; the `Monitor` branch excluded |
+
+### Inside a board: S-CORE's files (A28)
+
+| Threat | STRIDE | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| Any local user of the Orin or of the QNX host writes S-CORE's control file or plants an offer (T50) | **T**ampering / **D**enial of Service | M — needs a foothold on that board | M — a false or missing feed on the cluster; *cyber-FuSa candidate* | none credited: the files are open to every local user, and the configurations name no allowed provider or consumer |
+
+The build PC on the switch on board days (T47) adds the PC's foothold (T28)
+to all three boards at once: the signing keys, adb and the board consoles sit
+on one machine.
+
+### What this amendment does NOT demonstrate
+
+- It is a **study-level** STRIDE delta, not 21434 audit evidence. Every rating
+  is expert judgement; no threat was attempted, scanned for or measured.
+- A mitigation named here is credited **as the project's code is written**;
+  this amendment does not show that it holds against an attacker.
+- No board, link or guest isolation is claimed: the switch gives none, and
+  §3's secure-boot gap applies to all three boards.
+- Nothing here nets the three-board arrangement against the earlier ones.

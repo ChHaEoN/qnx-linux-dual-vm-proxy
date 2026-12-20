@@ -1,8 +1,8 @@
 # Future scope — Multi-SoC domain-controller extension (Phase 7)
 
 > **Status:** design exploration, kept as written. Phase 7 is in progress
-> in a smaller form than planned here: three boards, each run on its own
-> and not yet together ([architecture.md](architecture.md#three-boards)).
+> in a smaller form than planned here: three boards, which have run
+> together on one switch ([architecture.md](architecture.md#three-boards)).
 > Where KVM is mentioned below: the `startup-qemu-virt` that booted the
 > QNX guest under KVM on the Orin was rebuilt by this project, is not a
 > QNX-supported configuration, and no timing claim attaches to that boot.
@@ -88,11 +88,11 @@ DRIVE AGX SDK Developer Program, not self-serve for an individual — or
 (b) further investigation on AWS `c7g.metal` (~$2.32/hr, bounded-cost,
 same Graviton3 family as the existing cloud leg) to determine whether
 the KVM outcome recorded on Orin (`docs/orin-port.md`'s risk register;
-held locally under NC QDL v7 4.6(i)) is Tegra234-specific or general.
+not given here, NC QDL v7 4.6(i)) is Tegra234-specific or general.
 This is a resourcing decision, not an abandonment.
 
 > **2026-09-11: superseded.** An `a1.metal` run on 2026-07-29 put the same
-> question to a second vendor's silicon (outcome held locally), and
+> question to a second vendor's silicon (outcome not given), and
 > [ADR-003](adr-003-hardware-timed-qhv.md) (2026-09-09) chose a native QNX
 > port to the Orin Nano for the hardware-timed number. Its numbers come
 > from the v1 measurement campaign
@@ -186,7 +186,7 @@ honest framing notes the QHV gap).
 > **2026-09-11 (as built):** QHV has been set up inside QEMU TCG with no
 > KVM, on the Windows PC and on the Orin, and natively on the Orin
 > ([orin-native-port-plan.md](orin-native-port-plan.md), architectures
-> A1, A3 and A4; outcomes held locally). Non-metal Graviton has no `/dev/kvm`
+> A1, A3 and A4; outcomes not given). Non-metal Graviton has no `/dev/kvm`
 > ([ADR-002](phase2-topology-decision.md)), so the Graviton nesting path
 > above and the KVM-on-Graviton question below are design-time, not as
 > built.
