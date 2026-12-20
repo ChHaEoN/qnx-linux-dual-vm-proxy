@@ -1,0 +1,18 @@
+[Unit]
+Description=sdv-time-gate: one step of the clock, then follow or serve
+# /etc/default/sdv-time-gate holds one line: SDV_TIME_GATE_ARGS=--follower
+# (the guest) or SDV_TIME_GATE_ARGS=--server ADDR1 ADDR2 (the Orin).
+After=chrony.service
+Wants=chrony.service
+PartOf=chrony.service
+Before=ota-reconcile.service sdv-databroker.service sdv-ota.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+EnvironmentFile=-/etc/default/sdv-time-gate
+ExecStart=/usr/local/sbin/sdv-time-gate.sh $SDV_TIME_GATE_ARGS
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+# The Pi 4 Linux guest's chrony.conf. It follows the Orin and serves nobody. It holds no address and no
+# placeholder: the one source is read from /data/chrony/sources/orin.sources, a file that is written with the
+# guest's other values on /data, not by the image. It holds one line:
+#   server <the Orin's address on the switch> iburst minpoll 4 maxpoll 6
+# With the file missing chronyd starts with no source and the gate ends in `none`.
+#
+# There is no makestep here, on purpose: one place steps the clock, the gate
+# (sdv-time-gate.sh --follower), once, before the databroker and the updater start.
+# After that chrony only slews.
+sourcedir /data/chrony/sources
+driftfile /data/chrony/drift
+# at most 200 ppm, so the applications see a gentle clock
+maxslewrate 200
+# ignore an update that is over 1000 s off, but not the first one (it carries the gate's step: the gate's
+# makestep applies it), and end chronyd on the 3rd such update; the clock then runs on. A start of 3 would let
+# two more updates of any size through after the step.
+maxchange 1000 1 3
+# no NTP server socket and no UDP command port (the local command socket stays)
+port 0
+cmdport 0

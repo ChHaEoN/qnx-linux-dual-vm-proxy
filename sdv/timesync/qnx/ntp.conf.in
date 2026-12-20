@@ -1,0 +1,12 @@
+# ntp.conf of the Pi 4's QNX host (template), started as: ntpd -g -x -c /tmp/ntp.conf
+# @ORIN_ADDR@ is the Orin's address on the switch, @HOST_ADDR@ this host's own.
+# -g lets the first correction be of any size, once; -x slews afterwards (up to 600 s), and
+# tinker panic 600 ends ntpd on a larger error, the clock then runs on.
+server @ORIN_ADDR@ iburst minpoll 4 maxpoll 6
+tinker panic 600
+# listen on the switch address only; answer nothing but the Orin
+interface ignore all
+interface listen @HOST_ADDR@
+restrict default ignore
+restrict @ORIN_ADDR@ nomodify notrap noquery
+restrict 127.0.0.1

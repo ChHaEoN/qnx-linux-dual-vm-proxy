@@ -1,0 +1,2 @@
+# /etc/default/chrony on the Orin. -F 1: system call filter. No -s, -q or -Q: none of them may set the clock at a chronyd start; the gate is the only step.
+DAEMON_OPTS="-F 1"
