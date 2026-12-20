@@ -7,7 +7,7 @@
 > QNX guest under KVM on the Orin was rebuilt by this project, is not a
 > QNX-supported configuration, and no timing claim attaches to that boot.
 >
-> **2026-07-29 addition:** a second, DENSO-PoC-aligned track — "Phase
+> **2026-07-29 addition:** a second track — "Phase
 > 7-alt — Single-SoC domain convergence (NVIDIA-primary)" — is now
 > documented just below. It studies a different axis (one SoC, multiple
 > domains) than the original multi-vendor plan (multiple SoCs, one
@@ -37,7 +37,7 @@ OEM programmes have.
 
 ## Phase 7-alt — Single-SoC domain convergence (NVIDIA-primary)
 
-> **Added 2026-07-29, DENSO-PoC-aligned.** This is a **different axis**
+> **Added 2026-07-29.** This is a **different axis**
 > from the multi-vendor plan below, not a replacement for it. The
 > multi-vendor plan (Qualcomm Cockpit chip + NVIDIA ADAS chip) studies
 > **inter-SoC** integration — two different vendors' silicon talking
@@ -47,9 +47,8 @@ OEM programmes have.
 > project's existing QNX Safety + Linux Compute work, Phases 1–4) *and*
 > the IVI/Cockpit domain, as sibling partitions on the same silicon —
 > the real industry trend of consolidating what used to be 2+ ECUs/SoCs
-> onto fewer, more powerful ones as compute density grows. This is the
-> direction that matches "validate a DENSO PoC with NVIDIA as the
-> primary chip, covering both ADAS and IVI."
+> onto fewer, more powerful ones as compute density grows. Here NVIDIA
+> is the primary chip and covers both ADAS and IVI.
 
 **Architecture — three peer guests, not nested.** Rather than nesting
 IVI inside `qvm` (which would stack two unresolved unknowns at once —
