@@ -1,0 +1,8 @@
+{
+ "schema_version": 2,
+ "seq": 41,
+ "source": "sample",
+ "timestamp": 1800000000.12,
+ "speed_kmh": 1.0,
+ "steering_deg": 91
+}

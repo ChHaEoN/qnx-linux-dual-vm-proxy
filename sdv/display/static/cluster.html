@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=800, height=480, initial-scale=1, user-scalable=no"><title>SDV 01 · 儀表預覽</title>
+<link rel="stylesheet" href="cluster.css"></head><body>
+<div id="screen">
+<header>
+ <div id="mode" class="chip">—</div>
+ <div id="gear" class="gear">—</div>
+ <div id="title">SDV 01</div>
+ <div id="src" class="chip">—</div>
+ <div id="link" class="chip">連線中</div>
+</header>
+<main id="mainView">
+ <section id="estop" class="estop unknown"><small>急停</small><b id="estopText">狀態未知</b><small id="estopSrc">無有效狀態，不代表安全</small></section>
+ <section id="speedBox"><div id="demoMark">DEMO 模擬</div><div id="speed">—</div><small>km/h</small></section>
+ <section id="side">
+  <div class="kv"><small>電池</small><span id="bat">—</span></div>
+  <div class="kv"><small>前輪角（實測）</small><span id="steer">—</span><small id="target">目標 —</small></div>
+  <div class="kv"><small>Orin 溫度</small><span id="temp">—</span></div>
+ </section>
+</main>
+<main id="diagView" hidden>
+ <table><thead><tr><th>項目</th><th>狀態</th><th>來源</th></tr></thead><tbody id="diagRows"></tbody></table>
+ <p id="diagMeta"></p>
+</main>
+<footer>
+ <div class="beat" id="b-orin">Orin <i></i><span>未知</span></div>
+ <div class="beat" id="b-pi5">Pi 5 <i></i><span>未知</span></div>
+ <div class="beat" id="b-pi4">Pi 4 <i></i><span>未知</span></div>
+ <div id="note"></div>
+ <button id="diag" type="button">診斷</button>
+</footer>
+</div>
+<script src="display.js"></script><script src="cluster.js"></script></body></html>

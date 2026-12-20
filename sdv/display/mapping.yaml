@@ -1,0 +1,102 @@
+# mapping.yaml: where each field of telemetry v2 comes from on the vehicle.
+#
+# Nothing writes from this file: it is the table the Orin's read-only egress (C++, not written yet) is to
+# implement, and the record of what is confirmed. Sources are the kuksa databroker's VSS paths, which the ROS->VSS
+# feeder (sdv/rosvss/mapping.py, planning-sim) or the CAN path (carla-autoware) writes; the egress reads them and never
+# writes. A field whose status is not "confirmed" is left out of the record (the pages show "—"), never filled
+# with zero, a guess or another board's value.
+#
+# status:  confirmed    the path is written in the stack today, with the unit given
+#          by-design    not in the stack today: the egress's own value, by its design
+#          no-source    nothing in the stack writes it; the field stays out until a source is named
+# sampled: what the egress is to put in sampled_at: the databroker's timestamp of the datapoint, never
+#          the egress's read time
+# Plain two-level YAML on purpose: tests/test_sdv_display_pages.py reads it without a YAML library.
+
+speed_kmh:
+  status: confirmed
+  vss: Vehicle.Speed
+  unit: km/h
+  convert: as it is (the feeder writes abs(LongitudinalVelocity m/s) * 3.6; the sign is in gear)
+  sampled: datapoint timestamp
+  never: speed from throttle, from wheel commands or from ControlCommand.Velocity
+
+gear:
+  status: confirmed
+  vss: Vehicle.Powertrain.Transmission.CurrentGear
+  unit: none (int8)
+  convert: ">0 -> D, <0 -> R, 0 -> left out (0 is NEUTRAL, PARK or NONE alike: the overlay has no park value)"
+  sampled: datapoint timestamp
+  never: P or N guessed from speed
+
+steering_deg:
+  status: confirmed
+  vss: Vehicle.Chassis.Axle.Row1.SteeringAngle
+  unit: degrees, positive left
+  convert: as it is (the feeder writes steering_status.steering_tire_angle, rad to degrees, the measured angle)
+  sampled: datapoint timestamp
+  never: the command shown as the measured angle
+
+steering_target_deg:
+  status: confirmed
+  vss: Vehicle.DualVm.ControlCommand.SteeringTireAngle
+  unit: rad, positive left
+  convert: x * 180 / pi (degrees); shown only as the target
+  sampled: datapoint timestamp
+  never: shown in the measured angle's place
+
+mode:
+  status: no-source
+  vss: none (Autoware's /vehicle/status/control_mode is not fed to VSS)
+  unit: manual | autonomous
+  convert: needs a feeder row first
+  sampled: datapoint timestamp
+  never: autonomous inferred from a ControlCommand being present
+
+estop:
+  status: no-source
+  vss: none
+  unit: engaged | released
+  convert: needs a named e-stop source first; until then the pages say unknown, not safe
+  sampled: datapoint timestamp
+  never: released inferred from speed or from the absence of a fault
+
+battery_pct:
+  status: no-source
+  vss: none (the vehicle has no battery state in the stack)
+  unit: percent 0..100
+  convert: a valid BatteryState percentage 0..1 * 100, when one exists
+  sampled: datapoint timestamp
+  never: a percentage made from pack voltage
+
+orin_c:
+  status: no-source
+  vss: none (would be read on the Orin itself, not from VSS)
+  unit: degrees Celsius
+  convert: the Orin's own thermal zone, only on the owner's word (a system figure)
+  sampled: read time on the Orin
+  never: a Pi's temperature shown as the Orin's
+
+heartbeat.orin:
+  status: by-design
+  vss: none (the egress's own record)
+  unit: Unix seconds
+  convert: the time the egress wrote the record
+  sampled: the egress's write time
+  never: refreshed by the laptop
+
+heartbeat.pi5:
+  status: no-source
+  vss: none (the AAOS bridge's sink on the Orin sends to the Pi 5; no reply path is named yet)
+  unit: Unix seconds
+  convert: needs a named Pi 5 liveness source
+  sampled: that source's time
+  never: the Pi 5 joining any Wi-Fi
+
+heartbeat.pi4:
+  status: no-source
+  vss: none (the QNX cluster link is one way, Orin to Pi 4)
+  unit: Unix seconds
+  convert: needs a return path from the QNX side
+  sampled: that source's time
+  never: assumed alive because frames are sent to it

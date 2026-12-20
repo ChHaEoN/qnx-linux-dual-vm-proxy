@@ -1,0 +1,10 @@
+{
+ "schema_version": 2,
+ "seq": 41,
+ "source": "sample",
+ "timestamp": 1800000000.12,
+ "speed_kmh": 1.0,
+ "heartbeat": {
+  "pi3": 1800000000.0
+ }
+}

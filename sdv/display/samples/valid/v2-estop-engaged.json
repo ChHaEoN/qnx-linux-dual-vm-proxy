@@ -1,0 +1,13 @@
+{
+ "schema_version": 2,
+ "seq": 41,
+ "source": "sample",
+ "timestamp": 1800000000.12,
+ "speed_kmh": 0.0,
+ "gear": "D",
+ "mode": "manual",
+ "estop": "engaged",
+ "origin": {
+  "estop": "sample"
+ }
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "telemetry-v2.schema.json",
+  "title": "SDV Display telemetry record, v2 (a v1 record also passes)",
+  "description": "What a writer puts into telemetry.json (a temporary file renamed over it). The reader (telemetry.py) also refuses: a record over 8192 bytes, NaN or Infinity, a duplicate key, a timestamp in the future or older than the last accepted record, the last record again with only a new timestamp; and drops a single field (keeping the rest) whose value or sample time breaks this schema or whose sample time is after the record's timestamp. Times are the writer's wall clock in Unix seconds. A missing value is left out, never written as 0.",
+  "type": "object",
+  "required": ["timestamp"],
+  "properties": {
+    "schema_version": {"const": 2, "description": "absent in a v1 record"},
+    "seq": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "one per record, rising from 1 at each writer start"},
+    "source": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:=/+-]{0,47}$", "description": "the writer, e.g. replay:seed=1"},
+    "timestamp": {"$ref": "#/$defs/time", "description": "v1: the sample time of every value; v2: the record's time, which no field's sampled_at may be later than"},
+    "speed_kmh": {"type": "number", "minimum": 0, "maximum": 300, "description": "speed magnitude, km/h; reverse is gear R"},
+    "gear": {"enum": ["P", "R", "N", "D"]},
+    "mode": {"type": "string", "minLength": 1, "maxLength": 24, "description": "v2: manual or autonomous; v1: free text"},
+    "estop": {"enum": ["engaged", "released"], "description": "absent when no source reports it; the pages then show it as unknown"},
+    "battery_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "traction battery state of charge, percent"},
+    "steering_deg": {"type": "number", "minimum": -90, "maximum": 90, "description": "measured front wheel angle, degrees, positive left"},
+    "steering_target_deg": {"type": "number", "minimum": -90, "maximum": 90, "description": "commanded front wheel angle, degrees, positive left"},
+    "orin_c": {"type": "number", "minimum": -40, "maximum": 150, "description": "the Orin's temperature, degrees Celsius"},
+    "sampled_at": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/field"},
+      "additionalProperties": {"$ref": "#/$defs/time"},
+      "description": "a field's own sample time; a field without one was sampled at timestamp"
+    },
+    "origin": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/field"},
+      "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:=/+-]{0,63}$"},
+      "description": "where a field's value came from, e.g. vss:Vehicle.Speed"
+    },
+    "heartbeat": {
+      "type": "object",
+      "propertyNames": {"enum": ["orin", "pi5", "pi4"]},
+      "additionalProperties": {"$ref": "#/$defs/time"},
+      "description": "when the writer last had proof of life from each board; a board left out is unknown"
+    }
+  },
+  "if": {"required": ["schema_version"]},
+  "then": {
+    "required": ["seq", "source"],
+    "properties": {"mode": {"enum": ["manual", "autonomous"]}}
+  },
+  "$defs": {
+    "time": {"type": "number", "minimum": 0, "maximum": 100000000000},
+    "field": {"enum": ["speed_kmh", "gear", "mode", "estop", "battery_pct", "steering_deg", "steering_target_deg", "orin_c"]}
+  }
+}

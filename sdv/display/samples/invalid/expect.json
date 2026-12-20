@@ -1,0 +1,154 @@
+{
+ "array.json": {
+  "invalid": [],
+  "result": "not-object"
+ },
+ "battery-over.json": {
+  "invalid": [
+   "battery_pct"
+  ],
+  "result": "accepted"
+ },
+ "duplicate-key.json": {
+  "invalid": [],
+  "result": "duplicate-key"
+ },
+ "estop-other-word.json": {
+  "invalid": [
+   "estop"
+  ],
+  "result": "accepted"
+ },
+ "gear-lower.json": {
+  "invalid": [
+   "gear"
+  ],
+  "result": "accepted"
+ },
+ "heartbeat-unknown-board.json": {
+  "invalid": [
+   "heartbeat.?"
+  ],
+  "result": "accepted"
+ },
+ "infinity.json": {
+  "invalid": [],
+  "result": "non-finite"
+ },
+ "nan-literal.json": {
+  "invalid": [],
+  "result": "non-finite"
+ },
+ "not-utf8.json": {
+  "invalid": [],
+  "result": "not-utf8"
+ },
+ "origin-markup.json": {
+  "invalid": [],
+  "result": "accepted"
+ },
+ "sampled-after-record.json": {
+  "invalid": [
+   "steering_deg"
+  ],
+  "result": "accepted"
+ },
+ "schema-version-3.json": {
+  "invalid": [],
+  "result": "bad-schema-version"
+ },
+ "schema-version-string.json": {
+  "invalid": [],
+  "result": "bad-schema-version"
+ },
+ "speed-bool.json": {
+  "invalid": [
+   "speed_kmh"
+  ],
+  "result": "accepted"
+ },
+ "speed-negative.json": {
+  "invalid": [
+   "speed_kmh"
+  ],
+  "result": "accepted"
+ },
+ "speed-string.json": {
+  "invalid": [
+   "speed_kmh"
+  ],
+  "result": "accepted"
+ },
+ "steering-over.json": {
+  "invalid": [
+   "steering_deg"
+  ],
+  "result": "accepted"
+ },
+ "timestamp-bool.json": {
+  "invalid": [],
+  "result": "bad-timestamp"
+ },
+ "timestamp-missing.json": {
+  "invalid": [],
+  "result": "bad-timestamp"
+ },
+ "timestamp-string.json": {
+  "invalid": [],
+  "result": "bad-timestamp"
+ },
+ "too-large.json": {
+  "invalid": [],
+  "result": "too-large"
+ },
+ "truncated.json": {
+  "invalid": [],
+  "result": "not-json"
+ },
+ "v1-mode-control-char.json": {
+  "invalid": [
+   "mode"
+  ],
+  "result": "accepted"
+ },
+ "v1-mode-too-long.json": {
+  "invalid": [
+   "mode"
+  ],
+  "result": "accepted"
+ },
+ "v2-heartbeat-list.json": {
+  "invalid": [],
+  "result": "bad-heartbeat"
+ },
+ "v2-mode-free-text.json": {
+  "invalid": [
+   "mode"
+  ],
+  "result": "accepted"
+ },
+ "v2-no-seq.json": {
+  "invalid": [],
+  "result": "bad-seq"
+ },
+ "v2-origin-string.json": {
+  "invalid": [],
+  "result": "bad-origin"
+ },
+ "v2-sampled-at-list.json": {
+  "invalid": [],
+  "result": "bad-sampled-at"
+ },
+ "v2-seq-bool.json": {
+  "invalid": [],
+  "result": "bad-seq"
+ },
+ "v2-seq-zero.json": {
+  "invalid": [],
+  "result": "bad-seq"
+ },
+ "v2-source-markup.json": {
+  "invalid": [],
+  "result": "bad-source"
+ }
+}

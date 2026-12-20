@@ -1,0 +1,40 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f4f8fa;font-family:"Noto Sans CJK TC","Noto Sans TC","Microsoft JhengHei","PingFang TC",Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none}
+body{display:grid;place-items:center}
+#screen{position:relative;width:800px;height:480px;overflow:hidden;background:#05090d;display:grid;grid-template-rows:64px 1fr 72px}
+small{color:#9fb3c0;font-size:15px;letter-spacing:.06em}
+header{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid #1c2a33}
+#title{flex:1;text-align:center;color:#7d93a1;letter-spacing:.3em;font-size:15px}
+.chip{border:1px solid #30444f;border-radius:22px;padding:6px 14px;font-size:20px;font-weight:700;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+#mode.autonomous{border-color:#4fb6ff;color:#8fd0ff}#mode.manual{border-color:#7ce6ce;color:#7ce6ce}
+.gear{width:52px;height:46px;border:2px solid #7ce6ce;border-radius:10px;color:#7ce6ce;font-size:32px;font-weight:800;text-align:center;line-height:42px}
+.gear.rev{border-color:#ffcb3d;color:#ffcb3d}
+#src.demo{background:#ffcb3d;border-color:#ffcb3d;color:#1a1200}#src.replay{border-color:#ffcb3d;color:#ffcb3d}#src.sim{border-color:#ffcb3d;color:#ffcb3d}#src.unlabelled{border-color:#99afbf;color:#99afbf}
+#link.good{color:#7ce6ce;border-color:#2e6d60}#link.poor,#link.bad,#link.connecting{color:#ffcb3d;border-color:#7a6220}#link.lost,#link.nodata{color:#fff;background:#b3261e;border-color:#ff8a80}
+main{display:grid;grid-template-columns:200px 1fr 230px;gap:12px;padding:12px 14px;min-height:0}
+main[hidden]{display:none}
+section{border:1px solid #1c2a33;border-radius:14px;min-width:0}
+.estop{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:10px;text-align:center;padding:10px;border-width:3px}#estopSrc{word-break:keep-all}
+.estop b{font-size:30px;line-height:1.15}
+.estop.released{border-color:#2e9e86;color:#7ce6ce}
+.estop.engaged{background:#d6332a;border-color:#ff8a80;color:#fff}.estop.engaged small{color:#ffe3df}
+.estop.unknown{border-color:#d9a13a;color:#ffcb3d}
+#speedBox{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;border:none}
+#speed{font-size:168px;font-weight:700;line-height:1;letter-spacing:-.04em}
+#speedBox small{font-size:22px}
+#demoMark{display:none;position:absolute;top:6px;left:50%;transform:translateX(-50%);background:#ffcb3d;color:#1a1200;font-weight:800;font-size:18px;padding:4px 14px;border-radius:6px;letter-spacing:.15em}
+body.demo #demoMark{display:block}
+#side{display:flex;flex-direction:column;justify-content:space-around;padding:8px 14px}
+.kv span{display:block;font-size:34px;font-weight:700}
+.kv small#target{display:block;font-size:15px;margin-top:2px}
+.stale{color:#ff8a80!important}
+footer{display:flex;align-items:center;gap:14px;padding:0 14px;border-top:1px solid #1c2a33}
+.beat{font-size:17px;color:#b8c8d2;white-space:nowrap}.beat i{display:inline-block;width:14px;height:14px;border-radius:50%;background:#56636c;margin:0 6px;vertical-align:-1px}
+.beat.ok i{background:#7ce6ce}.beat.late i{background:#ff6b5f}.beat.late span{color:#ff8a80}.beat.unknown span{color:#8a9aa4}
+#note{flex:1;text-align:right;color:#ff8a80;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{min-width:112px;min-height:56px;border-radius:12px;border:2px solid #3b5563;background:#13212a;color:#e9f2f6;font:inherit;font-size:20px;font-weight:700}
+button:active{background:#1d3340}
+#diagView{display:block;padding:10px 18px;overflow:hidden}#diagView[hidden]{display:none}
+table{width:100%;border-collapse:collapse;font-size:17px}th{color:#9fb3c0;font-weight:400;text-align:left;border-bottom:1px solid #2a3b46;padding:3px 6px}td{padding:3px 6px;border-bottom:1px solid #121d24;white-space:nowrap;max-width:330px;overflow:hidden;text-overflow:ellipsis}
+td.fresh{color:#7ce6ce}td.stale{color:#ff8a80}td.invalid{color:#ffcb3d}td.absent{color:#8a9aa4}
+#diagMeta{margin:8px 0 0;color:#9fb3c0;font-size:15px}
