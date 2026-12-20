@@ -61,7 +61,7 @@ BY_HAND = "budget-by-hand.txt"
 TODAY = datetime.date(2026, 11, 28)             # a fixed day of the tests' own: the month spend reads is the one it falls in
 UPDATED = "2026-11-28T06:30:00+00:00"          # the stand-in's Budget.LastUpdatedTime ("the last time that you updated this budget")
 # IAM'S QUOTA FOR ONE MANAGED POLICY: 6,144 characters, whitespace not counted (from memory of AWS's IAM quotas page, "IAM and AWS
-# STS quotas"; not read in this package, which downloads nothing). No measured size is pinned.
+# STS quotas"; not read for these tests, which download nothing). No measured size is pinned.
 MANAGED_POLICY_LIMIT = 6144
 READ_VERBS = ("View", "Get", "List", "Describe")
 NEW_READS = {("budgets", "describe-budget"), ("budgets", "describe-notifications-for-budget"),
@@ -660,6 +660,18 @@ def test_8_a_document_url_encoded_as_the_api_gives_it_is_read_as_the_document(ri
     owner_makes_policy(rig)
     rig.edit(lambda a: a["managed_policies"][POLICY_ARN].update(url_encoded=True))
     rig.run("apply", "operator-budget-policy", expect=0)
+
+
+def test_8_a_default_version_out_of_iams_form_is_not_read_and_the_document_differs(rig: Rig) -> None:
+    """A DefaultVersionId outside IAM's form v<n> never goes into get-policy-version: the document reads as differing."""
+    e3(rig)
+    owner_makes_operator_role(rig)
+    rig.run("apply", "operator-budget-policy", expect=1)
+    owner_makes_policy(rig)
+    rig.edit(lambda a: a["managed_policies"][POLICY_ARN].update(default="version-1"))
+    since = len(rig.log())
+    ran = rig.run("apply", "operator-budget-policy", expect=1)
+    assert "  - differs: document\n" in ran.err and ("iam", "get-policy-version") not in ops(calls_of(rig, since))
 
 
 def test_8_a_second_attached_policy_is_a_difference_by_its_count_and_no_arn_is_printed(rig: Rig) -> None:

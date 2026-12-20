@@ -30,7 +30,8 @@ only).
   2.1.0 image) every link resolves and every diag unit is linked, and the kept graph fails that check on its one dead
   link. The launch takes the kept autoware.launch.xml include, the simulator component's nine declared arguments with
   launch_fault_injection false in the include's own, and the perception simulation with planning_simulator.launch.xml's
-  seven arguments at the kept values; every passed argument is declared by its file. The kept launch, graph, licence
+  seven arguments at the kept values, its group setting map_based_prediction's three lane_change_path_suppression
+  parameters by set_parameter ahead of that include; every passed argument is declared by its file. The kept launch, graph, licence
   text and e2e glue by sha256; the licences rows and the two READMEs' parts.
 - The README's file table names every file of the directory; sdv/licences.md names the vendored graph, its source and
   Apache-2.0 in one row, and its opening allows that one vendored file in its two versions; NOTICE's scope note names
@@ -1471,7 +1472,7 @@ GRAPH2_UNITS = ["/autoware/modes/local", "/autoware/modes/remote", "/autoware/mo
                 "/autoware/modes/pull_over", "/autoware/modes/comfortable_stop", "/autoware/modes/emergency_stop", DELEGATE]
 # READ in the 2.1.0 image: the units of the seven component files its autoware-main.yaml names (each file byte-identical to
 # autoware_launch 0.53.0's by git blob id), unit path to the link targets anywhere in its list, None for a diag unit.
-# Names only. Universe 0.53.1's loader fails the load on a dead link or a diag unit no unit links.
+# Names only. The 2.1.0 image's loader fails the load on a dead link or a diag unit no unit links.
 COMPONENT_UNITS_053: Dict[str, Dict[str, Optional[List[str]]]] = {
     "control": {
         "/autoware/control": [
@@ -1820,8 +1821,8 @@ PREDICTION2_PARAMS = [("lane_change_path_suppression.enable", "true"), ("lane_ch
 
 
 def test_the_2_1_0_perception_group_alone_sets_map_based_predictions_three_missing_parameters_and_1_9_0s_launch_does_not():
-    """The perception group alone sets the three, ahead of its include and nowhere else in the file. A set_parameter
-    reaches every node launched after it in the file, though its group is scoped, so twist2accel's node is handed them
+    """The perception group alone sets the three, ahead of its include and nowhere else in the file. In this
+    file the three reach every node launched after them, though their group is scoped, so twist2accel's node is handed them
     too and leaves them unused, as the header says (the form only; not read on a running graph)."""
     root = _xml(LAUNCH_AW2)
     perc = _parents(root)[_include(root, PERC_INCLUDE)]
@@ -1839,19 +1840,45 @@ def test_the_2_1_0_perception_group_alone_sets_map_based_predictions_three_missi
     text = LAUNCH_AW2.read_text(encoding="utf-8")
     header = " ".join(text[:text.index("<launch>")].split())
     for words in ("map_based_prediction", "0.53.0", "In 0.53.0,", "lane_change_path_suppression", "the node's own defaults", "aborts at start",
-                  "lacks the lane_change_path_suppression block",
+                  "lacks the lane_change_path_suppression block", "map_based_prediction.param.yaml",
+                  "enable, keep_when_lane_ends and lane_end_rescue_time_horizon", "(its package's own yaml)", "ahead of the include",
                   "The three reach every node launched after them in this file, twist2accel's included"):
         assert words in header, words
     assert "no other component is given them" not in header, "the form alone does not show what a running graph hands out"
     paras = [" ".join(p.split()) for p in text[:text.index("<launch>")].split("\n\n")]
     perc_para = [p for p in paras if p.startswith("The perception simulation is included")]
     assert len(perc_para) == 1 and perc_para[0].endswith("No upstream launch or parameter file is changed."), "the perception paragraph's last"
-    rows = {ln.split("|")[1].strip(): ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `")}
-    assert "`map_based_prediction`" in rows["`launch/sdv_autoware2.launch.xml`"]
-    assert "three `lane_change_path_suppression`" in rows["`launch/sdv_autoware2.launch.xml`"]
+    # the README's file table row is short (line widths): the 2.1.0 paragraph names the three
     paras2 = [" ".join(p.split()) for p in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n\n")]
     aw2_para = [p for p in paras2 if p.startswith("`sdv_autoware2.launch.xml` is the same Autoware side")]
     assert len(aw2_para) == 1 and re.search(r"`map_based_prediction`[^.]*0\.53\.0[^.]*lacks", aw2_para[0]), "the 2.1.0 paragraph says why"
+    for words in ("at the node's own defaults", "aborts at start", "Ahead of that include",
+                  "`map_based_prediction`'s three `lane_change_path_suppression` parameters"):
+        assert words in aw2_para[0], words
+
+
+def test_the_2_1_0_texts_state_the_fault_injection_the_delegate_unit_the_arch_and_the_perception_arguments():
+    """The words of the 2.1.0 launch header, graph header, licences rows and carlaif README that the structure tests do not
+    reach: each phrase a reader relies on, held as written."""
+    text = LAUNCH_AW2.read_text(encoding="utf-8")
+    header = " ".join(text[:text.index("<launch>")].split())
+    for words in ("no fault injection.", "with the arguments and values sdv_autoware.launch.xml gives it",
+                  "The perception path's cloud comes from the project's empty_cloud.py in a container of its own (aw-cloud)"):
+        assert words in header, words
+    graph = " ".join(ln.lstrip("#").strip() for ln in _header_and_body(_graph2_text())[0])
+    assert "That unit alone makes up /autoware/modes/stop." in graph
+    assert "defined in those component files or in this one" in graph, "the delegate unit the mode units link is defined here"
+    lines = LICENCES.read_text(encoding="utf-8").split("\n")
+    image = [ln for ln in lines if ln.startswith("| Autoware universe / ROS Jazzy | 2.1.0;")]
+    graph_row = [ln for ln in lines if ln.startswith("| ") and "carlaif/config/autoware-main-sdv2.yaml" in ln]
+    assert len(image) == 1 and len(graph_row) == 1
+    assert "amd64 only" in image[0].strip().strip("|").split("|")[3], image[0]
+    assert "one `timeout: 3.0`" in graph_row[0].strip().strip("|").split("|")[3], graph_row[0]
+    paras = [" ".join(p.split()) for p in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n\n")]
+    aw2 = [p for p in paras if p.startswith("`sdv_autoware2.launch.xml` is the same Autoware side")]
+    assert len(aw2) == 1
+    for words in ("with its seven arguments: no dummy perception", "when `scenario_simulation` is false"):
+        assert words in aw2[0], words
 
 
 def test_the_2_1_0_launch_passes_graph_path_to_the_include_alone_and_keeps_the_preflight_checks():
@@ -2754,13 +2781,14 @@ def test_licences_names_the_vendored_0_53_0_graph_under_the_same_licence_file_in
     assert len(image) == 1 and lines.index(rows[0]) == image[0] + 1, "straight after the 2.1.0 image's row"
 
 
-def test_notice_names_both_vendored_graphs_outside_mit_and_the_one_apache_licence_file():
-    """NOTICE's scope note says which files the MIT License does not cover: with the 0.53.0 copy vendored beside the
-    0.52.0 one, both graphs by their paths, and the one Apache-2.0 text they share."""
+def test_notice_names_every_vendored_file_outside_mit_and_its_licence():
+    """NOTICE's scope note says which files the MIT License does not cover: both graphs by their paths and the
+    Apache-2.0 text they share, the kuksa.val.v2 protos, the Inter outlines and the Gradle wrapper."""
     text = (REPO / "NOTICE").read_text(encoding="utf-8")
     joined = " ".join(text.split())
-    assert "Two files are not covered by the MIT License:" in joined and "One file is not covered" not in joined, joined
-    scope = joined[joined.index("Two files are not covered by the MIT License:"):]
+    opening = "The files named below are not covered by the MIT License."
+    assert joined.count(opening) == 1 and "Two files are not covered" not in joined, joined
+    scope = joined[joined.index(opening):]
     for path in ("`sdv/carlaif/config/autoware-main-sdv.yaml`", "`sdv/carlaif/config/autoware-main-sdv2.yaml`",
                  "`sdv/carlaif/config/LICENSE-Apache-2.0.txt`"):
         assert path in scope, path
@@ -2768,6 +2796,12 @@ def test_notice_names_both_vendored_graphs_outside_mit_and_the_one_apache_licenc
     for rel in ("sdv/carlaif/config/autoware-main-sdv.yaml", "sdv/carlaif/config/autoware-main-sdv2.yaml",
                 "sdv/carlaif/config/LICENSE-Apache-2.0.txt"):
         assert (REPO / rel).is_file(), rel
+    for rel in ("sdv/cpp/proto/val.proto", "sdv/cpp/proto/types.proto", "sdv/cluster/fonts/inter-outlines.txt",
+                "sdv/cluster/cl_font_inter.h", "sdv/cluster/fonts/OFL-Inter.txt"):
+        assert "`%s`" % rel in scope and (REPO / rel).is_file(), rel
+    for name in ("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar"):
+        assert "`%s`" % name in scope and (REPO / "sdv/aaos/cockpit-app" / name).is_file(), name
+    assert "SIL Open Font License, Version 1.1" in scope, scope
 
 
 def test_licences_has_a_2_1_0_autoware_row_naming_carla10_and_the_1_9_0_row_no_longer_names_it():
@@ -2795,16 +2829,32 @@ def test_licences_has_a_2_1_0_autoware_row_naming_carla10_and_the_1_9_0_row_no_l
 def test_the_readmes_file_table_says_what_the_two_2_1_0_files_are():
     rows = {ln.split("|")[1].strip(): ln for ln in (CARLAIF / "README.md").read_text(encoding="utf-8").split("\n") if ln.startswith("| `")}
     launch, graph = rows["`launch/sdv_autoware2.launch.xml`"], rows["`config/autoware-main-sdv2.yaml`"]
-    for words in ("Autoware 2.1.0", "`launch_fault_injection` false", "perception simulation", "`twist2accel`"):
+    for words in ("Autoware 2.1.0", "perception simulation", "`twist2accel`"):
         assert words in launch, words
     for words in ("Autoware 2.1.0", "0.53.0", "Apache-2.0", "`sdv_graph_path`", "`timeout: 3.0`"):
         assert words in graph, words
+    assert all(len(ln) <= 120 for ln in rows.values()), "each row within the file's width"
     text = (CARLAIF / "README.md").read_text(encoding="utf-8")
     launches = " ".join(text[text.index("\n## The launches\n"):text.index("\n## The checks")].split())
     for words in ("`sdv_autoware2.launch.xml`", "`launch_fault_injection` false", "`perception_simulation.launch.xml`",
-                  "`autoware-main-sdv2.yaml`", "byte for byte", "for 1.9.0 only"):
+                  "`autoware-main-sdv2.yaml`", "byte for byte", "for 1.9.0 only",
+                  "take each graph as `sdv_graph_path`, its `files:` listed by path in the image",
+                  "on 2.1.0, each Autoware's `autoware-main.yaml` (Apache-2.0) with those `files:` and `timeout: 3.0`"):
         assert words in launches, words
-    shown = " ".join(text[text.index("\n## What this does NOT show\n"):].split())
+    image = " ".join(text[text.index("\n## The image\n"):text.index("\n## The launches")].split())
+    assert "`pin.json` lists each path with its mode and blob id" in image, "the rows' moved facts"
+    shown =" ".join(text[text.index("\n## What this does NOT show\n"):].split())
     assert ("that the second launch or graph meets any of Autoware 2.1.0's load rules but those the tests mirror "
             "(the tests read the files and run no launch or loader)") in shown
     assert "the two modified diagnostic graphs" in text
+
+
+def test_the_readme_names_pin_jsons_commit_and_tree_and_the_row_its_prefix():
+    """'The image' names pin.json's commit and tree in full, and the file table's pin.json row the commit's short id:
+    the full ids moved there from the row, so a stale one would show nowhere else."""
+    text = (CARLAIF / "README.md").read_text(encoding="utf-8")
+    assert "commit `%s`, tree `%s`" % (PIN_COMMIT, PIN_TREE) in " ".join(text.split())
+    row = [ln for ln in text.split("\n") if ln.startswith("| `pin.json`")]
+    assert len(row) == 1, row
+    m = re.search(r"at `([0-9a-f]{8,40})`", row[0])
+    assert m and PIN_COMMIT.startswith(m.group(1)), row

@@ -54,11 +54,17 @@
 #
 # THE SESSION'S MINUTES (SDV Phase 7 WP6-T). MIN=90 below is a session's that does
 # not choose. drive-metal.sh `launch` sends this file with that one line made MIN=N for
-# METAL_SESSION_MIN=N (60 to 180), every other byte as it is, and `wait` holds both nets to
-# the N it recorded. So the line stays exactly MIN=90, and once; the driver's default is the
-# same 90 (tests/test_aws_tooling.py checks both).
+# METAL_SESSION_MIN=N (60 to 180), every other byte as it is (but the KVM line below, for the
+# cloud gate's host), and `wait` holds both nets to the N it recorded. So the line stays exactly
+# MIN=90, and once; the driver's default is the same 90 (tests/test_aws_tooling.py checks both).
+#
+# THE HOST'S KIND. KVM=1 below is a bare-metal host's, which gets QEMU and the kvm group.
+# drive-metal.sh `launch` makes that one line KVM=0 for a non-metal c7g size, the OTA cloud
+# gate's host (role c7g-vm): no /dev/kvm there, so no QEMU and no kvm group are installed. The
+# line stays exactly KVM=1, and once (tests/test_aws_tooling.py checks it).
 M=/var/lib/cloud/instance
 MIN=90
+KVM=1
 NET=qnx-metal-monotonic
 FACTS=/var/lib/qnx-metal-arming
 DEADLINE=/var/lib/qnx-metal-deadline
@@ -171,13 +177,21 @@ printf '%s\n' "sched_wall=${WALL:-unread}" "sched_uptime=${T:-unread}" "sched_sy
 # nothing recommended is installed here. With it the instance and the Orin carry
 # the same three QEMU packages: qemu-system-arm, qemu-utils, ipxe-qemu. Not the
 # same set: the Orin also has qemu-efi-aarch64, another recommended package,
-# which a guest started with -kernel does not use.
+# which a guest started with -kernel does not use. With KVM=0 (the cloud gate's host) neither
+# the three QEMU packages nor the kvm group: the rest of the list is the same.
 set -e
 trap 'touch "$M/PROVISION_FAILED"' ERR
 export DEBIAN_FRONTEND=noninteractive
+host_pkgs() {   # the packages as named, less the three QEMU ones when KVM is not 1
+	local p
+	for p in "$@"; do
+		case "$KVM:$p" in 1:*) printf '%s\n' "$p" ;; *:qemu-system-arm|*:qemu-utils|*:ipxe-qemu) ;; *) printf '%s\n' "$p" ;; esac
+	done
+}
 apt-get -o DPkg::Lock::Timeout=300 update -y
-apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+# shellcheck disable=SC2046  # one package name a line, none with a space
+apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends $(host_pkgs \
   qemu-system-arm qemu-utils ipxe-qemu bridge-utils iproute2 \
-  build-essential python3 net-tools gawk
-usermod -aG kvm ubuntu
+  build-essential python3 net-tools gawk)
+[ "$KVM" != 1 ] || usermod -aG kvm ubuntu
 touch "$M/PROVISIONED"

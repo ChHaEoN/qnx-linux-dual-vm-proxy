@@ -47,14 +47,16 @@ jobs:
         # separately so mypy reaches all of them without a duplicate module.
         run: |
           set -euo pipefail
-          mypy --no-incremental --exclude '^sdv/(connector|rosvss|carlaif|carla10)/build_image\.py$' \
+          mypy --no-incremental --exclude '^sdv/(connector|rosvss|carlaif|carla10|cpp)/build_image\.py$' \
             scripts/ci scripts/aws scripts/twin tests \
             sdv/connector sdv/cloud sdv/ota sdv/carla sdv/feeder sdv/ctl sdv/lane sdv/aaos \
             sdv/rosvss sdv/steershim sdv/drill sdv/carlaif sdv/cluster sdv/carla10 \
+            sdv/display sdv/cpp sdv/score sdv/mappack \
             sdv/arm64/awscan.py sdv/sim/carla010_iso.py sdv/sim/carla10_iso.py
           for f in sdv/connector/build_image.py sdv/rosvss/build_image.py sdv/carlaif/build_image.py sdv/carla10/build_image.py; do
             mypy --no-incremental "$f"
           done
+          mypy --no-incremental sdv/cpp/build_image.py
 
   pytest:
     # Each shard has the same runner, env, pins and generated inputs as the run before the split.
@@ -143,6 +145,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: python -B scripts/ci/pytest_shards.py strip sdv-out/pytest-${{ matrix.shard }}.xml sdv-out/stripped/pytest-${{ matrix.shard }}.xml
 
+      # Kept for one day: re-running failed jobs after that day leaves the merge job without the reports of the
+      # shards not re-run (each named 'no report'), so then every job is re-run.
       - name: Hand the stripped report to the merge job
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

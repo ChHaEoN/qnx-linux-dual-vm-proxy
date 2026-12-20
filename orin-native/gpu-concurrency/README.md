@@ -132,3 +132,14 @@ The two paths are different (loopback against virtio-net + bridge + the guest's
 own stack), so absolute latencies are never compared between them.
 
 Results: record `20260919T-native-cmp`, held locally.
+
+## `run-gate-setup.sh` and the drill's gate
+
+`run-gate-setup.sh` is the OTA cloud gate's setup on a non-metal c7g (`VSS_HOST=c7g-vm`, no `/dev/kvm`). It runs no
+QEMU and boots no guest: after its own preflight (no QEMU running, `bundle.py verify`, the bundle's commit equal to the
+tarball's) it runs `run-vss-setup.sh`'s `docker`, `vcan`, `load`, `pulls`, `venv` and `stage` steps alone, through that
+script's `_step` entry (`run-vss-setup.sh` itself is unchanged), and writes `raw/setup.json` with `host_mode` `c7g-vm`,
+which `run-ota-drill.sh`'s preflight reads from `rec/gate-setup`. `run-ota-drill.sh` takes `VSS_HOST=c7g-vm` only with
+`GATE=1` (`sdv/drill/README.md`, "The gate on an instance"). How a session runs both: `scripts/aws/README.md`, "A
+c7g-vm session". The tests run both harnesses against stand-ins; they show nothing about an instance, Docker or vcan0
+there, and no timing.

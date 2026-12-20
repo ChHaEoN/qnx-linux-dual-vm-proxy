@@ -1,0 +1,4 @@
+*.jar binary
+gradlew eol=lf
+gradlew.bat eol=crlf
+gradle/verification-metadata.xml -text

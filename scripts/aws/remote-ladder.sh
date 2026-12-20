@@ -133,7 +133,7 @@
 #                 give-up point and prints "(no run.log)".
 #
 #   THE OTA DRILL (SDV plan Phase 6 WP6, 2026-10-19; README.md, "An OTA drill session"). A third detached
-#   harness, run-ota-drill.sh, joins the two: LADDER_ENV="HARNESS=run-ota-drill.sh [VSS_HOST=a1-metal|c7g-metal]", in a
+#   harness, run-ota-drill.sh, joins the two: LADDER_ENV="HARNESS=run-ota-drill.sh [VSS_HOST=a1-metal|c7g-metal|c7g-vm] [GATE=1 RECORDING=<name>] (THE CLOUD GATE)", in a
 #   later login than setup's, into rec/ota-drill. It boots no image and takes no IMAGE=, PLAN=, K or IMG_ word: each is
 #   refused (it gets the session's image paths in its environment only as every vss harness does). VSS_HOST= is as
 #   above. Before it makes anything the phase refuses it as it refuses the suite, without a finished setup whose last
@@ -145,6 +145,19 @@
 #   Its three files (DRILL_FILES) come in METAL_FILES beside the upload bundle; setup checks their hashes with the others
 #   and then moves them from in/ to drill-in/, because run-vss-setup.sh's bundle.py verify refuses a file in in/ that
 #   bundle.json does not list. The phase gives the drill DRILL_IN=$W/drill-in, and the other two harnesses no such word.
+#
+#   THE CLOUD GATE (README.md, "A c7g-vm session"). A c7g-vm session (a non-metal c7g, no /dev/kvm) uploads no image: its inputs.env holds GUEST=none in place of IFS_NAME, IFS_SHA256 and
+#   DISK_SHA256 (an image's line beside it, IFS_EXTRA included, is malformed), and only setup and the harness phase take
+#   such a file; every other phase that reads inputs.env refuses it. setup then checks the tooling and the files as before,
+#   moves the drill's files, and runs no guest step: no kvm group, no image or disk, no bridge, no monitor build, no
+#   debugfs, no KVM counter, no QEMU (METAL_QEMU_PKG refused). The harness phase on such a session runs two harnesses and
+#   no other, each with VSS_HOST=c7g-vm, which no other session takes: run-gate-setup.sh (LADDER_ENV="HARNESS=
+#   run-gate-setup.sh VSS_HOST=c7g-vm", into rec/gate-setup; no IMAGE, PLAN, K, GATE or RECORDING word; it writes
+#   $W/vss-host as setup does), then run-ota-drill.sh with GATE=1 and RECORDING=<name> (the drill on c7g-vm takes no
+#   other form), which needs rec/gate-setup done with status=DONE and the tarball's sdv/ota/release.py, release.schema.json
+#   and ota_manifest.py. GATE and RECORDING are run-ota-drill.sh's words alone on any session: GATE=1 is refused on
+#   a1-metal (no VSS_HOST word), RECORDING without GATE=1 is refused, and both reach the harness as given. The stem
+#   gate-setup is a vss stem wherever one is read. IFS_BIN on such a session is the word none: no harness there reads it.
 #
 #   THE AW SESSION (SDV Phase 8 WP6 9.2, 2026-10-26; README.md, "An aw session"). Two more detached harnesses,
 #   run-aw-setup.sh and run-aw-suite.sh, join the list, into rec/aw-setup and rec/aw-suite (each a vss stem wherever one
@@ -274,8 +287,14 @@ LADDER_GIVEN="${LADDER_ENV:+1}"   # the harness phase takes no default: it needs
 LADDER_ENV="${LADDER_ENV:-SHM=1 KICK=1 DB=1 UDP_IN_TCP=1 KVM_STATS=1 ARM_C_PORT=7000 CSTATE=shallow}"
 say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { say "FATAL: $*" >&2; exit 1; }
-inputs() {
+inputs() {   # $1 gate-ok: this phase takes a cloud gate session's inputs.env (GUEST=none: THE CLOUD GATE)
 	[ -r "$W/inputs.env" ] || die "no $W/inputs.env (drive-metal.sh upload writes it)"
+	GUEST_NONE=0
+	if grep -qx 'GUEST=none' "$W/inputs.env"; then
+		[ "${1:-}" = gate-ok ] \
+			|| die "this session's host boots no guest (inputs.env GUEST=none, the cloud gate's): phase $PHASE needs one"
+		GUEST_NONE=1
+	fi
 	# Parsed, not sourced: fixed names, fixed shapes.
 	IFS_NAME="$(sed -n 's/^IFS_NAME=\([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$W/inputs.env")"
 	IFS_SHA256="$(sed -n 's/^IFS_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$W/inputs.env")"
@@ -283,8 +302,13 @@ inputs() {
 	RL_SHA256="$(sed -n 's/^REMOTE_LADDER_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$W/inputs.env")"
 	CAP_SHA256="$(sed -n 's/^CAPTURE_SHA256=\([0-9a-f]\{64\}\)$/\1/p' "$W/inputs.env")"
 	REPO_COMMIT="$(sed -n 's/^REPO_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' "$W/inputs.env")"
-	[ -n "$IFS_NAME" ] && [ -n "$IFS_SHA256" ] && [ -n "$DISK_SHA256" ] \
-		&& [ -n "$RL_SHA256" ] && [ -n "$CAP_SHA256" ] || die "inputs.env is malformed"
+	if [ "$GUEST_NONE" = 1 ]; then   # no image's line at all, and the tooling's as always
+		! grep -qE '^(IFS_NAME|IFS_SHA256|DISK_SHA256|IFS_EXTRA)=' "$W/inputs.env" \
+			&& [ -n "$RL_SHA256" ] && [ -n "$CAP_SHA256" ] || die "inputs.env is malformed (GUEST=none beside an image's line)"
+	else
+		[ -n "$IFS_NAME" ] && [ -n "$IFS_SHA256" ] && [ -n "$DISK_SHA256" ] \
+			&& [ -n "$RL_SHA256" ] && [ -n "$CAP_SHA256" ] || die "inputs.env is malformed"
+	fi
 	# 2026-09-27: more images, "NAME:SHA256" words; absent in older sessions' files.
 	IFS_EXTRA=""
 	if grep -q '^IFS_EXTRA=' "$W/inputs.env"; then
@@ -313,7 +337,9 @@ host_before() {   # $1 the file
 }
 
 # plan Phase 3: the vss harnesses, which run detached, and the session marker they leave.
-VSS_HARNESSES="run-vss-setup.sh run-vss-suite.sh run-ota-drill.sh run-aw-setup.sh run-aw-suite.sh run-aw-g1.sh"
+VSS_HARNESSES="run-vss-setup.sh run-vss-suite.sh run-ota-drill.sh run-aw-setup.sh run-aw-suite.sh run-aw-g1.sh run-gate-setup.sh"
+# What drill.py gate reads in the tarball's sdv/ota (THE CLOUD GATE)
+GATE_FILES="release.py release.schema.json ota_manifest.py"
 # SDV Phase 6 WP6: the OTA drill's files, which setup moves from in/ (the upload bundle's) to drill-in/ once checked
 DRILL_FILES="drill-images.json sdv-drill.tar sdv-drill.tar.sha256"
 is_vss() { case " $VSS_HARNESSES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -962,9 +988,13 @@ setup)
 	# the kernel it stopped on is already in the operator's transcript.
 	facts_read
 	facts_print
-	inputs
+	inputs gate-ok
 	[ -e /var/lib/cloud/instance/PROVISIONED ] || [ -n "${REHEARSAL:-}" ] || die "user-data has not finished"
-	id -nG | tr ' ' '\n' | grep -qx kvm || [ -w /dev/kvm ] || die "no access to /dev/kvm (log in again after user-data)"
+	if [ "$GUEST_NONE" != 1 ]; then
+		id -nG | tr ' ' '\n' | grep -qx kvm || [ -w /dev/kvm ] || die "no access to /dev/kvm (log in again after user-data)"
+	elif [ -n "${METAL_QEMU_PKG:-}" ]; then   # THE CLOUD GATE: no QEMU on its host
+		die "METAL_QEMU_PKG is set, but this session's host boots no guest (GUEST=none) and installs no QEMU: unset it"
+	fi
 	[ -e "$REC" ] && die "$REC exists -- a leftover; use a fresh W"
 	# METAL_QEMU_PKG (2026-10-08): the qemu-system-arm version this session expects, the
 	# other host's. user-data installs the day's package while the Orin keeps the build
@@ -984,9 +1014,11 @@ setup)
 	F="$REC/host-facts.txt"
 	facts_write "$F"
 	rm -rf "$W/repo"; mkdir -p "$W/repo"; tar -xf "$W/repo.tar" -C "$W/repo"
-	[ -e "$W/img/disk-qemu" ] || gunzip -k "$W/img/disk-qemu.gz"
-	echo "$IFS_SHA256  $W/img/$IFS_NAME" | sha256sum -c --quiet || die "$IFS_NAME hash mismatch"
-	echo "$DISK_SHA256  $W/img/disk-qemu" | sha256sum -c --quiet || die "disk-qemu hash mismatch"
+	if [ "$GUEST_NONE" != 1 ]; then
+		[ -e "$W/img/disk-qemu" ] || gunzip -k "$W/img/disk-qemu.gz"
+		echo "$IFS_SHA256  $W/img/$IFS_NAME" | sha256sum -c --quiet || die "$IFS_NAME hash mismatch"
+		echo "$DISK_SHA256  $W/img/disk-qemu" | sha256sum -c --quiet || die "disk-qemu hash mismatch"
+	fi
 	echo "$RL_SHA256  $W/remote-ladder.sh" | sha256sum -c --quiet || die "remote-ladder.sh differs from what was uploaded"
 	echo "$CAP_SHA256  $W/capture.py" | sha256sum -c --quiet || die "capture.py differs from what was uploaded"
 	for x in $IFS_EXTRA; do
@@ -998,7 +1030,11 @@ setup)
 		echo "${x#*:}  $W/in/${x%%:*}" | sha256sum -c --quiet || die "in/${x%%:*} hash mismatch"
 		names="${names:+$names }${x%%:*}"
 	done
-	say "artefacts verified: $IFS_NAME ${IFS_SHA256:0:16} disk ${DISK_SHA256:0:16}${IFS_EXTRA:+ and $IFS_EXTRA}${names:+; files in/: $names}"
+	if [ "$GUEST_NONE" = 1 ]; then
+		say "artefacts verified: no guest (GUEST=none)${names:+; files in/: $names}"
+	else
+		say "artefacts verified: $IFS_NAME ${IFS_SHA256:0:16} disk ${DISK_SHA256:0:16}${IFS_EXTRA:+ and $IFS_EXTRA}${names:+; files in/: $names}"
+	fi
 	# SDV Phase 6 WP6: in/ is the upload bundle's directory, and run-vss-setup.sh's preflight runs bundle.py verify on it,
 	# which refuses a file bundle.json does not list. The OTA drill's files, checked above, move to drill-in/, which the
 	# harness phase gives run-ota-drill.sh as DRILL_IN.
@@ -1018,6 +1054,10 @@ setup)
 	cp "$W/remote-ladder.sh" "$W/capture.py" "$W/inputs.env" "$REC/tooling/"
 	case " $names " in *" bundle.json "*) cp "$W/in/bundle.json" "$REC/tooling/" ;; esac
 	echo "commit ${REPO_COMMIT:-unknown}" > "$REC/tooling/repo-commit.txt"
+	if [ "$GUEST_NONE" = 1 ]; then   # THE CLOUD GATE: no bridge, monitor, debugfs, KVM counter or QEMU
+		say "setup done (no guest, GUEST=none): $(nproc) cores, kernel $F_KERNEL"
+		exit 0
+	fi
 	if ! ip link show br0 >/dev/null 2>&1 || ! ip link show tap-qnx >/dev/null 2>&1; then
 		sudo bash "$W/repo/scripts/setup-bridge.sh"
 		# The Orin's bridge (setup-bridge-orin.sh) has tap-qnx only; match it.
@@ -1231,9 +1271,9 @@ someip)
 harness)
 	# A leading zero is octal to the harnesses' own arithmetic, and "k": 08 is not JSON in a stamp.
 	case "${K:-}" in *[!0-9]*|0*) die "K='${K:-}' is not a round count (digits, no leading zero)" ;; esac
-	inputs
+	inputs gate-ok
 	[ -n "$LADDER_GIVEN" ] || die "the harness phase needs LADDER_ENV=\"HARNESS=<name> IMAGE=<image> ...\""
-	H=""; I=""; P=""; V=""; imgs=(); declare -A role=() seen=()
+	H=""; I=""; P=""; V=""; G=""; RW=""; imgs=(); declare -A role=() seen=()
 	once() { [ -z "${seen[$1]:-}" ] || die "LADDER_ENV names $1 twice"; seen[$1]=1; }
 	for w in ${LADDER_ENV:-}; do
 		case "$w" in
@@ -1241,19 +1281,21 @@ harness)
 			IMAGE=?*) once IMAGE; I="${w#IMAGE=}" ;;
 			PLAN=?*) once PLAN; P="${w#PLAN=}" ;;
 			VSS_HOST=?*) once VSS_HOST; V="${w#VSS_HOST=}" ;;
+			GATE=?*) once GATE; G="${w#GATE=}" ;;
+			RECORDING=?*) once RECORDING; RW="${w#RECORDING=}" ;;
 			IMG_B=*|IMG_R=*|IMG_UA=*|IMG_UB=*)
 				once "${w%%=*}"
 				p="$(image_path "${w#*=}")" || die "image '${w#*=}' (${w%%=*}) was not uploaded in this session"
 				role[${w%%=*}]="$p"; imgs+=("${w%%=*}=$p") ;;
-			HARNESS=|IMAGE=|PLAN=|VSS_HOST=) die "LADDER_ENV word '$w' has no value" ;;
+			HARNESS=|IMAGE=|PLAN=|VSS_HOST=|GATE=|RECORDING=) die "LADDER_ENV word '$w' has no value" ;;
 			IMG_*) die "LADDER_ENV word '$w': the harness phase passes only IMG_B, IMG_R, IMG_UA and IMG_UB (IMG_S, IFS_BIN and IMG_P are IMAGE's)" ;;
-			*) die "LADDER_ENV word '$w' is not one the harness phase reads: HARNESS=, IMAGE=, PLAN=, VSS_HOST=, IMG_B=, IMG_R=, IMG_UA=, IMG_UB= (K is its own variable)" ;;
+			*) die "LADDER_ENV word '$w' is not one the harness phase reads: HARNESS=, IMAGE=, PLAN=, VSS_HOST=, GATE=, RECORDING=, IMG_B=, IMG_R=, IMG_UA=, IMG_UB= (K is its own variable)" ;;
 		esac
 	done
 	case "$H" in
 		run-someip.sh|run-someip0.sh|run-someip1.sh|run-trace.sh|run-trace2.sh|run-haltpoll.sh|run-bell.sh|run-paths.sh|run-mmio.sh|run-bellrate.sh|run-unmask.sh|run-bellrobust.sh)
 			marker_refuses "the A6 harness $H" ;;
-		run-vss-setup.sh|run-vss-suite.sh|run-ota-drill.sh|run-aw-setup.sh|run-aw-suite.sh|run-aw-g1.sh) ;;   # plan Phases 3, 6 and 8: detached (below)
+		run-vss-setup.sh|run-vss-suite.sh|run-ota-drill.sh|run-aw-setup.sh|run-aw-suite.sh|run-aw-g1.sh|run-gate-setup.sh) ;;   # detached (below)
 		*) die "HARNESS='$H' is not one the harness phase runs" ;;
 	esac
 	case "$H" in   # a multi-image harness must be given each image, and K as it takes it, before $REC/<name> exists
@@ -1261,12 +1303,12 @@ harness)
 			[ -z "${K:-}" ] || [ $((K % 4)) = 0 ] || die "run-unmask.sh needs K a multiple of 4 (default 16)" ;;
 		run-bellrobust.sh) takes="IMG_B IMG_R IMG_UA"
 			[ -z "${K:-}" ] || die "run-bellrobust.sh takes no K: its three repeats are pre-registered" ;;
-		run-vss-setup.sh|run-vss-suite.sh|run-ota-drill.sh|run-aw-setup.sh|run-aw-suite.sh|run-aw-g1.sh) takes=""
+		run-vss-setup.sh|run-vss-suite.sh|run-ota-drill.sh|run-aw-setup.sh|run-aw-suite.sh|run-aw-g1.sh|run-gate-setup.sh) takes=""
 			[ -z "${K:-}" ] || die "$H takes no K: a vss session is functional, with no rounds" ;;
 		*) takes="" ;;
 	esac
 	why=" (its image is IMAGE=)"; [ -z "$takes" ] || why=" (it takes $takes)"
-	[ "$H" != run-ota-drill.sh ] || why=" (it boots no image)"
+	[ "$H" != run-ota-drill.sh ] && [ "$H" != run-gate-setup.sh ] || why=" (it boots no image)"
 	for v in "${!role[@]}"; do
 		case " $takes " in *" $v "*) ;; *) die "$H takes no $v word$why" ;; esac
 	done
@@ -1291,18 +1333,49 @@ harness)
 	elif [ -n "$P" ]; then
 		die "$H takes no PLAN word (only run-vss-suite.sh does)"
 	fi
-	if [ -n "$V" ]; then   # 2026-10-17: a vss harness's bare-metal AWS host mode (run-vss-setup.sh, THE MODES)
+	# THE CLOUD GATE: a GUEST=none session runs the gate's two harnesses alone, and run-gate-setup.sh runs on no
+	# other session; GATE and RECORDING are the drill's words alone
+	if [ "$GUEST_NONE" = 1 ]; then
+		case "$H" in run-gate-setup.sh|run-ota-drill.sh) ;;
+			*) die "this session's host boots no guest (GUEST=none): its harnesses are run-gate-setup.sh and run-ota-drill.sh" ;;
+		esac
+	elif [ "$H" = run-gate-setup.sh ]; then
+		die "run-gate-setup.sh is the cloud gate's: it needs a GUEST=none session (a metal host runs run-vss-setup.sh)"
+	fi
+	[ -z "$G$RW" ] || [ "$H" = run-ota-drill.sh ] || die "$H takes no GATE or RECORDING word (only run-ota-drill.sh does)"
+	if [ -n "$V" ]; then   # a vss harness's AWS host mode (run-vss-setup.sh, THE MODES), c7g-vm too
 		is_vss "$H" || die "$H takes no VSS_HOST word (only the vss harnesses do)"
 		case "$V" in
-			a1-metal|c7g-metal) ;;
-			*) die "VSS_HOST=$V is not a bare-metal AWS host: a1-metal or c7g-metal (orin is the board's, started by its own helper)" ;;
+			a1-metal|c7g-metal) [ "$GUEST_NONE" != 1 ] \
+				|| die "VSS_HOST=$V on a session whose host boots no guest (GUEST=none): its role is c7g-vm" ;;
+			c7g-vm) [ "$GUEST_NONE" = 1 ] \
+				|| die "VSS_HOST=c7g-vm on a session that uploaded a guest image: the cloud gate's session has GUEST=none" ;;
+			*) die "VSS_HOST=$V is not an AWS host role: a1-metal, c7g-metal or c7g-vm (orin is the board's, started by its own helper)" ;;
 		esac
+	elif [ "$GUEST_NONE" = 1 ]; then
+		die "$H on the cloud gate's host needs VSS_HOST=c7g-vm"
+	fi
+	if [ "$H" = run-ota-drill.sh ]; then   # the gate's words, before the drill spends its one run on them
+		if [ -n "$G" ]; then
+			[ "$G" = 1 ] || die "GATE=$G: the gate's word is GATE=1"
+			[ -n "$V" ] && [ "$V" != a1-metal ] || die "GATE=1 is refused on a1-metal: the gate runs on c7g-vm, or on c7g-metal as its fallback"
+			[ -n "$RW" ] || die "GATE=1 needs RECORDING=<the bundle's extra recording>"
+			[[ "$RW" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "RECORDING=$RW is not a recording's name"
+			for x in $GATE_FILES; do
+				[ -r "$W/repo/sdv/ota/$x" ] || die "the repo tarball lacks sdv/ota/$x: drill.py gate reads it"
+			done
+		elif [ -n "$RW" ]; then
+			die "RECORDING= is the gate's word: it needs GATE=1"
+		fi
+		[ "$GUEST_NONE" != 1 ] || [ "$G" = 1 ] || die "run-ota-drill.sh on the cloud gate's host needs GATE=1 and RECORDING=<name>"
 	fi
 	if is_aw "$H" && [ "$V" != c7g-metal ]; then   # SDV Phase 8 WP6 9.2: the owner's decision of 2026-10-24
 		die "$H takes VSS_HOST=c7g-metal only (given: ${V:-none}): the Autoware image runs on the c7g-metal role and the Orin only (the owner, 2026-10-24), and the Orin's days are its own helper's"
 	fi
 	if is_vss "$H"; then
-		if [ "$H" = run-ota-drill.sh ]; then   # SDV Phase 6 WP6: the drill boots no image, and needs the drill
+		if [ "$H" = run-gate-setup.sh ]; then   # the gate's setup boots no image
+			[ -z "$I" ] || die "run-gate-setup.sh takes no IMAGE word: it boots no image (the gate's host has no guest)"
+		elif [ "$H" = run-ota-drill.sh ]; then   # the drill boots no image, and needs the drill
 			[ -z "$I" ] || die "run-ota-drill.sh takes no IMAGE word: it boots no image (the drill runs without the guest)"
 			[ -r "$W/repo/sdv/drill/drill.py" ] \
 				|| die "the repo tarball lacks sdv/drill/drill.py: the drill needs the tarball of a commit that has it"
@@ -1320,10 +1393,14 @@ harness)
 		fi
 	fi
 	[ -r "$R/$H" ] || die "the repo tarball lacks $H"
-	img="$(image_path "${I:-$IFS_NAME}")" || die "image '${I:-$IFS_NAME}' was not uploaded in this session"
+	if [ "$GUEST_NONE" = 1 ]; then
+		img=none   # THE CLOUD GATE: no image; no harness there reads IFS_BIN
+	else
+		img="$(image_path "${I:-$IFS_NAME}")" || die "image '${I:-$IFS_NAME}' was not uploaded in this session"
+	fi
 	# (WP3fix): a vss harness boots the session's own image, METAL_IFS. Another uploaded image would pass
 	# here and fail the harness's own check later, spending its one run.
-	if is_vss "$H" && [ "$H" != run-ota-drill.sh ] && [ "$I" != "$IFS_NAME" ]; then
+	if is_vss "$H" && [ "$H" != run-ota-drill.sh ] && [ "$H" != run-gate-setup.sh ] && [ "$I" != "$IFS_NAME" ]; then
 		die "$H boots the session's METAL_IFS, $IFS_NAME, not $I"
 	fi
 	stem="${H#run-}"; stem="${stem%.sh}"
@@ -1342,7 +1419,7 @@ harness)
 		for ent in "$REC"/*/; do
 			[ -d "$ent" ] || continue
 			ent="$(basename "$ent")"
-			case "$ent" in tooling|vss-*|ota-drill|aw-setup|aw-suite|aw-g1) continue ;; esac
+			case "$ent" in tooling|vss-*|ota-drill|aw-setup|aw-suite|aw-g1|gate-setup) continue ;; esac
 			[ "$ent" != ladder ] || [ -n "$(ls -A "$REC/ladder")" ] || continue
 			a6="${a6:+$a6 }$ent"
 		done
@@ -1351,18 +1428,20 @@ harness)
 		# cut short, say), either would spend the session's one run of it on a preflight failure.
 		# SDV Phase 8 WP6 9.2: and each aw harness, the same way (THE AW SESSION).
 		if [ "$H" = run-vss-suite.sh ] || [ "$H" = run-ota-drill.sh ] || is_aw "$H"; then
-			sl="$(grep '^status=' "$REC/vss-setup/status" 2>/dev/null | tail -1 || true)"
-			sd=no; [ ! -e "$REC/vss-setup/done" ] || sd=yes
+			ss=vss-setup; sh=run-vss-setup.sh   # on the cloud gate's host, the gate's setup
+			[ "$V" != c7g-vm ] || { ss=gate-setup; sh=run-gate-setup.sh; }
+			sl="$(grep '^status=' "$REC/$ss/status" 2>/dev/null | tail -1 || true)"
+			sd=no; [ ! -e "$REC/$ss/done" ] || sd=yes
 			[ "$sd" = yes ] && [ "$sl" = status=DONE ] \
-				|| die "$H needs a finished run-vss-setup.sh: $REC/vss-setup with done and a last status line status=DONE (done: $sd; last: ${sl:-none}). Wait for setup with wait-run"
+				|| die "$H needs a finished $sh: $REC/$ss with done and a last status line status=DONE (done: $sd; last: ${sl:-none}). Wait for setup with wait-run"
 			# Its host mode must be setup's (2026-10-17): its own preflight would refuse a setup of another, and spend its
 			# one run there.
 			sv="$(cat "$W/vss-host" 2>/dev/null || true)"
 			[ "${V:-a1-metal}" = "${sv:-a1-metal}" ] \
-				|| die "$H needs the VSS_HOST run-vss-setup.sh ran with (${sv:-a1-metal}), not VSS_HOST=${V:-a1-metal} (no word is a1-metal): its preflight would refuse a setup of another host mode and spend its one run"
+				|| die "$H needs the VSS_HOST $sh ran with (${sv:-a1-metal}), not VSS_HOST=${V:-a1-metal} (no word is a1-metal): its preflight would refuse a setup of another host mode and spend its one run"
 			# SDV Phase 6 WP6: neither the suite nor the drill while another vss harness still runs (its stem without done,
 			# as wait-run reads it): each needs setup DONE only, and two would share this host's Docker and the stack.
-			for running in "$REC"/vss-*/ "$REC"/ota-drill/ "$REC"/aw-setup/ "$REC"/aw-suite/ "$REC"/aw-g1/; do
+			for running in "$REC"/vss-*/ "$REC"/ota-drill/ "$REC"/aw-setup/ "$REC"/aw-suite/ "$REC"/aw-g1/ "$REC"/gate-setup/; do
 				[ -d "$running" ] && [ ! -e "$running/done" ] || continue
 				running="$(basename "$running")"
 				die "$H is refused while $running still runs ($REC/$running has no done): two vss harnesses would share this host's Docker and the stack, and each would likely spend its one run. Wait for it with wait-run (a runner that died leaves no done: capture then takes its stem as it stands)"
@@ -1383,7 +1462,7 @@ harness)
 		# `rsh ... | red` on the operator's side would wait for the harness, and a disconnect would end the
 		# runner by SIGPIPE (launch-qnx-kvm-bridged.sh starts its ivshmem server the same way).
 		echo "$H $(date -u +%FT%TZ)" >> "$W/vss-session"
-		if [ "$H" = run-vss-setup.sh ]; then   # setup's word, for the suite's check above; never in $REC
+		if [ "$H" = run-vss-setup.sh ] || [ "$H" = run-gate-setup.sh ]; then   # setup's word, for the check above; never in $REC
 			if [ -n "$V" ]; then echo "$V" > "$W/vss-host"; else rm -f "$W/vss-host"; fi
 		fi
 		mkdir -p "$REC/$stem"
@@ -1393,7 +1472,8 @@ harness)
 		! is_aw "$H" || din=(AW_IN="$W/aw-in")                                  # the aw inputs (setup moved them)
 		env W="$W" IMG_S="$img" IMG_B="$img" IFS_BIN="$img" DISK="$W/img/disk-qemu" \
 			VPROBE="$W/vsomeip/3.4.10/bin/someip_vprobe" OUT="$REC/$stem/raw" CSTATE=shallow ${P:+PLAN="$P"} \
-			${V:+VSS_HOST="$V"} VSS_IN="$W/in" ${din[@]+"${din[@]}"} VSS_HOME="$W/sdv" STATUS="$REC/$stem/status" \
+			${V:+VSS_HOST="$V"} ${G:+GATE="$G"} ${RW:+RECORDING="$RW"} VSS_IN="$W/in" ${din[@]+"${din[@]}"} VSS_HOME="$W/sdv" \
+			STATUS="$REC/$stem/status" \
 			setsid nohup bash "$W/remote-ladder.sh" _detached "$stem" "$H" < /dev/null >> "$REC/$stem/detach.log" 2>&1 &
 		pid=$!
 		# The proof of a start (WP3fix): run.log, which the runner opens only once its own checks passed, just before
@@ -1521,7 +1601,7 @@ capture)
 	# capture.log: capture, fetch and terminate need the time that is left.
 	vss_done=""; vss_open=""
 	# ota-drill: run-ota-drill.sh's stem (SDV Phase 6 WP6); aw-setup and aw-suite: the aw harnesses' (SDV Phase 8 WP6 9.2)
-	for d in "$REC"/vss-*/ "$REC"/ota-drill/ "$REC"/aw-setup/ "$REC"/aw-suite/ "$REC"/aw-g1/; do
+	for d in "$REC"/vss-*/ "$REC"/ota-drill/ "$REC"/aw-setup/ "$REC"/aw-suite/ "$REC"/aw-g1/ "$REC"/gate-setup/; do
 		[ -d "$d" ] || continue
 		s="$(basename "$d")"
 		if [ ! -e "$d/done" ]; then vss_open="${vss_open:+$vss_open }$s"; continue; fi
@@ -1568,7 +1648,7 @@ capture)
 			grep -E '^(gpu-facts(-[1-9][0-9]*)?|gpu-install|llama-build|vlm): (evidence|no evidence \()' "$W/capture.log" || true
 			grep -E '^excluded: (gpu-facts(-[1-9][0-9]*)?|gpu-install|llama-build|vlm)/' "$W/capture.log" || true ;;
 	esac
-	grep -E '^(vss-[A-Za-z0-9._-]+|ota-drill|aw-setup|aw-suite|aw-g1): (DONE|TIMEOUT|FAILED|INCOMPLETE|NO STATUS) ' "$W/capture.log" || true
+	grep -E '^(vss-[A-Za-z0-9._-]+|ota-drill|aw-setup|aw-suite|aw-g1|gate-setup): (DONE|TIMEOUT|FAILED|INCOMPLETE|NO STATUS) ' "$W/capture.log" || true
 	tail -2 "$W/capture.log" || true
 	say "captured $(wc -l < "$W/pub.sha256") files into pub.tgz ($(du -h "$W/pub.tgz" | cut -f1))"
 	;;
@@ -1835,3 +1915,6 @@ stop)
 	;;
 *) die "unknown phase $PHASE" ;;
 esac
+# THE CLOUD GATE: the line drive-metal.sh's launch looks for, whole (CLOUD_GATE_READY), before it starts a c7g-vm
+# session. A plain assignment, read by nothing here.
+CLOUD_GATE_SESSION=c7g-vm

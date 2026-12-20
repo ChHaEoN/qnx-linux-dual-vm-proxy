@@ -13,7 +13,8 @@ result is committed: scripts/ci/pytest-shards.txt, a list of files and test ids 
         Reads `pytest --collect-only -q`'s output on stdin and prints shard K's pytest arguments, one per line (for
         pytest's @file): its listed files and test ids that are still collected. The last shard also takes every
         collected file and test the list does not name, so a new test is never left out. A listed file or test that is
-        no longer collected is skipped with a warning on stderr.
+        no longer collected is skipped with a warning on stderr. A test id whose parameters hold '::' is passed as it
+        is: pytest (CI's pin) reads an id's brackets before it splits the id at '::'.
     pytest_shards.py check SHARD_TXT --collected IDS_TXT --junit DIR
         The merge check: DIR holds pytest-K.xml for each shard K. Every collected test ran in exactly one shard's
         report (passed, failed, skipped or errored all count as ran); none in two; none that was not collected. Exit
@@ -343,7 +344,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
         write(a.out, merge([read(x) for x in a.junit_xml]))
         return 0
-    except (OSError, ValueError, ET.ParseError, ShardError) as exc:
+    except (OSError, ValueError, OverflowError, ET.ParseError, ShardError) as exc:
         print("pytest_shards: %s" % exc, file=sys.stderr)
         return 2
 

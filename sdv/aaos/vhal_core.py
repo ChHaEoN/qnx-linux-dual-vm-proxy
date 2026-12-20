@@ -1,10 +1,9 @@
 """vhal_core.py -- the AAOS emulator bridge's sink: the start checks, the tick and the failure handling (sdv/aaos).
 
 The sink keeps the latest value of each source path and, once per tick, writes each row whose converted value changed
-through one persistent adb shell, as root, with the reference VHAL's debug `--set` (the bridge specification, the
-project's local design notes, sections 5.3, 7 and 8; not in this tree). vhal_map.py holds the map, the conversions and
-the command text. This module runs no process itself: it drives three interfaces, so that it can be tested on fakes
-and the CLI can give it the real adb.
+through one persistent adb shell, as root, with the reference VHAL's debug `--set` (the bridge specification is in the
+project's design notes). vhal_map.py holds the map, the conversions and the command text. This module runs no process
+itself: it drives three interfaces, so that it can be tested on fakes and the CLI can give it the real adb.
 
 THE INTERFACES (the CLI implements them over adb.exe; the tests over fakes):
 
@@ -69,7 +68,7 @@ row with a value is written once, whatever was sent before. The reconnect was re
 restored by hand before the reconnect. The source lost (`source_lost`): the VHAL holds the
 last values, nothing is written in their place, and the report gives the time since the last value. `close` (on SIGINT
 or SIGTERM, from the CLI) closes the shell and gives the counters: per row written, coalesced, failed and out of range,
-local run output printed at exit, never a record figure.
+run output printed at exit, never a figure of a result.
 
 Every rate, timeout and interval here is a design value. Standard library only, vhal_map and vhal_form.
 """

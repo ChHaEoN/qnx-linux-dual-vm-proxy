@@ -1,0 +1,1 @@
+HalPropValue{Property ID: FUEL_CONSUMPTION_UNITS_DISTANCE_OVER_VOLUME(0x11200604), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, Status: AVAILABLE(0x0), Value: TRUE}

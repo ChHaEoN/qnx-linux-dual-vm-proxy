@@ -1,0 +1,22 @@
+{
+  "statement": "sdv-ota-release/1",
+  "app": "hard-brake-hazard",
+  "version": "2.0.0",
+  "image_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "manifest_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "arch": "arm64",
+  "host_role": "orin",
+  "compat": {
+    "l4t": "R39.2.1",
+    "vss_generation_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "ota_lite_min": "1.0.0"
+  },
+  "allowed_scenarios": ["20990101-sigsim-42", "20990101-sigsim-43-brake"],
+  "sequence": 7,
+  "cloud_gate": {
+    "record": "20990101T-ota-s1-gate",
+    "run_id": "ota-s1-r1"
+  },
+  "companions": [],
+  "not_after": "2099-01-31T00:00:00Z"
+}

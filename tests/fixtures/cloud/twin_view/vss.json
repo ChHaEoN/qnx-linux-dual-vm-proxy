@@ -1,0 +1,29 @@
+{
+ "state": {
+  "desired": {
+   "Vehicle.Speed": 61.75,
+   "Vehicle.Powertrain.Transmission.CurrentGear": -1
+  },
+  "reported": {
+   "Vehicle.DualVm.Motion.LongitudinalVelocity": 13.125,
+   "Vehicle.Speed": 47.25,
+   "Vehicle.Acceleration.Longitudinal": -0.75,
+   "Vehicle.Chassis.Axle.Row1.SteeringAngle": -3.5,
+   "Vehicle.AngularVelocity.Yaw": 2.625,
+   "Vehicle.Powertrain.Transmission.CurrentGear": 3,
+   "Vehicle.Body.Lights.Hazard.IsSignaling": true,
+   "Vehicle.Chassis.Wheelbase": 2875,
+   "Vehicle.DualVm.AppState.HardBrakeHazard.Seq": 918273,
+   "Vehicle.DualVm.AppState.HardBrakeHazard.App": "<b>planted-app</b>",
+   "Vehicle.DualVm.AppState.HardBrakeHazard.State": null
+  }
+ },
+ "metadata": {
+  "reported": {
+   "Vehicle.Speed": {"timestamp": 1767225601},
+   "Vehicle.Chassis.Wheelbase": {"timestamp": 1767225602}
+  }
+ },
+ "version": 424242,
+ "timestamp": 1767225699
+}

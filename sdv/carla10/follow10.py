@@ -64,10 +64,11 @@ after that change. A re-read or the end read therefore holds as the tie or in TE
 frame the ego is in follows it and the take ends ego-gone: a frame after it refuses the take, and so does an idle or a
 max-frames end whose end read is TEARDOWN. A completed 1.0 take thus ends ego-gone with its end read the tie or TEARDOWN, or
 idle or max-frames with its end read the tie. A Ctrl-C ends it with 130, and a SIGTERM, docker stop's signal, with 143: main
-holds a handler for the run that raises Terminated, which the Ctrl-C path catches, and ignores a second SIGTERM once the first
-has come. Neither take is completed, and the record and its sums are still written. No frame through on_tick() within
-IDLE_TIMEOUT_S of attaching is an error, and no tick at all is refused at the wait. The cleanup removes the tick callback, and
-that is all.
+holds a handler for the run that raises Terminated, which the Ctrl-C path catches, and ignores a second SIGTERM once the
+first has come, and any SIGTERM once the end listener read is done or skipped (a take that never read the versions), so none
+cuts the record's writes short. Neither take is completed, and the record and its sums are still written. No frame through
+on_tick() within IDLE_TIMEOUT_S of attaching is an error, and no tick at all is refused at the wait. The cleanup removes the
+tick callback, and that is all.
 
 DOES NOT SHOW: vehicle dynamics, that Autoware drives the taxi, or any timing: the clock stamps the frames as the follower saw
 them and the send policy schedules them, nothing more. Nor that the control stays zero for a passive client while Autoware
@@ -79,7 +80,8 @@ as its source reads. After an ego-gone end, a read in TEARDOWN no longer shows t
 synchronous after the last read that held as the tie: the frames since are held to one step each (step_problem) and to the zero
 control only, so a world made asynchronous at the same step in that span is not seen. A SIGTERM is handled between the client's
 calls, so one that lands inside a blocking call takes effect when the call returns; that a container's PID 1 gets docker
-stop's SIGTERM is not shown. The work tree check sees the container's mounts only: the run binds a take root outside every work
+stop's SIGTERM is not shown. A SIGTERM that lands in the cleanup's calls ahead of the end listener read is not caught, and
+that take has no record. The work tree check sees the container's mounts only: the run binds a take root outside every work
 tree. The listener read was run on stand-ins of /proc and on a test process's own /proc. No take is encoded here.
 """
 from __future__ import annotations
@@ -560,6 +562,8 @@ def take(name: str, *, carla: Any, take_root: Path, host: str, contract: Any, cl
                 stopped = stopped or code
                 rec["listeners"]["end"] = "not read: interrupted"
                 rec["errors"].append("%s: during the end listener read" % line.split(":")[0])
+        if signal.getsignal(signal.SIGTERM) is _on_sigterm:     # main's handler: from here no SIGTERM cuts the record short
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
         if rec["refused"] or rec["errors"]:
             rec["completed"] = False
         _summarise(rec, rows, pol)

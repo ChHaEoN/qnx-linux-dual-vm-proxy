@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """build_image.py -- build the twin connector's container image, twin-connector, pin it, and scan its arm64 layers
-(sdv/connector; SDV Phase 4 WP3).
+(sdv/connector).
 
 Run in WSL, from the repo root, where Docker Engine runs. Never pushed anywhere.
 
@@ -29,10 +29,11 @@ build  It stages a context outside the repo (under ~/sdv-cache/connector-build/,
        databroker client and every staged module and prints what it found (SMOKE). --write-pins (with --arch all)
        reads each image's pin back from the daemon, {id, config_digest, tag, lock} as sdv/arm64/arm64.py reads the
        slice's, and writes sdv/stack/images.json's top-level `connector` entry: both architectures' pins and the three
-       labels. The connector is in no deploy set and no bundle: the PC runs the amd64 image by ID in the stack's
-       opt-in runs, and the arm64 image runs nowhere before Phase 5.
+       labels. The PC runs the amd64 image by ID in the stack's opt-in runs. The Orin's deploy set carries the arm64
+       image (sdv/stack/bundle.py build --connector saves it by its pinned ID), and the stack starts it by that ID on
+       SDV_HOST_ROLE=orin with --images loaded; no other bundle or deploy set holds either.
 build --burst
-       ANOTHER IMAGE, and nothing of the connector's: the breaker's burst tool (sdv/cloud/burst, prep gap y), TEST ONLY.
+       ANOTHER IMAGE, and nothing of the connector's: the breaker's burst tool (sdv/cloud/burst), TEST ONLY.
        A context of its own (under ~/sdv-cache/burst-build/, removed after the build): sdv/cloud/burst/Dockerfile,
        the connector's x86_64 lock as requirements.lock, and app/ with the tool's two files and the four modules of
        the connector they import by name (BURST_MODULES, BURST_FROM_CONNECTOR). The same base by the same index
@@ -44,7 +45,7 @@ build --burst
 scan   The arm64 pin's layers through sdv/arm64's scanner, with that tool's own functions and gate for a local image:
        the image saved from the daemon by its pinned ID, its manifest and config checked against the pin, every ELF in
        its layers read; 0 unguarded LSE words, 0 LDAPR and 0 LOR, its first layers the pinned base's arm64 layers, at
-       least the base's objects. Writes one JSON record (outside the repo). Information for Phase 5: the Orin's cores
+       least the base's objects. Writes one JSON record (outside the repo). Information: the Orin's cores
        have the extensions an ARMv8.0 core lacks.
 
 Standard library only; the frozen allowlist is loaded to read what it records, and sdv/arm64/arm64.py for the pins and
@@ -77,8 +78,8 @@ TAGS: Dict[str, str] = {"amd64": TAG, "arm64": TAG + "-arm64"}
 LOCKS: Dict[str, Path] = {"amd64": HERE / "requirements.lock", "arm64": HERE / "requirements.aarch64.lock"}
 PLATFORMS = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
 # What the image runs, and nothing else of this directory: the entry point and every module it imports by name.
-MODULES = ("appstate.py", "config.py", "connector.py", "envelope.py", "limiter.py", "limits.py", "pathset.py", "shadowdoc.py",
-           "source.py", "spool.py", "startstamp.py", "status.py", "topics.py", "uplink.py", "uplink_aws.py")
+MODULES = ("appstate.py", "cockpit.py", "config.py", "connector.py", "envelope.py", "limiter.py", "limits.py", "pathset.py",
+           "shadowdoc.py", "source.py", "spool.py", "startstamp.py", "status.py", "topics.py", "uplink.py", "uplink_aws.py")
 FROZEN_NAME = "twin_allowlist.py"
 SCHEMA = REPO / "sdv" / "apps" / "hard-brake-hazard" / "appstate.schema.json"
 SOURCE_LIST = HERE / "twin_allowlist.json"
@@ -97,9 +98,11 @@ ENTRY_ABOUT = ("The twin connector's images (sdv/connector/build_image.py build 
                "bridge entry's shape, one member per architecture. Each bakes in the frozen allowlist: the labels are the allowlist "
                "version and digest and the sha256 of the catalogue's id file it was generated from, so a new generation, a new "
                "allowlist or a changed connector module means a rebuild and new pins. Built locally and never pushed to any "
-               "registry; in no bundle and no deploy set. The PC's opt-in runs start the amd64 image by this ID; the arm64 image "
-               "is built under emulation, scanned, and runs nowhere before Phase 5.")
-# The burst tool's own image (prep gap y): test only, another directory, another Dockerfile, another tag, never a pin.
+               "registry. The PC's opt-in runs start the amd64 image by this ID. The arm64 image is built under emulation and "
+               "scanned; the Orin's deploy set carries it (sdv/stack/bundle.py build --connector: a member of its own, saved by "
+               "this ID, with its sha256 in bundle.json), and the stack starts it by this ID on SDV_HOST_ROLE=orin with --images "
+               "loaded and --bridge none. No other bundle or deploy set holds either image.")
+# The burst tool's own image: test only, another directory, another Dockerfile, another tag, never a pin.
 BURST_DIR = REPO / "sdv" / "cloud" / "burst"
 BURST_DOCKERFILE = BURST_DIR / "Dockerfile"
 BURST_TAG = "sdv-local/twin-burst:test-only"

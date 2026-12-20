@@ -1,5 +1,5 @@
 # day2-play.jsonl -- the cluster's play walk, sent by `feed.py play FILE` (feed.py's docstring, PLAY).
-# The external play helper is in the project's local design notes, not in this tree.
+# The helper that plays it and times the dumps is not in this tree.
 #
 # The first state is the lead-in: no dump is taken of it, it draws none of the goldens, and its hold is much longer
 # than any start lag, so play is under way before the first dump. Each state after it draws the renderer's golden named
@@ -11,7 +11,8 @@
 # the walk (a dump is at the blink's lit phase); no-data is not either, though a `silent` line would reach it.
 #
 # Every hold is a design value; every value is a simulated vehicle value, each golden's own (states.txt), in the
-# databroker's units. Checked by tests/test_sdv_cluster_play.py.
+# databroker's units. Checked by tests/test_sdv_cluster_play.py. It does not show the board's dumps, any timing or the
+# end of the walk (the test's docstring, What this does NOT show).
 {"hold_ms": 60000, "v": 5.0, "a_x": 0.2, "steer": 0.0, "gear": 1, "hazard": false}
 # golden: parked-n
 {"hold_ms": 30000, "v": 0.0, "a_x": 0.0, "steer": 0.0, "gear": 0, "hazard": false}

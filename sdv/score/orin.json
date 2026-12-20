@@ -1,0 +1,30 @@
+{
+  "serviceTypes": [
+    {
+      "serviceTypeName": "/sdv/cluster/Datagram",
+      "version": {"major": 1, "minor": 0},
+      "bindings": [
+        {
+          "binding": "SHM",
+          "serviceId": 7190,
+          "events": [{"eventName": "Datagram", "eventId": 1}]
+        }
+      ]
+    }
+  ],
+  "serviceInstances": [
+    {
+      "instanceSpecifier": "sdv/cluster/orin",
+      "serviceTypeName": "/sdv/cluster/Datagram",
+      "version": {"major": 1, "minor": 0},
+      "instances": [
+        {
+          "instanceId": 1,
+          "asil-level": "QM",
+          "binding": "SHM",
+          "events": [{"eventName": "Datagram", "numberOfSampleSlots": 8, "maxSubscribers": 2}]
+        }
+      ]
+    }
+  ]
+}

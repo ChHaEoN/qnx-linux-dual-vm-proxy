@@ -2,23 +2,23 @@
 
 The bridge was built against the PC's Android Emulator (an API 35 image). Its board form, for AAOS built from source
 and booted natively on a Raspberry Pi 5 (AOSP 17), is added beside the emulator form, never in place of it (the
-project's local design notes for the board; not in this tree). Each form is one Form: the VHAL's debug
-service, the debug command's syntax (its set and get verbs and its float and int flags), the reply strings the sink
-judges a command by, the property id of each of the map's six rows, and the rows the form names unsupported. The map's
-sources, conversions and order are the same in both forms (vhal_map.py).
+project's design notes for the board). Each form is one Form: the VHAL's debug service, the debug command's syntax (its
+set and get verbs and its float and int flags), the reply strings the sink judges a command by, the property id of each
+of the map's six rows, and the rows the form names unsupported. The map's sources, conversions and order are the same in
+both forms (vhal_map.py).
 
 THE EMULATOR FORM (EMULATOR) is vhal_map's own values, read on the emulator's image: its command text is unchanged to
 the byte, and it takes any serial of the SERIAL rule.
 
 THE BOARD FORM (`board_form`) is built from the table BOARD. Every value in it is the board's own, read on the board and
-written in here from the reads' logs, each with a comment naming the read it came from: the first reads (the VHAL's service in
-`dumpsys -l`, the debug `--help`, `--list` and a `--get` of each row's id, and one `--set`'s success line) on the first
-board day, the refused-write reads (a `--get` and a refused `--set` of an id the board does not list) on the next. A
-value unset (None, or the word UNVERIFIED) refuses the form: `board_form` names every value unset, missing, unknown or
-outside its set; it never falls back to an emulator value. A row the table names unsupported is named once at the start
-and never asked or written; the start refuses when no row is left. The board form takes a network serial only.
-`--meta FILE`, the board build's own vehicle-types-meta.json, is optional (the file cannot be had); when given it is
-checked against the form's own ids as before. What stands in for it is the start check below.
+written in here from the reads' logs, each with a comment naming the read it came from: the VHAL's service in `dumpsys
+-l`, the debug `--help`, `--list` and a `--get` of each row's id, one `--set`'s success line, and the refused-write
+reads (a `--get` and a refused `--set` of an id the board does not list). A value unset (None, or the word UNVERIFIED)
+refuses the form: `board_form` names every value unset, missing, unknown or outside its set; it never falls back to an
+emulator value. A row the table names unsupported is named once at the start and never asked or written; the start
+refuses when no row is left. The board form takes a network serial only. `--meta FILE`, the board build's own
+vehicle-types-meta.json, is optional (the file cannot be had); when given it is checked against the form's own ids as
+before. What stands in for it is the start check below.
 
 THE SETS a board value must be in, since the service, the verbs and the flags reach the shell: the service
 [A-Za-z0-9._/]+ starting with a letter; a verb `--` and a lowercase word; a flag `-` and letters or digits; a reply
@@ -81,10 +81,9 @@ NETWORK_SERIAL_RE = re.compile(r"%s\.%s\.%s\.%s:([1-9][0-9]{0,4})\Z" % ((OCTET,)
 LOCALHOST_SERIAL_RE = re.compile(r"localhost:([1-9][0-9]{0,4})\Z")
 DISTINCT: Tuple[Tuple[str, str], ...] = (("set_verb", "get_verb"), ("float_flag", "int_flag"))
 
-# The board's values, read over adb as root on the board (AOSP 17): the first reads on its first day, the refused-write
-# reads on the next. Each comment names the read it came from; the reads' logs are in the project's local board-day notes (not
-# in this tree). Every value equals the emulator form's, and is written in here as the board's own all the same, never taken
-# from vhal_map.
+# The board's values, read over adb as root on the board (AOSP 17). Each comment names the read it came from; the reads'
+# logs are in the project's design notes. Every value equals the emulator form's, and is written in here as the board's
+# own all the same, never taken from vhal_map.
 BOARD: Dict[str, Any] = {
     "service": "android.hardware.automotive.vehicle.IVehicle/default",   # the services read (`dumpsys -l`)
     "set_verb": "--set",                         # the --help read; the first --set used it
@@ -93,7 +92,7 @@ BOARD: Dict[str, Any] = {
     "int_flag": "-i",                            # the --help read; only in the refused --set
     "success_prefix": "Set property: ",          # the first --set's line, with its trailing space
     "set_failures": ["failed to set property"],  # the refused --set's text before ': '
-    "no_property": "No property",                # the refused --get (asked twice, the same), minus the id
+    "no_property": "No property",                # the refused --get, minus the id
     "get_value_mark": "VehiclePropValue{",       # each row's --get, its first line
     "rows": {   # each row's id as `--list` names it; supported: listed there and answered by its own --get
         "R1": {"id": 0x11600207, "supported": True},   # the --list read; the R1 --get
@@ -257,7 +256,7 @@ def board_form(values: Optional[Mapping[str, Any]] = None) -> Form:
     if unset or bad:
         parts = []
         if unset:
-            parts.append("unset (UNVERIFIED until the board's reads have read them): " + ", ".join(unset))
+            parts.append("unset (not yet filled in from the board's reads): " + ", ".join(unset))
         if bad:
             parts.append("; ".join(bad))
         raise FormRefused("the board form is refused, never filled from the emulator's values: " + "; ".join(parts))

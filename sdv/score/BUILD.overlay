@@ -1,0 +1,40 @@
+# sdv/score/BUILD.overlay -- the one Bazel file of ours: build_score.py copies it, as BUILD, with the sources it names into
+# score/someip/sdv_score of a clone of S-CORE's communication at the pinned commit. No Bazel workspace of ours exists.
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+cc_library(
+    name = "adapter",
+    srcs = ["cl_score.cpp"],
+    hdrs = [
+        "cl_late.h",
+        "cl_score.h",
+    ],
+    deps = [
+        "//score/mw/com",
+        "@score_baselibs//score/filesystem",
+    ],
+    alwayslink = True,
+)
+
+# Only the C interface is exported: what is linked in with it stays out of the way of the program that loads it.
+genrule(
+    name = "exports",
+    outs = ["cl_score.map"],
+    cmd = "echo '{ global: cl_score_*; local: *; };' > $@",
+)
+
+cc_binary(
+    name = "libcl_score.so",
+    additional_linker_inputs = [":cl_score.map"],
+    linkopts = ["-Wl,--version-script=$(location :cl_score.map)"],
+    linkshared = True,
+    deps = [":adapter"],
+)
+
+# The gateway, with the adapter linked in: it needs no libcl_score.so beside it.
+cc_binary(
+    name = "cl-gw",
+    srcs = ["cl_gw.cpp"],
+    linkopts = select({"@platforms//os:qnx": ["-lsocket"], "//conditions:default": []}),
+    deps = [":adapter"],
+)

@@ -476,8 +476,9 @@ def test_a_tick_that_fails_ends_the_run_with_1_after_the_teardown(monkeypatch, c
     rc, sim, _ros, _clk = run_client(monkeypatch, args=("--scenario", "t1", "--max-ticks", "10"), tick_fail_at=3)
     assert rc == 1, "the drive's failure, though the teardown held"
     assert all(not a.alive for a in sim.actors.values()) and sim.calls[-1] == ("apply_settings", False, None)
-    err = capsys.readouterr().err
-    assert "the drive failed" in err and "teardown" not in err
+    out = capsys.readouterr()
+    assert "client10: the drive failed after 3 ticks" in out.err and "teardown" not in out.err
+    assert "client10: end: 4 ticks" in out.out, "the teardown's tick counted too"
 
 
 def test_a_server_that_stops_answering_still_gets_its_actors_destroyed_and_its_settings_put_back(monkeypatch, capsys):

@@ -1,17 +1,16 @@
 """AAOS bridge, the board form beside the emulator form: the per-form values, the SERIAL rule and the board's reconnect
-(sdv/aaos; the board form and the bridge specification it keeps are in the project's local design notes, not in this
-tree).
+(sdv/aaos; the board form and the bridge specification it keeps are in the project's design notes).
 
 What is tested, and how:
 
 - The forms (vhal_form.py): the emulator form is the map's own values, so its command text is unchanged to the byte; the
-  board table as it stands holds the values the board's reads printed (BOARD_READ below, each naming the read it came from),
-  written in literals, each naming the same reads as BOARD_READ, and the board form built from it uses
-  them; on a fake adb that answers in the board's reply shape its start takes every row as known and one tick writes
-  each row once; with the two values the second day read unset it is refused naming exactly those two; one value unset,
-  missing, unknown or outside its set refuses it; a complete stand-in table, written here with made-up values that
-  differ from the emulator's in every field, gives a board form that uses its own values only, never the emulator's. The
-  board's values equal the emulator's, so only the stand-in table can catch a fallback to an emulator value.
+  board table as it stands holds the values the board's reads printed (BOARD_READ below, each naming the read it came
+  from), written in literals, each naming the same reads as BOARD_READ, and the board form built from it uses them; on a
+  fake adb that answers in the board's reply shape its start takes every row as known and one tick writes each row once;
+  with two values left unset it is refused naming exactly those two; one value unset, missing, unknown or outside its
+  set refuses it; a complete stand-in table, written here with made-up values that differ from the emulator's in every
+  field, gives a board form that uses its own values only, never the emulator's. The board's values equal the
+  emulator's, so only the stand-in table can catch a fallback to an emulator value.
 - The SERIAL rule: an emulator or device serial, or HOST:PORT in `adb connect` form (an IPv4 address, or `localhost`,
   and a port); anything else refused; the board form takes an IPv4 HOST:PORT only; the CLIs take a serial at an IPv4
   address only with `--form` named, so that a forgotten flag never runs the emulator form on the board.
@@ -36,14 +35,20 @@ What is tested, and how:
   real adb is made with the serial given; the board form with an unset value (a table with every value unset, put in
   its place) is refused before any adb call, by the launcher before any check; the emulator form's sink line is
   unchanged.
+- The sink's live mode, as it runs beside the board form (on fakes, on a fake clock): a run of the tap's source-lost
+  lines logged, and the sink told, once per FAIL_LOG_S on the run's own clock, the next logged line naming how many
+  were held back, the end of stdin never held; the stdin reader's buffer bounded on a long line with no LF (read by
+  the length of what stands before each chunk it joins, since what the reader gives is the same either way); a board
+  get line that ends at one closing brace taken as known.
 - The package: vhal_form.py imports the standard library and vhal_map only, is LF only, shares no module name with CI's
-  mypy paths; the README states the board form and its start check, its tests paragraph only what a test here holds,
-  and no text says the board form needs --meta; the texts state the sink's reconnect as read on the board,
-  with the reboot case's hand-restored address as its limit.
+  mypy paths; the README states the board form and its start check, its tests paragraph only what a test here holds
+  (each clause held by the test marked with it), and no text says the board form needs --meta; the texts state the
+  sink's reconnect as read on the board, with the reboot case's hand-restored address as its limit; no vhal module
+  names a section of the project's design notes.
 
 Nothing here is a result: every value is the specification's, a design value of sdv/aaos, an id or a string the
 board's debug command printed, a made-up stand-in or a documentation address (RFC 5737). Nothing here runs adb, starts
-the emulator, touches a board, opens a socket or reads the board days' logs.
+the emulator, touches a board, opens a socket or reads the board's logs.
 
 What this does NOT show: anything on the board or on AOSP 17 itself (that BOARD_READ is what its logs hold is checked by
 reading them, not here; the meta file; that the board's get prints every row's value in the shape the first reads saw on
@@ -57,6 +62,7 @@ import io
 import json
 import re
 import sys
+import types
 from pathlib import Path
 from typing import Any, Dict
 
@@ -94,6 +100,14 @@ NET = "192.0.2.2:5555"                      # a documentation address (RFC 5737)
 STRING_KEYS = ("service", "set_verb", "get_verb", "float_flag", "int_flag", "success_prefix", "set_failures",
                "no_property", "get_value_mark")
 
+
+def holds(clause):
+    """Marks a test as the one that holds this clause of the README's tests paragraph (README_HELD below)."""
+    def mark(test):
+        test.readme_clause = clause
+        return test
+    return mark
+
 # A made-up board table: every value differs from the emulator form's, so a fallback to an emulator value shows. None of
 # it is the board's: the board's values are read on the board.
 FULL: Dict[str, Any] = {
@@ -112,10 +126,9 @@ FULL: Dict[str, Any] = {
 }
 BOARD_ID = {n: FULL["rows"][n]["id"] for n in ORDER}
 
-# The board's values as its reads printed them, over adb as root on the board (AOSP 17): the first reads on its first
-# day, the refused-write reads on the next. Each comment names the read it came from; the reads' logs are in the project's
-# local board-day notes (not in this tree), and no test reads them. Written here apart from vhal_form.BOARD, so that a change to either
-# shows.
+# The board's values as its reads printed them, over adb as root on the board (AOSP 17). Each comment names the read it
+# came from; the reads' logs are in the project's design notes, and no test reads them. Written here apart from
+# vhal_form.BOARD, so that a change to either shows.
 BOARD_READ: Dict[str, Any] = {
     "service": "android.hardware.automotive.vehicle.IVehicle/default",   # the services read
     "set_verb": "--set",                           # the --help read; the first --set
@@ -181,7 +194,7 @@ def all_unset():
 
 
 # How a refusal of the board form heads its list of unset values (vhal_form.board_form).
-UNSET_HEAD = "unset (UNVERIFIED until the board's reads have read them): "
+UNSET_HEAD = "unset (not yet filled in from the board's reads): "
 
 
 def unset_named(text):
@@ -428,6 +441,8 @@ BOARD_LOGS.update({n: {"the --list read", "the %s --get" % n} for n in ORDER})
 def reads_named(comment):
     """The reads of READS a comment names."""
     return {r for r in READS if r in comment}
+
+
 MUTATORS = {"update", "setdefault", "pop", "popitem", "clear", "append", "extend", "insert", "remove", "sort",
             "reverse", "__setitem__", "__delitem__"}
 
@@ -597,6 +612,7 @@ def test_a_missing_or_unknown_board_key_is_refused():
     ("no_property", "abc"), ("set_failures", ["abc"]),
     ("get_value_mark", "    "), ("success_prefix", "    "), ("no_property", "    "), ("set_failures", ["    "]),
 ])
+@holds("a reply string of spaces only refuses the board form")
 def test_a_board_value_outside_its_set_is_refused(path, bad):
     with pytest.raises(vf.FormRefused, match=re.escape(named(path))):
         vf.board_form(with_value(FULL, path, bad))
@@ -610,6 +626,18 @@ def test_two_rows_with_one_id_or_every_row_unsupported_are_refused():
         doc["rows"][n]["supported"] = False
     with pytest.raises(vf.FormRefused, match="no row"):
         vf.board_form(doc)
+
+
+def test_a_form_with_every_row_unsupported_refuses_the_start_before_any_line_is_sent():
+    # board_form refuses such a table, so only a hand-built Form reaches the sink's own guard
+    form = dataclasses.replace(vf.form_named("board"), unsupported=frozenset(ORDER))
+    clock = FakeClock()
+    dev = NetDevice(clock, form)
+    logs = []
+    sink = vc.Sink(dev, clock, logs.append, form=form)
+    with pytest.raises(vc.Refused, match="no row is left to write"):
+        sink.start()
+    assert dev.lines == [], dev.lines
 
 
 def test_an_unknown_form_is_refused():
@@ -637,7 +665,7 @@ def test_the_serial_kinds(serial, kind):
     "192.0.2.256:5555", "192.0.2.02:5555", "192.0.2:5555", "192.0.2.2.1:5555", "192.0.2.2:5555:1",
     "[2001:db8::1]:5555", "board.local:5555", "192.0.2.2:5555 ", chr(0xFF11) + ".0.2.2:5555",   # a fullwidth 1
     "192.0.2.2:" + chr(0x665) + "555", "localhost:0", "localhost:05555", "localhost:65536", "LOCALHOST:5555",
-    "localhost.:5555", "localhost:", "xlocalhost:5555", "192.0.2.2:5555\t","0x7f.0.0.1:5555", "192.0.2.2:+5555", "192.0.2.2:-1", "192.0.2.-2:5555",
+    "localhost.:5555", "localhost:", "xlocalhost:5555", "192.0.2.2:5555\t", "0x7f.0.0.1:5555", "192.0.2.2:+5555", "192.0.2.2:-1", "192.0.2.-2:5555",
     "emulator-5554:", "usb:1-1", ".emulator", "_x",
 ])
 def test_a_serial_of_neither_form_is_refused(serial):
@@ -960,6 +988,7 @@ def test_a_board_start_with_every_row_answering_no_property_is_refused_naming_th
     assert dev.shells[-1].closed
 
 
+@holds("a reply holding neither the value mark nor the no-property string refuses the start")
 def test_a_board_get_the_device_does_not_understand_refuses_the_start(tmp_path):
     sink, dev, clock, logs = board_sink(tmp_path)
     dev.script = {("get", BOARD_ID[n]): "garbage" for n in ("R1", "R2", "R3", "R4", "R5")}
@@ -990,6 +1019,7 @@ def test_the_board_form_judges_a_write_by_its_own_success_line_only(tmp_path):
     assert any("R5 CURRENT_GEAR 0x21400401: --set failed to set" in x for x in logs), logs
 
 
+@holds("a `--get` whose value mark stands on a later line takes the row as known")
 def test_a_board_get_with_its_value_mark_on_a_later_line_takes_the_row_as_known(tmp_path):
     sink, dev, clock, logs = board_sink(tmp_path)
     dev.script = {("get", BOARD_ID[n]): "header" for n in ORDER}
@@ -1122,6 +1152,7 @@ def test_the_value_kind_holds_the_number_and_the_fields_no_row_fills():
     for raw, kind in ((raw_values(ints="[+4]"), "INT32"), (raw_values(floats="[1e-3]"), "FLOAT"),
                       (raw_values(floats="[.5]"), "FLOAT"), (raw_values(floats="[nan]"), "FLOAT"),
                       (raw_values(floats="[-inf]"), "FLOAT"), (raw_values(floats="[3]"), "FLOAT"),
+                      (raw_values(floats="[NaN]"), "FLOAT"), (raw_values(floats="[-Inf]"), "FLOAT"),   # upper case too
                       (raw_values(ints="[ ]", floats="[0.000000]"), "FLOAT"),        # a blank field is an empty one
                       (raw_values(ints="[0]", floats="[ ]"), "INT32")):
         assert vm.get_value_kind([board_get_line(1, raw)], mark) == kind, raw
@@ -1433,8 +1464,8 @@ def test_the_readme_states_the_board_form():
     assert heads.index("## The board form") == heads.index("## The meta check") + 1
     flat = " ".join(text.split())
     for words in ("| `vhal_form.py` |", "beside the emulator form, never in place of it",
-                  "every board value is read on the board", "its first reads on its first day",
-                  "its refused-write reads on the next", "refuses the board form",
+                  "every board value is read on the board", "over adb, each with a comment",
+                  "In `vhal_form.BOARD`", "refuses the board form",
                   "never falls back to the emulator's", "a made-up table", "`--form board`", "HOST:PORT",
                   "`adb connect`", "`adb kill-server`", "`adb reboot`",
                   "never the home Wi-Fi", "the board build's", "test_sdv_aaos_board.py",
@@ -1457,6 +1488,26 @@ README_HELD = {
 }
 
 
+def readme_marks_are_held(names):
+    """Every test in names marked as holding a clause is the one README_HELD names for it, and no other is marked."""
+    marked = {f.readme_clause: name for name, f in names.items()
+              if name.startswith("test_") and hasattr(f, "readme_clause")}
+    assert marked == README_HELD
+
+
+def test_a_fourth_test_marked_as_holding_a_clause_is_refused():
+    # mutant: the marks only checked to exist, so a test of another clause marked as holding one passes
+    names = dict(globals())
+
+    @holds("a reply string of spaces only refuses the board form")
+    def test_another():
+        pass
+    names["test_another"] = test_another
+    with pytest.raises(AssertionError):
+        readme_marks_are_held(names)
+    readme_marks_are_held(globals())
+
+
 def test_the_readmes_tests_paragraph_states_only_what_a_test_of_this_file_holds():
     text = " ".join((AAOS / "README.md").read_text(encoding="utf-8").split())
     tests = text[text.index("## Tests"):]
@@ -1465,6 +1516,8 @@ def test_the_readmes_tests_paragraph_states_only_what_a_test_of_this_file_holds(
     for words, test in README_HELD.items():
         assert words in para, words
         assert callable(globals().get(test)), test
+        assert getattr(globals()[test], "readme_clause", None) == words, test     # the test marked as holding it
+    readme_marks_are_held(globals())
     c = list(README_HELD)
     assert para.rstrip().endswith("It holds the board's reply shapes as well: " + c[0] + ", " + c[1] + ", and " + c[2]
                                   + "."), para
@@ -1478,9 +1531,16 @@ def test_no_text_says_the_board_form_needs_meta_and_the_texts_state_the_start_ch
         texts[mod.__name__] = mod.__doc__ or ""
     for name, ap in (("vhal_sink parser", vs.parser()), ("vhal_launch parser", vl.parser())):
         texts[name] = " ".join(a.help or "" for a in ap._actions)
+        form_help = [a.help or "" for a in ap._actions if "--form" in a.option_strings]
+        assert len(form_help) == 1 and "--meta" not in form_help[0], (name, form_help)
     for name, text in texts.items():
         flat = " ".join(text.split())
         said = re.search(r"(needs|needed|required|requires|must)[^.;]*--meta", flat)
+        assert not said, (name, said)
+        # the words after --meta too; a dot inside a name (vehicle-types-meta.json) ends no sentence
+        said = re.search(r"--meta(?:[^.;]|\.(?=\S))*?\b(is|are|be) (required|needed|mandatory)", flat)
+        assert not said, (name, said)
+        said = re.search(r"--meta(?:[^.;]|\.(?=\S))*?\brequired (for|by|in)\b", flat)
         assert not said, (name, said)
         assert "without `--meta`" not in flat, name
     for name in ("README.md", "vhal_core", "vhal_form"):
@@ -1509,6 +1569,12 @@ def test_the_sinks_reconnect_is_stated_as_read_on_the_board_with_its_limit():
                       "each followed by the sink's reconnect",
                       "reboot case relied on the board's address restored by hand before the reconnect"):
             assert words in flat, (name, words)
+    # the claim and its limit as one string, so that nothing widening the claim stands between them
+    limit = "the board's address restored by hand before the reconnect"
+    for name in ("README.md", "vhal_form"):
+        assert "each followed by the sink's reconnect. The reboot case relied on " + limit in " ".join(texts[name].split())
+    assert ("each followed by the sink's reconnect; the reboot case relied on " + limit + ". The source lost"
+            in " ".join(texts["vhal_core"].split()))
     sink = " ".join(texts["vhal_sink"].split())
     assert "(vhal_form.BOARD, read on the board)" in sink
     assert "whose restart of adbd may drop the connection" in sink
@@ -1535,9 +1601,200 @@ def test_the_sinks_reconnect_is_stated_as_read_on_the_board_with_its_limit():
 def test_the_sinks_not_demonstrated_list_leaves_out_what_was_read_on_the_board():
     sink = " ".join((vs.__doc__ or "").split())
     said = sink[sink.index("Does not demonstrate:"):]
-    for gone in ("`adb connect`, `adb root` over the network", "anything on the board;"):
+    for gone in ("`adb connect`, `adb root` over the network", "anything on the board;",
+                 "adb.exe through WSL interop, its line ends"):
         assert gone not in said, gone
     for words in ("a restart of adbd by `adb root` over the network, or a connection it dropped (neither read on the "
                   "board)", "the board's adb port across a reboot without its address restored by hand",
-                  "anything on the board beyond the board form's runs (README, What this does not demonstrate)"):
+                  "anything on the board beyond the board form's runs (README, What this does not demonstrate)",
+                  "Does not demonstrate: adb.exe's line ends on a device, or the per-tick form on a device;"):
         assert words in said, words
+
+
+# --- the live mode's source-lost lines, the reader's buffer, a get line's closing brace, the modules' pointers -------
+
+LOST = b'{"event": "subscription-error", "code": "UNAVAILABLE"}\n'
+ENDED = b'{"event": "stream-ended"}\n'
+
+
+def lost_sink(logs):
+    """Stands for vhal_core.Sink in the live mode: its source_lost logs one line, as the Sink's does."""
+    return types.SimpleNamespace(source_lost=lambda: logs.append("source lost"), offer=lambda p, v: None,
+                                 tick=lambda: None, maybe_tick=lambda: False)
+
+
+def test_a_run_of_source_lost_lines_is_logged_once_per_fail_log_s_with_the_number_held_back():
+    # mutants: no cap; the held-back number left out; the cap's window not FAIL_LOG_S
+    clock, logs = FakeClock(), []
+    feed = vs.Feed(lost_sink(logs), logs.append, clock)
+    step = vc.FAIL_LOG_S / 10
+    for i in range(21):                         # one line every FAIL_LOG_S / 10 for twice FAIL_LOG_S
+        feed.line(LOST if i % 2 == 0 else ENDED)
+        clock.advance(step)
+    assert logs == ["tap: subscription-error (UNAVAILABLE)", "source lost",
+                    "tap: subscription-error (UNAVAILABLE) (9 source-lost lines held back)", "source lost",
+                    "tap: subscription-error (UNAVAILABLE) (9 source-lost lines held back)", "source lost"], logs
+    clock.advance(vc.FAIL_LOG_S - 2 * step)     # FAIL_LOG_S after the last logged line, less one step: still held
+    feed.line(ENDED)
+    assert len(logs) == 6, logs
+    clock.advance(step)                         # FAIL_LOG_S after it: logged
+    feed.line(ENDED)
+    assert logs[-2:] == ["tap: stream-ended (1 source-lost lines held back)", "source lost"], logs
+    said = " ".join((vs.__doc__ or "").split()) + " " + " ".join((vs.Feed.__doc__ or "").split())
+    for words in ("logged at most once per vhal_core.FAIL_LOG_S with the number of such lines held back",
+                  "is logged, and the sink told, at most once per vhal_core.FAIL_LOG_S on clock"):
+        assert words in said, words
+
+
+def scripted_get(clock, items, to_the_end=False):
+    """run_live's get over (due, line) items on clock: it waits on clock up to its timeout, and gives an item once the
+    clock has reached its due; with to_the_end, a read past the last item fails the test."""
+    def get(timeout):
+        if not items:
+            assert not to_the_end, "read past the end"
+            clock.advance(timeout)
+            return None
+        if clock.t < items[0][0]:
+            clock.advance(min(timeout, items[0][0] - clock.t))
+        return items.pop(0)[1] if clock.t >= items[0][0] else None
+    return get
+
+
+def test_the_live_mode_caps_source_lost_lines_on_its_own_clock_and_the_end_is_never_held():
+    # mutant: run_live's Feed on another clock than the run's
+    clock, logs = FakeClock(), []
+    t0 = clock.t
+    items = [(t0, LOST), (t0 + vc.FAIL_LOG_S / 2, LOST), (t0 + vc.FAIL_LOG_S, ENDED), (t0 + vc.FAIL_LOG_S, vs.EOF)]
+    assert vs.run_live(lost_sink(logs), scripted_get(clock, items, True), clock, lambda: False, logs.append) == 0
+    assert logs == ["tap: subscription-error (UNAVAILABLE)", "source lost",
+                    "tap: stream-ended (1 source-lost lines held back)", "source lost",
+                    "the tap's output has ended", "source lost"], logs
+
+
+VALUE = b'{"event": "value", "path": "%s", "value": 12.5}\n' % SPEED.encode("ascii")
+
+
+def test_a_held_source_lost_line_with_no_value_after_it_is_logged_once_its_window_has_passed():
+    # mutants: run_live never flushes; a held line leaves the source lost unmarked: a value, a loss
+    # (logged), values again, a second loss inside FAIL_LOG_S (held), then no line at all, as when the tap's next
+    # Subscribe waits for the databroker
+    clock, logs, lost_at = FakeClock(), [], []
+    t0, step = clock.t, vc.FAIL_LOG_S / 10
+    sink = lost_sink(logs)
+    sink.source_lost = lambda: (logs.append("source lost"), lost_at.append(clock.t - t0))
+    items = [(t0, VALUE), (t0 + step, ENDED), (t0 + 2 * step, VALUE), (t0 + 3 * step, VALUE), (t0 + 6 * step, LOST)]
+    end = t0 + 3 * vc.FAIL_LOG_S
+    assert vs.run_live(sink, scripted_get(clock, items), clock, lambda: clock.t >= end, logs.append) == 0
+    assert logs == ["tap: stream-ended", "source lost", "tap: 1 source-lost lines held back", "source lost"], logs
+    assert step + vc.FAIL_LOG_S <= lost_at[1] <= step + vc.FAIL_LOG_S + 2 * vs.POLL_S, lost_at
+
+
+def test_flush_logs_a_held_loss_with_no_value_after_it_and_summary_the_count_still_held():
+    # mutants: the window's end itself not yet due; a value after the held line not heeded; a value leaves the source
+    # lost; the flush keeps the old window; the flush keeps the count; the sink not told; the count still held not
+    # said; a logged line leaves the source lost
+    clock, logs = FakeClock(), []
+    feed = vs.Feed(lost_sink(logs), logs.append, clock)
+    step = vc.FAIL_LOG_S / 10
+    feed.line(LOST)                             # logged
+    clock.advance(step)
+    feed.line(VALUE)                            # the source is back
+    clock.advance(step)
+    feed.line(ENDED)                            # lost again inside the window: held
+    clock.advance(vc.FAIL_LOG_S - 3 * step)
+    feed.flush()                                # less than FAIL_LOG_S since the logged line: still held
+    assert len(logs) == 2, logs
+    clock.advance(step)
+    feed.flush()                                # FAIL_LOG_S since it: logged, a new window from here
+    assert logs[2:] == ["tap: 1 source-lost lines held back", "source lost"], logs
+    feed.line(LOST)                             # inside the new window: held
+    assert len(logs) == 4, logs
+    clock.advance(vc.FAIL_LOG_S)
+    feed.line(LOST)                             # the window has passed: logged with the one held
+    assert logs[4:] == ["tap: subscription-error (UNAVAILABLE) (1 source-lost lines held back)", "source lost"], logs
+    clock.advance(vc.FAIL_LOG_S)
+    feed.flush()                                # nothing held: nothing logged
+    assert len(logs) == 6, logs
+    feed.line(LOST)                             # logged
+    clock.advance(step)
+    feed.line(LOST)                             # held
+    clock.advance(step)
+    feed.line(VALUE)                            # the source is back: the held line is not logged by itself
+    clock.advance(2 * vc.FAIL_LOG_S)
+    feed.flush()
+    assert len(logs) == 8, logs
+    feed.summary()
+    assert logs[8:] == ["1 source-lost lines held back at the end"], logs
+    said = " ".join((vs.Feed.__doc__ or "").split())
+    assert "logs a held one with no value after it once its FAIL_LOG_S has passed" in said, said
+
+
+def test_a_value_between_two_losses_does_not_reset_the_source_lost_window():
+    # mutant: a value line sets the window back (the cap is by time only, as Sink._capped is)
+    clock, logs = FakeClock(), []
+    feed = vs.Feed(lost_sink(logs), logs.append, clock)
+    step = vc.FAIL_LOG_S / 10
+    feed.line(LOST)                             # logged
+    clock.advance(step)
+    feed.line(VALUE)                            # the source is back
+    clock.advance(step)
+    feed.line(LOST)                             # lost again inside FAIL_LOG_S: held
+    assert logs == ["tap: subscription-error (UNAVAILABLE)", "source lost"], logs
+    clock.advance(vc.FAIL_LOG_S - 2 * step)
+    feed.line(LOST)                             # FAIL_LOG_S since the logged one: logged with the held one
+    assert logs[2:] == ["tap: subscription-error (UNAVAILABLE) (1 source-lost lines held back)", "source lost"], logs
+
+
+def test_the_stdin_readers_buffer_stays_bounded_on_a_long_line_with_no_lf(monkeypatch):
+    # mutant (the reader keeps a too-long line's bytes): what it gives is the same, so the buffer is read here, by
+    # the length of what stands before each chunk it joins
+    joined = []
+
+    class Spy(bytes):
+        def __radd__(self, other):
+            joined.append(len(other))
+            return bytes(other) + bytes(self)
+    fake_fd = 987654                            # not a descriptor of this process: os.read below answers it
+    parts = [Spy(b"x" * vs.LINE_MAX) for _ in range(20)]
+    real = vs.os.read
+
+    def read(fd, n):
+        if fd != fake_fd:
+            return real(fd, n)
+        return parts.pop(0) if parts else b""
+
+    class Stream:
+        def fileno(self):
+            return fake_fd
+    monkeypatch.setattr(vs.os, "read", read)
+    get = vs.stdin_reader(Stream())
+    got = []
+    for _ in range(200):
+        item = get(0.05)
+        if item is not None:
+            got.append(item)
+        if item is vs.EOF:
+            break
+    assert got == [vs.TOO_LONG, vs.EOF]
+    assert len(joined) == 20 and max(joined) < 2 * vs.LINE_MAX, joined
+
+
+def test_a_board_get_line_that_ends_at_one_closing_brace_is_known_without_a_row():
+    # mutant: the line's end taken as two closing braces, as every board line with its value has
+    b = vf.form_named("board")
+    line = "1: %stimestamp: 0, areaId: 0, prop: 1, status: AVAILABLE}" % BOARD_READ["get_value_mark"]
+    assert b.get_reply([line]) == ("known", [])
+    assert b.get_reply([line[:-1]])[0] == "not understood"
+
+
+def test_the_vhal_modules_name_no_section_of_the_local_notes():
+    # mutant: a section pointer into the project's design notes
+    paths = sorted(AAOS.glob("vhal_*.py"))
+    assert [p.name for p in paths] == ["vhal_conformance.py", "vhal_core.py", "vhal_form.py", "vhal_launch.py",
+                                       "vhal_map.py", "vhal_orin.py", "vhal_sink.py", "vhal_tap.py"]
+    for p in paths:
+        flat = " ".join(p.read_text(encoding="utf-8").split())
+        said = re.search(r"\bsections? \d|\bthe fallback of \d", flat)
+        assert not said, (p.name, said)
+    for mod in (vc, vs, vl, vm):
+        assert "the project's design notes" in " ".join((mod.__doc__ or "").split()), mod.__name__

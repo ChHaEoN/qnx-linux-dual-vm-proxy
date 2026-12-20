@@ -3,8 +3,7 @@
 Project-written. Run by vhal_launch.py in the stack's recorder image (python:3.12-slim by digest with kuksa-client 0.6.0
 and grpcio 1.84.0, the image's own pins in sdv/stack/recorder/requirements.lock; nothing is added to any lock), by the
 image's ID, with `--entrypoint python` and this file mounted read-only, in the host's network namespace, as the witness
-runs (sdv/stack/witness.py; the bridge specification, the project's local design notes, sections 6.2 and 6.3; not in
-this tree):
+runs (sdv/stack/witness.py; the bridge specification is in the project's design notes):
 
     python vhal_tap.py HOST:PORT
 

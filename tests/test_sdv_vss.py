@@ -2169,7 +2169,7 @@ def test_the_readmes_profile_6_section_says_what_was_a_stand_in_and_carries_no_r
     text = (VSSDIR / "README.md").read_text(encoding="utf-8")
     sec = text.split("\n## Profile 6, run type carla10-autoware (Phase 9)\n", 1)[1].split("\n## ", 1)[0]
     flat = " ".join(sec.split())
-    for words in ("`carla10-taxi`", "`carla10`", "`carla10-autoware`", "the `carla10` envelope) was **not compiled** by this package",
+    for words in ("`carla10-taxi`", "`carla10`", "`carla10-autoware`", "the `carla10` envelope) was **not compiled** when the run type was added",
                   "reason 8", "were **stand-ins**", "the `carla` envelope's values", "until profile 6's freeze (next section) set each",
                   "removed `stand_in`", "compiled the profile", "`PROBED`", "It does not show"):
         assert words in flat, words

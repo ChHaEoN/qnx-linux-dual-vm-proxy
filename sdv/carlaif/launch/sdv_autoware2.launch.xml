@@ -12,8 +12,8 @@
   release moved the perception simulation out of the simulator component into
   planning_simulator/perception_simulation.launch.xml, and this launch follows it; the rest is as there.
   autoware.launch.xml is included as planning_simulator.launch.xml includes it, inside an unscoped group ahead of the
-  simulator component's include, with the same arguments at the same values; the same two lets and scenario_simulation
-  false; twist2accel as there.
+  simulator component's include, with the arguments and values sdv_autoware.launch.xml gives it; the same two lets and
+  scenario_simulation false; twist2accel as there.
 
   The simulator component declares nine arguments, none with a default, and an include must give each in its own
   arguments: a launch configuration of this file does not count for it, and a missing one fails the load. They are given
@@ -36,6 +36,9 @@
 
   twist2accel then gives /localization/acceleration from the interface's kinematic state, by its package's own launch and
   parameter file, under sim time.
+
+  The perception path's cloud comes from the project's empty_cloud.py in a container of its own (aw-cloud), not from
+  here.
 
   sdv_graph_path is the diagnostic graph passed on as diagnostic_graph_aggregator_graph_path, by default the value
   planning_simulator.launch.xml passes (upstream's graph); the graph the CARLA 1.0 runs on 2.1.0 are to take is

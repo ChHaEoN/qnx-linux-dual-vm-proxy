@@ -57,8 +57,10 @@ Pure tests (standard library; no Docker, no databroker, no bus):
   * the twin connector (SDV Phase 4 WP3), against a replaced docker: one more container a run may start, not one of
     the six; the design's A10 (exactly three mounts, the host's namespace, a read-only root, no capability, no
     published port, no docker.sock, the host user and never root, restart policy no, and neither the endpoint nor a
-    name on the argument vector); refused without the vcan feed, beside the guest monitor mode, on loaded images and
-    without its image or device directory, each before anything is started or written; the image taken by ID, of
+    name on the argument vector); refused without the vcan feed, beside the guest monitor mode, on loaded images off the
+    Orin (pc, a1-metal, c7g-metal) and on them beside a bridge, and without its image or device directory, each before
+    anything is started or written; on the Orin's loaded images (for the cloud twin) taken by its arm64 pin, the image
+    by that ID as linux/arm64 with the pin's labels and then the PC's rule, the PC's call unchanged; the image taken by ID, of
     this generation, and no root image; started after the app and the bridge and before the listener snapshot,
     stopped with SIGTERM after the app and before the databroker; the start spacing held by the stack's own stamp
     whatever the run directory; a fake run's directory holding no endpoint, name or certificate path; the
@@ -87,6 +89,9 @@ Pure tests (standard library; no Docker, no databroker, no bus):
     run with a connector only and taken by up --app external --connector only; the twin-control marker
     (SDV_TWIN_CONTROL_MARKER) refusing replay --bridge, prepare --bridge, a Context with a bridge and the bridge's own
     start before anything starts, and nothing without a bridge;
+  * the cockpit agent's hand-off directories: SDV_COCKPIT_REPORT_DIR, SDV_COCKPIT_DESIRED_DIR and
+    SDV_COCKPIT_DOWNLINK, with none set the connector's argument vector as it was, each mount, each refusal (naming the
+    variable, never a path), the run manifest's booleans, and a run with no connector not looking at them;
   * a CARLA recording (SDV Phase 7 WP3b; spec-2 sections 2.1, 2.2 and 5), on synthetic recordings and generations: the
     log by its line's generator and recording.path (bundle.py's table, held equal to sdv/inject/inject.py's), a mismatched
     pair or another name refused naming both, its hashes; the run type's generation pair (sigsim exactly today's whatever
@@ -137,7 +142,7 @@ Pure tests (standard library; no Docker, no databroker, no bus):
     cannot be read refusing the run, a failed start swept with the host check read after, a changed setting named; down
     removing the feeder with the rest, reading the host check and failing on a change, and stopping a left native
     monitor only while its pid runs its binary; the feeder's topics and QoS against W4's publishers, read from WP3a's
-    unchanged modules; the CAN-provider fix's test-only NITs (its critic's proposal).
+    unchanged modules; the external app's CAN provider.
 
 Tests that need the generated catalogue (sdv-out/gen, sdv/vss/README.md) skip without it; the one
 that reads the real recording directory (read-only) skips without it, and so does the one that reads WP5a's CARLA
@@ -166,6 +171,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -555,7 +561,9 @@ def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
     line's params and, unless segments is given, one passive segment; line_seed adds a seed to the line's params, and
     trip_seed one to the trip, which the encoder never writes.
     SDV Phase 9: gen carla10-autoware writes what sdv/carla10/encode10.py writes, in carla-autoware's form: profile 6,
-    the taxi at SYN_TAXI10_L_MM, version 1.0 and its own steer_law."""
+    the taxi at SYN_TAXI10_L_MM, version 1.0 and its own steer_law.
+    line_params: keys added to (or replacing) the line's source.params, whatever the generator (the
+    hazard_window marker)."""
     d = tmp_path / name
     d.mkdir()
     gen = over.get("gen", "sigsim")
@@ -587,6 +595,7 @@ def _recording(tmp_path, seed=7, name="20260101-sigsim-7", **over):
                 "recording": {"format": "candump-log", "path": path, "sha256": over.get("line_sha", sha)},
                 "source": {"generator": gen, "vehicle": {"name": "sigsim-design-car", "wheelbase_mm": SYN_L_MM},
                            "params": {"dbc_sha256": over.get("dbc_sha", "e5" * 32), "seed": seed, "sigsim_sha256": "f6" * 32}}}
+    line["source"]["params"].update(over.get("line_params", {}))
     (d / "manifest-line.json").write_text(json.dumps(line), encoding="ascii")
     (d / (log_name + ".sha256")).write_text("%s  %s\n" % (over.get("listed_sha", sha), over.get("listed_name", log_name)), encoding="ascii")
     trip = {"seed": over.get("trip_seed", seed), "params": over["params"] if "params" in over else {"seed": over.get("params_seed", seed)},
@@ -1405,7 +1414,7 @@ def test_sdv_host_role_reaches_the_manifest_the_header_and_the_run_id_and_anothe
     ctx, man = _prepare(rig, "d")
     h = ctx.run_header("dumpfile-1", "dumpfile")
     assert man["host_role"] == h["host_role"] == "c7g-metal" and h["run_id"].startswith("dT-c7g-metal-vss-") and ctx.check_header(h)[1]
-    assert stack.HOST_ROLE_ENV == "SDV_HOST_ROLE" and stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin")
+    assert stack.HOST_ROLE_ENV == "SDV_HOST_ROLE" and stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux")
     for bad in ("cloud", "", "PC", "a1.metal", "orin ", "c7g.metal", "c7g", "C7G-METAL"):
         monkeypatch.setenv("SDV_HOST_ROLE", bad)
         with pytest.raises(stack.StackError, match="SDV_HOST_ROLE"):
@@ -2435,6 +2444,79 @@ def test_align_and_compare():
     assert rc.broker_misses("x lagged, missed 1 signal updates\ny lagged, missed 2 signal updates\n") == 3
 
 
+def test_align_judges_the_misses_inside_a_repeated_value_by_the_places_they_may_lie_in():
+    """One value repeated, some of it missed, at most three in a row before, between and after what was kept: with one
+    kept six may be missing, with two kept nine. The misses show only where the repetition ends."""
+    tail = [2.0, 3.0, 4.0]
+    for length, kept, ok in ((5, 1, True), (7, 1, True), (8, 1, False), (11, 2, True), (12, 2, False), (60, 54, True)):
+        a = rc.align([9.0] + [1.0] * length + tail, [9.0] + [1.0] * kept + tail, 0.5)
+        assert a["ok"] is ok, (length, kept)
+        if ok:
+            assert len(a["skipped"]) == length - kept
+        else:
+            assert a["first_unmatched"]["recorded"] == 2.0
+
+
+def test_a_long_loss_inside_a_repeated_value_is_accepted_only_while_places_and_the_brokers_count_cover_it():
+    """The class the rule cannot refuse: twelve in a row gone from a stretch look like single misses. The same loss in a
+    ramp, one more than the count, or one more than the places, is refused."""
+    exp = [1.0] * 20 + [2.0] * 4
+    got = exp[:4] + exp[16:]
+    assert rc.compare_values({"p": exp}, {"p": 0.1}, {"p": got}, allowed_misses=12)["ok"]
+    assert not rc.compare_values({"p": exp}, {"p": 0.1}, {"p": got}, allowed_misses=11)["ok"]
+    ramp = [float(x) for x in range(24)]
+    assert not rc.compare_values({"p": ramp}, {"p": 0.1}, {"p": ramp[:4] + ramp[16:]}, allowed_misses=12)["ok"]
+    assert not rc.compare_values({"p": exp}, {"p": 0.1}, {"p": exp[:4] + exp[20:]}, allowed_misses=16)["ok"]
+
+
+def test_align_still_refuses_what_no_placement_explains():
+    ramp = [float(x) for x in range(40)]
+    runs = [0.0] * 20 + [1.0] * 20 + [2.0] * 20
+    for name, exp, got in (("a wrong value in a ramp", ramp, ramp[:9] + [99.0] + ramp[10:]),
+                           ("four in a row missing from a ramp", ramp, ramp[:9] + ramp[13:]),
+                           ("four missing before the first", ramp, ramp[4:]),
+                           ("a run that never arrived", runs, [0.0] * 20 + [2.0] * 20),
+                           ("a run recorded once", runs, [0.0] * 20 + [1.0] + [2.0] * 20),
+                           ("a value that is not in the run", runs[:40], [0.0] * 20 + [3.0] + [1.0] * 19),
+                           ("a value more than the run holds", runs[:40], [0.0] * 21 + [1.0] * 19),
+                           ("two values the wrong way round", [1.0, 2.0, 3.0], [2.0, 1.0, 3.0])):
+        assert not rc.align(exp, got, 0.1)["ok"], name
+    assert rc.align(ramp, ramp[:9] + ramp[12:], 0.1)["skipped"] == [9, 10, 11]
+    assert rc.align(ramp, ramp[3:], 0.1)["skipped"] == [0, 1, 2]
+
+
+def test_align_holds_the_misses_at_a_runs_end_and_those_after_it_to_one_bound():
+    """One zero kept of seven stands in their middle, so the last three zeros and the 1, 2, 3 after them are one gap of
+    six. Kept of four it may be the last: three missing before it and three after."""
+    assert not rc.align([9, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4], [9, 0, 4], 0.1)["ok"]
+    a = rc.align([9, 0, 0, 0, 0, 1, 2, 3, 4], [9, 0, 4], 0.1)
+    assert a["ok"] and a["skipped"] == [1, 2, 3, 5, 6, 7]
+    a = rc.align([1, 2, 1, 2, 1, 2, 1, 2, 5], [1, 2, 5], 0.1)     # a repeated pattern hides the place as a run does
+    assert a["ok"] and a["skipped"] == [0, 1, 3, 4, 6, 7]
+    a = rc.align([5, 1, 2, 5, 0, 0, 2, 1, 2, 3], [5, 1, 2, 3], 0.1)      # moved on for the 3, the 1 passes the 2, which follows
+    assert a["ok"] and a["skipped"] == [0, 1, 2, 4, 5, 6]
+
+
+def test_align_places_each_value_as_early_as_the_rule_allows():
+    """Where nothing has to move, the place is the first match, as before; a refusal gives the placement up to it."""
+    assert rc.align([1.0] * 6, [1.0] * 4, 0.1)["skipped"] == [4, 5]
+    assert rc.align([1.0] * 5 + [2.0], [1.0, 2.0], 0.1)["skipped"] == [0, 2, 3, 4]
+    assert rc.align([0.0] * 6 + [1.0, 2.0, 3.0], [0.0, 0.0, 1.0, 7.0, 3.0], 0.1) == {
+        "ok": False, "first_unmatched": {"recorded_index": 3, "recorded": 7.0, "expected_from": 7, "expected": [2.0, 3.0]},
+        "skipped": [1, 3, 4, 5], "max_abs_error": 0.0, "float32_exact": 3}
+    assert rc.align([1.0, 2.0], [5.0], 0.1)["first_unmatched"] == {"recorded_index": 0, "recorded": 5.0, "expected_from": 0,
+                                                                  "expected": [1.0, 2.0]}
+
+
+def test_the_brokers_count_bounds_the_misses_inside_a_repeated_value():
+    exp = [1.0] * 60 + [0.0] * 5
+    got = [1.0] * 54 + [0.0] * 5                                  # six single misses in one run
+    res = rc.compare_values({"p": exp}, {"p": 0.5}, {"p": got}, allowed_misses=6)
+    assert res["ok"] and res["aligned"] and not res["exact"] and res["unrecorded_total"] == 6
+    for allowed in (5, None):
+        assert not rc.compare_values({"p": exp}, {"p": 0.5}, {"p": got}, allowed_misses=allowed)["ok"]
+
+
 def test_expected_windows_and_prediction():
     summary = {"segments": [["cruise again", 0, 100], ["hard brake", 100, 160], ["stopped", 160, 200], ["reverse", 200, 260]]}
     frames = []
@@ -2999,8 +3081,8 @@ def test_the_mock_gate_wants_the_log_clean_whatever_the_writes():
 
 
 # --- the mock provider's log: every line an INFO record -------------------------------------------
-# The mock logs 'Feeding ... with value X' just before it calls the databroker (the pinned image's
-# mockservice.py, as the r4 critic read it) and its client raises an exception its own handler does not
+# The mock logs 'Feeding ... with value X' just before it calls the databroker (read in the pinned
+# image's mockservice.py) and its client raises an exception its own handler does not
 # catch, so a write that failed leaves the line and then an error: a traceback after the third line, or
 # 'Exception in thread' after the initial one. The gate reads the 'Feeding' lines, so it also reads
 # the level of every line of the log.
@@ -3766,7 +3848,7 @@ def test_prepare_refuses_a_connector_without_its_device_directory_or_on_loaded_i
             stack.Context(rig.runs / name, None, "none", connector=True).prepare(pull=False, build=False, **kw)
         assert not (rig.runs / name).exists()
 
-    refused("a", "an aarch64 host's connector is Phase 5's", images="loaded")
+    refused("a", "SDV_HOST_ROLE=orin", images="loaded")          # the PC: loaded images take no connector (the Orin's alone)
     monkeypatch.delenv("SDV_DEVICE_DIR")
     refused("b", "SDV_DEVICE_DIR")
     monkeypatch.setenv("SDV_DEVICE_DIR", str(tmp_path / "no-such-directory"))
@@ -3788,6 +3870,241 @@ def test_prepare_refuses_a_connector_without_its_device_directory_or_on_loaded_i
     assert man["twin"]["connector"] is True and man["twin"]["allowlist_version"] == attr.ALLOWLIST_VERSION
     _ctx, plain = _prepare(rig, "h")
     assert stack.CONNECTOR not in plain["components"] and "twin" not in plain
+
+
+# --- the connector on the Orin's loaded images (for the cloud twin) ------------------------------------------
+# A synthetic arm64 pin: the identifiers are placeholders, never the real pin's.
+CONNECTOR_PIN = {"id": CONNECTOR_IMG, "config_digest": "sha256:" + "c1" * 32, "tag": "sdv-local/twin-connector:0.1.0-arm64",
+                 "lock": "sdv/connector/requirements.aarch64.lock"}
+
+
+def _connector_rig(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
+    device = _device_dir(tmp_path, monkeypatch)
+    asked: List[Any] = []
+    monkeypatch.setattr(stack, "connector_image", lambda *a, **k: (asked.append((a, k)),
+                                                                   {"class": "platform", "form": "container", "image_id": CONNECTOR_IMG})[1])
+    return rig, device, asked
+
+
+def _role(monkeypatch, role):
+    """SDV_HOST_ROLE and what Context needs on it: on orin the cpuset and the hook (placeholders: prepare starts nothing)."""
+    monkeypatch.setenv("SDV_HOST_ROLE", role)
+    for name in ("SDV_CONTAINER_CPUSET", "SDV_AFTER_START"):
+        monkeypatch.delenv(name, raising=False)
+    if role == "orin":
+        monkeypatch.setenv("SDV_CONTAINER_CPUSET", "3,5")
+        monkeypatch.setenv("SDV_AFTER_START", "/bin/true")
+
+
+@pytest.mark.parametrize("role", ["pc", "a1-metal", "c7g-metal"])
+def test_a_connector_on_loaded_images_is_refused_on_every_role_but_orin_before_anything_is_written(tmp_path, monkeypatch, role):
+    """--images loaded takes a connector on SDV_HOST_ROLE=orin only; every other role keeps the refusal, in its
+    own words, before the image is asked for and before anything is written."""
+    rig, _device, asked = _connector_rig(tmp_path, monkeypatch)
+    _role(monkeypatch, role)
+    with pytest.raises(stack.StackError) as exc:
+        stack.Context(rig.runs / "a", None, "none", connector=True).prepare(pull=False, build=False, images="loaded")
+    assert str(exc.value) == stack.CONNECTOR_NOT_LOADED and "SDV_HOST_ROLE=orin" in stack.CONNECTOR_NOT_LOADED
+    assert "Phase 5's" not in stack.CONNECTOR_NOT_LOADED
+    assert asked == [] and not (rig.runs / "a").exists()
+
+
+def test_on_the_orin_a_connector_on_loaded_images_takes_the_arm64_pin_with_no_bridge_and_the_guest_mode_stays_refused(tmp_path, monkeypatch):
+    """On orin with --images loaded the connector runs by images.json's connector.arm64 pin and its labels
+    (connector_image(pin, labels)), with --bridge none alone; a bridge, the guest monitor mode (CONNECTOR_NOT_WITH_GUEST,
+    unchanged) and a missing device directory or connector.env are refused before anything is written. The PC's path
+    is unchanged: build mode asks for the image with no pin, on either role."""
+    rig, device, asked = _connector_rig(tmp_path, monkeypatch)
+    _role(monkeypatch, "orin")
+
+    def refused(name, why, bridge="none", **kw):
+        with pytest.raises(stack.StackError, match=why):
+            stack.Context(rig.runs / name, None, bridge, connector=True, **kw).prepare(pull=False, build=False, images="loaded")
+        assert not (rig.runs / name).exists()
+
+    for i, b in enumerate(stack.BRIDGE_MODES[1:]):          # every bridge but none
+        refused("a%d" % i, re.escape(stack.CONNECTOR_LOADED_NEEDS_NO_BRIDGE), bridge=b)
+    assert "--bridge none" in stack.CONNECTOR_LOADED_NEEDS_NO_BRIDGE
+    refused("b", re.escape(stack.CONNECTOR_NOT_WITH_GUEST), bridge="broker", monitor="guest")
+    monkeypatch.delenv("SDV_DEVICE_DIR")
+    refused("c", "SDV_DEVICE_DIR")
+    monkeypatch.setenv("SDV_DEVICE_DIR", str(device))
+    (device / "connector.env").unlink()
+    refused("d", "connector.env")
+    (device / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
+    assert asked == []
+    man = stack.Context(rig.runs / "e", None, "none", connector=True).prepare(pull=False, build=False, images="loaded")
+    assert asked == [((IMAGES["connector"]["arm64"], IMAGES["connector"]["labels"]), {})]
+    assert man["components"][stack.CONNECTOR]["image_id"] == CONNECTOR_IMG and man["host_role"] == "orin"
+    for role, name in (("orin", "f"), ("pc", "g")):          # build mode: the PC's call, no pin, whatever the role
+        asked.clear()
+        _role(monkeypatch, role)
+        stack.Context(rig.runs / name, None, "none", connector=True).prepare(pull=False, build=False)
+        assert asked == [((), {})], (role, asked)
+
+
+def _missing_image_docker(*args, check=True, timeout=120):
+    if args[:2] == ("image", "inspect"):
+        return subprocess.CompletedProcess(list(args), 1, "", "Error response from daemon: No such image: %s" % args[-1])
+    return subprocess.CompletedProcess(list(args), 0, "", "")
+
+
+def test_on_loaded_images_the_connector_image_is_its_arm64_pin_by_id_with_the_pins_labels_and_this_generations(tmp_path, monkeypatch):
+    """connector_image(pin, labels), the loaded form (as bridge_image's): SDV_CONNECTOR_IMAGE must be the pin's ID; the
+    image present by that ID as linux/arm64 with the pin's labels (bundle.py's loaded_problems); then the same rule as on
+    the PC: labels of this generation, a user of its own. The record names the pin, its tag and config digest."""
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
+    _device_dir(tmp_path, monkeypatch)
+    good = _connector_labels(rig.gen)
+    arm = {"Architecture": "arm64", "Os": "linux"}
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=good, image=arm))
+    comp = stack.connector_image(CONNECTOR_PIN, good)
+    assert comp["image_id"] == CONNECTOR_IMG and comp["labels"] == good and comp["user"] == "10001:10001" and comp["arch"] == "arm64"
+    assert comp["tag"] == CONNECTOR_PIN["tag"] and comp["config_digest"] == CONNECTOR_PIN["config_digest"]
+    assert comp["pull"] == {"via": "loaded", "pin": "images.json connector.arm64", "built_by": "sdv/connector/build_image.py --arch arm64"}
+    monkeypatch.setenv("SDV_CONNECTOR_IMAGE", "sha256:" + "d2" * 32)
+    with pytest.raises(stack.StackError, match=re.escape("images.json connector.arm64")):
+        stack.connector_image(CONNECTOR_PIN, good)
+    for ref in ("", "sdv-local/twin-connector:0.1.0-arm64"):
+        monkeypatch.setenv("SDV_CONNECTOR_IMAGE", ref)
+        with pytest.raises(stack.StackError, match="SDV_CONNECTOR_IMAGE"):
+            stack.connector_image(CONNECTOR_PIN, good)
+    monkeypatch.setenv("SDV_CONNECTOR_IMAGE", CONNECTOR_IMG)
+    for docker, why in ((ConnectorDocker(labels=good, image={"Architecture": "amd64", "Os": "linux"}), "not linux/arm64"),
+                        (ConnectorDocker(labels=good, image=dict(arm, Id="sha256:" + "d1" * 32)), "pinned " + CONNECTOR_IMG),
+                        (ConnectorDocker(labels=dict(good, **{"sdv.twin.allowlist_digest": "0x0BADBEEF"}), image=arm), "differ from the pin's"),
+                        (_missing_image_docker, "is not in the image store")):
+        monkeypatch.setattr(stack, "docker", docker)
+        with pytest.raises(stack.StackError, match="--images loaded: .*" + why):
+            stack.connector_image(CONNECTOR_PIN, good)
+    other = dict(good, **{"sdv.twin.catalogue_sha256": "e" * 64})          # the pin's labels, but not this generation's
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=other, image=arm))
+    with pytest.raises(stack.StackError, match="another generation"):
+        stack.connector_image(CONNECTOR_PIN, other)
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=good, image=dict(arm, Config={"Labels": good, "User": "root"})))
+    with pytest.raises(stack.StackError, match="root"):
+        stack.connector_image(CONNECTOR_PIN, good)
+
+
+def test_on_loaded_images_the_connector_image_refuses_a_pin_without_the_entrys_three_labels(tmp_path, monkeypatch):
+    """The loaded form takes the pin with images.json's three connector labels and never without them. With
+    none (or one missing) bundle.py's loaded_problems would skip the pin's label check, and an image whose
+    sdv.twin.allowlist_digest is not the entry's would pass: refused before the image is asked for."""
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
+    _device_dir(tmp_path, monkeypatch)
+    good = _connector_labels(rig.gen)
+    fake = ConnectorDocker(labels=dict(good, **{"sdv.twin.allowlist_digest": "0x0BADBEEF"}), image={"Architecture": "arm64", "Os": "linux"})
+    monkeypatch.setattr(stack, "docker", fake)
+    for labels in ({}, None, {k: v for k, v in good.items() if k != "sdv.twin.allowlist_digest"}):
+        with pytest.raises(stack.StackError, match="three connector labels"):
+            stack.connector_image(CONNECTOR_PIN, labels)
+    assert fake.calls == []
+    with pytest.raises(stack.StackError, match="differ from the pin's"):          # with them, the same image is refused
+        stack.connector_image(CONNECTOR_PIN, good)
+    pin = {k: v for k, v in CONNECTOR_PIN.items() if k != "tag"}          # a pin without a tag: recorded as None, no KeyError
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=good, image={"Architecture": "arm64", "Os": "linux"}))
+    assert stack.connector_image(pin, good)["tag"] is None
+
+
+def _broken_connector_entry(change):
+    images = json.loads(json.dumps(IMAGES))
+    if change == "no entry":
+        del images["connector"]
+    elif change == "no labels":
+        images["connector"]["labels"] = {}
+    elif change == "a label short":
+        del images["connector"]["labels"]["sdv.twin.catalogue_sha256"]
+    elif change == "no arm64":
+        del images["connector"]["arm64"]
+    else:
+        images["connector"]["arm64"] = dict(images["connector"]["arm64"], id="sha256:x")
+    return images
+
+
+@pytest.mark.parametrize("change", ["no entry", "no labels", "a label short", "no arm64", "bad id"])
+def test_on_the_orin_prepare_takes_the_connector_entry_through_bundles_rule_and_refuses_one_not_whole(tmp_path, monkeypatch, change):
+    """Prepare reads images.json's connector entry through bundle.py's connector_pin (one module holds the rule
+    build --connector holds it to): an entry without its arm64 pin as {id, config_digest} or without its three labels is a
+    StackError naming images.json, before the image is asked for and before anything is written, never a KeyError or a
+    pin whose label check is skipped."""
+    rig, _device, asked = _connector_rig(tmp_path, monkeypatch)
+    _role(monkeypatch, "orin")
+    broken = _broken_connector_entry(change)
+    monkeypatch.setattr(stack, "load_images", lambda: broken)
+    with pytest.raises(stack.StackError, match="--connector with --images loaded: images.json"):
+        stack.Context(rig.runs / "a", None, "none", connector=True).prepare(pull=False, build=False, images="loaded")
+    assert asked == [] and not (rig.runs / "a").exists()
+
+
+@pytest.mark.parametrize("role", ["orin", "pc"])
+def test_main_replay_with_a_connector_on_loaded_images_prepares_on_the_orin_and_is_refused_on_the_pc(tmp_path, monkeypatch, role):
+    """The Orin's command line through main(), `replay --images loaded --feed vcan --bridge none --connector`: on
+    orin no main()-level refusal stands before the context, prepare inspects the loaded images (never pulls or builds),
+    takes the connector by images.json's arm64 pin and its labels, and writes the run manifest with that component before
+    the replay is reached; on pc the same argv is refused with CONNECTOR_NOT_LOADED before anything is inspected or the
+    run directory is written."""
+    rig, _device, asked = _connector_rig(tmp_path, monkeypatch)
+    _role(monkeypatch, role)
+    monkeypatch.setattr(stack, "RUNS", rig.runs)
+    inspected: List[str] = []
+    monkeypatch.setattr(stack, "loaded_upstream", lambda images: inspected.append("upstream") or {})
+    monkeypatch.setattr(stack, "loaded_local", lambda images: inspected.append("local") or {
+        n: {"class": spec["class"], "form": "container", "image_id": spec["arm64"]["id"]} for n, spec in images["local"].items()})
+
+    def never(*_a, **_kw):
+        raise AssertionError("pulled or built on --images loaded")
+    for name in ("pull_upstream", "build_local"):
+        monkeypatch.setattr(stack, name, never)
+
+    class Reached(Exception):
+        pass
+
+    def replay_once(ctx, feed, label):
+        raise Reached((feed, label, ctx.connector, ctx.bridge))
+    monkeypatch.setattr(stack, "replay_once", replay_once)
+    argv = ["replay", "--images", "loaded", "--feed", "vcan", "--bridge", "none", "--connector", "--name", "e4"]
+    if role == "pc":
+        with pytest.raises(stack.StackError) as exc:
+            stack.main(argv)
+        assert str(exc.value) == stack.CONNECTOR_NOT_LOADED
+        assert asked == [] and inspected == [] and not rig.runs.exists()
+        return
+    with pytest.raises(Reached) as reached:
+        stack.main(argv)
+    assert reached.value.args[0] == ("vcan", "vcan-1", True, "none")
+    assert asked == [((IMAGES["connector"]["arm64"], IMAGES["connector"]["labels"]), {})] and inspected == ["upstream", "local"]
+    (run_dir,) = list(rig.runs.iterdir())
+    man = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert man["host_role"] == "orin" and man["components"][stack.CONNECTOR]["image_id"] == CONNECTOR_IMG
+
+
+def test_the_readme_and_the_docstring_say_the_orins_connector_run_needs_both_placement_variables_and_a_hook_that_needs_no_qemu(
+        tmp_path, monkeypatch):
+    """The Orin's connector run (--bridge none, no guest booted) still needs SDV_CONTAINER_CPUSET and SDV_AFTER_START
+    (Context refuses it without the hook, whatever the bridge), and the board's vss-repin.sh exits 3 with no QEMU, which
+    would stop the run at its first container start: sdv/stack/README.md's "On the Orin" bullet and the module
+    docstring's twin-connector paragraph say so."""
+    text = " ".join((STACK_DIR / "README.md").read_text(encoding="utf-8").split())
+    bullet = text[text.index("- **On the Orin** (for the cloud twin)"):]
+    bullet = bullet[:bullet.index(" - **", 1)]
+    for words in ("`SDV_CONTAINER_CPUSET` and `SDV_AFTER_START` are required on `orin` for this run too",
+                  "though no guest is booted: the hook must then be a command that exits 0 without a QEMU",
+                  "The board's `vss-repin.sh` exits 3 when no QEMU runs, which stops the run at its first container start"):
+        assert words in bullet, words
+    doc = " ".join((stack.__doc__ or "").split())
+    for words in ("PLACEMENT's SDV_CONTAINER_CPUSET and SDV_AFTER_START are required on orin for this run too",
+                  "the hook must then be a command that exits 0 without a QEMU", "vss-repin.sh exits 3 when none runs"):
+        assert words in doc, words
+    rig, _device, _asked = _connector_rig(tmp_path, monkeypatch)          # the code fact both texts state
+    _role(monkeypatch, "orin")
+    monkeypatch.delenv("SDV_AFTER_START")
+    with pytest.raises(stack.StackError, match="SDV_AFTER_START"):
+        stack.Context(rig.runs / "a", None, "none", connector=True)
+    assert not (rig.runs / "a").exists()
 
 
 def test_the_run_directory_of_a_fake_run_holds_no_endpoint_thing_rule_or_certificate_path(tmp_path, monkeypatch):
@@ -5446,6 +5763,266 @@ def test_the_connector_mounts_the_host_spool_and_status_at_its_own_paths_and_the
     assert not status.exists() and len(fake.runs()) == 1
 
 
+# --- the cockpit agent's hand-off directories in the connector -----------------------------------------------------
+# SDV_COCKPIT_REPORT_DIR, SDV_COCKPIT_DESIRED_DIR and SDV_COCKPIT_DOWNLINK (sdv/stack/stack.py, COCKPIT): two optional
+# mounts beside the connector's three, with none of the three set the connector as it was.
+
+COCKPIT_ENVS = ("SDV_COCKPIT_REPORT_DIR", "SDV_COCKPIT_DESIRED_DIR", "SDV_COCKPIT_DOWNLINK")
+REPORT_DST, DESIRED_DST = "/run/sdv-local/cockpit/report", "/run/sdv-local/cockpit/desired"
+
+
+@pytest.fixture(autouse=True)
+def _no_host_cockpit_settings(monkeypatch):
+    """No test reads this host's own cockpit settings."""
+    for name in COCKPIT_ENVS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _cockpit_env(monkeypatch, report=None, desired=None, downlink=None):
+    for name, value in zip(COCKPIT_ENVS, (report, desired, downlink)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, str(value))
+
+
+def _cockpit_dirs(tmp_path):
+    """The five host directories of a day: spool, status, device (with its environment file), report, desired."""
+    out = {}
+    for name in ("spool", "status", "report", "desired"):
+        out[name] = tmp_path / ("host-" + name)
+        out[name].mkdir()
+    return out
+
+
+def _connector_run(tmp_path, monkeypatch, **env):
+    """The argv of the connector's docker run for an up --app external --connector context under env."""
+    fake = ConnectorDocker()
+    monkeypatch.setattr(stack, "docker", fake)
+    monkeypatch.setattr(stack, "wall_ms", lambda: T_WALL_MS)
+    monkeypatch.setattr(stack, "mark_connector_start", lambda: None)
+    _cockpit_env(monkeypatch, **env)
+    dirs = (tmp_path / "host-spool", tmp_path / "host-status")
+    ctx = _connector_ctx(tmp_path, host_dirs=dirs, cockpit=stack.host_cockpit(dirs))
+    rd = Path(tempfile.mkdtemp(dir=str(tmp_path)))
+    stack.start_connector(ctx, "vcan", rd, "c/vcan-1")
+    (args,) = fake.runs()
+    return args
+
+
+def _mounts_envs(args):
+    return ([args[k + 1] for k, a in enumerate(args) if a == "--mount"], [args[k + 1] for k, a in enumerate(args) if a == "-e"])
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_cockpit_s1_with_none_of_the_three_set_the_connectors_argv_is_as_it_was(tmp_path, monkeypatch):
+    device, dirs = _device_dir(tmp_path, monkeypatch), _cockpit_dirs(tmp_path)
+    args = _connector_run(tmp_path, monkeypatch)
+    three = ["type=bind,src=%s,dst=/run/sdv-local/spool/v1" % dirs["spool"],
+             "type=bind,src=%s,dst=/run/sdv-local/status/v1,readonly" % dirs["status"],
+             "type=bind,src=%s,dst=/run/sdv-local/device,readonly" % device]
+    uid = "%d:%d" % (os.getuid(), os.getgid())
+    tail = ["--read-only", "--user", uid, "--restart", "no", "--mount", three[0], "--mount", three[1], "--mount", three[2],
+            "--env-file", str(device / "connector.env"), CONNECTOR_IMG]
+    assert args[-len(tail):] == tail
+    # a context that knows no cockpit setting at all (an older caller's) is the same run
+    fake = ConnectorDocker()
+    monkeypatch.setattr(stack, "docker", fake)
+    stack.start(_connector_ctx(tmp_path, host_dirs=(dirs["spool"], dirs["status"])), stack.CONNECTOR, "vcan", tmp_path / "r", "c/vcan-1")
+    assert fake.runs() == [args]
+    # the switch written off is off: the same argv
+    for off in ("", "0"):
+        assert _connector_run(tmp_path, monkeypatch, downlink=off) == args, off
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_cockpit_s2_the_report_directory_alone_is_a_fourth_mount_read_only_and_one_variable(tmp_path, monkeypatch):
+    _device_dir(tmp_path, monkeypatch)
+    dirs = _cockpit_dirs(tmp_path)
+    plain = _connector_run(tmp_path, monkeypatch)
+    args = _connector_run(tmp_path, monkeypatch, report=dirs["report"])
+    mounts, envs = _mounts_envs(args)
+    assert len(mounts) == 4 and mounts[:3] == _mounts_envs(plain)[0]
+    assert mounts[3] == "type=bind,src=%s,dst=%s,readonly" % (dirs["report"], REPORT_DST)
+    assert envs == ["SDV_TWIN_COCKPIT_REPORT=" + REPORT_DST]
+    added = ["--mount", mounts[3], "-e", envs[0]]
+    i = args.index(mounts[3]) - 1
+    assert args[i:i + 4] == added and args[:i] + args[i + 4:] == plain, "nothing else of the argv changes"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_cockpit_s3_both_directories_and_the_downlink_are_five_mounts_the_desired_one_writable_and_three_variables(tmp_path, monkeypatch):
+    _device_dir(tmp_path, monkeypatch)
+    dirs = _cockpit_dirs(tmp_path)
+    want = [("type=bind,src=%s,dst=%s,readonly" % (dirs["report"], REPORT_DST)), "type=bind,src=%s,dst=%s" % (dirs["desired"], DESIRED_DST)]
+    two = ["SDV_TWIN_COCKPIT_REPORT=" + REPORT_DST, "SDV_TWIN_COCKPIT_DESIRED=" + DESIRED_DST]
+    mounts, envs = _mounts_envs(_connector_run(tmp_path, monkeypatch, report=dirs["report"], desired=dirs["desired"], downlink="1"))
+    assert len(mounts) == 5 and mounts[3:] == want and envs == two + ["SDV_TWIN_COCKPIT_DOWNLINK=1"]
+    for off in (None, "", "0"):          # both directories with the switch off: mounted, and nothing turns the downlink on
+        mounts, envs = _mounts_envs(_connector_run(tmp_path, monkeypatch, report=dirs["report"], desired=dirs["desired"], downlink=off))
+        assert mounts[3:] == want and envs == two, off
+
+
+def test_cockpit_the_variables_are_the_connectors_own_and_its_three_mounts_stay_three():
+    src = (REPO / "sdv" / "connector" / "connector.py").read_text(encoding="utf-8")
+    for name in ("SDV_TWIN_COCKPIT_REPORT", "SDV_TWIN_COCKPIT_DESIRED", "SDV_TWIN_COCKPIT_DOWNLINK"):
+        assert '"%s"' % name in src, name
+    assert stack.COCKPIT_MOUNTS == {"report": REPORT_DST, "desired": DESIRED_DST}
+    assert not set(stack.COCKPIT_MOUNTS.values()) & set(stack.CONNECTOR_MOUNTS.values())
+
+
+COCKPIT_REFUSALS = [
+    # (id, the settings by name of a directory of the test or "=" and the value as given, the words of the refusal)
+    ("desired-without-report", {"desired": "desired"}, "SDV_COCKPIT_DESIRED_DIR needs SDV_COCKPIT_REPORT_DIR"),
+    ("downlink-alone", {"downlink": "=1"}, "SDV_COCKPIT_DOWNLINK=1 needs both"),
+    ("downlink-without-desired", {"report": "report", "downlink": "=1"}, "SDV_COCKPIT_DOWNLINK=1 needs both"),
+    ("downlink-other", {"report": "report", "desired": "desired", "downlink": "=true"}, "SDV_COCKPIT_DOWNLINK is neither"),
+    ("downlink-other-alone", {"downlink": "=2"}, "SDV_COCKPIT_DOWNLINK is neither"),
+    ("downlink-space", {"report": "report", "desired": "desired", "downlink": "=1 "}, "SDV_COCKPIT_DOWNLINK is neither"),
+    ("report-empty", {"report": "="}, "SDV_COCKPIT_REPORT_DIR must be the absolute path of an existing directory"),
+    ("report-relative", {"report": "=rel-report"}, "SDV_COCKPIT_REPORT_DIR must be the absolute path"),
+    ("report-missing", {"report": "gone"}, "SDV_COCKPIT_REPORT_DIR must be the absolute path"),
+    ("report-a-file", {"report": "a-file"}, "SDV_COCKPIT_REPORT_DIR must be the absolute path"),
+    ("report-comma", {"report": "with,comma"}, "SDV_COCKPIT_REPORT_DIR holds a comma, a quote or a line break"),
+    ("desired-comma", {"report": "report", "desired": "with,comma"}, "SDV_COCKPIT_DESIRED_DIR holds a comma, a quote or a line break"),
+    ("report-quote", {"report": 'with"quote'}, "SDV_COCKPIT_REPORT_DIR holds a comma, a quote or a line break"),
+    ("report-line-break", {"report": "with\nbreak"}, "SDV_COCKPIT_REPORT_DIR holds a comma, a quote or a line break"),
+    ("desired-missing", {"report": "report", "desired": "gone"}, "SDV_COCKPIT_DESIRED_DIR must be the absolute path"),
+    ("report-in-repo", {"report": "=" + str(REPO / "sdv")}, "SDV_COCKPIT_REPORT_DIR names a directory inside the repo"),
+    ("desired-link-into-repo", {"report": "report", "desired": "link-in"}, "SDV_COCKPIT_DESIRED_DIR names a directory inside the repo"),
+    ("report-is-spool", {"report": "spool"}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the connector's spool directory"),
+    ("report-inside-spool", {"report": "spool/inner"}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the connector's spool"),
+    ("report-holds-all", {"report": "."}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the connector's spool"),
+    ("report-is-status", {"report": "status"}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the connector's status"),
+    ("report-is-device", {"report": "device"}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the device directory"),
+    ("desired-is-device", {"report": "report", "desired": "device"}, "SDV_COCKPIT_DESIRED_DIR is, holds or lies inside the device"),
+    ("desired-link-to-spool", {"report": "report", "desired": "link-spool"},
+     "SDV_COCKPIT_DESIRED_DIR is, holds or lies inside the connector's spool"),
+    ("desired-is-report", {"report": "report", "desired": "report"},
+     "SDV_COCKPIT_DESIRED_DIR is, holds or lies inside SDV_COCKPIT_REPORT_DIR"),
+    ("desired-inside-report", {"report": "report", "desired": "report/inner"},
+     "SDV_COCKPIT_DESIRED_DIR is, holds or lies inside SDV_COCKPIT_REPORT_DIR"),
+    # SDV_DEVICE_DIR given with a tilde is the home's directory, which is the test root here (HOME)
+    ("report-is-device-by-tilde", {"report": "device", "tilde-device": "="}, "SDV_COCKPIT_REPORT_DIR is, holds or lies inside the device"),
+]
+
+
+@pytest.mark.parametrize("settings, why", [c[1:] for c in COCKPIT_REFUSALS], ids=[c[0] for c in COCKPIT_REFUSALS])
+def test_cockpit_s4_s6_each_refusal_names_the_variable_never_a_path_and_comes_before_anything_is_written(
+        tmp_path, monkeypatch, settings, why):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    root = tmp_path / "hosts-of-this-test"
+    for name in ("spool/inner", "status", "report/inner", "desired", "rel-report", "with,comma", 'with"quote', "with\nbreak"):
+        (root / name).mkdir(parents=True)
+    (root / "a-file").write_text("not a directory\n", encoding="utf-8")
+    (root / "link-in").symlink_to(REPO / "sdv", target_is_directory=True)
+    (root / "link-spool").symlink_to(root / "spool", target_is_directory=True)
+    device = root / "device"
+    device.mkdir()
+    (device / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(root))
+    settings = dict(settings)
+    monkeypatch.setenv("SDV_DEVICE_DIR", "~/device" if settings.pop("tilde-device", None) else str(device))
+    monkeypatch.setenv("SDV_SPOOL_DIR", str(root / "spool"))
+    monkeypatch.setenv("SDV_STATUS_DIR", str(root / "status"))
+    monkeypatch.chdir(root)
+    _cockpit_env(monkeypatch, **{k: v[1:] if v.startswith("=") else os.path.normpath(root / v) for k, v in settings.items()})
+    with pytest.raises(stack.StackError) as e:
+        _host_ctx(rig, "x")
+    said = str(e.value)
+    assert why in said, said
+    for path in (str(tmp_path), str(REPO), "rel-report", "hosts-of-this-test"):
+        assert path not in said, "a refusal names the variable, never its value"
+    assert "true" not in said and not (rig.runs / "x").exists()
+
+
+def test_cockpit_s4_the_replays_own_spool_and_status_are_held_to_the_overlap_rule_at_the_connectors_start(tmp_path, monkeypatch):
+    """With no host spool the connector's spool and status are the replay's, known at the start only: the same rule there,
+    before the stack's start stamp; and a cockpit directory gone by then is refused, never made."""
+    _device_dir(tmp_path, monkeypatch)
+    dirs = _cockpit_dirs(tmp_path)
+    monkeypatch.setattr(stack, "docker", ConnectorDocker())
+    monkeypatch.setattr(stack, "mark_connector_start", lambda: pytest.fail("stamped"))
+    _cockpit_env(monkeypatch, report=dirs["report"], desired=dirs["desired"])
+    ctx = _connector_ctx(tmp_path, cockpit=stack.host_cockpit(None))
+    inside = dirs["desired"] / "replay"
+    inside.mkdir()
+    with pytest.raises(stack.StackError, match="SDV_COCKPIT_DESIRED_DIR is, holds or lies inside the connector's spool") as e:
+        stack.start_connector(ctx, "vcan", inside, "c/vcan-1")
+    assert str(tmp_path) not in str(e.value)
+    dirs["report"].rmdir()
+    with pytest.raises(stack.StackError, match="SDV_COCKPIT_REPORT_DIR") as e:
+        stack.start_connector(ctx, "vcan", tmp_path / "other", "c/vcan-1")
+    assert str(tmp_path) not in str(e.value) and not dirs["report"].exists()
+    dirs["report"].mkdir()                       # the desired directory alone gone: the same refusal, and no stamp
+    shutil.rmtree(dirs["desired"])
+    with pytest.raises(stack.StackError, match="the stack never makes them") as e:
+        stack.start_connector(ctx, "vcan", tmp_path / "other", "c/vcan-1")
+    assert str(tmp_path) not in str(e.value) and not dirs["desired"].exists()
+
+
+def test_cockpit_s4_the_settings_are_taken_only_by_up_with_an_external_app(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    dirs = _cockpit_dirs(tmp_path)
+
+    class Stop(Exception):
+        pass
+
+    def stop(*_a: Any, **_kw: Any) -> Any:
+        raise Stop()
+    monkeypatch.setattr(stack.Context, "prepare", stop)
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs-main")
+    _cockpit_env(monkeypatch, report=dirs["report"])
+    for args in (["replay", "--feed", "vcan", "--connector"], ["up", "--feed", "vcan", "--connector"],
+                 ["up", "--feed", "vcan", "--app", "stack", "--connector"]):
+        with pytest.raises(stack.StackError, match="taken only by up --app external --connector") as e:
+            stack.main(args + ["--name", "m"])
+        assert "SDV_COCKPIT_REPORT_DIR" in str(e.value) and str(tmp_path) not in str(e.value)
+    with pytest.raises(Stop):
+        stack.main(["up", "--feed", "vcan", "--app", "external", "--connector", "--name", "m"])
+    # the switch written off is as unset: the stack's own app runs beside it
+    _cockpit_env(monkeypatch, downlink="0")
+    with pytest.raises(Stop):
+        stack.main(["replay", "--feed", "vcan", "--connector", "--name", "m"])
+    assert not (tmp_path / "runs-main").exists() and not (rig.runs / "m").exists()
+
+
+def test_cockpit_s5_the_run_manifest_says_which_parts_the_run_had_and_no_path(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
+    _device_dir(tmp_path, monkeypatch)
+    dirs = _cockpit_dirs(tmp_path)
+    monkeypatch.setattr(stack, "connector_image", lambda: {"class": "platform", "form": "container", "image_id": CONNECTOR_IMG})
+    cases = [({}, (False, False, False)), ({"report": dirs["report"]}, (True, False, False)),
+             ({"report": dirs["report"], "desired": dirs["desired"]}, (True, True, False)),
+             ({"report": dirs["report"], "desired": dirs["desired"], "downlink": "1"}, (True, True, True))]
+    for k, (env, want) in enumerate(cases):
+        _cockpit_env(monkeypatch, **env)
+        man = _host_ctx(rig, "m%d" % k).prepare(pull=False, build=False)
+        assert man["twin"]["cockpit"] == dict(zip(("report", "desired", "downlink"), want)), env
+        assert man["twin"]["mounts"] == stack.CONNECTOR_MOUNTS
+        assert str(tmp_path) not in json.dumps(man["twin"])
+
+
+def test_cockpit_s7_a_run_that_starts_no_connector_does_not_look_at_the_three(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    bad = [{"report": tmp_path / "not-made-yet"}, {"desired": "relative"}, {"downlink": "yes"}, {"report": REPO / "sdv", "downlink": "1"}]
+    for env in bad:
+        _cockpit_env(monkeypatch, **env)
+        for app in ("stack", "external"):
+            assert stack.Context(rig.runs / "n", None, "none", app=app).cockpit is None, (env, app)
+        with pytest.raises(stack.StackError, match="SDV_COCKPIT_"):
+            _host_ctx(rig, "c")
+    assert not (rig.runs / "n").exists() and not (rig.runs / "c").exists()
+
+
+def test_cockpit_the_docstring_and_the_readme_name_the_settings_and_their_rules():
+    readme = " ".join((STACK_DIR / "README.md").read_text(encoding="utf-8").split())
+    for text in (" ".join((stack.__doc__ or "").split()), readme):
+        for words in COCKPIT_ENVS + (REPORT_DST, DESIRED_DST, "exactly the"):
+            assert words in text, words
+
+
 def test_a_bridge_run_is_refused_while_the_twin_control_marker_exists_before_any_context_is_made(tmp_path, monkeypatch):
     """D11 (spec 2.7, section 4 item 7): while the marker exists no bridge starts. replay --bridge and prepare --bridge are
     refused before a Context exists; without a bridge the marker changes nothing. Its existence is the mode: a file, a
@@ -5580,10 +6157,11 @@ NEEDS_CARLA_PAIR = pytest.mark.skipif(not (CARLA_HONEST_DIR.parent / (CARLA_HONE
                                       reason="needs WP5a's CARLA pair %s and its -inj twin (read only)" % CARLA_HONEST_DIR)
 # The synthetic sigsim run's normalized text (_sigsim_run_text) on this file's rig: (sha256, lines). It is the base
 # rig's value with sigsim.py's source identity (the three manifests' recording.sigsim.current_sha256) updated for a later
-# comment-only edit of sigsim.py; every other byte is the base's, so any change to a sigsim run's in/, its argument
+# comment-only edit of sigsim.py, and those manifests' bridge notes
+# reworded; every other byte is the base's, so any change to a sigsim run's in/, its argument
 # vectors or its records changes it. Regenerate it only from the reference stack.py on this rig, never from changed
 # behaviour.
-SIGSIM_BASE_GOLDEN = ("16840f54a2369780fd5eaee5a61ba2518929efd09e178502682185cb33392739", 1089)
+SIGSIM_BASE_GOLDEN = ("d6496378896ba4c2f4a2c04ad051fce16a8d10d45915575c740339b05ad5c190", 1089)
 
 
 def _inject_module():
@@ -8005,6 +8583,14 @@ def test_a_sigsim_or_carla_prepare_carries_no_carla_autoware_check_and_its_windo
     assert man["expected"]["windows_from"].startswith("summary.json ") and ctx.seed == 7
 
 
+def test_a_passive_recordings_window_note_is_the_hazard_note_not_the_marked_one(tmp_path, monkeypatch):
+    """The four existing recordings' runs keep HAZARD_WINDOW_NOTE: only a marked sigsim recording names MARKED_WINDOW_NOTE."""
+    for run_type in (AW, AW10):
+        (tmp_path / run_type).mkdir()
+        _rig, ctx, _man = _aw(tmp_path / run_type, monkeypatch, run_type=run_type)
+        assert ctx.window_note == stack.HAZARD_WINDOW_NOTE != stack.MARKED_WINDOW_NOTE
+
+
 @pytest.mark.parametrize("cli_seed", [7, 0])
 def test_a_seed_on_the_command_line_is_refused_for_a_carla_autoware_recording_before_anything_is_written(tmp_path, monkeypatch, cli_seed):
     rig = _aw_rig(tmp_path, monkeypatch)
@@ -8419,7 +9005,7 @@ HAZARD_NOTE = ("not judged: a carla-autoware or carla10-autoware recording's tri
 
 def test_the_hazard_window_note_is_held_where_the_exit_tests_record_writes_it_and_where_replay_prints_it(
         tmp_path, monkeypatch, capsys):
-    """Phase 8's fourth NIT package (A3): HAZARD_WINDOW_NOTE's words, "(exit-test)" among them (the same behaviour is a gate
+    """HAZARD_WINDOW_NOTE's words, "(exit-test)" among them (the same behaviour is a gate
     of exit-test's verdict over its replays, not of one replay's), where exit-test's record writes it (exit-test.json's
     verdict, and the verdicts it prints) and where `stack.py replay` prints it; a judged replay prints no such line."""
     assert stack.HAZARD_WINDOW_NOTE == HAZARD_NOTE and "the same behaviour (exit-test)" in stack.HAZARD_WINDOW_NOTE
@@ -8988,6 +9574,453 @@ def test_encode10s_recording_of_a_fake_passive_take_prepares_against_this_trees_
         assert not (tmp_path / "broker" / "runs").exists()
 
 
+# --- the c7g-vm role: the OTA cloud gate's host --------------------------------------------
+# A non-metal c7g instance: no /dev/kvm, so no guest, no QEMU and no monitor; CPU containers only, each by its pinned ID
+# (--images loaded); no connector, no fleet, no live and no ros run. The role is one of HOST_ROLES, the set
+# the drill and the updater share: STACK_ROLES stays a name for that same set.
+
+def test_the_c7g_vm_role_is_one_of_the_shared_host_roles(monkeypatch):
+    assert stack.CLOUD_GATE_ROLE == "c7g-vm"
+    assert stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux")
+    assert stack.STACK_ROLES == stack.HOST_ROLES
+    monkeypatch.setenv("SDV_HOST_ROLE", "c7g-vm")
+    assert stack.host_role() == "c7g-vm"
+    for bad in ("c7g", "c7g.large", "C7G-VM", "c7g-vm ", "graviton", "vm"):
+        monkeypatch.setenv("SDV_HOST_ROLE", bad)
+        with pytest.raises(stack.StackError, match="SDV_HOST_ROLE") as exc:
+            stack.host_role()
+        assert "c7g-vm" in str(exc.value)
+
+
+def _literal(path: Path, name: str) -> Any:
+    """The literal a module-level `name = ...` of path holds, read from its source (never imported)."""
+    import ast
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("%s holds no %s" % (path, name))
+
+
+def test_the_drill_the_updater_its_schema_and_the_drill_harness_take_c7g_vm():
+    """sdv/drill/drill.py's host_roles() reads stack.py's HOST_ROLES as a literal, sdv/ota/ota_lite.py and its
+    manifest schema hold their own copies, and run-ota-drill.sh's host arm names the three AWS roles: each takes c7g-vm, and
+    the four copies are one list."""
+    drill_src = (REPO / "sdv" / "drill" / "drill.py").read_text(encoding="utf-8")
+    assert 't.id == "HOST_ROLES"' in drill_src
+    roles = _literal(REPO / "sdv" / "stack" / "stack.py", "HOST_ROLES")
+    assert roles == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux")
+    assert _literal(REPO / "sdv" / "ota" / "ota_lite.py", "HOST_ROLES") == roles
+    schema = json.loads((REPO / "sdv" / "ota" / "manifest.schema.json").read_text(encoding="utf-8"))
+    assert tuple(schema["properties"]["host_role"]["enum"]) == roles
+    sh = (REPO / "orin-native" / "gpu-concurrency" / "run-ota-drill.sh").read_text(encoding="utf-8")
+    assert re.search(r"^\s*a1-metal\|c7g-metal\|c7g-vm\)", sh, re.M)
+
+
+def test_on_c7g_vm_loaded_images_are_taken_by_their_pins_and_the_role_reaches_the_manifest_header_and_run_id(loaded_rig, monkeypatch):
+    """The cloud gate's form: --images loaded, no bridge, no connector. Every image is inspected by its pin (the upstream ones
+    by index digest, the local ones by their arm64 pins), nothing is pulled or built, no native monitor is built and no bridge
+    is asked for; the role is the manifest's and the run header's host_role and stands in the run_id."""
+    _role(monkeypatch, "c7g-vm")
+
+    def never(*_a, **_kw):
+        raise AssertionError("the cloud gate's host built a monitor or asked for a bridge")
+    monkeypatch.setattr(stack, "build_native_monitor", never)
+    monkeypatch.setattr(stack, "bridge_image", never)
+    ctx = stack.Context(loaded_rig.rig.runs / "v", None, "none", app="external")
+    man = ctx.prepare(images="loaded", bridge_parts=True)
+    assert _pulled_or_built(loaded_rig.calls) == []
+    for name, u in IMAGES["upstream"].items():
+        assert ctx.components[name]["image_id"] == u["index_digest"]
+    for spec in IMAGES["local"].values():
+        assert spec["arm64"]["id"] in {c.get("image_id") for c in ctx.components.values()}
+    assert stack.VSS_MONITOR not in ctx.components and stack.VSS_MONITOR_GUEST not in ctx.components
+    assert attr.BRIDGE not in ctx.components and stack.CONNECTOR not in ctx.components
+    h = ctx.run_header("vcan-1", "vcan")
+    assert man["host_role"] == h["host_role"] == "c7g-vm" and h["run_id"].startswith("vT-c7g-vm-vss-")
+
+
+@pytest.mark.parametrize("pull,build", [(True, True), (False, False)])
+def test_on_c7g_vm_build_mode_is_refused_before_anything_is_pulled_built_or_written(loaded_rig, monkeypatch, pull, build):
+    _role(monkeypatch, "c7g-vm")
+    ctx = stack.Context(loaded_rig.rig.runs / "b", None, "none")
+    with pytest.raises(stack.StackError) as exc:
+        ctx.prepare(pull=pull, build=build, images="build")
+    assert str(exc.value) == stack.CLOUD_GATE_LOADED_ONLY and "--images loaded" in str(exc.value)
+    assert loaded_rig.calls == [] and not (loaded_rig.rig.runs / "b").exists()
+
+
+def _guest_kw(tmp_path):
+    console, image = _guest_files(tmp_path)
+    return {"monitor": dict(monitor="guest", guest_host=GUEST, guest_console=console, guest_image=image),
+            "host": dict(guest_host=GUEST), "console": dict(guest_console=console), "image": dict(guest_image=image)}
+
+
+@pytest.mark.parametrize("case,bridge,want", [
+    ("monitor", "broker", "CLOUD_GATE_NO_GUEST"), ("monitor", "replay", "CLOUD_GATE_NO_GUEST"),
+    ("host", "none", "CLOUD_GATE_NO_GUEST"), ("console", "none", "CLOUD_GATE_NO_GUEST"), ("image", "none", "CLOUD_GATE_NO_GUEST"),
+    ("monitor-alone", "none", "CLOUD_GATE_NO_GUEST"),
+    (None, "broker", "CLOUD_GATE_NO_BRIDGE"), (None, "can", "CLOUD_GATE_NO_BRIDGE"), (None, "replay", "CLOUD_GATE_NO_BRIDGE"),
+    ("connector", "none", "CLOUD_GATE_NO_CONNECTOR"), ("hook", "none", "CLOUD_GATE_NO_HOOK"),
+])
+def test_on_c7g_vm_a_guest_a_bridge_a_connector_and_the_qemu_hook_are_refused_before_anything_is_written(
+        tmp_path, monkeypatch, case, bridge, want):
+    """No guest (no /dev/kvm): the guest monitor mode and each of its three options alone; no bridge in any mode (no
+    monitor of either kind runs on the cloud gate's host); no twin connector; no SDV_AFTER_START (it re-pins QEMU's threads,
+    and this host runs no QEMU). Each in its own words, from Context, before anything is written."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    monkeypatch.setattr(stack, "local_ipv4", lambda: ["192.0.2.1"])
+    _role(monkeypatch, "c7g-vm")
+    kw: Dict[str, Any] = {}
+    if case in ("monitor", "host", "console", "image"):
+        kw = _guest_kw(tmp_path)[case]
+    elif case == "monitor-alone":
+        kw = dict(monitor="guest")
+    elif case == "connector":
+        _device_dir(tmp_path, monkeypatch)
+        kw = dict(connector=True)
+    elif case == "hook":
+        monkeypatch.setenv("SDV_AFTER_START", "/bin/true")
+    with pytest.raises(stack.StackError) as exc:
+        stack.Context(rig.runs / "x", None, bridge, **kw)
+    assert str(exc.value) == getattr(stack, want), str(exc.value)
+    assert "c7g-vm" in str(exc.value) and not (rig.runs / "x").exists()
+
+
+def test_the_cloud_gate_refusals_are_c7g_vms_alone(tmp_path, monkeypatch):
+    """Off c7g-vm the same contexts are what they were: a bridge, a connector on build mode and the hook off the Orin, and
+    build mode, are taken on pc, a1-metal and c7g-metal."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _device_dir(tmp_path, monkeypatch)
+    for role in ("pc", "a1-metal", "c7g-metal"):
+        _role(monkeypatch, role)
+        assert stack.Context(rig.runs / "x", None, "broker").bridge == "broker"
+        assert stack.Context(rig.runs / "x", None, "none", connector=True).connector is True
+        monkeypatch.setenv("SDV_AFTER_START", "/bin/true")
+        assert stack.Context(rig.runs / "x", None, "none").after_start == ["/bin/true"]
+        monkeypatch.delenv("SDV_AFTER_START")
+        stack.Context(rig.runs / role, None, "none").prepare(pull=False, build=False, images="build")
+        assert (rig.runs / role / "manifest.json").exists()
+    assert not (rig.runs / "x").exists()
+
+
+@pytest.mark.parametrize("argv,want", [
+    (["prepare", "--name", "m"], "CLOUD_GATE_LOADED_ONLY"),
+    (["up", "--feed", "vcan", "--app", "external", "--name", "m"], "CLOUD_GATE_LOADED_ONLY"),
+    (["replay", "--feed", "vcan", "--bridge", "broker", "--images", "loaded", "--name", "m"], "CLOUD_GATE_NO_BRIDGE"),
+    (["up", "--feed", "vcan", "--connector", "--images", "loaded", "--name", "m"], "CLOUD_GATE_NO_CONNECTOR"),
+])
+def test_main_on_c7g_vm_refuses_build_mode_a_bridge_and_a_connector_before_anything_is_written(tmp_path, monkeypatch, argv, want):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    monkeypatch.setattr(stack, "RUNS", rig.runs)
+    _device_dir(tmp_path, monkeypatch)
+    _role(monkeypatch, "c7g-vm")
+    with pytest.raises(stack.StackError) as exc:
+        stack.main(argv)
+    assert str(exc.value) == getattr(stack, want)
+    assert not rig.runs.exists()
+
+
+def test_main_on_c7g_vm_takes_the_drills_up_with_its_images_loaded(tmp_path, monkeypatch):
+    """The drill's call on the host (run-ota-drill.sh: `up --feed vcan --app external --images loaded`) reaches Context with
+    no bridge, no connector and the external app, and prepare with --images loaded."""
+    seen: List[Any] = []
+
+    class Stop(Exception):
+        pass
+
+    class FakeContext:
+        def __init__(self, run_dir, seed, bridge, **kw):
+            seen.append(("ctx", bridge, kw))
+
+        def prepare(self, images="build"):
+            seen.append(("prepare", images))
+            raise Stop()
+
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    _role(monkeypatch, "c7g-vm")
+    with pytest.raises(Stop):
+        stack.main(["up", "--feed", "vcan", "--app", "external", "--images", "loaded", "--name", "d"])
+    assert seen == [("ctx", "none", {"app": "external"}), ("prepare", "loaded")]
+
+
+@pytest.mark.parametrize("cmd", ["live", "ros", "fleet"])
+def test_live_ros_and_a_fleet_stay_the_pcs_on_c7g_vm(tmp_path, monkeypatch, cmd):
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    _role(monkeypatch, "c7g-vm")
+    if cmd == "live":
+        with pytest.raises(stack.StackError, match="live runs on the PC only"):
+            stack.main(["live", "--bridge", "broker", "--feeder-out", str(tmp_path / "take")])
+    elif cmd == "ros":
+        monkeypatch.setattr(stack, "RosContext", lambda *a, **k: (_ for _ in ()).throw(AssertionError("made")))
+        with pytest.raises(stack.StackError, match="amd64"):
+            stack.main(["up", "--feed", "ros", "--run-type", "planning-sim", "--name", "x"])
+    else:
+        monkeypatch.setattr(stack, "INSTANCE", 1)
+        a = types.SimpleNamespace(cmd="replay", feed="vcan", bridge="none", connector=True, images="build")
+        with pytest.raises(stack.StackError, match="=pc alone"):
+            stack.instance_refusals(a)
+    assert not (tmp_path / "runs").exists() and not (tmp_path / "take").exists()
+
+
+# --- a sigsim recording its manifest line marks hazard_window "none" (the OTA drill's moderate-stop replay) ---
+
+MARKER = {"hazard_window": "none"}
+# the four segments of SEGMENTS with the hard brake made a moderate stop, as make_replay.py's transform does
+MARKED_SEGMENTS = [["cruise", 0, 100], ["moderate stop", 100, 160], ["stopped", 160, 200], ["reverse", 200, 260]]
+MARKED_NOTE = ("not judged: a sigsim recording whose manifest line marks it source.params.hazard_window \"none\" scripts no hard "
+               "brake, so no window is derived; the gates are the values, the listeners, the same behaviour (exit-test), the bus "
+               "frames (vcan), the bridge's result (with one) and the run header's checks")
+OTA5_REPLAY = HERE / "fixtures" / "ota5-replay"
+
+
+def _moderate_frames():
+    """_trip_frames with its hard brake made a moderate stop (2.0 m/s^2, below v1's switch-on value): the decoded frames
+    of a marked recording, on which predict() switches nothing."""
+    return [(t, name, dict(dec, LongAccel=-2.0 if dec["LongAccel"] else 0.0)) for t, name, dec in _trip_frames()]
+
+
+def _marked_rig(tmp_path, monkeypatch, values=False, frames=None, **over):
+    """_prepare_rig with a sigsim recording that carries the marker and MARKED_SEGMENTS (over replaces either). The decode
+    stand-in's frames are _moderate_frames (frames replaces them). values: its values are the synthetic trip's (_syn_ctx),
+    as _aw_rig's are, so a replay's stand-in files can be judged; the frames, which the decision function reads, stay."""
+    over.setdefault("line_params", MARKER)
+    over.setdefault("segments", MARKED_SEGMENTS)
+    rig = _prepare_rig(tmp_path, monkeypatch, frozen=True, **over)
+    rig_decode = rc.decode_recording
+    use = _moderate_frames() if frames is None else frames
+
+    def marked_decode(log_path, dbc_path, mapping, transforms):
+        out = rig_decode(log_path, dbc_path, mapping, transforms)
+        if values:
+            syn = _syn_ctx().decoded
+            out["values"].update(syn["values"])
+            out["half_lsb"] = {p: 0.005 for p in mapping}
+        return dict(out, frames=use)
+
+    monkeypatch.setattr(rc, "decode_recording", marked_decode)
+    return rig
+
+
+def test_the_marker_is_one_param_with_one_value():
+    assert (stack.HAZARD_WINDOW_PARAM, stack.HAZARD_WINDOW_NONE) == ("hazard_window", "none")
+    assert stack.MARKED_WINDOW_NOTE == MARKED_NOTE and stack.MARKED_WINDOW_NOTE != stack.HAZARD_WINDOW_NOTE
+
+
+def test_a_sigsim_recording_with_no_hard_brake_and_no_marker_is_refused_as_before(tmp_path, monkeypatch):
+    d, line, _sha = _recording(tmp_path, segments=MARKED_SEGMENTS)
+    assert stack.is_marked(line) is False
+    with pytest.raises(stack.StackError, match="0 'hard brake' segments"):
+        stack.recording_summary(d, line)
+    (tmp_path / "p").mkdir()
+    rig = _marked_rig(tmp_path / "p", monkeypatch, line_params={})
+    with pytest.raises(stack.StackError, match="0 'hard brake' segments"):
+        _prepare(rig, "w")
+    assert not (rig.runs / "w").exists() and "log" not in rig.seen
+
+
+def test_a_marked_sigsim_summary_needs_its_seed_and_no_hard_brake(tmp_path):
+    d, line, _sha = _recording(tmp_path, segments=MARKED_SEGMENTS, line_params=MARKER)
+    assert stack.is_marked(line) is True
+    summ = stack.recording_summary(d, line)
+    assert summ["hard_brake_ms"] is None and summ["trip"]["segments"] == MARKED_SEGMENTS and summ["trip"]["seed"] == 7
+    assert summ["sha256"] == hashlib.sha256((d / "summary.json").read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("segments, count", [
+    (SEGMENTS, 1),
+    (MARKED_SEGMENTS + [["hard brake", 300, 360]], 1),
+    (MARKED_SEGMENTS + [["hard brake", 300, 300]], 1),
+    (SEGMENTS + [["hard brake", 300, 360]], 2),
+])
+def test_a_marked_recording_that_holds_a_hard_brake_is_refused(tmp_path, monkeypatch, segments, count):
+    """The marker cannot hide a hard brake: a marked trip that scripts one is refused, not read without its window."""
+    d, line, _sha = _recording(tmp_path, segments=segments, line_params=MARKER)
+    with pytest.raises(stack.StackError, match="holds %d 'hard brake' segment.*cannot hide one" % count):
+        stack.recording_summary(d, line)
+    (tmp_path / "p").mkdir()
+    rig = _marked_rig(tmp_path / "p", monkeypatch, segments=segments)
+    with pytest.raises(stack.StackError, match="cannot hide one"):
+        _prepare(rig, "w")
+    assert not (rig.runs / "w").exists() and "log" not in rig.seen
+
+
+@pytest.mark.parametrize("over, match", [
+    ({"trip_seed": 8}, "trip.seed 8"),
+    ({"params_seed": 8}, "trip.params.seed 8"),
+    ({"params": 5}, "trip.params.seed 5"),
+    ({"summary_name": "20260101-sigsim-8"}, "does not describe this recording: name"),
+    ({"segments": None}, "no trip.segments"),
+    ({"segments": []}, "not a list of"),
+    ({"segments": [["moderate stop", 100]]}, "not a list of"),
+    ({"segments": [["moderate stop", 100, "soon"]]}, "not a list of"),
+    ({"segments": [["moderate stop", 160, 100]]}, "not a list of"),
+    ({"segments": [["moderate stop", True, 160]]}, "not a list of"),
+    ({"segments": [7]}, "not a list of"),
+    ({"segments": [["moderate stop", 100, 160, 9]]}, "not a list of"),
+    ({"segments": [[5, 100, 160]]}, "not a list of"),
+    ({"summary_raw": '{"name": "20260101-sigsim-7", "trip": {"seg'}, "not valid JSON"),
+    ({"no_summary": True}, "no readable summary.json"),
+])
+def test_a_marked_summary_that_is_not_the_recordings_is_refused(tmp_path, over, match):
+    """The seed and the name are checked for a marked recording as for any sigsim one, and its segments must be
+    well-formed: only the hard brake is not looked for."""
+    over.setdefault("segments", MARKED_SEGMENTS)
+    d, line, _sha = _recording(tmp_path, line_params=MARKER, **over)
+    with pytest.raises(stack.StackError, match=match):
+        stack.recording_summary(d, line)
+
+
+@pytest.mark.parametrize("value", ["None", "", "off", "NONE", None, 0, False, ["none"]])
+def test_a_marker_with_another_value_is_refused(tmp_path, value):
+    d, line, _sha = _recording(tmp_path, segments=MARKED_SEGMENTS, line_params={"hazard_window": value})
+    with pytest.raises(stack.StackError, match="hazard_window %s: its one value is 'none'" % re.escape(repr(value))):
+        stack.is_marked(line)
+    with pytest.raises(stack.StackError, match="its one value is 'none'"):
+        stack.recording_summary(d, line)
+
+
+@pytest.mark.parametrize("gen", ["carla", AW, AW10])
+def test_a_marker_on_a_recording_that_is_not_sigsims_is_refused(tmp_path, gen):
+    d, line, _sha = _recording(tmp_path, gen=gen, name="20260101-%s-1" % gen.replace("-", ""), line_params=MARKER,
+                               segments=MARKED_SEGMENTS if gen == "carla" else [["passive", 0, 260]])
+    with pytest.raises(stack.StackError, match="only a sigsim recording's manifest line carries it.*%r" % gen):
+        stack.recording_summary(d, line)
+
+
+def test_a_marked_sigsim_recording_prepares_with_its_seed_and_no_window(tmp_path, monkeypatch):
+    rig = _marked_rig(tmp_path, monkeypatch)
+    ctx, man = _prepare(rig, "w")
+    assert (ctx.run_type, ctx.log_name, ctx.seed) == ("sigsim", "sigsim.log", 7)
+    assert rig.seen["log"] == rig.runs / "w" / "in" / "sigsim.log"
+    rec = man["recording"]
+    assert rec["seed"] == 7 and rec["seed_from"] == "the manifest line (source.params.seed)" and "sigsim" in rec
+    assert rec["manifest_line"]["source"]["params"]["hazard_window"] == "none"
+    assert rec["summary"]["hard_brake_ms"] is None and rec["summary"]["frames_per_message"] == {"SliceDynamics": len(_trip_frames())}
+    exp = man["expected"]
+    assert exp["windows"]["judged"] is False and exp["windows"]["hard_brake_ms"] is None
+    assert exp["windows"]["on_window_ms"] is None and exp["windows"]["off_window_ms"] is None
+    assert exp["windows"]["anchor"]["t_rec_ms"] == 0 and exp["windows"]["summary_sha256"] == rec["summary"]["sha256"]
+    assert "no hazard window is judged" in exp["windows_from"] and "hazard_window" in exp["windows_from"]
+    assert exp["prediction"] == ctx.prediction == [], "the app's decisions on the decoded recording: reported, and none"
+    assert ctx.window_note == MARKED_NOTE
+    checks = [c[0] for c in man["scenario_checks"]]
+    assert "C10-dbc" in checks and stack.CAN_PATH_CHECK not in checks and not [c for c in man["scenario_checks"] if not c[1]]
+    writers = [r for r in ctx.rows if r["writer"] == attr.CAN_PROVIDER]
+    assert writers and all(r["upstream"] == "sigsim seed 7" for r in writers)
+    # an unmarked recording's context keeps the passive runs' note, and its windows are judged
+    (tmp_path / "s").mkdir()
+    ctx2, _man2 = _prepare(_prepare_rig(tmp_path / "s", monkeypatch, frozen=True), "s")
+    assert ctx2.window_note == stack.HAZARD_WINDOW_NOTE and "judged" not in ctx2.windows
+
+
+@pytest.mark.parametrize("label", ["moderate stop", "Hard brake"])
+@pytest.mark.parametrize("cut, switches", [(None, 2), (140, 1)])
+def test_a_marked_recording_whose_decoded_log_switches_the_light_is_refused(tmp_path, monkeypatch, label, cut, switches):
+    """The marker cannot hide a hard brake the data holds: segments that name none ('hard brake' relabelled), but a decoded
+    log on which the app's decision function switches the light (the synthetic hard brake's frames: on and off, or on
+    alone when the log ends inside the brake), is refused, and no run manifest is written."""
+    frames = [f for f in _trip_frames() if cut is None or f[0] <= cut]
+    segs = [[label if n == "hard brake" else n, a, b] for n, a, b in SEGMENTS]
+    rig = _marked_rig(tmp_path, monkeypatch, frames=frames, segments=segs, messages={"SliceDynamics": len(frames)})
+    with pytest.raises(stack.StackError, match=r"marks it source\.params\.hazard_window 'none', yet the decision function applied "
+                       r"to the decoded recording switches the hazard light %d time\(s\).*cannot hide a hard brake" % switches):
+        _prepare(rig, "w")
+    assert not (rig.runs / "w" / "manifest.json").exists()
+
+
+def test_a_marked_recording_keeps_the_seed_the_dbc_and_the_counts(tmp_path, monkeypatch):
+    """A --seed that disagrees, counts that are not the decoded log's and a DBC the cache does not hold are each refused
+    for a marked recording, before anything is written."""
+    for i, (kw, over, match) in enumerate((({"cli_seed": 1}, {}, "--seed 1 disagrees"),
+                                           ({}, {"messages": {"SliceDynamics": 3}}, "frames per message"),
+                                           ({}, {}, "DBC .* is not in"))):
+        (tmp_path / str(i)).mkdir()
+        rig = _marked_rig(tmp_path / str(i), monkeypatch, **over)
+        if i == 2:
+            for f in (stack.CACHE / "dbc").iterdir():
+                f.unlink()
+        with pytest.raises(stack.StackError, match=match):
+            _prepare(rig, "w", **kw)
+        assert not (rig.runs / "w" / "manifest.json").exists()
+
+
+def test_a_marked_dumpfile_replay_reports_the_window_not_judged(tmp_path, monkeypatch):
+    """`replay --feed dumpfile` on stand-ins for a marked sigsim recording: the gates are the values, the listeners and C12b;
+    no decision or light gate; the verdict's light reads `not judged`, with the marked recording's note."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    rig = _marked_rig(tmp_path, monkeypatch, values=True)
+    ctx, _man = _prepare(rig, "w")
+    r, seen = _aw_replay(tmp_path, monkeypatch, ctx, "dumpfile")
+    assert seen["started"] == [attr.CAN_PROVIDER] and seen["played"] == []
+    assert r["hazard_window"] == "not judged" and r["decisions"]["ok"] is None and r["lights"]["mock_log"]["ok"] is None
+    gates = stack.replay_gates(r)
+    assert gates == {"values": True, "listeners": True, "c12b": True}, (gates, r["c12b"])
+    table = json.loads((rig.runs / "w" / "dumpfile-1" / "attribution.json").read_text(encoding="utf-8"))
+    assert table["header"]["run_type"] == "sigsim" and table["header"]["header_check"] == "ok"
+    v = stack.verdict(ctx, [r], "dumpfile", 1)
+    assert v["ok"] is True and v["lights_in_window"] == "not judged" and v["hazard_window"] == MARKED_NOTE
+
+
+def test_replay_prints_the_marked_recordings_note(tmp_path, monkeypatch, capsys):
+    class FakeContext:
+        window_note = MARKED_NOTE
+
+        def __init__(self, run_dir, seed, bridge):
+            run_dir.mkdir(parents=True)
+
+        def prepare(self, images="build"):
+            return {}
+
+    monkeypatch.delenv(stack.HOST_ROLE_ENV, raising=False)
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    monkeypatch.setattr(stack, "replay_once", lambda _ctx, feed, rid: _aw_gated(feed=feed, mode="none"))
+    capsys.readouterr()
+    assert stack.main(["replay", "--feed", "dumpfile", "--name", "m"]) == 0
+    out = capsys.readouterr().out
+    assert "\nhazard window: %s\n" % MARKED_NOTE in out and stack.HAZARD_WINDOW_NOTE not in out
+
+
+def _make_replay():
+    """tests/fixtures/ota5-replay/make_replay.py, imported without bytecode (it imports sdv/sim/sigsim.py)."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("make_replay_r1", OTA5_REPLAY / "make_replay.py")
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = saved
+    return mod
+
+
+def test_make_replays_recording_is_read_by_the_stack_only_with_its_marker(tmp_path):
+    """The two halves together: the directory make_replay.py record writes (its pure part, on the fixture's log) is
+    a sigsim recording the stack reads, with its seed and no hard brake, and the same directory without its marker is
+    refused as today."""
+    mr = _make_replay()
+    try:
+        tr = mr.trip()
+    except Exception as exc:          # vssframe's ContractError: no generated contract here
+        pytest.skip("needs the generated contract (sdv-out/gen): %s" % exc)
+    out = tmp_path / "20260101-sigsim-1-ota5stop"
+    out.mkdir()
+    for name, data in mr.recording_files(tr, (OTA5_REPLAY / "moderate-stop.candump").read_bytes(), out).items():
+        (out / name).write_bytes(data)
+    rec = stack.recording_identity(out)
+    assert (rec["run_type"], rec["log_name"]) == ("sigsim", "sigsim.log")
+    line = rec["manifest_line"]
+    assert stack.is_marked(line) and stack.recording_seed(line, None) == 1
+    summ = stack.recording_summary(out, line)
+    assert summ["hard_brake_ms"] is None and "moderate stop" in [s[0] for s in summ["trip"]["segments"]]
+    del line["source"]["params"]["hazard_window"]
+    with pytest.raises(stack.StackError, match="0 'hard brake' segments"):
+        stack.recording_summary(out, line)
+
+
 # --- the exit test (opt-in) -----------------------------------------------------------------------
 
 @pytest.mark.skipif(os.environ.get("SDV_STACK") != "1", reason="the stack's exit test runs only with SDV_STACK=1 (Docker, sudo -n, ~10 min)")
@@ -9003,3 +10036,1822 @@ def test_exit_test():
     assert all(v["ok"] and v["same_behaviour"] and v["replays"] == 3 for v in summary["verdicts"])
     assert all(v["witness_values_exact"] and v["only_loopback_listeners"] for v in summary["verdicts"])
     assert all(c["loads"] for c in summary["loadcheck"]["catalogues"])
+
+
+def test_the_readme_says_how_a_marked_recording_is_read():
+    readme = (STACK_DIR / "README.md").read_text(encoding="utf-8")
+    section = " ".join(readme.split("## Where the expectations come from", 1)[1].split("\n## ", 1)[0].split())
+    for words in ("`source.params.hazard_window: \"none\"`; without the marker it is refused as before",
+                  "its seed, its name, its frame counts and its DBC are checked as for any other",
+                  "the verdict's `lights_in_window` reads `not judged`",
+                  "a marked trip that does hold a hard brake are refused: the marker cannot hide one",
+                  "on whose decoded log the stack's own decision function (the app's thresholds) switches the light at all is "
+                  "refused too, whatever its segments are called",
+                  "It does not show which app version switches the lights in it"):
+        assert words in section, words
+
+
+# --- the remote-monitor mode (--monitor remote; cases T1-T12) ----------------------------------
+# A monitor on another machine: its address from a file, the route to it checked (routecheck.py), its verdicts read
+# back from the bridge's reply log, C12b in its remote form. Documentation addresses only (RFC 5737): the monitor 192.0.2.4,
+# this host 198.51.100.7, another monitor 203.0.113.9.
+
+REMOTE = "192.0.2.4"
+REMOTE_OTHER = "203.0.113.9"
+LOCAL_ADDRS = ["127.0.0.1", "198.51.100.7"]
+REMOTE_FIXTURES = HERE / "fixtures" / "stack" / "remote"
+REMOTE_IMAGE = "ifs-vss.bin"
+REMOTE_SHA = "ab" * 32
+WIRED_ROUTE = [{"dst": REMOTE, "dev": "eth0", "prefsrc": "198.51.100.7", "flags": [], "uid": 1000, "cache": []}]
+
+
+def _routecheck():
+    if str(STACK_DIR) not in sys.path:
+        sys.path.insert(0, str(STACK_DIR))
+    return importlib.import_module("routecheck")
+
+
+def _sysnet(root: Path, devs: Any = None, links: Any = None) -> Path:
+    """A fake /sys/class/net: devs maps a name to wireless? ("phy": a phy80211 node), links a name to [wireless?, [lower
+    names], [bridge port names]]; neither: eth0 wired and wlan0 wireless."""
+    root.mkdir(parents=True, exist_ok=True)
+    if links is not None:
+        for name, (wireless, lowers, ports) in links.items():
+            node = root / name
+            node.mkdir(parents=True, exist_ok=True)
+            if wireless:
+                (node / "wireless").mkdir(exist_ok=True)
+            for low in lowers:
+                (node / ("lower_" + low)).mkdir(exist_ok=True)
+            for port in ports:
+                (node / "brif" / port).mkdir(parents=True, exist_ok=True)
+        return root
+    for name, wireless in (devs if devs is not None else {"eth0": False, "wlan0": True}).items():
+        (root / name).mkdir(parents=True, exist_ok=True)
+        if wireless == "phy":
+            (root / name / "phy80211").mkdir(exist_ok=True)
+        elif wireless:
+            (root / name / "wireless").mkdir(exist_ok=True)
+    return root
+
+
+class RouteRunner:
+    """`ip -j route get` replaced: answers (exit status, stdout) and keeps every argument vector."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+        self.calls: List[List[str]] = []
+
+    def __call__(self, argv, timeout):
+        self.calls.append(list(argv))
+        return tuple(self.answer)
+
+
+def _remote_file(tmp_path: Path, text: Any = None) -> Path:
+    f = tmp_path / "remote-monitor.env"
+    f.write_text("# the remote monitor (a test's)\nREMOTE_MONITOR_ADDR=%s\n" % REMOTE if text is None else text, encoding="utf-8")
+    return f
+
+
+def _remote_env(tmp_path, monkeypatch, role="pc", route=None, local=None, devs=None, text=None):
+    """The remote mode's surroundings: the address file, the role (on orin the cpuset and a hook that exits 0), this host's
+    addresses (local_ipv4 replaced), `ip -j route get` (stack.ip_route replaced) and /sys/class/net (stack.SYS_NET)."""
+    monkeypatch.setenv("SDV_REMOTE_MONITOR_FILE", str(_remote_file(tmp_path, text)))
+    monkeypatch.setenv("SDV_HOST_ROLE", role)
+    monkeypatch.delenv("REMOTE_MONITOR_ADDR", raising=False)
+    if role == "orin":
+        monkeypatch.setenv("SDV_CONTAINER_CPUSET", "3,5")
+        monkeypatch.setenv("SDV_AFTER_START", shlex.join([sys.executable, "-c", "pass"]))
+    runner = RouteRunner((0, json.dumps(WIRED_ROUTE if route is None else route)))
+    monkeypatch.setattr(stack, "ip_route", runner, raising=False)
+    monkeypatch.setattr(stack, "SYS_NET", _sysnet(tmp_path / "sysnet", devs), raising=False)
+    monkeypatch.setattr(stack, "local_ipv4", lambda: list(LOCAL_ADDRS if local is None else local), raising=False)
+    return runner
+
+
+def _remote_kw(**over):
+    kw: Dict[str, Any] = dict(monitor="remote", remote_image_name=REMOTE_IMAGE, remote_image_sha256=REMOTE_SHA)
+    kw.update(over)
+    return kw
+
+
+def _remote_ctx(rig, name, bridge="broker", **over):
+    return stack.Context(rig.runs / name, None, bridge, **_remote_kw(**over))
+
+
+# T1: every refusal, each before anything is written, each naming the key or the check and never the address
+
+@pytest.mark.parametrize("case, why", [
+    ("role a1-metal", "SDV_HOST_ROLE=a1-metal"),
+    ("role c7g-metal", "SDV_HOST_ROLE=c7g-metal"),
+    ("bridge none", "remote needs --bridge broker"),
+    ("bridge can", "remote needs --bridge broker"),
+    ("bridge replay", "remote needs --bridge broker"),
+    ("connector", "refuses a connector beside its remote monitor mode"),
+    ("guest host", "guest mode's (--monitor guest), not the remote monitor's"),
+    ("guest console", "guest mode's (--monitor guest), not the remote monitor's"),
+    ("guest image", "guest mode's (--monitor guest), not the remote monitor's"),
+    ("no file variable", "SDV_REMOTE_MONITOR_FILE is not set"),
+    ("no file", "SDV_REMOTE_MONITOR_FILE names no file that can be read"),
+    ("no key", "holds no REMOTE_MONITOR_ADDR line"),
+    ("key twice", "holds REMOTE_MONITOR_ADDR more than once"),
+    ("not ipv4 name", "REMOTE_MONITOR_ADDR is not an IPv4 address"),
+    ("not ipv4 v6", "REMOTE_MONITOR_ADDR is not an IPv4 address"),
+    ("loopback", "REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    ("loopback 127.9", "REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    ("unspecified", "REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    ("multicast", "REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    ("link-local", "REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    ("own address pc", "REMOTE_MONITOR_ADDR is one of this host's own addresses"),
+    ("own address orin", "REMOTE_MONITOR_ADDR is one of this host's own addresses"),
+    ("own addresses unknown", "this host's own addresses cannot be read"),
+    ("route wireless", "wireless"),
+    ("route gateway orin", "gateway"),
+    ("route none", "no route"),
+])
+def test_remote_mode_refusals_each_before_anything_is_written_naming_never_the_address(tmp_path, monkeypatch, case, why):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    addr_by_case = {"not ipv4 name": "monitor.invalid", "not ipv4 v6": "2001:db8::4", "loopback": "127.0.0.1",
+                    "loopback 127.9": "127.9.9.9", "unspecified": "0.0.0.0", "multicast": "224.0.0.%d" % 251, "link-local": "169.254.7.7"}
+    addr = addr_by_case.get(case, REMOTE)
+    role = {"role a1-metal": "a1-metal", "role c7g-metal": "c7g-metal", "own address orin": "orin", "route gateway orin": "orin"}.get(case, "pc")
+    local = {"own address pc": [REMOTE, "198.51.100.7"], "own address orin": [REMOTE]}.get(case, LOCAL_ADDRS)
+    route = {"route wireless": [dict(WIRED_ROUTE[0], dev="wlan0")], "route gateway orin": [dict(WIRED_ROUTE[0], gateway="192.0.2.254")]}.get(case)
+    text = {"no key": "OTHER=1\n", "key twice": "REMOTE_MONITOR_ADDR=%s\nREMOTE_MONITOR_ADDR=%s\n" % (REMOTE, REMOTE_OTHER)}.get(
+        case, "REMOTE_MONITOR_ADDR=%s\n" % addr)
+    runner = _remote_env(tmp_path, monkeypatch, role=role, route=route, local=local, text=text)
+    if case == "own addresses unknown":
+        monkeypatch.setattr(stack, "local_ipv4", lambda: None)
+    if case == "route none":
+        runner.answer = (2, "RTNETLINK answers: Network is unreachable\n")
+    if case == "no file variable":
+        monkeypatch.delenv("SDV_REMOTE_MONITOR_FILE")
+    if case == "no file":
+        monkeypatch.setenv("SDV_REMOTE_MONITOR_FILE", str(tmp_path / "absent.env"))
+    bridge = {"bridge none": "none", "bridge can": "can", "bridge replay": "replay"}.get(case, "broker")
+    over: Dict[str, Any] = {}
+    if case == "connector":
+        over["connector"] = True
+    if case == "guest host":
+        over["guest_host"] = REMOTE
+    if case == "guest console":
+        over["guest_console"] = tmp_path / "serial.log"
+    if case == "guest image":
+        over["guest_image"] = tmp_path / "ifs-vss.bin"
+    with pytest.raises(stack.StackError, match=re.escape(why)) as e:
+        _remote_ctx(rig, "r", bridge=bridge, **over)
+    assert not (rig.runs / "r").exists()
+    for value in {addr, REMOTE, REMOTE_OTHER}:
+        assert value not in str(e.value), (case, str(e.value))
+
+
+@pytest.mark.parametrize("first, second, why", [
+    ("role a1-metal", "bridge can", "SDV_HOST_ROLE=a1-metal"),
+    ("bridge can", "connector", "remote needs --bridge broker"),
+    ("connector", "guest host", "refuses a connector beside its remote monitor mode"),
+    ("guest host", "no file", "guest mode's (--monitor guest), not the remote monitor's"),
+    ("no key", "route wireless", "holds no REMOTE_MONITOR_ADDR line"),
+    ("loopback", "route wireless", "REMOTE_MONITOR_ADDR is a loopback"),
+    ("own address", "route wireless", "one of this host's own addresses"),
+    ("own addresses unknown", "route wireless", "this host's own addresses cannot be read"),
+])
+def test_remote_mode_refusals_come_in_the_specs_order(tmp_path, monkeypatch, first, second, why):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    cases = {first, second}
+    text = "OTHER=1\n" if "no key" in cases else "REMOTE_MONITOR_ADDR=%s\n" % ("127.0.0.1" if "loopback" in cases else REMOTE)
+    runner = _remote_env(tmp_path, monkeypatch, role="a1-metal" if "role a1-metal" in cases else "pc", text=text,
+                         route=[dict(WIRED_ROUTE[0], dev="wlan0")] if "route wireless" in cases else None,
+                         local=[REMOTE] if "own address" in cases else None)
+    if "own addresses unknown" in cases:
+        monkeypatch.setattr(stack, "local_ipv4", lambda: None)
+    if "no file" in cases:
+        monkeypatch.delenv("SDV_REMOTE_MONITOR_FILE")
+    over: Dict[str, Any] = {}
+    if "connector" in cases:
+        over["connector"] = True
+    if "guest host" in cases:
+        over["guest_host"] = REMOTE
+    with pytest.raises(stack.StackError, match=re.escape(why)):
+        _remote_ctx(rig, "r", bridge="can" if "bridge can" in cases else "broker", **over)
+    assert not (rig.runs / "r").exists()
+    assert runner.calls == [], "the route is checked last"
+
+
+def test_the_remote_monitor_file_is_read_by_its_key_whatever_else_it_holds(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    runner = _remote_env(tmp_path, monkeypatch, text="# a comment\n\nOTHER_KEY=203.0.113.1\n  REMOTE_MONITOR_ADDR = %s  \n" % REMOTE)
+    ctx = _remote_ctx(rig, "r")
+    assert stack.monitor_host(ctx) == REMOTE and stack.read_remote_addr() == REMOTE
+    assert runner.calls == [["ip", "-j", "route", "get", REMOTE]], "the route check ran once, on the file's address"
+
+
+def test_a_key_that_holds_the_name_only_inside_a_longer_one_is_no_key(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, text="XREMOTE_MONITOR_ADDR=%s\n" % REMOTE)
+    with pytest.raises(stack.StackError, match="holds no REMOTE_MONITOR_ADDR line") as e:
+        _remote_ctx(rig, "r")
+    assert REMOTE not in str(e.value) and not (rig.runs / "r").exists()
+
+
+def test_remote_mode_on_replay_and_prepare_is_handed_to_the_context_and_the_image_options_need_it(tmp_path, monkeypatch):
+    seen: List[Any] = []
+
+    class Stop(Exception):
+        pass
+
+    class FakeContext:
+        def __init__(self, run_dir, seed, bridge, **kw):
+            seen.append((bridge, kw))
+
+        def prepare(self, images="build"):
+            raise Stop()
+
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    image = ["--remote-image-name", REMOTE_IMAGE, "--remote-image-sha256", REMOTE_SHA]
+    for k, cmd in enumerate((["replay", "--feed", "vcan"], ["prepare"])):
+        with pytest.raises(Stop):
+            stack.main(cmd + ["--bridge", "broker", "--monitor", "remote", "--name", "n%d" % k] + image)
+    want = {"monitor": "remote", "remote_image_name": REMOTE_IMAGE, "remote_image_sha256": REMOTE_SHA}
+    assert seen == [("broker", want), ("broker", want)]
+    # given no --monitor (or --monitor native): the Context call of the base, no keyword added
+    del seen[:]
+    for k, cmd in enumerate((["replay", "--feed", "vcan", "--bridge", "broker"], ["prepare", "--bridge", "broker", "--monitor", "native"])):
+        with pytest.raises(Stop):
+            stack.main(cmd + ["--name", "m%d" % k])
+    assert seen == [("broker", {}), ("broker", {})]
+    # up keeps its own --monitor (the ros feed's): no remote there
+    with pytest.raises(SystemExit):
+        stack.main(["up", "--feed", "ros", "--run-type", "planning-sim", "--bridge", "broker", "--monitor", "remote"])
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("given", [["--remote-image-name", REMOTE_IMAGE], ["--remote-image-sha256", REMOTE_SHA],
+                                   ["--remote-image-name", REMOTE_IMAGE, "--remote-image-sha256", REMOTE_SHA]])
+@pytest.mark.parametrize("monitor", [[], ["--monitor", "native"]])
+def test_the_remote_image_options_without_monitor_remote_are_refused_before_anything_is_written(tmp_path, monkeypatch, given, monitor):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    monkeypatch.setattr(stack, "RUNS", rig.runs)
+    with pytest.raises(stack.StackError, match=re.escape("--remote-image-name and --remote-image-sha256 are remote mode's (--monitor remote)")):
+        stack.main(["prepare", "--bridge", "broker", "--name", "x"] + monitor + given)
+    assert not rig.runs.exists()
+
+
+def test_monitor_guest_on_replay_gives_replay_onces_refusal_byte_for_byte(tmp_path, monkeypatch):
+    base = json.loads((REMOTE_FIXTURES / "t12-base.json").read_text(encoding="utf-8"))
+    want = dict(base["refusals"])["replay_once guest"]
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    with pytest.raises(stack.StackError) as e:
+        stack.main(["replay", "--feed", "vcan", "--bridge", "broker", "--monitor", "guest", "--name", "g"])
+    assert str(e.value) == want
+    assert not (tmp_path / "runs").exists()
+
+
+# T2: the bridge reaches the file's address on 7160, never the stamp port
+
+def test_the_remote_bridges_argv_carries_the_files_address_and_port_7160_and_no_stamp(tmp_path, monkeypatch):
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("REMOTE_MONITOR_ADDR", REMOTE_OTHER)          # the environment is never read for it
+    ctx = _remote_ctx(rig, "r")
+    assert stack.monitor_host(ctx) == REMOTE
+    calls: List[List[str]] = []
+    monkeypatch.setattr(stack, "docker", lambda *a, **_kw: calls.append(list(a)) or subprocess.CompletedProcess(a, 0, "", ""))
+    bctx = _bridge_ctx(tmp_path)
+    bctx.monitor_mode, bctx.remote = "remote", {"addr": REMOTE}
+    rd = tmp_path / "rd"
+    (rd / "bridge").mkdir(parents=True)
+    (rd / "scenario.lock").touch()
+    (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
+    stack.start(bctx, attr.BRIDGE, "vcan", rd, "test/run")
+    args = calls[-1]
+    cmd = args[_image_index(args) + 1:]
+    assert cmd == ["run", "--host", REMOTE, "--port", "7160", "--header", "/header.json", "--broker", "127.0.0.1:55555", "--out", "/out"]
+    assert not [a for a in args if "stamp" in a or a == "7161"] and REMOTE_OTHER not in args
+
+
+# T3: nothing is built or started for the monitor, and no listener is allowed
+
+def test_prepare_in_remote_mode_builds_no_native_monitor_and_records_the_remote_component(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, route=[dict(WIRED_ROUTE[0], gateway="192.0.2.254")])
+
+    def never(*_a, **_kw):
+        raise AssertionError("remote mode built the native monitor")
+    monkeypatch.setattr(stack, "build_native_monitor", never)
+    monkeypatch.setattr(stack, "bridge_image", lambda contract, dbc, pin=None: {"class": "platform", "form": "container", "image_id": IMG})
+    ctx = _remote_ctx(rig, "r")
+    man = ctx.prepare(pull=False, build=False, bridge_parts=True)
+    comp = man["components"][stack.VSS_MONITOR_REMOTE]
+    assert stack.VSS_MONITOR not in man["components"] and stack.VSS_MONITOR_GUEST not in man["components"]
+    assert stack.monitor_component(ctx) is ctx.components[stack.VSS_MONITOR_REMOTE]
+    assert comp["form"] == "remote" and comp["host"] == "remote (SDV_REMOTE_MONITOR_FILE REMOTE_MONITOR_ADDR)"
+    assert comp["route"] == {"dev_wired": True, "on_link": False}, "a gateway on pc: allowed, and recorded as not on-link"
+    assert (comp["port"], comp["run_as"], comp["image"], comp["sha256"]) == (7160, "7160 svc 500", REMOTE_IMAGE, REMOTE_SHA)
+    assert "nothing built or started here" in comp["note"] and "no timing" in comp["note"]
+    assert man["bridge"]["monitor"] == "remote" and man["bridge"]["note"] == stack.BRIDGE_NOTE_REMOTE
+    assert stack.allowances(ctx) == []
+
+
+@pytest.mark.parametrize("role", ["pc", "orin"])
+@pytest.mark.parametrize("held", [None, "a running monitor object"])
+def test_up_in_remote_mode_starts_no_monitor_allows_no_listener_and_rechecks_the_route_before_the_bridge(tmp_path, monkeypatch, held,
+                                                                                                         role):
+    started: List[str] = []
+    allowed: List[Any] = []
+    monkeypatch.setattr(stack, "remove_stack", lambda: None)
+    monkeypatch.setattr(stack, "host_listeners", lambda: {"with_owners": True, "sockets": []})
+    monkeypatch.setattr(stack, "ensure_vcan", lambda: {"created": False})
+    monkeypatch.setattr(stack, "start", lambda ctx, comp, feed, rd, label: started.append(comp))
+    monkeypatch.setattr(stack, "wait_log", lambda *a, **kw: None)
+    monkeypatch.setattr(stack, "wait_for", lambda *a, **kw: None)
+    monkeypatch.setattr(stack, "start_bridge", lambda ctx, feed, rd, label, header: started.append("bridge"))
+    monkeypatch.setattr(stack, "listeners_now", lambda info, feed, suffix, al=(): allowed.append(list(al)))
+    monkeypatch.setattr(stack, "start_monitor", lambda *a, **kw: started.append("monitor"))
+    runner = _remote_env(tmp_path, monkeypatch, role=role)
+    monitor = None if held is None else types.SimpleNamespace(allowance=lambda: {"pid": 4242, "proto": "tcp", "port": 7160, "why": "x"})
+    ctx = types.SimpleNamespace(bridge="broker", monitor=monitor, monitor_mode="remote", guest=None, host_role=role,
+                                remote={"addr": REMOTE, "route": {"dev": "eth0", "dev_wired": True, "on_link": True}})
+    info = stack.up(ctx, "vcan", tmp_path / "u", "x/u", {"bridge_mode": "broker"})
+    assert started == [attr.DATABROKER, attr.MOCK_PROVIDER, attr.RECORDER, stack.WITNESS, attr.APP, "bridge"]
+    assert allowed == [[]] and stack.allowances(ctx) == []
+    assert info["monitor"] == {"form": "remote", "port": 7160}
+    assert runner.calls == [["ip", "-j", "route", "get", REMOTE]], "the route checked again right before the bridge"
+    assert ctx.remote_route_before == {"dev": "eth0", "dev_wired": True, "on_link": True}
+    # a wired route that gained a gateway by the time the bridge starts: checked by the run's role, so on orin no bridge,
+    # and on pc the bridge with the route recorded as not on-link
+    del started[:]
+    runner.answer = (0, json.dumps([dict(WIRED_ROUTE[0], gateway="192.0.2.254")]))
+    if role == "orin":
+        with pytest.raises(stack.StackError, match="gateway") as e:
+            stack.up(ctx, "vcan", tmp_path / "g", "x/g", {"bridge_mode": "broker"})
+        assert "bridge" not in started and REMOTE not in str(e.value)
+    else:
+        stack.up(ctx, "vcan", tmp_path / "g", "x/g", {"bridge_mode": "broker"})
+        assert started[-1] == "bridge" and ctx.remote_route_before == {"dev": "eth0", "dev_wired": True, "on_link": False}
+    # a route that went over to the Wi-Fi by the time the bridge starts: no bridge
+    del started[:]
+    runner.answer = (0, json.dumps([dict(WIRED_ROUTE[0], dev="wlan0")]))
+    with pytest.raises(stack.StackError, match="wireless"):
+        stack.up(ctx, "vcan", tmp_path / "u2", "x/u2", {"bridge_mode": "broker"})
+    assert "bridge" not in started
+
+
+# T4: the route rule (routecheck.py) on ip outputs and a fake /sys/class/net; T4b: equal to vhal_orin's on orin
+
+def _route_cases():
+    return json.loads((REMOTE_FIXTURES / "routes.json").read_text(encoding="utf-8"))["cases"]
+
+
+def _route_case_net(tmp_path: Path, case: Dict[str, Any]) -> Path:
+    return _sysnet(tmp_path / ("sysnet-" + case["name"]), case.get("devs"), case.get("links"))
+
+
+@pytest.mark.parametrize("case", _route_cases(), ids=lambda c: c["name"])
+def test_the_remote_route_check_on_ip_outputs_and_a_fake_sys_class_net(tmp_path, case):
+    rk = _routecheck()
+    net = _route_case_net(tmp_path, case)
+    run = RouteRunner((case["answer"][0], case["answer"][1].replace("ADDR", REMOTE)))
+    if "ok" in case:
+        got = rk.route_check(run, "ip", REMOTE, net, case["role"])
+        doc = json.loads(case["answer"][1])[0]
+        assert got == {"dev": case["ok"], "dev_wired": True, "on_link": "gateway" not in doc}
+    else:
+        with pytest.raises(rk.RouteRefused, match=re.escape(case["why"])) as e:
+            rk.route_check(run, "ip", REMOTE, net, case["role"])
+        assert REMOTE not in str(e.value) and "192.0.2.254" not in str(e.value) and "remote monitor" in str(e.value)
+    assert run.calls == [["ip", "-j", "route", "get", REMOTE]]
+
+
+def test_the_remote_route_check_refuses_an_ip_that_cannot_run(tmp_path):
+    rk = _routecheck()
+
+    def broken(argv, timeout):
+        raise FileNotFoundError("ip")
+    with pytest.raises(rk.RouteRefused, match="cannot be checked"):
+        rk.route_check(broken, "ip", REMOTE, _sysnet(tmp_path / "n"), "orin")
+
+
+def test_the_gateway_is_allowed_on_pc_alone_and_the_roles_that_allow_one_are_named():
+    rk = _routecheck()
+    assert rk.GATEWAY_ROLES == ("pc",) and rk.STACK_DEPTH == 8
+    assert set(rk.GATEWAY_ROLES) <= set(stack.REMOTE_ROLES)
+
+
+def _aaos_route_cases() -> Any:
+    """The route cases of tests/test_sdv_aaos_orin.py (vhal_orin.route_device's own), read from its parametrize marks."""
+    spec = importlib.util.spec_from_file_location("_rm_aaos_orin_cases", str(HERE / "test_sdv_aaos_orin.py"))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = saved
+    cases: List[Dict[str, Any]] = []
+    for mark in mod.test_the_route_check_on_ip_outputs.pytestmark:
+        if mark.name == "parametrize":
+            for k, (answer, devs, _ok, _why) in enumerate(mark.args[1]):
+                cases.append({"name": "aaos-outputs-%d" % k, "answer": [answer[0], answer[1].replace(mod.ADDR, "ADDR")],
+                              "devs": devs})
+    for mark in mod.test_a_route_through_an_interface_stacked_on_a_wireless_one_refuses.pytestmark:
+        if mark.name == "parametrize":
+            for k, (dev, links, _why) in enumerate(mark.args[1]):
+                cases.append({"name": "aaos-stacked-%d" % k, "answer": [0, json.dumps([dict(mod.WIRED[0], dev=dev)]).replace(mod.ADDR, "ADDR")],
+                              "links": {n: list(v) for n, v in links.items()}})
+    assert len(cases) > 20, "the aaos test file's route cases were not found"
+    return cases, mod
+
+
+def test_routecheck_on_orin_and_vhal_orins_route_device_agree_on_every_route_fixture_and_differ_by_name_on_pcs_gateway(tmp_path):
+    rk = _routecheck()
+    aaos, mod = _aaos_route_cases()
+    vo, vl = mod.vo, mod.vl
+    differ = []
+    for case in _route_cases() + aaos:
+        net = _route_case_net(tmp_path, case)
+        answer = (case["answer"][0], case["answer"][1].replace("ADDR", REMOTE))
+        try:
+            ours: Any = rk.route_check(RouteRunner(answer), "ip", REMOTE, net, "orin")["dev"]
+        except rk.RouteRefused:
+            ours = "refused"
+        try:
+            theirs: Any = vo.route_device(RouteRunner(answer), "ip", REMOTE, net)
+        except vl.LaunchRefused:
+            theirs = "refused"
+        assert ours == theirs, (case["name"], ours, theirs)
+        try:
+            on_pc: Any = rk.route_check(RouteRunner(answer), "ip", REMOTE, net, "pc")["dev"]
+        except rk.RouteRefused:
+            on_pc = "refused"
+        if on_pc != theirs:
+            differ.append(case["name"])
+    gateways = [c["name"] for c in _route_cases() + aaos if '"gateway"' in c["answer"][1]]
+    # a gateway over the Wi-Fi is refused on pc too (as wireless), so only a gateway case may differ, and gateway-pc does
+    assert "gateway-pc" in differ and set(differ) <= set(gateways), "on pc only a gateway differs from the Pi 5's rule"
+    assert "gateway-over-wireless-orin" in gateways and "gateway-over-wireless-orin" not in differ
+
+
+def test_the_stacks_route_check_runs_ip_route_get_on_sys_class_net_by_the_runs_role(tmp_path, monkeypatch):
+    runner = _remote_env(tmp_path, monkeypatch, route=[dict(WIRED_ROUTE[0], gateway="192.0.2.254")])
+    assert stack.route_check(REMOTE, "pc") == {"dev": "eth0", "dev_wired": True, "on_link": False}
+    with pytest.raises(stack.StackError, match="gateway") as e:
+        stack.route_check(REMOTE, "orin")
+    assert REMOTE not in str(e.value)
+    assert runner.calls == [["ip", "-j", "route", "get", REMOTE]] * 2
+
+
+# T4c: the route after the bridge, and one connection
+
+@pytest.mark.parametrize("after, connects, ok", [
+    ({"dev": "eth0", "dev_wired": True, "on_link": True}, 1, True),
+    ({"dev": "eth0", "dev_wired": True, "on_link": True}, 2, False),
+    ({"dev": "eth0", "dev_wired": True, "on_link": True}, 0, False),
+    ({"dev": "eth0", "dev_wired": True, "on_link": True}, None, False),
+    ({"dev": "eth1", "dev_wired": True, "on_link": True}, 1, False),
+    ({"dev": "eth0", "dev_wired": True, "on_link": False}, 1, False),
+    ("the route to the remote monitor leaves through wlan0, a wireless interface", 1, False),
+    (None, 1, False),
+])
+def test_remote_route_holds_the_route_after_the_bridge_equal_to_the_one_before_and_one_connect(after, connects, ok):
+    before = {"dev": "eth0", "dev_wired": True, "on_link": True}
+    r = stack.remote_route(before, after, connects)
+    assert r["ok"] is ok and r["connects"] == connects
+    assert "eth0" not in json.dumps(r) and "eth1" not in json.dumps(r), "no device name kept"
+    assert stack.remote_route(None, before, 1)["ok"] is False
+
+
+# T5: the connector
+
+def test_a_connector_beside_remote_is_refused_in_its_own_words_and_beside_guest_in_the_old_ones(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch)
+    with pytest.raises(stack.StackError) as e:
+        _remote_ctx(rig, "r", connector=True)
+    assert str(e.value) == stack.CONNECTOR_NOT_WITH_REMOTE
+    assert ("nothing the QNX monitor produces goes to the cloud, and this stack refuses a connector beside its "
+            "remote monitor mode") in stack.CONNECTOR_NOT_WITH_REMOTE
+    base = dict(json.loads((REMOTE_FIXTURES / "t12-base.json").read_text(encoding="utf-8"))["refusals"])
+    console, image = _guest_files(tmp_path)
+    monkeypatch.setenv("SDV_HOST_ROLE", "pc")
+    with pytest.raises(stack.StackError) as e:
+        stack.Context(rig.runs / "g", None, "broker", monitor="guest", guest_host=GUEST, guest_console=console, guest_image=image,
+                      connector=True)
+    assert str(e.value) == base["connector guest"] == stack.CONNECTOR_NOT_WITH_GUEST
+    assert not (rig.runs / "r").exists() and not (rig.runs / "g").exists()
+
+
+def test_connector_checks_refuses_a_connector_beside_remote_in_its_own_words_where_a_context_never_reached_it(monkeypatch):
+    # Context refuses the pair first (remote_setup); connector_checks, which up() runs, refuses it too, as it does guest's
+    monkeypatch.setattr(stack, "connector_spacing_left", lambda now_ms: 0.0)
+    for mode, words in (("remote", stack.CONNECTOR_NOT_WITH_REMOTE), ("guest", stack.CONNECTOR_NOT_WITH_GUEST)):
+        with pytest.raises(stack.StackError) as e:
+            stack.connector_checks(types.SimpleNamespace(monitor_mode=mode), "vcan")
+        assert str(e.value) == words
+    stack.connector_checks(types.SimpleNamespace(monitor_mode="native"), "vcan")
+
+
+# T6: the roles
+
+def test_remote_mode_is_taken_on_pc_and_orin_only_each_other_role_refusing_in_its_words(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    assert stack.REMOTE_ROLES == ("pc", "orin", "g5g-vm")
+    assert stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux") and stack.STACK_ROLES == stack.HOST_ROLES
+    for role in ("pc", "orin"):
+        _remote_env(tmp_path, monkeypatch, role=role)
+        ctx = _remote_ctx(rig, "r-" + role)
+        assert ctx.host_role == role and stack.monitor_mode(ctx) == "remote"
+    for role in ("a1-metal", "c7g-metal"):
+        _remote_env(tmp_path, monkeypatch, role=role)
+        with pytest.raises(stack.StackError) as e:
+            _remote_ctx(rig, "x")
+        assert str(e.value) == stack.REMOTE_ROLE_REFUSAL % role and "pc, orin" in str(e.value)
+    _remote_env(tmp_path, monkeypatch, role="c7g-vm")
+    with pytest.raises(stack.StackError) as e:
+        _remote_ctx(rig, "x")
+    assert str(e.value) == stack.CLOUD_GATE_NO_BRIDGE
+    with pytest.raises(stack.StackError) as e:
+        _remote_ctx(rig, "x", bridge="none")
+    assert str(e.value) == stack.REMOTE_ROLE_REFUSAL % "c7g-vm"
+    assert not (rig.runs / "x").exists()
+
+
+# T7: remote_verdicts on reply logs
+
+def _events_contract(tmp_path: Path) -> Any:
+    f = tmp_path / "contract-for-events.py"
+    f.write_text("CATALOG_DIGEST = 0x12345678\n", encoding="ascii")
+    return types.SimpleNamespace(CATALOG_DIGEST=0x12345678, __file__=str(f))
+
+
+def _verdict_case(tmp_path: Path, case: Dict[str, Any], end_ns: int) -> Dict[str, Any]:
+    """A replay directory with the case's reply log, its recording directory (manifest-line.json and, as the case says,
+    events.json) and the contract: everything remote_verdicts reads."""
+    step3 = _step3()
+    contract = _events_contract(tmp_path)
+    rd = tmp_path / ("replay-" + case["name"])
+    (rd / "bridge").mkdir(parents=True)
+    replies = [{"event": "reply", "seq": k, "verdict": 0 if reason == 0 else 1, "reason": reason, "profile": 1, "src_now_ns": t,
+                "frame": "00" * 64} for k, (reason, t) in enumerate(case["replies"])]
+    (rd / "bridge" / "replies.jsonl").write_text("".join(json.dumps(r) + "\n" for r in replies), encoding="utf-8")
+    rec, line, sha = _recording(tmp_path, name="20260101-sigsim-7-" + case["name"])
+    if case["recording"] == "injected":
+        line["source"]["params"]["rewrite_of"] = "20260101-sigsim-7"
+    if case["events"] != "absent":
+        doc = {"format": step3.inj.EVENTS_FORMAT, "recording": {"name": line["name"], "log": "sigsim.log", "sha256": sha},
+               "contract": {"digest": "0x%08X" % contract.CATALOG_DIGEST, "sha256": step3.vb.contract_sha256(contract)},
+               "dbc_sha256": line["source"]["params"]["dbc_sha256"], "design": {"tick_ns": step3.vb.TICK_NS},
+               "runs": {r: {} for r in step3.inj.RUNS},
+               "events": [{"event": "inj-%d" % r, "intended_reason": r} for r in case.get("reasons", [])]}
+        if case["events"] == "bad":
+            doc["design"] = {"tick_ns": step3.vb.TICK_NS + 1}
+        raw = json.dumps(doc).encode("utf-8")
+        (rec / "events.json").write_bytes(raw)
+        line["source"]["params"]["rewrite_events_sha256"] = hashlib.sha256(raw).hexdigest()
+    (rec / "manifest-line.json").write_text(json.dumps(line), encoding="ascii")
+    return {"replay_dir": rd, "clock": {"player_start_realtime_ns": 0, "player_end_realtime_ns": end_ns}, "rec_dir": rec,
+            "line": line, "rec_sha256": sha, "contract": contract}
+
+
+def _verdict_cases():
+    doc = json.loads((REMOTE_FIXTURES / "verdicts.json").read_text(encoding="utf-8"))
+    return [(c, doc["player_end_ns"]) for c in doc["cases"]]
+
+
+@pytest.mark.parametrize("case, end_ns", _verdict_cases(), ids=lambda c: c["name"] if isinstance(c, dict) else str(c))
+def test_remote_verdicts_on_reply_logs(tmp_path, case, end_ns):
+    v = _verdict_case(tmp_path, case, end_ns)
+    files = {p: p.read_bytes() for p in v["rec_dir"].iterdir()}
+    r = stack.remote_verdicts(v["replay_dir"], v["clock"], v["rec_dir"], v["line"], v["rec_sha256"], v["contract"])
+    assert r["ok"] is case["ok"], (case["name"], r)
+    if not case["ok"]:
+        assert case["why"] in "; ".join(r["problems"]), (case["name"], r["problems"])
+    assert r["recording"] == case["recording"]
+    assert {p: p.read_bytes() for p in v["rec_dir"].iterdir()} == files, "the recording is read, never written"
+
+
+def test_remote_verdicts_fail_when_step3_cannot_be_imported_naming_the_exceptions_class(tmp_path, monkeypatch):
+    case = dict(next(c for c, _e in _verdict_cases() if c["name"] == "injected-every-reason"))
+    v = _verdict_case(tmp_path, case, 1000)
+    monkeypatch.setitem(sys.modules, "step3", None)
+    r = stack.remote_verdicts(v["replay_dir"], v["clock"], v["rec_dir"], v["line"], v["rec_sha256"], v["contract"])
+    assert r["ok"] is False and any("(ModuleNotFoundError)" in p for p in r["problems"]), r
+
+
+# T7b: replay_gates holds the remote gates; the gate as a script
+
+def test_replay_gates_in_remote_mode_hold_remote_verdicts_remote_route_and_the_remote_c12b():
+    remote = {"setup": {"monitor": {"form": "remote", "port": 7160}}, "remote_verdicts": {"ok": True}, "remote_route": {"ok": True}}
+    g = stack.replay_gates(_gated_result(**remote))
+    assert all(g.values()) and {"remote_verdicts", "remote_route", "c12b"} <= set(g)
+    for key in ("remote_verdicts", "remote_route"):
+        g = stack.replay_gates(_gated_result(**dict(remote, **{key: {"ok": False}})))
+        assert [k for k, v in g.items() if not v] == [key]
+        g = stack.replay_gates(_gated_result(drop=(), **{k: v for k, v in remote.items() if k != key}))
+        assert [k for k, v in g.items() if not v] == [key]
+    g = stack.replay_gates(_gated_result(c12b=["C12b", False, "no ACCEPT"], **remote))
+    assert [k for k, v in g.items() if not v] == ["c12b"]
+    assert "remote_verdicts" not in stack.replay_gates(_gated_result()), "a native replay has no remote gate"
+
+
+def test_main_replay_exits_non_zero_when_remote_verdicts_fails(tmp_path, monkeypatch, capsys):
+    class FakeContext:
+        def __init__(self, run_dir, seed, bridge, **kw):
+            self.run_dir = run_dir
+
+        def prepare(self, images="build"):
+            return {}
+
+    remote = {"setup": {"monitor": {"form": "remote", "port": 7160}}, "remote_route": {"ok": True}}
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    for ok, rc_want in ((True, 0), (False, 1)):
+        r = _gated_result(remote_verdicts={"ok": ok}, **remote)
+        monkeypatch.setattr(stack, "replay_once", lambda ctx, feed, rid, r=r: r)
+        args = ["replay", "--feed", "vcan", "--bridge", "broker", "--monitor", "remote", "--name", "x%d" % rc_want,
+                "--remote-image-name", REMOTE_IMAGE, "--remote-image-sha256", REMOTE_SHA]
+        assert stack.main(args) == rc_want
+    assert '"remote_verdicts": false' in capsys.readouterr().out
+
+
+# T7b runs `python3 sdv/stack/stack.py`; a whole replay needs Docker, so the driver runs the stack's code as the
+# module __main__ in a subprocess and calls the gate on it, never main().
+@pytest.mark.parametrize("which, break_step3, rc_want", [("good", False, 0), ("bad", False, 1), ("good", True, 1)])
+def test_the_remote_gate_run_as_the_module_main_through_a_driver(tmp_path, which, break_step3, rc_want):
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    case = dict(next(c for c, _e in _verdict_cases() if c["name"] == "injected-every-reason"), events=which)
+    v = _verdict_case(tmp_path, case, 1000)
+    doc = {"replay_dir": str(v["replay_dir"]), "clock": v["clock"], "rec_dir": str(v["rec_dir"]), "line": v["line"],
+           "rec_sha256": v["rec_sha256"], "contract_file": v["contract"].__file__, "catalog_digest": v["contract"].CATALOG_DIGEST,
+           "break_step3": break_step3,
+           "result": _gated_result(setup={"monitor": {"form": "remote", "port": 7160}}, remote_route={"ok": True})}
+    f = tmp_path / "case.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.run([sys.executable, str(REMOTE_FIXTURES / "gate_as_main.py"), str(STACK_DIR / "stack.py"), str(f)],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=str(tmp_path))
+    assert p.returncode == rc_want, (p.stdout[-2000:], p.stderr[-2000:])
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["gates"]["remote_verdicts"] is (rc_want == 0)
+    assert out["stack_is_main"] is True, "step3's `stack` is the running __main__, never a second copy"
+    if break_step3:
+        assert any("(ModuleNotFoundError)" in x for x in out["remote_verdicts"]["problems"]), out
+    if which == "bad":
+        assert any("check_events" in x for x in out["remote_verdicts"]["problems"]), out
+
+
+# T8: check_close_remote
+
+def _accept(digest=SYN_DIGEST, profile=1, reason=0):
+    frame = bytearray(64)
+    frame[16 + 1] = profile
+    frame[18:22] = int(digest, 16).to_bytes(4, "little")
+    return {"event": "reply", "seq": 1, "verdict": 0 if reason == 0 else 1, "reason": reason, "profile": profile, "src_now_ns": 1,
+            "frame": bytes(frame).hex()}
+
+
+def test_check_close_remote_passes_on_connect_records_and_an_accept_under_the_headers_digest_and_profile():
+    c = attr.check_close_remote(_bridge_header(), [{"event": "start"}, _connect()], [_accept(reason=22), _accept()])
+    assert c[0] == "C12b" and c[1] and "console: remote, not on this host" in c[2] and "1 bridge connect record(s)" in c[2], c
+    assert attr.header_check(c) == "ok"
+
+
+@pytest.mark.parametrize("records, replies, why", [
+    ([_connect()], [], "no ACCEPT under the header's digest %s and profile 1" % SYN_DIGEST),
+    ([_connect()], [_accept(reason=22)], "no ACCEPT under the header's digest"),
+    ([_connect()], [_accept(digest=SYN_OTHER_DIGEST)], "no ACCEPT under the header's digest"),
+    ([_connect()], [_accept(profile=2)], "no ACCEPT under the header's digest"),
+    ([_connect()], None, "no reply log was captured"),
+    (None, [_accept()], "no bridge log was captured"),
+    ([{"event": "start"}], [_accept()], "holds no connect record"),
+    ([_connect(digest=SYN_OTHER_DIGEST)], [_accept()], "bridge connect: digest '%s'" % SYN_OTHER_DIGEST),
+    ([_connect(), _connect(age_max_ms=300)], [_accept()], "bridge connect: age_max_ms 300"),
+    ([_connect(profile_id=2)], [_accept()], "bridge connect: profile_id 2"),
+    ([_connect(mode="replay")], [_accept()], "bridge connect: mode 'replay'"),
+])
+def test_check_close_remote_fails_on_a_missing_or_disagreeing_operand(records, replies, why):
+    c = attr.check_close_remote(_bridge_header(), records, replies)
+    assert not c[1] and why in c[2], c
+
+
+def test_check_close_remote_needs_a_bridge_and_a_carla_run_its_rtf_and_check_close_is_unchanged():
+    assert not attr.check_close_remote(_bridge_header(bridge_mode="none"), [_connect()], [_accept()])[1]
+    carla = _bridge_header(run_type="carla")
+    assert not attr.check_close_remote(carla, [_connect()], [_accept()])[1]
+    assert attr.check_close_remote(dict(carla, source_rtf={"min": 0.9, "mean": 0.95, "max": 1.0}), [_connect()], [_accept()])[1]
+    over = attr.check_close_remote(dict(carla, source_rtf={"min": 0.9, "mean": 1.2, "max": 1.5}), [_connect()], [_accept()])
+    assert not over[1] and "source_rtf max" in over[2], over
+    # check_close on its own fixtures, as before
+    assert not attr.check_close(_bridge_header(), None, [_connect()])[1]
+    assert attr.check_close(_bridge_header(), _monitor_rules_line(), [_connect()])[1]
+
+
+def test_record_close_remote_reads_the_replays_bridge_and_reply_logs_and_writes_header_check(tmp_path):
+    d = _close_dir(tmp_path, None, [_connect()])
+    (d / "bridge" / "replies.jsonl").write_text(json.dumps(_accept()) + "\n", encoding="utf-8")
+    h = _bridge_header()
+    assert stack.record_close_remote(h, d)[1] and h["header_check"] == "ok"
+    (d / "bridge" / "replies.jsonl").write_text(json.dumps(_accept(reason=22)) + "\n", encoding="utf-8")
+    h = _bridge_header()
+    assert not stack.record_close_remote(h, d)[1] and h["header_check"].startswith("failed C12b: ")
+
+
+def test_bridge_results_monitor_field_is_null_with_its_note_in_remote_mode(tmp_path):
+    bdir = tmp_path / "r" / "bridge"
+    bdir.mkdir(parents=True)
+    (bdir / "summary.json").write_text(json.dumps({"counters": {"connects": 1}, "identity": {"holds": True},
+                                                   "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+    (bdir / "replies.jsonl").write_text(json.dumps(_accept()) + "\n", encoding="utf-8")
+    clock = {"player_start_realtime_ns": 0, "player_end_realtime_ns": 10}
+    r = stack.bridge_result(tmp_path / "r", clock, None, remote=True)
+    assert r["monitor"] is None and r["monitor_note"] == stack.REMOTE_CONSOLE_NOTE and r["ok"]
+    n = stack.bridge_result(tmp_path / "r", clock, None)
+    assert n["monitor"] == {"vss_rules": [], "liveness_miss": 0, "liveness_restored": 0} and "monitor_note" not in n
+
+
+# T9: a remote replay's run directory holds no address but bridge/bridge.jsonl's; the C12b arm by mode
+
+def _stub_ip(tmp_path: Path, monkeypatch, route: Any) -> Path:
+    """The stand-in `ip` first on PATH (tests/fixtures/stack/remote/stub_ip.py): this host lo 127.0.0.1 and eth0
+    198.51.100.7, the route `route`; returns its call log."""
+    bindir = tmp_path / "stub-bin"
+    bindir.mkdir()
+    ip = bindir / "ip"
+    ip.write_text("#!%s\n" % sys.executable + (REMOTE_FIXTURES / "stub_ip.py").read_text(encoding="utf-8"), encoding="utf-8")
+    ip.chmod(0o755)
+    addr = tmp_path / "ip-addr.json"
+    addr.write_text(json.dumps([{"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1"}]},
+                                {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "198.51.100.7"}]}]), encoding="utf-8")
+    routef = tmp_path / "ip-route.json"
+    routef.write_text(json.dumps(route), encoding="utf-8")
+    log = tmp_path / "ip-calls.log"
+    log.write_text("", encoding="utf-8")
+    for k, v in (("RM_STUB_IP_ADDR", addr), ("RM_STUB_IP_ROUTE", routef), ("RM_STUB_IP_LOG", log)):
+        monkeypatch.setenv(k, str(v))
+    monkeypatch.setenv("PATH", "%s%s%s" % (bindir, os.pathsep, os.environ.get("PATH", "")))
+    return log
+
+
+class RemoteDocker:
+    """stack.docker for a whole remote replay: each `run` kept; the bridge's run writes its run directory as the bridge
+    would (a connect record whose target holds the monitor's address, an ACCEPT and a REJECT while playing, or the replies
+    `replies()` gives when the bridge starts, its summary with `connects`); the bridge's stop calls on_bridge_stop (a route
+    that changes after it)."""
+
+    def __init__(self, connects: int = 1, on_bridge_stop: Any = None, replies: Any = None) -> None:
+        self.calls: List[List[str]] = []
+        self.connects, self.on_bridge_stop = connects, on_bridge_stop
+        self.replies = replies if replies is not None else (lambda: [_accept(), _accept(reason=22)])
+
+    def __call__(self, *args: str, check: bool = True, timeout: Any = 120) -> subprocess.CompletedProcess:
+        self.calls.append(list(args))
+        out = ""
+        if args[:1] == ("run",) and args[args.index("--name") + 1] == stack.BRIDGE_CONTAINER:
+            out_dir = Path(next(a for a in args if a.endswith(":/out") and "/bridge:" in a)[:-len(":/out")])
+            rec = dict(_connect(), target={"host": REMOTE, "port": 7160, "stamp": False})
+            wheel = {"event": "wheelbase", "served": False, "note": stack.WHEELBASE_NOTE}
+            (out_dir / "bridge.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ({"event": "start"}, wheel, rec)), encoding="utf-8")
+            (out_dir / "replies.jsonl").write_text("".join(json.dumps(x) + "\n" for x in self.replies()), encoding="utf-8")
+            (out_dir / "summary.json").write_text(json.dumps({"counters": {"connects": self.connects}, "identity": {"holds": True},
+                                                              "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+        elif args[:1] == ("stop",) and args[-1] == stack.BRIDGE_CONTAINER and self.on_bridge_stop is not None:
+            self.on_bridge_stop()
+        elif args[:1] == ("inspect",):
+            out = "true\n"
+        elif args[:1] == ("version",):
+            out = "27.0\n"
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+def _inject_rig_recording(rig: Any, reasons: List[int]) -> None:
+    """The rig's recording made an injected one, as step3.py's check_events wants it: its manifest line's rewrite_of and
+    rewrite_events_sha256, and an events.json for this log, the rig's contract and DBC, listing `reasons` as intended."""
+    step3 = _step3()
+    contract = stack.load_contract()
+    line = json.loads((rig.rec / "manifest-line.json").read_text(encoding="ascii"))
+    log = line["recording"]["path"].rsplit("/", 1)[-1]
+    doc = {"format": step3.inj.EVENTS_FORMAT,
+           "recording": {"name": line["name"], "log": log, "sha256": hashlib.sha256((rig.rec / log).read_bytes()).hexdigest()},
+           "contract": {"digest": "0x%08X" % contract.CATALOG_DIGEST, "sha256": step3.vb.contract_sha256(contract)},
+           "dbc_sha256": line["source"]["params"]["dbc_sha256"], "design": {"tick_ns": step3.vb.TICK_NS},
+           "runs": {r: {} for r in step3.inj.RUNS}, "events": [{"event": "inj-%d" % r, "intended_reason": r} for r in reasons]}
+    raw = json.dumps(doc).encode("utf-8")
+    (rig.rec / "events.json").write_bytes(raw)
+    line["source"]["params"].update(rewrite_of=line["name"] + "-before", rewrite_events_sha256=hashlib.sha256(raw).hexdigest())
+    (rig.rec / "manifest-line.json").write_text(json.dumps(line), encoding="ascii")
+
+
+def _remote_replay(tmp_path, monkeypatch, connects=1, route_after=None, mode="remote", replies=None, sockets=(), injected=None,
+                   role="pc", route_mid=None):
+    """One whole replay_once on the vcan feed with the bridge, through the real prepare, up() and the remote arms, with
+    every outside call replaced: docker (RemoteDocker, replying `replies()` when given), `ip` (the stand-in on PATH),
+    /sys/class/net, the player, the capture, the waits, the listener snapshots (host_listeners answers `sockets`) and
+    analyse(). injected: the rig's recording made an injected one before the context, its events.json listing those
+    intended reasons (_inject_rig_recording). Returns (ctx, result, run directory, ip's call log)."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    if injected is not None:
+        _inject_rig_recording(rig, injected)
+    monkeypatch.setenv("SDV_REMOTE_MONITOR_FILE", str(_remote_file(tmp_path)))
+    monkeypatch.setenv("SDV_HOST_ROLE", role)
+    if role == "orin":
+        monkeypatch.setenv("SDV_CONTAINER_CPUSET", "3,5")
+        monkeypatch.setenv("SDV_AFTER_START", shlex.join([sys.executable, "-c", "pass"]))
+    monkeypatch.setattr(stack, "SYS_NET", _sysnet(tmp_path / "sysnet"), raising=False)
+    log = _stub_ip(tmp_path, monkeypatch, WIRED_ROUTE)
+
+    def change_route():
+        if route_after is not None:
+            Path(os.environ["RM_STUB_IP_ROUTE"]).write_text(json.dumps(route_after), encoding="utf-8")
+    dk = RemoteDocker(connects, change_route, replies)
+    monkeypatch.setattr(stack, "docker", dk)
+    monkeypatch.setattr(stack, "bridge_image", lambda contract, dbc, pin=None: {"class": "platform", "form": "container",
+                                                                                 "image_id": "sha256:" + "ef" * 32})
+    built: List[Any] = []
+    monkeypatch.setattr(stack, "build_native_monitor", lambda out: built.append(out) or {"form": "native", "path": str(out), "sha256": "0" * 64})
+    if mode == "remote":
+        ctx = _remote_ctx(rig, "r")
+    else:
+        ctx = stack.Context(rig.runs / "r", None, "broker")
+    ctx.prepare(pull=False, build=False, bridge_parts=True)
+    ctx.components.update({attr.APP: {"image_id": IMG, "config_digest": APP_CFG}, attr.RECORDER: {"image_id": "sha256:" + "cd" * 32}})
+    if route_mid is not None:       # the route changes after the context is made, before up() starts the bridge
+        Path(os.environ["RM_STUB_IP_ROUTE"]).write_text(json.dumps(route_mid), encoding="utf-8")
+
+    def listeners_now(info, feed, suffix, allowed=()):
+        info["listeners" + suffix] = {"ok": True, "allowed": list(allowed)}
+
+    class Capture:
+        def close(self):
+            return []
+
+    for name, fn in (("remove_stack", lambda: None), ("host_listeners", lambda: {"with_owners": True, "sockets": list(sockets)}),
+                     ("ensure_vcan", lambda: {"created": False}), ("wait_log", lambda *a, **kw: None),
+                     ("wait_for", lambda *a, **kw: None), ("listeners_now", listeners_now), ("player_bound_s", lambda log: 300),
+                     ("VcanCapture", Capture), ("log_frames", lambda p: []), ("stop_containers", lambda c: None),
+                     ("run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "", "")),
+                     ("collect", lambda rd: (rd / "kuksa-databroker.log").write_text("a container's log\n", encoding="utf-8") and {}),
+                     ("analyse", lambda c, rd: {"values": {"ok": True}, "witness_values": {"ok": True}, "app_values": {"ok": True},
+                                                "decisions": {"ok": True}, "lights": {"mock_log": {"ok": True}}})):
+        monkeypatch.setattr(stack, name, fn)
+    if mode != "remote":
+        monkeypatch.setattr(stack, "start_monitor", lambda c, rd, info: info.update(monitor={"pid": 1, "argv": ["monitor-vss"]}))
+    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
+    monkeypatch.setattr(attr, "check_images", lambda rows, running: ("C8", True, "synthetic"))
+    monkeypatch.setattr(attr, "check_recording", lambda header, sha, dbc: ("C10", True, "synthetic"))
+    monkeypatch.setattr(attr, "run_rows", lambda rows, ids: [])
+    monkeypatch.setattr(ctx, "check_header", lambda h: ("C12a", True, "synthetic"))
+    r = stack.replay_once(ctx, "vcan", "vcan-1")
+    assert built == [] or mode != "remote", "remote mode built a native monitor"
+    return ctx, r, rig.runs / "r", log
+
+
+def test_a_remote_replays_run_directory_holds_the_monitors_address_in_bridge_jsonl_alone(tmp_path, monkeypatch):
+    # this host listens on one of its own addresses: listeners.json (up()'s, the native path's) keeps that socket as ss gave
+    # it, which the listener gate needs; it is the one file the scan lets hold this host's address, never the monitor's
+    own = {"proto": "tcp", "local": "198.51.100.7:22", "process": 'users:(("sshd",pid=10,fd=3))'}
+    ctx, r, run_dir, log = _remote_replay(tmp_path, monkeypatch, sockets=[own])
+    on_disk = json.loads((run_dir / "vcan-1" / "result.json").read_text(encoding="utf-8"))
+    assert on_disk["setup"]["monitor"] == {"form": "remote", "port": 7160}
+    assert stack.replay_gates(r) == {k: True for k in stack.replay_gates(r)}, stack.replay_gates(r)
+    assert {"remote_verdicts", "remote_route", "c12b"} <= set(stack.replay_gates(r))
+    assert r["c12b"][1] and "console: remote, not on this host" in r["c12b"][2]
+    assert r["bridge"]["monitor"] is None and r["remote_route"]["ok"] and r["remote_route"]["connects"] == 1
+    calls = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert [c for c in calls if c[:3] == ["-j", "route", "get"]] == [["-j", "route", "get", REMOTE]] * 3, \
+        "the route checked at the context, before the bridge and after it"
+    scanned = 0
+    for f in sorted(p for p in run_dir.rglob("*") if p.is_file()):
+        name = f.relative_to(run_dir).as_posix()
+        if name == "vcan-1/bridge/bridge.jsonl":
+            assert REMOTE in f.read_text(encoding="utf-8"), "the bridge (unchanged) keeps its target"
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if name == "vcan-1/listeners.json":
+            assert own["local"] in text and REMOTE not in text, "the host's own socket kept, the monitor's address never"
+            scanned += 1
+            continue
+        for addr in [REMOTE] + [a for a in LOCAL_ADDRS if not a.startswith("127.")]:
+            assert addr not in text, (f, addr)
+        scanned += 1
+    assert scanned >= 5 and (run_dir / "manifest.json").is_file()
+    comp = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["components"][stack.VSS_MONITOR_REMOTE]
+    assert comp["route"] == {"dev_wired": True, "on_link": True}
+
+
+@pytest.mark.parametrize("connects, route_after, ok", [
+    (2, None, False),
+    (1, [dict(WIRED_ROUTE[0], dev="wlan0")], False),
+    (1, [dict(WIRED_ROUTE[0], dev="eth1")], False),
+])
+def test_a_remote_replay_whose_route_changed_after_the_bridge_or_that_reconnected_fails_remote_route(tmp_path, monkeypatch, connects,
+                                                                                                    route_after, ok):
+    if route_after is not None and route_after[0]["dev"] == "eth1":
+        (tmp_path / "sysnet" / "eth1").mkdir(parents=True)
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path, monkeypatch, connects=connects, route_after=route_after)
+    assert r["remote_route"]["ok"] is ok and stack.replay_gates(r)["remote_route"] is ok
+
+
+def test_on_orin_a_remote_replay_whose_route_gained_a_gateway_is_stopped_before_the_bridge_and_one_that_gained_it_during_the_run_fails(
+        tmp_path, monkeypatch):
+    gateway = [dict(WIRED_ROUTE[0], gateway="192.0.2.254")]
+    # before the bridge: up() checks the route by the run's role (orin refuses a gateway), where pc would let it through
+    with pytest.raises(stack.StackError, match="gateway") as e:
+        _remote_replay(tmp_path, monkeypatch, role="orin", route_mid=gateway)
+    assert REMOTE not in str(e.value)
+    # during the run: the check after the bridge refuses too, which remote_route records as after_refused
+    (tmp_path / "after").mkdir()
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path / "after", monkeypatch, role="orin", route_after=gateway)
+    assert r["remote_route"]["ok"] is False and r["remote_route"]["after_refused"] is True and stack.replay_gates(r)["remote_route"] is False
+    # and on orin a run whose route holds passes the same rig
+    (tmp_path / "held").mkdir()
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path / "held", monkeypatch, role="orin")
+    assert r["remote_route"]["ok"] is True and r["remote_route"]["after_refused"] is False
+
+
+def test_a_remote_replay_whose_only_reject_came_after_the_players_end_fails_remote_verdicts(tmp_path, monkeypatch):
+    # replay_once hands remote_verdicts the player's clock: a REJECT stamped an hour after the bridge started is after the end
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path, monkeypatch, replies=lambda: [
+        _accept(), dict(_accept(reason=22), src_now_ns=time.time_ns() + 3600 * 10**9)])
+    assert r["remote_verdicts"]["ok"] is False and "no REJECT while the player played" in r["remote_verdicts"]["problems"]
+    assert stack.replay_gates(r)["remote_verdicts"] is False and r["remote_verdicts"]["while_playing"]["reject_reasons"] == []
+
+
+def test_a_remote_replay_of_an_injected_recording_needs_its_intended_reasons_among_the_rejects(tmp_path, monkeypatch):
+    # replay_once hands remote_verdicts the recording prepare read: its line's rewrite_of makes it injected, its events.json
+    # (which passes check_events) lists 23-27, and the bridge's replies hold only ACCEPT and 22
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path, monkeypatch, injected=[23, 24, 25, 26, 27])
+    v = r["remote_verdicts"]
+    assert v["recording"] == "injected" and v["ok"] is False and stack.replay_gates(r)["remote_verdicts"] is False
+    assert v["injected_reasons"] == [23, 24, 25, 26, 27] and v["missing"] == [23, 24, 25, 26, 27], v
+    assert any("injected reason(s) 23, 24, 25, 26, 27 not among the REJECTs" in p for p in v["problems"]), v
+    assert not any("check_events" in p for p in v["problems"]), v
+    # and the same recording passes when the replies hold every intended reason
+    (tmp_path / "all").mkdir()
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path / "all", monkeypatch, injected=[23, 24, 25, 26, 27], replies=lambda: [
+        _accept()] + [_accept(reason=x) for x in (22, 23, 24, 25, 26, 27)])
+    assert r["remote_verdicts"]["ok"] is True and r["remote_verdicts"]["recording"] == "injected", r["remote_verdicts"]
+
+
+def test_a_native_replay_takes_check_close_and_no_remote_gate(tmp_path, monkeypatch):
+    seen: List[str] = []
+    real = stack.record_close
+    monkeypatch.setattr(stack, "record_close", lambda h, rd, console=None: seen.append("native") or real(h, rd, console))
+    monkeypatch.setattr(stack, "record_close_remote", lambda h, rd: seen.append("remote") or ("C12b", True, "remote"))
+    _ctx, r, _run_dir, _log = _remote_replay(tmp_path, monkeypatch, mode="native")
+    assert seen == ["native"] and not r["c12b"][1] and "no monitor console was captured" in r["c12b"][2]
+    assert "remote_verdicts" not in r and "remote_route" not in r and "remote_verdicts" not in stack.replay_gates(r)
+    assert r["bridge"]["monitor"] is not None
+
+
+# T10: the hook on orin
+
+def test_remote_mode_on_orin_requires_the_cpuset_and_the_hook_and_a_hook_exit_3_stops_the_start(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, role="orin")
+    ctx = _remote_ctx(rig, "r")
+    assert ctx.cpuset == "3,5" and ctx.after_start
+    for var in ("SDV_CONTAINER_CPUSET", "SDV_AFTER_START"):
+        _remote_env(tmp_path, monkeypatch, role="orin")
+        monkeypatch.delenv(var)
+        with pytest.raises(stack.StackError, match="SDV_HOST_ROLE=orin needs %s" % var):
+            _remote_ctx(rig, "x")
+        assert not (rig.runs / "x").exists()
+    hook = types.SimpleNamespace(after_start=[sys.executable, "-c", "import sys; sys.exit(0)"], after_start_records=[])
+    stack.run_after_start(hook, stack.BRIDGE_CONTAINER)
+    assert hook.after_start_records[-1]["exit"] == 0
+    hook.after_start = [sys.executable, "-c", "import sys; sys.exit(3)"]
+    with pytest.raises(stack.StackError, match="exit 3"):
+        stack.run_after_start(hook, stack.BRIDGE_CONTAINER)
+
+
+# T11: the declared image
+
+@pytest.mark.parametrize("over, why", [
+    (dict(remote_image_sha256="AB" * 32), "--remote-image-sha256 is not 64 lowercase hexadecimal digits"),
+    (dict(remote_image_sha256="ab" * 31), "--remote-image-sha256 is not 64 lowercase hexadecimal digits"),
+    (dict(remote_image_sha256="sha256:" + "ab" * 32), "--remote-image-sha256 is not 64 lowercase hexadecimal digits"),
+    (dict(remote_image_sha256=None), "remote mode needs both --remote-image-name and --remote-image-sha256"),
+    (dict(remote_image_name=None), "remote mode needs both --remote-image-name and --remote-image-sha256"),
+    (dict(remote_image_name="dir/ifs-vss.bin"), "--remote-image-name is not an image's file name"),
+    (dict(remote_image_name=""), "--remote-image-name is not an image's file name"),
+])
+def test_the_declared_remote_image_is_refused_when_malformed(tmp_path, monkeypatch, over, why):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch)
+    with pytest.raises(stack.StackError, match=re.escape(why)):
+        _remote_ctx(rig, "r", **over)
+    assert not (rig.runs / "r").exists()
+
+
+def test_the_declared_remote_image_is_recorded_as_declared(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(stack, "bridge_image", lambda contract, dbc, pin=None: {"class": "platform", "form": "container", "image_id": IMG})
+    ctx = _remote_ctx(rig, "r", remote_image_name="ifs-ctl-p5.bin", remote_image_sha256="0f" * 32)
+    comp = ctx.prepare(pull=False, build=False, bridge_parts=True)["components"][stack.VSS_MONITOR_REMOTE]
+    assert (comp["image"], comp["sha256"]) == ("ifs-ctl-p5.bin", "0f" * 32) and "not read" in comp["declared"]
+
+
+# T12: the native and guest paths byte for byte against the base's fixtures (tests/fixtures/stack/remote/t12-base.json)
+
+def _t12_capture(tmp_path: Path, monkeypatch: Any) -> Dict[str, Any]:
+    """What T12 holds equal to the fixture's base: the docker argument vectors of every component in both feeds
+    and of the bridge in native and guest mode; the guest's component and run record and a native build's component; the
+    run manifest's bridge record and component names in native and guest mode; the guest path's refusal texts; and the
+    Context call main() makes for a native replay and prepare given no --monitor. The temporary directory and the host
+    user's uid:gid are written <TMP> and <UID>, the checkout's root <REPO>. tests/fixtures/stack/remote/t12-base.json was written from this function
+    at the base, before any edit."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    for var in ("SDV_HOST_ROLE", "SDV_CONTAINER_CPUSET", "SDV_AFTER_START", "SDV_REMOTE_MONITOR_FILE"):
+        monkeypatch.delenv(var, raising=False)
+    out: Dict[str, Any] = {"argv": {}, "refusals": []}
+    calls: Dict[str, List[str]] = {}
+
+    def fake_docker(*args, **_kw):
+        if args[:1] == ("run",):
+            calls[args[args.index("--name") + 1]] = list(args)
+        return subprocess.CompletedProcess(args, 0, "27.0\n", "")
+    monkeypatch.setattr(stack, "docker", fake_docker)
+    ctx = _fake_ctx(tmp_path)
+    for feed in stack.FEEDS:
+        calls.clear()
+        for comp in stack.NAMES:
+            stack.start(ctx, comp, feed, tmp_path / "r", "test/run")
+        out["argv"][feed] = dict(calls)
+    rd = tmp_path / "rb"
+    (rd / "bridge").mkdir(parents=True)
+    (rd / "scenario.lock").touch()
+    (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
+    for mode in ("native", "guest"):
+        bctx = _bridge_ctx(tmp_path)
+        bctx.monitor_mode = mode
+        bctx.guest = {"host": GUEST} if mode == "guest" else None
+        calls.clear()
+        stack.start(bctx, attr.BRIDGE, "vcan", rd, "test/run")
+        out["argv"]["bridge-" + mode] = calls[stack.BRIDGE_CONTAINER]
+    # the guest's component and record, a native build's component
+    console, image = _guest_files(tmp_path)
+    monkeypatch.setattr(stack, "local_ipv4", lambda: ["192.0.2.1"])
+    out["guest_component"] = stack.guest_component({"host": GUEST, "console": console, "image": image})
+    out["guest_info"] = stack.guest_info(types.SimpleNamespace(guest={"host": GUEST}))
+    gen = tmp_path / "t12gen"
+    gen.mkdir()
+    for h in ("vss_contract.h", "vss_profiles.h"):
+        (gen / h).write_text("/* %s, a stand-in */\n" % h, encoding="ascii")
+
+    def fake_run(argv, env=None, **_kw):
+        o = Path(env["OUT"])
+        o.write_bytes(b"a stand-in monitor binary")
+        o.with_name(o.name + ".source-sha256").write_text("5e" * 32 + "\n", encoding="ascii")
+        return subprocess.CompletedProcess(argv, 0, "built\n", "")
+    with monkeypatch.context() as m:
+        m.setattr(stack, "GEN", gen)
+        m.setattr(stack, "subprocess", types.SimpleNamespace(run=fake_run))
+        out["native_component"] = stack.build_native_monitor(tmp_path / "nb" / "bin" / stack.MONITOR_BIN)
+    # the run manifest in native and guest mode
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    monkeypatch.setattr(stack, "bridge_image", lambda contract, dbc, pin=None: {"class": "platform", "form": "container", "image_id": IMG})
+    monkeypatch.setattr(stack, "build_native_monitor", lambda o: {"class": "platform", "form": "native", "path": str(o), "sha256": "0" * 64})
+    man = stack.Context(rig.runs / "n", None, "broker").prepare(pull=False, build=False, bridge_parts=True)
+    out["manifest_native"] = {"bridge": man["bridge"], "components": sorted(man["components"])}
+    man = stack.Context(rig.runs / "g", None, "replay", monitor="guest", guest_host=GUEST, guest_console=console,
+                        guest_image=image).prepare(pull=False, build=False, bridge_parts=True)
+    out["manifest_guest"] = {"bridge": man["bridge"], "components": sorted(man["components"]),
+                             "guest": man["components"][stack.VSS_MONITOR_GUEST]}
+
+    def refusal(label: str, fn: Any) -> None:
+        try:
+            fn()
+        except stack.StackError as exc:
+            out["refusals"].append([label, str(exc)])
+        else:
+            out["refusals"].append([label, None])
+    gkw: Dict[str, Any] = dict(monitor="guest", guest_host=GUEST, guest_console=console, guest_image=image)
+    for label, kw in (("guest loopback", dict(gkw, guest_host="127.0.0.1")), ("guest unspecified", dict(gkw, guest_host="0.0.0.0")),
+                      ("guest not ipv4", dict(gkw, guest_host="localhost")), ("guest no host", dict(gkw, guest_host=None)),
+                      ("guest no console", dict(gkw, guest_console=None)), ("guest no image", dict(gkw, guest_image=tmp_path / "no.bin")),
+                      ("guest options native", dict(guest_host=GUEST)), ("connector guest", dict(gkw, connector=True))):
+        refusal(label, lambda kw=kw: stack.Context(rig.runs / "x", None, "broker", **kw))
+    refusal("guest no bridge", lambda: stack.Context(rig.runs / "x", None, "none", **gkw))
+    monkeypatch.setenv("SDV_HOST_ROLE", "a1-metal")
+    monkeypatch.setattr(stack, "local_ipv4", lambda: [GUEST])
+    refusal("guest own address a1-metal", lambda: stack.Context(rig.runs / "x", None, "broker", **gkw))
+    monkeypatch.setenv("SDV_HOST_ROLE", "c7g-vm")
+    refusal("c7g-vm guest", lambda: stack.Context(rig.runs / "x", None, "broker", **gkw))
+    monkeypatch.delenv("SDV_HOST_ROLE")
+    refusal("replay_once guest", lambda: stack.replay_once(types.SimpleNamespace(monitor_mode="guest"), "vcan", "vcan-1"))
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    refusal("main broker dumpfile", lambda: stack.main(["replay", "--bridge", "broker", "--feed", "dumpfile", "--name", "x"]))
+    refusal("main connector dumpfile", lambda: stack.main(["replay", "--connector", "--name", "x"]))
+    # the Context call main makes given no --monitor
+    made: List[Any] = []
+
+    class Stop(Exception):
+        pass
+
+    class FakeContext:
+        def __init__(self, *args, **kw):
+            made.append([list(args), kw])
+            raise Stop()
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    for k, argv in enumerate((["replay", "--feed", "vcan", "--bridge", "broker"], ["prepare", "--bridge", "broker"],
+                              ["replay", "--feed", "dumpfile"], ["replay", "--feed", "vcan", "--connector"], ["prepare", "--seed", "7"])):
+        try:
+            stack.main(argv + ["--name", "c%d" % k])
+        except Stop:
+            pass
+    out["main_context_calls"] = made
+    text = json.dumps(out, sort_keys=True, default=str).replace(str(tmp_path), "<TMP>").replace(str(stack.REPO), "<REPO>")
+    text = text.replace('"%d:%d"' % (os.getuid(), os.getgid()), '"<UID>"')
+    text = re.sub(r"<TMP>/runs/[0-9]{8}-", "<TMP>/runs/<DATE>-", text)
+    return json.loads(text)
+
+
+def test_the_native_and_guest_paths_are_byte_for_byte_the_bases(tmp_path, monkeypatch):
+    base = json.loads((REMOTE_FIXTURES / "t12-base.json").read_text(encoding="utf-8"))
+    now = _t12_capture(tmp_path, monkeypatch)
+    for key in sorted(set(base) | set(now)):
+        assert now.get(key) == base.get(key), key
+
+
+# --- the cloud ADAS host role g5g-vm ------------------------------------------------
+# The ADAS instance: a non-metal g5g instance, so no /dev/kvm. It takes native mode (the stack's own
+# 127.0.0.1 path, no route rule) and remote mode (a monitor on another host across the VPC route), and refuses guest mode and
+# --connector in its own words. Its route rule (routecheck.py): an ENA device and, as the one gateway, the subnet's router,
+# the first host address of the device's on-link IPv4 prefix. The check-only entry `routecheck.py --role ROLE --file PATH`
+# prints one line that never holds the address and starts nothing. Documentation addresses only (RFC 5737): the VPC subnet
+# 192.0.2.0/24 (its router 192.0.2.1, the instance 192.0.2.20), the monitor on the host-guest link 198.51.100.2.
+
+G5G = "g5g-vm"
+G5G_MONITOR = "198.51.100.2"
+G5G_FIXTURES = REMOTE_FIXTURES / "routes-g5g-vm.json"
+G5G_ROUTE = [{"dst": G5G_MONITOR, "gateway": "192.0.2.1", "dev": "ens5", "prefsrc": "192.0.2.20", "flags": [], "uid": 1000,
+              "cache": []}]
+
+
+def _g5g_doc() -> Dict[str, Any]:
+    return json.loads(G5G_FIXTURES.read_text(encoding="utf-8"))
+
+
+def _g5g_cases() -> List[Dict[str, Any]]:
+    return _g5g_doc()["cases"]
+
+
+def _g5g_net(root: Path, links: Any, drivers: Any) -> Path:
+    """A fake /sys/class/net for the role: links maps a name to [wireless? (true, false or "phy"), [lower names], [bridge port
+    names]]; drivers maps a name to the basename its device/driver link points at (an ENA device's is "ena")."""
+    root.mkdir(parents=True, exist_ok=True)
+    for name, (wireless, lowers, ports) in links.items():
+        node = root / name
+        node.mkdir(parents=True, exist_ok=True)
+        if wireless == "phy":
+            (node / "phy80211").mkdir(exist_ok=True)
+        elif wireless:
+            (node / "wireless").mkdir(exist_ok=True)
+        for low in lowers:
+            (node / ("lower_" + low)).mkdir(exist_ok=True)
+        for port in ports:
+            (node / "brif" / port).mkdir(parents=True, exist_ok=True)
+    for name, driver in drivers.items():
+        target = root.parent / (root.name + "-drivers") / driver
+        target.mkdir(parents=True, exist_ok=True)
+        (root / name / "device").mkdir(parents=True, exist_ok=True)
+        (root / name / "device" / "driver").symlink_to(target)
+    return root
+
+
+class RouterRunner:
+    """`ip -j route get` and `ip -j -4 route show dev DEV` replaced: each answers (exit status, stdout); every argument vector
+    is kept."""
+
+    def __init__(self, get: Any, show: Any) -> None:
+        self.get, self.show = tuple(get), tuple(show)
+        self.calls: List[List[str]] = []
+
+    def __call__(self, argv, timeout):
+        self.calls.append(list(argv))
+        if list(argv[1:4]) == ["-j", "route", "get"]:
+            return self.get
+        if list(argv[1:6]) == ["-j", "-4", "route", "show", "dev"]:
+            return self.show
+        raise AssertionError("an ip call the route rule does not make: %r" % (argv,))
+
+
+def _g5g_case_parts(tmp_path: Path, case: Dict[str, Any]) -> Any:
+    doc = _g5g_doc()
+    net = _g5g_net(tmp_path / ("sysnet-" + case["name"]), case["links"], case["drivers"])
+    run = RouterRunner((case["answer"][0], case["answer"][1].replace("ADDR", G5G_MONITOR)), case.get("link", doc["link_default"]))
+    return net, run
+
+
+def _no_address(text: str) -> None:
+    assert G5G_MONITOR not in text and "192.0.2." not in text and "198.51.100." not in text and "203.0.113." not in text, text
+
+
+def _show_calls(run: Any) -> List[List[str]]:
+    return [c for c in run.calls if c[1:6] == ["-j", "-4", "route", "show", "dev"]]
+
+
+@pytest.mark.parametrize("case", _g5g_cases(), ids=lambda c: c["name"])
+def test_the_g5g_vm_route_rule_on_ip_outputs_and_a_fake_sys_class_net_with_its_ena_device(tmp_path, case):
+    """The route rule: one unicast route through an ENA device (its device/driver link's name ena) that is not wireless
+    and stands on nothing wireless, eight levels down; on-link, or through one gateway, the subnet's router (the first host
+    address of the device's one on-link IPv4 prefix, /16 to /28, read from `ip -j -4 route show dev DEV`); a via refused."""
+    rk = _routecheck()
+    net, run = _g5g_case_parts(tmp_path, case)
+    if "ok" in case:
+        got = rk.route_check(run, "ip", G5G_MONITOR, net, G5G)
+        doc = json.loads(case["answer"][1])[0]
+        assert got == {"dev": case["ok"], "dev_wired": True, "on_link": "gateway" not in doc}
+    else:
+        with pytest.raises(rk.RouteRefused, match=re.escape(case["why"])) as e:
+            rk.route_check(run, "ip", G5G_MONITOR, net, G5G)
+        _no_address(str(e.value))
+        assert "remote monitor" in str(e.value)
+    assert run.calls[0] == ["ip", "-j", "route", "get", G5G_MONITOR]
+    dev = json.loads(case["answer"][1])[0].get("dev") if case["answer"][0] == 0 and case["answer"][1].startswith("[{") else None
+    assert _show_calls(run) == ([["ip", "-j", "-4", "route", "show", "dev", dev]] if case["show"] else []), "the router read only for a gateway"
+
+
+@pytest.mark.parametrize("exc", [subprocess.TimeoutExpired(["ip"], 10.0), OSError("no ip"), subprocess.SubprocessError("ip")])
+def test_the_g5g_vm_router_read_refuses_when_ip_route_show_raises(tmp_path, exc):
+    """A raising `ip -j -4 route show dev DEV` (a timeout, an OSError) is a refusal naming why, never a traceback or an address."""
+    rk = _routecheck()
+    net = _g5g_net(tmp_path / "sysnet", {"ens5": [False, [], []]}, {"ens5": "ena"})
+    run = RouterRunner((0, json.dumps(G5G_ROUTE)), (0, "[]"))
+
+    def raising(argv, timeout):
+        if list(argv[1:6]) == ["-j", "-4", "route", "show", "dev"]:
+            run.calls.append(list(argv))
+            raise exc
+        return run(argv, timeout)
+
+    with pytest.raises(rk.RouteRefused, match="the subnet's router cannot be read") as e:
+        rk.route_check(raising, "ip", G5G_MONITOR, net, G5G)
+    assert "ip route show failed (%s)" % exc.__class__.__name__ in str(e.value)
+    _no_address(str(e.value))
+    assert _show_calls(run) == [["ip", "-j", "-4", "route", "show", "dev", "ens5"]]
+
+
+def test_the_g5g_vm_cases_on_orin_and_pc_keep_rms_rule_and_never_read_the_router(tmp_path):
+    """On orin every g5g-vm case comes out as vhal_orin's route_device has it (a gateway, the subnet's router included,
+    refused); on pc a gateway stays allowed on any wired device, ENA or not; neither role reads the subnet's router."""
+    rk = _routecheck()
+    _aaos, mod = _aaos_route_cases()
+    vo, vl = mod.vo, mod.vl
+    for case in _g5g_cases():
+        net, run = _g5g_case_parts(tmp_path, case)
+        try:
+            ours: Any = rk.route_check(run, "ip", G5G_MONITOR, net, "orin")["dev"]
+        except rk.RouteRefused:
+            ours = "refused"
+        try:
+            theirs: Any = vo.route_device(RouteRunner(run.get), "ip", G5G_MONITOR, net)
+        except vl.LaunchRefused:
+            theirs = "refused"
+        assert ours == theirs, (case["name"], ours, theirs)
+        try:
+            rk.route_check(run, "ip", G5G_MONITOR, net, "pc")
+        except rk.RouteRefused:
+            pass
+        assert _show_calls(run) == [], case["name"]
+    net, run = _g5g_case_parts(tmp_path / "again", _g5g_cases()[0])
+    with pytest.raises(rk.RouteRefused, match="goes through a gateway: on orin the remote monitor must be on-link") as e:
+        rk.route_check(run, "ip", G5G_MONITOR, net, "orin")
+    _no_address(str(e.value))
+    gw_other = dict(G5G_ROUTE[0], gateway="192.0.2.254", dev="eth0")
+    assert rk.route_check(RouteRunner((0, json.dumps([gw_other]))), "ip", G5G_MONITOR, _g5g_net(tmp_path / "pcnet", {"eth0": [False, [], []]}, {}),
+                          "pc") == {"dev": "eth0", "dev_wired": True, "on_link": False}
+
+
+def test_the_roles_routecheck_names_and_the_check_only_entrys_roles_are_the_stacks():
+    rk = _routecheck()
+    assert rk.GATEWAY_ROLES == ("pc",) and rk.ROUTER_ROLES == (G5G,) and rk.ENA_DRIVER == "ena"
+    assert rk.SUBNET_PREFIXES == (16, 28), "AWS's subnet sizes, a /16 to a /28"
+    assert rk.ENTRY_ROLES == stack.REMOTE_ROLES == ("pc", "orin", G5G)
+    assert rk.ADDR_KEY == stack.REMOTE_ADDR_KEY
+    assert not set(rk.GATEWAY_ROLES) & set(rk.ROUTER_ROLES) and "orin" not in rk.GATEWAY_ROLES + rk.ROUTER_ROLES
+
+
+def test_g5g_vm_is_in_every_host_roles_copy_and_in_remote_roles_and_the_drill_harness_keeps_its_three_aws_roles():
+    """stack.py's HOST_ROLES (drill.py reads it), ota_lite.py's copy and the manifest schema's enum hold the
+    role, and so does REMOTE_ROLES; run-ota-drill.sh's host arm names the roles the drill runs on, and the ADAS host runs no
+    drill, so the arm stays a1-metal, c7g-metal and c7g-vm."""
+    roles = _literal(REPO / "sdv" / "stack" / "stack.py", "HOST_ROLES")
+    assert roles == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", G5G, "pi4-linux") == stack.HOST_ROLES == stack.STACK_ROLES
+    assert _literal(REPO / "sdv" / "ota" / "ota_lite.py", "HOST_ROLES") == roles
+    schema = json.loads((REPO / "sdv" / "ota" / "manifest.schema.json").read_text(encoding="utf-8"))
+    assert tuple(schema["properties"]["host_role"]["enum"]) == roles
+    assert G5G in stack.REMOTE_ROLES and stack.ADAS_CLOUD_ROLE == G5G
+    sh = (REPO / "orin-native" / "gpu-concurrency" / "run-ota-drill.sh").read_text(encoding="utf-8")
+    assert re.search(r"^\s*a1-metal\|c7g-metal\|c7g-vm\)", sh, re.M) and G5G not in sh
+
+
+def test_g5g_vm_is_taken_as_the_runs_host_role(monkeypatch):
+    monkeypatch.setenv("SDV_HOST_ROLE", G5G)
+    assert stack.host_role() == G5G
+    for bad in ("g5g", "g5g.2xlarge", "G5G-VM", "g5g-vm ", "g5g_vm"):
+        monkeypatch.setenv("SDV_HOST_ROLE", bad)
+        with pytest.raises(stack.StackError, match="SDV_HOST_ROLE") as exc:
+            stack.host_role()
+        assert G5G in str(exc.value)
+
+
+@pytest.mark.parametrize("monitor, guest", [
+    ("guest", "all"), ("guest", "none"), ("native", "host"), ("native", "console"), ("native", "image"), ("remote", "host"),
+    ("remote", "image"),
+])
+def test_on_g5g_vm_guest_mode_and_each_guest_option_are_refused_in_its_own_words_before_anything_is_written(tmp_path, monkeypatch,
+                                                                                                            monitor, guest):
+    """The role boots no guest (a non-metal g5g has no /dev/kvm): --monitor guest, with or without a guest option, and
+    each guest option, beside any monitor mode, refused first, in the role's words."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, role=G5G)
+    console, image = _guest_files(tmp_path)
+    opts = {"guest_host": GUEST, "guest_console": console, "guest_image": image}
+    kw: Dict[str, Any] = (dict(opts) if guest == "all" else {} if guest == "none" else
+                          {"guest_" + guest: opts["guest_" + guest]})
+    if monitor == "remote":
+        kw.update(remote_image_name=REMOTE_IMAGE, remote_image_sha256=REMOTE_SHA)
+    with pytest.raises(stack.StackError) as e:
+        stack.Context(rig.runs / "g", None, "broker", monitor=monitor, **kw)
+    assert str(e.value) == stack.ADAS_CLOUD_NO_GUEST
+    assert "SDV_HOST_ROLE=g5g-vm" in stack.ADAS_CLOUD_NO_GUEST and "no /dev/kvm" in stack.ADAS_CLOUD_NO_GUEST
+    assert not (rig.runs / "g").exists()
+
+
+@pytest.mark.parametrize("monitor", ["native", "remote"])
+def test_on_g5g_vm_a_connector_is_refused_in_its_own_words_before_anything_is_written(tmp_path, monkeypatch, monitor):
+    """No twin connector on the ADAS host: no connector container runs there."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, role=G5G)
+    kw: Dict[str, Any] = _remote_kw() if monitor == "remote" else {}
+    for bridge in ("broker", "none"):
+        with pytest.raises(stack.StackError) as e:
+            stack.Context(rig.runs / "c", None, bridge, connector=True, **kw)
+        assert str(e.value) == stack.ADAS_CLOUD_NO_CONNECTOR
+    assert "SDV_HOST_ROLE=g5g-vm takes no twin connector" in stack.ADAS_CLOUD_NO_CONNECTOR
+    with pytest.raises(stack.StackError) as e:
+        stack.main(["replay", "--feed", "vcan", "--connector", "--name", "c"])
+    assert str(e.value) == stack.ADAS_CLOUD_NO_CONNECTOR
+    assert not (rig.runs / "c").exists()
+
+
+@pytest.mark.parametrize("argv, words", [
+    (["replay", "--feed", "vcan", "--bridge", "broker", "--monitor", "guest"], "ADAS_CLOUD_NO_GUEST"),
+    (["replay", "--monitor", "guest"], "ADAS_CLOUD_NO_GUEST"),
+    (["up", "--feed", "ros", "--bridge", "broker", "--monitor", "guest", "--guest-host", "192.0.2.10"], "ADAS_CLOUD_NO_GUEST"),
+    (["up", "--guest-host", "192.0.2.10"], "ADAS_CLOUD_NO_GUEST"),
+    (["replay", "--connector"], "ADAS_CLOUD_NO_CONNECTOR"),
+    (["up", "--connector"], "ADAS_CLOUD_NO_CONNECTOR"),
+])
+def test_on_g5g_vm_mains_own_argument_checks_come_after_the_roles_refusals(tmp_path, monkeypatch, argv, words):
+    """On the role a guest or a connector is refused in the role's words by stack.py's command line too, before main()'s own
+    argument checks (replay's step3.py pointer, --connector's --feed vcan, the ros feed's), and before anything is written."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch, role=G5G)
+    before = sorted(p.name for p in rig.runs.iterdir()) if rig.runs.exists() else []
+    with pytest.raises(stack.StackError) as e:
+        stack.main(argv + ["--name", "m"])
+    assert str(e.value) == getattr(stack, words)
+    assert (sorted(p.name for p in rig.runs.iterdir()) if rig.runs.exists() else []) == before
+
+
+def test_a_native_replay_on_g5g_vm_prepares_with_loaded_images_and_its_native_monitor(loaded_rig, monkeypatch):
+    """On the ADAS instance alone the scenario runs against a native vss monitor, built by the stack's
+    own prepare (stubbed here), with --bridge broker and --images loaded; the role reaches the manifest, the run header and
+    the run_id, and nothing is pulled or built."""
+    _role(monkeypatch, G5G)
+    built: List[Any] = []
+    monkeypatch.setattr(stack, "build_native_monitor", lambda out: built.append(out) or {"class": "platform", "form": "native",
+                                                                                        "sha256": "0" * 64})
+    ctx, man = _prepare_loaded(loaded_rig, "a")
+    assert ctx.host_role == G5G and stack.monitor_mode(ctx) == "native" and ctx.remote is None
+    assert len(built) == 1 and stack.VSS_MONITOR in ctx.components and attr.BRIDGE in ctx.components
+    assert not _pulled_or_built(loaded_rig.calls)
+    h = ctx.run_header("vcan-1", "vcan")
+    assert man["host_role"] == h["host_role"] == G5G and h["run_id"].startswith("aT-g5g-vm-vss-")
+
+
+def _g5g_remote_env(tmp_path, monkeypatch, route=None, show=None, drivers=None):
+    """The remote mode's surroundings on g5g-vm: _remote_env's, with the address file naming the link's monitor, `ip` answering
+    route get and route show dev (stack.ip_route replaced) and /sys/class/net holding ens5 on the ena driver."""
+    _remote_env(tmp_path, monkeypatch, role=G5G, text="REMOTE_MONITOR_ADDR=%s\n" % G5G_MONITOR, local=["127.0.0.1", "192.0.2.20"])
+    runner = RouterRunner((0, json.dumps(G5G_ROUTE if route is None else route)), show or _g5g_doc()["link_default"])
+    monkeypatch.setattr(stack, "ip_route", runner)
+    monkeypatch.setattr(stack, "SYS_NET", _g5g_net(tmp_path / "g5gnet", {"ens5": [False, [], []]},
+                                                    {"ens5": "ena"} if drivers is None else drivers))
+    return runner
+
+
+def test_remote_mode_on_g5g_vm_takes_the_subnets_router_on_its_ena_device_and_records_the_route_as_not_on_link(tmp_path, monkeypatch):
+    """REMOTE_ROLES and prepare: the role runs remote mode, its route through the subnet's router on ens5 (ena)
+    taken and recorded as wired and not on-link, nothing built, the address in no refusal and no manifest."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    runner = _g5g_remote_env(tmp_path, monkeypatch)
+
+    def never(*_a, **_kw):
+        raise AssertionError("remote mode built the native monitor")
+    monkeypatch.setattr(stack, "build_native_monitor", never)
+    monkeypatch.setattr(stack, "bridge_image", lambda contract, dbc, pin=None: {"class": "platform", "form": "container", "image_id": IMG})
+    ctx = _remote_ctx(rig, "r")
+    assert ctx.host_role == G5G and stack.monitor_mode(ctx) == "remote" and stack.monitor_host(ctx) == G5G_MONITOR
+    assert ctx.remote["route"] == {"dev": "ens5", "dev_wired": True, "on_link": False}
+    assert runner.calls == [["ip", "-j", "route", "get", G5G_MONITOR], ["ip", "-j", "-4", "route", "show", "dev", "ens5"]]
+    man = ctx.prepare(pull=False, build=False, bridge_parts=True)
+    assert man["components"][stack.VSS_MONITOR_REMOTE]["route"] == {"dev_wired": True, "on_link": False}
+    assert man["host_role"] == G5G and G5G_MONITOR not in json.dumps(man)
+
+
+@pytest.mark.parametrize("route, drivers, why", [
+    ([dict(G5G_ROUTE[0], gateway="192.0.2.254")], None, "not the subnet's router"),
+    (None, {"ens5": "virtio_net"}, "not an ENA interface"),
+    ([dict(G5G_ROUTE[0], dev="wlan0")], None, "no such interface"),
+])
+def test_remote_mode_on_g5g_vm_refuses_another_gateway_or_device_before_anything_is_written(tmp_path, monkeypatch, route, drivers, why):
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _g5g_remote_env(tmp_path, monkeypatch, route=route, drivers=drivers)
+    with pytest.raises(stack.StackError, match=re.escape(why)) as e:
+        _remote_ctx(rig, "r")
+    _no_address(str(e.value))
+    assert not (rig.runs / "r").exists()
+
+
+def _entry_rig(tmp_path: Path, monkeypatch, route: Any = None, show: Any = None, addr: Any = None, drivers: Any = None) -> Any:
+    """The check-only entry's surroundings: the address file, a stand-in `ip` and a `docker` that records any call and fails,
+    both first on PATH, and a fake /sys/class/net with ens5 on the ena driver."""
+    bindir = tmp_path / "entry-bin"
+    bindir.mkdir()
+    ip = bindir / "ip"
+    ip.write_text("#!%s\n" % sys.executable + (REMOTE_FIXTURES / "stub_ip_router.py").read_text(encoding="utf-8"), encoding="utf-8")
+    ip.chmod(0o755)
+    marker = tmp_path / "docker-called"
+    docker = bindir / "docker"
+    docker.write_text("#!/bin/sh\necho \"$@\" >> '%s'\nexit 97\n" % marker, encoding="utf-8")
+    docker.chmod(0o755)
+    files = {"CS4P4_STUB_IP_ROUTE": json.dumps(G5G_ROUTE if route is None else route),
+             "CS4P4_STUB_IP_LINK": (show or _g5g_doc()["link_default"])[1], "CS4P4_STUB_IP_LOG": ""}
+    for key, text in files.items():
+        f = tmp_path / (key.lower() + ".txt")
+        f.write_text(text, encoding="utf-8")
+        monkeypatch.setenv(key, str(f))
+    monkeypatch.setenv("PATH", "%s%s%s" % (bindir, os.pathsep, os.environ.get("PATH", "")))
+    addr_file = tmp_path / "monitor.env"
+    addr_file.write_text("# the link's monitor (a test's)\nREMOTE_MONITOR_ADDR=%s\n" % (G5G_MONITOR if addr is None else addr), encoding="utf-8")
+    net = _g5g_net(tmp_path / "entrynet", {"ens5": [False, [], []]}, {"ens5": "ena"} if drivers is None else drivers)
+    return types.SimpleNamespace(file=addr_file, net=net, marker=marker, log=tmp_path / "cs4p4_stub_ip_log.txt")
+
+
+@pytest.mark.parametrize("role, over, rc_want, words", [
+    (G5G, {}, 0, "routecheck: PASS role=g5g-vm dev=ens5 wired, through the subnet's router"),
+    ("orin", {}, 1, "routecheck: REFUSED role=orin: the route to the remote monitor's address goes through a gateway: on orin"),
+    ("pc", {}, 0, "routecheck: PASS role=pc dev=ens5 wired, through a gateway"),
+    (G5G, {"route": [dict(G5G_ROUTE[0], gateway="192.0.2.254")]}, 1,
+     "routecheck: REFUSED role=g5g-vm: the route to the remote monitor's address goes through a gateway that is not the subnet's router"),
+    (G5G, {"route": [dict(G5G_ROUTE[0], gateway=None)]}, 1,
+     "routecheck: REFUSED role=g5g-vm: the route to the remote monitor's address goes through a gateway that is not the subnet's router"),
+    (G5G, {"route": [{k: v for k, v in G5G_ROUTE[0].items() if k != "gateway"}]}, 0,
+     "routecheck: PASS role=g5g-vm dev=ens5 wired, on-link"),
+    (G5G, {"drivers": {"ens5": "virtio_net"}}, 1,
+     "routecheck: REFUSED role=g5g-vm: the route to the remote monitor leaves through ens5, which is not an ENA interface"),
+    (G5G, {"addr": "127.0.0.1"}, 1,
+     "routecheck: REFUSED role=g5g-vm: REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    (G5G, {"addr": "0.0.0.0"}, 1,
+     "routecheck: REFUSED role=g5g-vm: REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    (G5G, {"addr": "224.0.0.%d" % 251}, 1,
+     "routecheck: REFUSED role=g5g-vm: REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    (G5G, {"addr": "169.254.1.1"}, 1,
+     "routecheck: REFUSED role=g5g-vm: REMOTE_MONITOR_ADDR is a loopback, unspecified, multicast or link-local address"),
+    (G5G, {"addr": "monitor.invalid"}, 1, "routecheck: REFUSED role=g5g-vm: REMOTE_MONITOR_ADDR is not an IPv4 address"),
+])
+def test_the_check_only_entry_prints_one_line_that_never_holds_the_address_and_starts_nothing(tmp_path, monkeypatch, capsys, role, over,
+                                                                                                rc_want, words):
+    """`routecheck.py --role ROLE --file PATH`: one line on stdout, a pass (exit 0) or a refusal (exit 1), never the
+    address or a gateway's; no docker call, and `ip` asked route get (and route show dev for the router) only."""
+    rk = _routecheck()
+    rig = _entry_rig(tmp_path, monkeypatch, **over)
+    rc = rk.main(["--role", role, "--file", str(rig.file), "--sys-net", str(rig.net)])
+    out, err = capsys.readouterr()
+    assert rc == rc_want and err == ""
+    assert out.endswith("\n") and out.count("\n") == 1 and out.startswith(words), out
+    _no_address(out)
+    assert "monitor.invalid" not in out and over.get("addr", G5G_MONITOR) not in out
+    assert not rig.marker.exists(), "the check-only entry called docker"
+    for call in [json.loads(x) for x in rig.log.read_text(encoding="utf-8").splitlines()]:
+        assert call[:3] == ["-j", "route", "get"] or call[:5] == ["-j", "-4", "route", "show", "dev"], call
+
+
+def test_the_check_only_entry_run_as_a_script_passes_on_g5g_vm_and_refuses_on_orin_with_stub_ip_and_docker(tmp_path, monkeypatch):
+    """The two lines, by `python3 sdv/stack/routecheck.py` itself: the pass on g5g-vm, the refusal naming the gateway on
+    orin; neither holds the address; docker never called; the address file read by its key."""
+    rig = _entry_rig(tmp_path, monkeypatch)
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    lines = {}
+    for role, rc_want in ((G5G, 0), ("orin", 1)):
+        p = subprocess.run([sys.executable, "-B", str(STACK_DIR / "routecheck.py"), "--role", role, "--file", str(rig.file),
+                            "--sys-net", str(rig.net)], capture_output=True, text=True, timeout=60, env=env)
+        assert p.returncode == rc_want and p.stderr == "", (p.returncode, p.stderr)
+        assert p.stdout.count("\n") == 1
+        _no_address(p.stdout)
+        lines[role] = p.stdout
+    assert lines[G5G].startswith("routecheck: PASS role=g5g-vm dev=ens5")
+    assert lines["orin"].startswith("routecheck: REFUSED role=orin: ") and "gateway" in lines["orin"]
+    assert not rig.marker.exists(), "the check-only entry called docker"
+    calls = [json.loads(x) for x in rig.log.read_text(encoding="utf-8").splitlines()]
+    assert calls == [["-j", "route", "get", G5G_MONITOR], ["-j", "-4", "route", "show", "dev", "ens5"], ["-j", "route", "get", G5G_MONITOR]]
+    for bad in (["--role", "a1-metal", "--file", str(rig.file)], ["--role", G5G], ["--file", str(rig.file)]):
+        p = subprocess.run([sys.executable, "-B", str(STACK_DIR / "routecheck.py")] + bad, capture_output=True, text=True, timeout=60, env=env)
+        assert p.returncode == 2 and G5G_MONITOR not in p.stdout + p.stderr
+
+
+def test_the_check_only_entry_reads_the_real_sys_class_net_when_given_no_sys_net(tmp_path, monkeypatch, capsys):
+    """`routecheck.py --role g5g-vm --file PATH` run with no --sys-net: the entry's default is /sys/class/net."""
+    rk = _routecheck()
+    seen: list = []
+
+    def fake(role: str, path: str, sys_net: Any, run: Any = None) -> str:
+        seen.append((role, path, str(sys_net)))
+        return "routecheck: PASS role=%s (a test's stand-in)" % role
+
+    monkeypatch.setattr(rk, "check_only", fake)
+    f = tmp_path / "monitor.env"
+    assert rk.main(["--role", G5G, "--file", str(f)]) == 0
+    assert seen == [(G5G, str(f), "/sys/class/net")]
+    assert capsys.readouterr().out == "routecheck: PASS role=g5g-vm (a test's stand-in)\n"
+
+
+@pytest.mark.parametrize("text", [
+    "REMOTE_MONITOR_ADDR=198.51.100.2\n", "# c\n\n  REMOTE_MONITOR_ADDR = 198.51.100.2  \nOTHER=203.0.113.1\n",
+    "XREMOTE_MONITOR_ADDR=198.51.100.2\n", "REMOTE_MONITOR_ADDR=198.51.100.2\nREMOTE_MONITOR_ADDR=198.51.100.3\n", "", "\xff",
+    "REMOTE_MONITOR_ADDR\n", "# REMOTE_MONITOR_ADDR=198.51.100.2\n",
+])
+def test_the_check_only_entry_reads_the_address_file_as_the_stack_does(tmp_path, monkeypatch, text):
+    """The entry's file reader (routecheck.read_addr_file) and stack.read_remote_addr agree: the same value, or both refuse."""
+    rk = _routecheck()
+    f = tmp_path / "monitor.env"
+    f.write_bytes(text.encode("latin-1"))
+    monkeypatch.setenv("SDV_REMOTE_MONITOR_FILE", str(f))
+    try:
+        theirs: Any = stack.read_remote_addr()
+    except stack.StackError:
+        theirs = "refused"
+    try:
+        ours: Any = rk.read_addr_file(str(f))
+    except rk.RouteRefused as exc:
+        ours = "refused"
+        _no_address(str(exc))
+    assert ours == theirs
+    with pytest.raises(rk.RouteRefused, match="names no file that can be read"):
+        rk.read_addr_file(str(tmp_path / "missing.env"))
+
+
+# ======================================================================== --bridge-impl
+
+CPP_ENTRYPOINT = ["/app/bin/sdv-claim-bridge"]
+
+
+def _with_cpp_pin(lr):
+    """The C++ bridge's arm64 pin in the loaded rig's store, with the Python bridge pin's labels (the same generation), the
+    binary as its entrypoint and the binary's sdv.cpp labels the pin's."""
+    pin = IMAGES["bridgecpp"]["arm64"]
+    py = lr.infos[IMAGES["bridge"]["arm64"]["id"]]
+    labels = dict(py["Config"]["Labels"], **{"sdv.cpp.sources_sha256": pin["sources_sha256"], "sdv.cpp.binary_sha256": pin["binary_sha256"]})
+    lr.infos[pin["id"]] = dict(py, Id=pin["id"], RepoTags=[pin["tag"]], Config={"Labels": labels, "Entrypoint": CPP_ENTRYPOINT})
+    return pin
+
+
+def test_outside_loaded_mode_the_python_bridges_image_is_refused_as_the_cpp_bridge(loaded_rig, monkeypatch):
+    """build mode (the PC): both images carry the same three kind 4 labels, so the C++ bridge's is told apart by
+    its entrypoint and its sdv.cpp.sources_sha256 label; the Python bridge's image is refused under cpp."""
+    ctx, _man = _prepare_loaded(loaded_rig, "p")
+    dbc = ctx.components[attr.BRIDGE]["labels"]["sdv.kind4.dbc_sha256"]
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, IMAGES["bridge"]["arm64"]["id"])
+    with pytest.raises(stack.StackError, match="is not the C\\+\\+ claim bridge's image: its entrypoint is None"):
+        stack.bridgecpp_image(ctx.contract, dbc)
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    assert stack.bridgecpp_image(ctx.contract, dbc)["impl"] == "cpp"
+    _change(loaded_rig, pin["id"], Config=dict(loaded_rig.infos[pin["id"]]["Config"], Labels=dict(
+        loaded_rig.infos[pin["id"]]["Config"]["Labels"], **{"sdv.cpp.sources_sha256": "unset"})))
+    with pytest.raises(stack.StackError, match="its sdv.cpp.sources_sha256 label is 'unset'"):
+        stack.bridgecpp_image(ctx.contract, dbc)
+
+
+def test_the_cpp_bridges_image_is_refused_as_the_python_bridge(loaded_rig, monkeypatch):
+    ctx, _man = _prepare_loaded(loaded_rig, "p")
+    dbc = ctx.components[attr.BRIDGE]["labels"]["sdv.kind4.dbc_sha256"]
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGE_IMAGE_ENV, pin["id"])
+    with pytest.raises(stack.StackError, match="is the C\\+\\+ claim bridge's image .*: --bridge-impl cpp runs it"):
+        stack.bridge_image(ctx.contract, dbc)
+
+
+def test_bridge_impl_cpp_in_loaded_mode_refuses_an_image_whose_binary_is_not_the_pins(loaded_rig, monkeypatch):
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    labels = dict(loaded_rig.infos[pin["id"]]["Config"]["Labels"], **{"sdv.cpp.binary_sha256": "9" * 64})          # made up
+    _change(loaded_rig, pin["id"], Config=dict(loaded_rig.infos[pin["id"]]["Config"], Labels=labels))
+    with pytest.raises(stack.StackError, match="bridgecpp: labels differ from the pin's"):
+        stack.Context(loaded_rig.rig.runs / "x", None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")
+
+
+def test_bridge_impl_cpp_runs_the_cpp_bridges_arm64_pin_and_the_manifest_names_the_impl_and_the_image(loaded_rig, monkeypatch):
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    ctx = stack.Context(loaded_rig.rig.runs / "c", None, "broker", bridge_impl="cpp")
+    man = ctx.prepare(pull=True, build=True, bridge_parts=True, images="loaded")
+    comp = ctx.components[attr.BRIDGE]
+    assert comp["image_id"] == pin["id"] and comp["impl"] == "cpp" and comp["pull"]["pin"] == "images.json bridgecpp.arm64"
+    assert man["bridge"]["impl"] == "cpp" and man["bridge"]["image"] == pin["id"]
+    _ctx, man_py = _prepare_loaded(loaded_rig, "p")
+    assert "impl" not in man_py["bridge"] and "image" not in man_py["bridge"]          # a py run's record is as before
+    assert not _pulled_or_built(loaded_rig.calls)
+
+
+def test_bridge_impl_cpp_in_loaded_mode_takes_its_own_pin_with_this_generations_labels(loaded_rig, monkeypatch):
+    pin = _with_cpp_pin(loaded_rig)
+
+    def prep(name):
+        return stack.Context(loaded_rig.rig.runs / name, None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")
+    monkeypatch.delenv(stack.BRIDGECPP_IMAGE_ENV, raising=False)
+    with pytest.raises(stack.StackError, match="needs the C\\+\\+ claim bridge image by ID: set SDV_BRIDGECPP_IMAGE"):
+        prep("a")
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, IMAGES["bridge"]["arm64"]["id"])          # the Python bridge's image
+    with pytest.raises(stack.StackError, match="the C\\+\\+ bridge's arm64 pin %s" % pin["id"]):
+        prep("b")
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    own = {k: v for k, v in loaded_rig.infos[pin["id"]]["Config"]["Labels"].items() if k.startswith("sdv.cpp.")}
+    _change(loaded_rig, pin["id"], Config={"Labels": own, "Entrypoint": CPP_ENTRYPOINT})        # no kind 4 labels
+    with pytest.raises(stack.StackError, match="was built from another generation"):
+        prep("c")
+
+
+def test_bridge_impl_cpp_refuses_an_image_with_one_kind_4_label_of_another_generation(loaded_rig, monkeypatch):
+    """A generation that differs only in slice.dbc: one label wrong, the other two and the entrypoint right."""
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    labels = dict(loaded_rig.infos[pin["id"]]["Config"]["Labels"], **{"sdv.kind4.dbc_sha256": "3" * 64})          # made up
+    _change(loaded_rig, pin["id"], Config=dict(loaded_rig.infos[pin["id"]]["Config"], Labels=labels))
+    with pytest.raises(stack.StackError, match="was built from another generation"):
+        stack.Context(loaded_rig.rig.runs / "x", None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")
+
+
+def test_bridge_impl_cpp_refuses_an_image_with_every_label_right_and_another_entrypoint(loaded_rig, monkeypatch):
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    _change(loaded_rig, pin["id"], Config=dict(loaded_rig.infos[pin["id"]]["Config"], Entrypoint=["/bin/sh"]))
+    with pytest.raises(stack.StackError, match=re.escape("its entrypoint is ['/bin/sh']")):
+        stack.Context(loaded_rig.rig.runs / "x", None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")
+
+
+@pytest.mark.parametrize("bridge, impl, why", [
+    ("can", "cpp", "--bridge-impl cpp runs broker mode only: bridge mode 'can' is the Python bridge's"),
+    ("replay", "cpp", "--bridge-impl cpp runs broker mode only: bridge mode 'replay' is the Python bridge's"),
+    ("none", "cpp", "--bridge-impl cpp needs --bridge broker"),
+    ("broker", "rust", "--bridge-impl 'rust': one of py, cpp"),
+])
+def test_bridge_impl_refusals_come_before_anything_is_written(tmp_path, monkeypatch, bridge, impl, why):
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    with pytest.raises(stack.StackError, match=re.escape(why)):
+        stack.Context(tmp_path / "runs" / "x", None, bridge, bridge_impl=impl)
+    assert not (tmp_path / "runs").exists()
+
+
+def test_the_bridge_impl_option_defaults_to_py_and_reaches_the_context_only_as_cpp(tmp_path, monkeypatch, capsys):
+    seen: List[Dict[str, Any]] = []
+
+    class FakeContext:
+        def __init__(self, run_dir, seed, bridge, **kw):
+            seen.append(kw)
+            self.run_dir, self.bridge = run_dir, bridge
+
+        def prepare(self, images="build"):
+            return {}
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    assert stack.main(["prepare", "--bridge", "broker", "--name", "a"]) == 0
+    assert stack.main(["prepare", "--bridge", "broker", "--bridge-impl", "cpp", "--name", "b"]) == 0
+    assert seen == [{}, {"bridge_impl": "cpp"}]
+    with pytest.raises(stack.StackError, match="--bridge-impl cpp needs --bridge broker"):
+        stack.main(["replay", "--feed", "vcan", "--bridge-impl", "cpp", "--name", "c"])
+    assert not (tmp_path / "runs" / "c").exists() and len(seen) == 2
+    with pytest.raises(SystemExit):
+        stack.main(["replay", "--feed", "vcan", "--bridge", "broker", "--bridge-impl", "rust", "--name", "d"])
+    assert "invalid choice: 'rust'" in capsys.readouterr().err
+
+
+CPP_ID = "sha256:" + "c1" * 32
+
+
+def test_remote_mode_with_cpp_prepares_the_cpp_image_and_keeps_the_remote_component(tmp_path, monkeypatch):
+    """Remote mode takes either bridge: --bridge-impl cpp prepares the C++ bridge's image (never the Python one's) and
+    still names the remote monitor, its image and its address-free component."""
+    rig = _prepare_rig(tmp_path, monkeypatch, bridge=True)
+    _remote_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(stack, "bridge_image", lambda *a, **k: pytest.fail("the Python bridge's image was taken for cpp"))
+    monkeypatch.setattr(stack, "bridgecpp_image", lambda c, d, pin=None: {"class": "platform", "form": "container", "impl": "cpp",
+                                                                         "image_id": CPP_ID})
+    ctx = _remote_ctx(rig, "r", bridge_impl="cpp")
+    man = ctx.prepare(pull=False, build=False, bridge_parts=True)
+    assert man["bridge"]["impl"] == "cpp" and man["bridge"]["image"] == CPP_ID
+    assert man["bridge"]["monitor"] == "remote" and stack.VSS_MONITOR_REMOTE in man["components"]
+    assert stack.monitor_host(ctx) == REMOTE
+
+
+def test_remote_mode_cpp_argv_is_the_py_argv_but_the_image(tmp_path, monkeypatch):
+    """The bridge container's argument vector in remote mode is the same for both impls but for the image ID (the C++ image's
+    ENTRYPOINT is the binary, so the stack's argv after the image is unchanged)."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    out = {}
+    for impl, iid in (("py", "sha256:" + "ef" * 32), ("cpp", CPP_ID)):
+        calls: List[List[str]] = []
+        monkeypatch.setattr(stack, "docker", lambda *a, _c=calls, **_k: _c.append(list(a)) or subprocess.CompletedProcess(a, 0, "", ""))
+        bctx = _bridge_ctx(tmp_path / impl)
+        ids = dict(bctx.image_ids())
+        ids[attr.BRIDGE] = iid
+        bctx.image_ids = lambda ids=ids: ids
+        bctx.monitor_mode, bctx.remote = "remote", {"addr": REMOTE}
+        rd = tmp_path / impl / "rd"
+        (rd / "bridge").mkdir(parents=True)
+        (rd / "scenario.lock").touch()
+        (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
+        stack.start(bctx, attr.BRIDGE, "vcan", rd, "test/run")
+        args = calls[-1]
+        i = _image_index(args)
+        assert args[i] == iid
+        out[impl] = [a.replace(str(tmp_path / impl), "<T>") for a in args[:i] + args[i + 1:]]
+    assert out["py"] == out["cpp"] and REMOTE in " ".join(out["cpp"])
+
+
+def test_a_local_build_cpp_image_is_refused_when_the_daemon_names_another_id(tmp_path, monkeypatch):
+    """Outside --images loaded the image is SDV_BRIDGECPP_IMAGE by ID: the ID the daemon reports for it must be that ID."""
+    contract = types.SimpleNamespace(CATALOG_DIGEST=0x12345678)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, CPP_ID)
+    info = {"Id": "sha256:" + "d2" * 32, "Config": {"Labels": {}}, "RepoTags": []}
+    monkeypatch.setattr(stack, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps([info]), ""))
+    with pytest.raises(stack.StackError, match="whose image ID is"):
+        stack.bridgecpp_image(contract, "00" * 32)
+
+
+def test_a_loaded_cpp_pin_that_is_not_linux_arm64_or_not_in_the_store_is_refused(loaded_rig, monkeypatch):
+    """--images loaded takes the C++ bridge's pin only as linux/arm64 and present by its ID (bundle.loaded_problems)."""
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+
+    def prep(name):
+        return stack.Context(loaded_rig.rig.runs / name, None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")
+    good = dict(loaded_rig.infos[pin["id"]])
+    _change(loaded_rig, pin["id"], Architecture="amd64")
+    with pytest.raises(stack.StackError, match="linux/amd64, not linux/arm64"):
+        prep("a")
+    del loaded_rig.infos[pin["id"]]
+    with pytest.raises(stack.StackError, match="is not in the image store"):
+        prep("b")
+    loaded_rig.infos[pin["id"]] = good
+    assert prep("c") is not None
+
+
+def test_a_loaded_cpp_run_without_the_cpp_bridges_arm64_pin_is_refused_by_name(loaded_rig, monkeypatch):
+    """--images loaded runs the C++ bridge's own arm64 pin: an images.json whose bridgecpp entry has no arm64 member is
+    refused with the key's name (a StackError, never a KeyError), before any image is inspected."""
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    ctx = stack.Context(loaded_rig.rig.runs / "n", None, "broker", bridge_impl="cpp")
+    ctx.images = dict(ctx.images, bridgecpp={k: v for k, v in ctx.images["bridgecpp"].items() if k != "arm64"})
+    with pytest.raises(stack.StackError, match="needs images.json bridgecpp.arm64"):
+        ctx.prepare(pull=False, build=False, bridge_parts=True, images="loaded")
+    assert [pin["id"]] not in [c[-1:] for c in loaded_rig.calls if c[:2] == ["image", "inspect"]]
+
+
+def test_a_cpp_image_named_by_a_tag_is_refused_before_the_daemon_is_asked(monkeypatch):
+    """SDV_BRIDGECPP_IMAGE is the C++ bridge's image by ID only, sha256:<64 hex>: a tag (or an ID of another shape) is
+    refused before docker is asked about it."""
+    contract = types.SimpleNamespace(CATALOG_DIGEST=0x12345678)
+    monkeypatch.setattr(stack, "docker", lambda *a, **k: pytest.fail("docker was asked about %r" % (a,)))
+    for ref in ("sdv-local/sdv-claim-bridge:0.1.0", "sha256:" + "c1" * 31, CPP_ID.upper()):
+        monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, ref)
+        with pytest.raises(stack.StackError, match="needs the C\\+\\+ claim bridge image by ID"):
+            stack.bridgecpp_image(contract, "00" * 32)
+
+
+def test_bridge_impl_cpp_in_loaded_mode_refuses_an_image_whose_sources_label_is_not_the_pins(loaded_rig, monkeypatch):
+    pin = _with_cpp_pin(loaded_rig)
+    monkeypatch.setenv(stack.BRIDGECPP_IMAGE_ENV, pin["id"])
+    labels = dict(loaded_rig.infos[pin["id"]]["Config"]["Labels"], **{"sdv.cpp.sources_sha256": "8" * 64})          # made up
+    _change(loaded_rig, pin["id"], Config=dict(loaded_rig.infos[pin["id"]]["Config"], Labels=labels))
+    with pytest.raises(stack.StackError, match="bridgecpp: labels differ from the pin's"):
+        stack.Context(loaded_rig.rig.runs / "x", None, "broker", bridge_impl="cpp").prepare(
+            pull=False, build=False, bridge_parts=True, images="loaded")

@@ -29,8 +29,9 @@ IMAGES (--images, every command but down; SDV Phase 3 WP1)  `build` (the default
   revision label the pinned commit, repo@index-digest among its RepoDigests, and it must be linux/arm64; each local
   image must be present by its arm64 pin's ID (images.json local.*.arm64) as linux/arm64, and the witness runs in the
   recorder's; the bridge must be its arm64 pin (images.json bridge.arm64), SDV_BRIDGE_IMAGE naming it, with today's label
-  checks. A missing image is refused, never pulled or built mid-suite. bundle.py's verify --loaded and verify-upstream
-  apply the same rules (one module holds them). The run manifest's docker record names the mode.
+  checks; on the Orin the twin connector, with --connector, must be its arm64 pin (images.json connector.arm64; WHAT
+  RUNS, twin-connector). A missing image is refused, never pulled or built mid-suite. bundle.py's verify --loaded and
+  verify-upstream apply the same rules (one module holds them). The run manifest's docker record names the mode.
 
 THE RECORDING (SDV_RECORDING, a sigsim or a CARLA recording directory; read, never written)
   Everything expected of a replay comes from that directory, never from re-running the trip script
@@ -104,6 +105,22 @@ A CARLA10-AUTOWARE RECORDING (SDV Phase 9's CARLA 1.0 switch)  A fourth kind: sd
   Its two forms are carla-autoware's: `replay --feed dumpfile` with no bridge whatever profile 6's state, and
   `replay --feed vcan --bridge broker` when profile 6 is compiled into the generation's table.
 
+A MARKED SIGSIM RECORDING  The OTA drill's moderate-stop replay (tests/fixtures/ota5-replay/make_replay.py record writes
+  it): a sigsim recording whose trip has its one hard brake replaced by a moderate stop, so it scripts none. It is read only
+  when its manifest line says so, by the marker source.params.hazard_window "none" (HAZARD_WINDOW_PARAM, HAZARD_WINDOW_NONE;
+  is_marked); without it such a recording is refused as before (its one hard brake). A marked recording stays a sigsim one
+  in everything but the window: its log is sigsim.log (LOG_NAMES unchanged), its seed is the line's and summary.json's name
+  and seed must agree with it, a --seed that disagrees is refused, its frame counts, its DBC (C10) and its provenance are
+  checked as before, and its rows name `sigsim seed N`. For its window it is read as a passive recording is: no hazard window
+  is derived (replaycheck.anchor_windows), the decision function (the app's, on the decoded log) is recorded and must
+  switch nowhere, a replay's decisions and light are reported with ok null and replay's gates have no decisions and no
+  lights entry, and the verdict's lights_in_window reads `not judged` with its own note (MARKED_WINDOW_NOTE). Refused: a
+  marker with another value, a marker on any line but a sigsim one, a marked trip that holds a 'hard brake' segment, and a
+  marked recording on whose decoded log the decision function switches the light at all (the marker cannot hide a hard
+  brake, by its label or in the data). The
+  marker says only that the lights are not judged here: which version switches them (the drill's hazard steps) is not
+  this module's to show.
+
 LIVE (SDV Phase 7 WP3c; spec-2 2.4)  `live` plays no recording: the stack's up path on the vcan feed (every container, the
   app included), the CAN provider on vcan0, the bridge in broker or can mode and the native `7160 svc 500` monitor, while
   sdv/feeder/live.py drives CARLA from WSL and sends each step onto vcan0 (its own README). The run is the PC's only (any other
@@ -161,6 +178,23 @@ images by image ID)
                           whether it is this host's own, as the PC's stand-in is), port 7160 and `7160 svc 500`, and
                           started_by, the build file by the image's name (GUEST_IMAGE_BUILDS; any other image names
                           none). A functional mode: judged by the QNX guest over br0, no timing.
+  vss monitor (remote)    REMOTE MONITOR: replay or prepare --monitor remote, --bridge broker only, on a role of
+                          REMOTE_ROLES (pc, orin, g5g-vm): a monitor on another machine, its address REMOTE_MONITOR_ADDR in the
+                          file SDV_REMOTE_MONITOR_FILE names (never typed, never from the environment), refused
+                          when it is not IPv4, is loopback, unspecified, multicast or link-local, is one of this host's
+                          own addresses, or this host's own cannot be read. The route to it (routecheck.py, the Pi 5's
+                          rule: one unicast route through a wired interface /sys/class/net knows, a gateway allowed on
+                          pc only; on g5g-vm an ENA device, through the subnet's router at most) is checked at
+                          the context, again right before the bridge, and after the bridge
+                          stops (remote_route). Nothing is built or started and the listener check allows nothing.
+                          The run manifest's component, vss-monitor-remote, names the host by its key, of the route
+                          only dev_wired and on_link, port 7160, `7160 svc 500` and the image as declared
+                          (--remote-image-name, --remote-image-sha256: recorded, not read). The verdicts are read
+                          from the bridge's reply log (remote_verdicts), C12b is check_close_remote, and
+                          bridge_result's monitor is null. No refusal and no file of the stack's holds the address;
+                          the bridge's own bridge.jsonl does (its connect record's target). listeners.json holds this
+                          host's listening sockets, their addresses included (the listener gate's, as in native mode);
+                          the redacting copy covers it. A functional mode: no timing.
   twin-connector          only with --connector (SDV Phase 4 WP3): the twin connector image (sdv/connector, by the image
                           ID SDV_CONNECTOR_IMAGE names, its labels checked against this generation), the one container
                           of the stack with a way out of the host. It reads the databroker on 127.0.0.1 and sends
@@ -173,8 +207,15 @@ images by image ID)
                           The endpoint and the thing's and the rule's names reach it through --env-file from the device
                           directory's connector.env, never on the argv, and the stack writes none of them, nor the
                           device directory's path, into a run directory. vcan feed only (the dumpfile feed's namespace
-                          has no way out); never beside the guest monitor mode; never with --images loaded (an aarch64
-                          host's connector is Phase 5's). A connector start within 120 s of the previous one this host's
+                          has no way out); never beside the guest monitor mode. With --images loaded only on
+                          SDV_HOST_ROLE=orin and only with --bridge none (for the cloud twin): SDV_CONNECTOR_IMAGE must
+                          be the arm64 pin's ID (images.json connector.arm64), the image present by it as linux/arm64
+                          with the entry's labels, loaded from the Orin's deploy set (bundle.py build --connector), and
+                          the device directory checked as on the PC; every other role refuses a connector on loaded
+                          images. PLACEMENT's SDV_CONTAINER_CPUSET and SDV_AFTER_START are required on orin for this run
+                          too, though no guest is booted: the hook must then be a command that exits 0 without a QEMU (the
+                          board's vss-repin.sh exits 3 when none runs, which stops the run at its first container start).
+                          A connector start within 120 s of the previous one this host's
                           stack made is refused before anything starts (the start spacing: the stamp is
                           sdv/connector/startstamp.py's, kept in SDV_STATE, by default ~/.local/state/sdv-local/twin,
                           so it outlives every run directory; the connector's own stamp holds one spool directory, and
@@ -254,6 +295,16 @@ BRIDGE MODE (--bridge broker; Phase 2 WP8, a functional mode, not WP10's runs)  
   replay compares the bridge's own wheelbase record with that prediction (`wheelbaseprobe` checks both
   branches against databroker 0.7.1).
 
+BRIDGE IMPL (--bridge-impl py|cpp, prepare and replay)  Which claim bridge a broker run
+  starts: py (the default) the Python bridge, SDV_BRIDGE_IMAGE and images.json bridge; cpp the C++ bridge sdv-claim-bridge
+  (sdv/cpp/bridge), SDV_BRIDGECPP_IMAGE and images.json bridgecpp, with the same three kind 4 labels checked and, with
+  --images loaded, its own arm64 pin, whose binary_sha256 the image's sdv.cpp.binary_sha256 label must be. The two images are
+  told apart, never taken one for the other: the C++ one has the binary as its entrypoint and an sdv.cpp.sources_sha256
+  label, and the Python bridge refuses an image with that label. Both take the same command line, mounts and run header. cpp is refused before
+  anything is written without --bridge broker, and with bridge mode can or replay (the C++ bridge runs broker
+  mode only). A cpp run's manifest bridge record names the impl and the image ID (a py run's is as before). live,
+  up --feed ros and step3.py start the Python bridge only.
+
 LISTENERS  Before a stack starts, and three times while it runs (once it is up, a few seconds into
   the feed, and when the replay is over just before the stop), every listening socket of the host
   (sudo -n ss -ltnup, with owners) and, for dumpfile, of the databroker's namespace (the same inside
@@ -277,8 +328,20 @@ OUTPUT  ~/sdv-runs/<date>-<name>/ (SDV_RUNS overrides the root; never inside the
   Phase 1 does not write: sdv/stack/README.md says why.
 
 HOST ROLE  SDV_HOST_ROLE names the host a run is on, as the run manifest's and the run header's host_role and in the
-  run_id: pc (the default), a1-metal, c7g-metal (AWS c7g.metal, 2026-10-17: what a1-metal is, on another bare-metal
+  run_id: pc (the default), a1-metal, c7g-metal (AWS c7g.metal: what a1-metal is, on another bare-metal
   host) or orin (attribution-table: a role, never a hostname). Any other value is refused before anything is written.
+  c7g-vm is the OTA cloud gate's host: a non-metal c7g instance, so no /dev/kvm. It runs
+  CPU containers only, each by its pinned ID: --images loaded alone (build mode pulls and builds), no guest (--monitor guest
+  and each guest option), no bridge in any mode (no monitor of either kind), no connector and no SDV_AFTER_START (it re-pins
+  QEMU's threads); each refused in its own words before anything is pulled or written, and live, the ros feed and a fleet
+  stay the PC's. It is one of HOST_ROLES, the set the drill and the updater read (STACK_ROLES is that set).
+  g5g-vm is the cloud ADAS host: a non-metal g5g instance, so no /dev/kvm. It takes
+  native mode (the stack's own monitor on 127.0.0.1, no route rule) and remote mode (one of REMOTE_ROLES: a monitor
+  on another host across the VPC route, by routecheck.py's rule for the role, an ENA device and the subnet's router as the one
+  gateway); it refuses guest mode (--monitor guest and each guest option, beside any mode) and --connector, each in its own
+  words, before anything is written (on the command line before main()'s own argument checks). It is one of HOST_ROLES; the
+  OTA drill's harness does not run on it.
+  pi4-linux is the Pi 4's Linux guest: ota-lite's role only; the stack is not run there.
 
 PLACEMENT (SDV Phase 5 WP1, plan 3.7)  SDV_CONTAINER_CPUSET, a CPU list N[,N...] of distinct decimal integers, puts
   --cpuset-cpus <it> right after the common flags of every container the stack starts (start(), and the throwaway ones
@@ -324,6 +387,19 @@ HOST SPOOL AND STATUS (SDV Phase 6 WP2)  SDV_SPOOL_DIR and SDV_STATUS_DIR, both 
   A refusal names the variable, never its value. The run manifest's twin.spool_status says which pair a run had and
   holds no path.
 
+COCKPIT (the cockpit agent's hand-off directories)  SDV_COCKPIT_REPORT_DIR, SDV_COCKPIT_DESIRED_DIR and
+  SDV_COCKPIT_DOWNLINK give the connector the host directories the cockpit agent (sdv/aaos) shares with it. The report
+  directory is mounted read-only at /run/sdv-local/cockpit/report, with -e SDV_TWIN_COCKPIT_REPORT naming that path; the
+  desired directory read-write at /run/sdv-local/cockpit/desired, with -e SDV_TWIN_COCKPIT_DESIRED, and it needs the report
+  directory beside it; SDV_COCKPIT_DOWNLINK unset, empty or 0 is off, 1 needs both directories and passes -e
+  SDV_TWIN_COCKPIT_DOWNLINK=1, any other value is refused. Each directory is held to the spool's rules (an absolute path,
+  existing, a directory, outside the repo, never made by the stack, refused before the stamp when gone by the start), holds
+  no comma, quote or line break (docker's --mount splits its value at them), and none may be, hold or lie inside the spool,
+  the status, the device directory or the other cockpit directory, links followed. Taken only by up --app external
+  --connector, as SDV_SPOOL_DIR is. With none of the three set the connector's argument vector is exactly the three mounts'.
+  A run without a connector does not look at them. A refusal names the variable, never its value; the run manifest's
+  twin.cockpit says which parts a run had (booleans) and holds no path.
+
 TWIN CONTROL (SDV Phase 6 WP2; owner decision D11)  While the twin-control marker exists no bridge starts, so that the
   updater may take scenario requests. SDV_TWIN_CONTROL_MARKER names it (an absolute path; unset,
   /run/sdv-local/twin-control); any entry at that path is the marker (a file, a directory, a link to nothing), and one
@@ -365,7 +441,11 @@ carla-autoware or carla10-autoware recording also: that the app switched the lig
 judged), nor that the mock provider's writes or the app's actuations succeeded (the mock log's clean check was part of
 the light gate, which is not read), anything about Autoware or the drive, or that the ROS->VSS feeder wrote only the
 overlay while the drive went (the replay starts no feeder; its rows say who writes what in the replay). In guest mode:
-any timing; the guest's boot, io-sock or its image beyond the image's sha256.
+any timing; the guest's boot, io-sock or its image beyond the image's sha256. In remote mode: any timing; anything of
+the remote machine (its image is declared, never read; its console and liveness lines are judged where it runs); that the
+monitor is another machine (an address behind a bridge or namespace of this host passes the checks); that the monitor
+saw every frame; that a REJECT stops anything; that the frames left by the route checked (the route is read three times,
+never watched between); and windows (remote_verdicts checks the presence of each injected reason, never when it came).
 With --connector: anything about the far end the connector talks to (the stack starts it and reads its exit status and
 its log's first and last lines; what arrived is the far end's to say), or that the start spacing holds across hosts or
 state directories. With a cpuset or a hook: that docker kept a container on those CPUs, or that QEMU's pin held (the
@@ -395,7 +475,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -411,6 +491,7 @@ IMAGES_FILE = HERE / "images.json"
 DBC_SOURCES_FILE = HERE / "dbc-sources.json"
 NATIVE_BUILD = REPO / "orin-native" / "gpu-concurrency" / "build-monitor-native.sh"
 BRIDGE_DIR = REPO / "sdv" / "bridge"
+FRAME_DIR = REPO / "sdv" / "frame"            # rules.py: the monitor's reason names (remote_verdicts)
 CONNECTOR_DIR = REPO / "sdv" / "connector"
 
 sys.dont_write_bytecode = True
@@ -418,6 +499,7 @@ sys.path.insert(0, str(HERE))
 import attribution as attr  # noqa: E402
 import bundle as bd  # noqa: E402
 import replaycheck as rc  # noqa: E402
+import routecheck  # noqa: E402
 
 GEN = Path(os.environ.get("SDV_GEN", str(REPO / "sdv-out" / "gen"))).expanduser()
 RECORDING_DIR = Path(os.environ.get("SDV_RECORDING", "~/sdv-recordings/20260930-sigsim-1")).expanduser()
@@ -454,6 +536,13 @@ NOT_JUDGED = rc.NOT_JUDGED                    # how a record names the light gat
 HAZARD_WINDOW_NOTE = ("not judged: a carla-autoware or carla10-autoware recording's trip scripts no hard brake, so no window is "
                       "derived; the gates are the values, the listeners, the same behaviour (exit-test), the bus frames (vcan), the "
                       "bridge's result (with one) and the run header's checks")
+# A marked sigsim recording (module docstring, A MARKED SIGSIM RECORDING): the manifest line's marker, its one
+# value, and the note its verdict gives in HAZARD_WINDOW_NOTE's place
+HAZARD_WINDOW_PARAM = "hazard_window"
+HAZARD_WINDOW_NONE = "none"
+MARKED_WINDOW_NOTE = ("not judged: a sigsim recording whose manifest line marks it source.params.hazard_window \"none\" scripts no "
+                      "hard brake, so no window is derived; the gates are the values, the listeners, the same behaviour (exit-test), "
+                      "the bus frames (vcan), the bridge's result (with one) and the run header's checks")
 NO_SEED_FROM = "none: a carla-autoware recording has no seed (sdv/carla/encode010.py writes none) and none is read"
 # A carla10-autoware recording (module docstring, A CARLA10-AUTOWARE RECORDING; SDV Phase 9): the run type and the
 # modules that encode one (sdv/carla10/encode10.py's ENCODER_MODULES, held equal by tests/test_sdv_stack.py). The passive run
@@ -465,8 +554,32 @@ PASSIVE_ENCODER_MODULES = {CARLA_AUTOWARE: CARLA010_ENCODER_MODULES, CARLA10_AUT
 PASSIVE_ENCODERS = {rt: mods[0] for rt, mods in PASSIVE_ENCODER_MODULES.items()}
 PASSIVE_RUN_TYPES = tuple(PASSIVE_ENCODER_MODULES)
 HOST_ROLE_ENV = "SDV_HOST_ROLE"               # the run's host role (module docstring, HOST ROLE)
-HOST_ROLES = ("pc", "a1-metal", "c7g-metal", "orin")   # attribution-table: a role, never a hostname
+# attribution-table: a role, never a hostname. A literal: drill.py reads it from this source (ast.literal_eval), and
+# sdv/ota/ota_lite.py and its manifest schema hold copies (a test keeps the four one list).
+HOST_ROLES = ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux")
 DEFAULT_HOST_ROLE = "pc"
+# The OTA cloud gate's host (module docstring, HOST ROLE), a non-metal c7g instance; one of HOST_ROLES.
+CLOUD_GATE_ROLE = "c7g-vm"
+STACK_ROLES = HOST_ROLES                               # what SDV_HOST_ROLE may name
+CLOUD_GATE_NO_GUEST = ("SDV_HOST_ROLE=c7g-vm (a non-metal c7g instance: no /dev/kvm) boots no guest: --monitor guest and the "
+                       "guest's host, console and image are refused")
+CLOUD_GATE_NO_BRIDGE = ("SDV_HOST_ROLE=c7g-vm runs the OTA cloud gate's CPU containers only: no bridge and no vss monitor of "
+                        "either kind, so --bridge none alone")
+CLOUD_GATE_NO_CONNECTOR = ("SDV_HOST_ROLE=c7g-vm takes no twin connector: the cloud gate's host has no device identity and "
+                           "sends nothing up")
+CLOUD_GATE_LOADED_ONLY = ("SDV_HOST_ROLE=c7g-vm takes images by their pinned IDs only, --images loaded (the upstream ones pulled "
+                          "by index digest and the local ones loaded from the upload bundle before the run): --images build "
+                          "pulls and builds, and is refused here")
+CLOUD_GATE_NO_HOOK = ("SDV_AFTER_START is refused on SDV_HOST_ROLE=c7g-vm: it re-pins QEMU's threads, and the cloud gate's "
+                      "host runs no QEMU")
+# The cloud ADAS host (module docstring, HOST ROLE), a non-metal g5g instance; native and remote mode only.
+ADAS_CLOUD_ROLE = "g5g-vm"
+ADAS_CLOUD_NO_GUEST = ("SDV_HOST_ROLE=g5g-vm (the cloud ADAS host, a non-metal g5g instance: no /dev/kvm) boots no guest: its "
+                       "monitor is native on the instance or remote (--monitor remote, a monitor on another host across the VPC "
+                       "route); --monitor guest and the guest's host, console and image are refused")
+ADAS_CLOUD_NO_CONNECTOR = ("SDV_HOST_ROLE=g5g-vm takes no twin connector: the cloud ADAS host's claims and verdicts stay on the "
+                           "test instance, and nothing is sent up from it")
+GUEST_OPTION_KEYS = ("guest_host", "guest_console", "guest_image")    # up's guest options, as argparse names them
 # Placement (module docstring, PLACEMENT; SDV Phase 5 WP1, plan 3.7).
 CPUSET_ENV = "SDV_CONTAINER_CPUSET"           # a CPU list N[,N...]: --cpuset-cpus on every container; required on orin
 AFTER_START_ENV = "SDV_AFTER_START"           # a command line (shlex, never a shell) run after each container start
@@ -505,22 +618,25 @@ BRIDGE_MODES = ("none", "broker", "can", "replay")
 REPLAY_BRIDGE_MODES = ("none", "broker")
 BRIDGE_NOTES = {
     "none": None,
-    "broker": "broker mode over the vcan feed with the native vss monitor (WP8; WP10's step-3 runs); a functional mode: no "
+    "broker": "broker mode over the vcan feed with the native vss monitor; a functional mode: no "
               "timing, not the guest",
-    "can": "can mode on vcan0 (the bridge's SocketCAN adapter, no databroker; Phase 2 step 3, WP10) with the native vss monitor; "
+    "can": "can mode on vcan0 (the bridge's SocketCAN adapter, no databroker) with the native vss monitor; "
            "bypasses the VSS API; a functional mode: no timing, not the guest",
-    "replay": "replay mode (the bridge reads the recording itself, no databroker; Phase 2 step 3, WP10) with the native vss monitor; "
+    "replay": "replay mode (the bridge reads the recording itself, no databroker) with the native vss monitor; "
               "bypasses the VSS API; a functional mode: no timing, not the guest",
 }
-# Guest mode's wording (SDV Phase 3 WP2): the same bridge modes, judged by the QNX guest's vss monitor over br0.
+# Guest mode's wording: the same bridge modes, judged by the QNX guest's vss monitor over br0.
 BRIDGE_NOTES_GUEST = {
-    "broker": "broker mode over the vcan feed, judged by the QNX guest's vss monitor over br0 (SDV Phase 3 WP2); a functional mode: "
+    "broker": "broker mode over the vcan feed, judged by the QNX guest's vss monitor over br0; a functional mode: "
               "no timing",
-    "can": "can mode on vcan0 (the bridge's SocketCAN adapter, no databroker), judged by the QNX guest's vss monitor over br0 (SDV "
-           "Phase 3 WP2); bypasses the VSS API; a functional mode: no timing",
-    "replay": "replay mode (the bridge reads the recording itself, no databroker), judged by the QNX guest's vss monitor over br0 (SDV "
-              "Phase 3 WP2); bypasses the VSS API; a functional mode: no timing",
+    "can": "can mode on vcan0 (the bridge's SocketCAN adapter, no databroker), judged by the QNX guest's vss monitor over br0; "
+           "bypasses the VSS API; a functional mode: no timing",
+    "replay": "replay mode (the bridge reads the recording itself, no databroker), judged by the QNX guest's vss monitor over br0; "
+              "bypasses the VSS API; a functional mode: no timing",
 }
+# Remote mode's wording: broker mode only, judged by a monitor on another machine over a wired route.
+BRIDGE_NOTE_REMOTE = ("broker mode over the vcan feed, judged by a vss monitor on another machine (--monitor remote) over a "
+                      "wired route, its verdicts read back from the bridge's reply log; a functional mode: no timing")
 BRIDGE_CONTAINER = "sdv-stack-bridge" + SUFFIX
 # The twin connector (module docstring, twin-connector; SDV Phase 4 WP3). Not in NAMES: the six of Phase 1 stay six.
 CONNECTOR = "twin-connector"                  # component class: platform. A reader: no row in the attribution table
@@ -531,19 +647,26 @@ DEVICE_DIR_ENV = "SDV_DEVICE_DIR"             # the device directory: the key, t
 CONNECTOR_ENV_FILE = "connector.env"          # in the device directory: the endpoint and the two names, for --env-file
 # The connector's three mounts and no other: where each lies in the container.
 CONNECTOR_MOUNTS = {"spool": "/run/sdv-local/spool/v1", "status": "/run/sdv-local/status/v1", "device": "/run/sdv-local/device"}
+# The cockpit agent's two hand-off directories (module docstring, COCKPIT): optional, beside the three, never one of them.
+COCKPIT_MOUNTS = {"report": "/run/sdv-local/cockpit/report", "desired": "/run/sdv-local/cockpit/desired"}
 CONNECTOR_LABELS = ("sdv.twin.allowlist_version", "sdv.twin.allowlist_digest", "sdv.twin.catalogue_sha256")
 CONNECTOR_STOP_S = 30      # its stop's grace (a design value): the last flush is two publishes, each waited for (sdv/connector/limits.py)
-CONNECTOR_EXITS = {0: "stopped", 1: "the uplink could not be opened", 2: "it could not be put together (a setting, a file, a part of the build)",
-                   3: "an error nobody expected", 4: "its start was refused by its own start stamp"}
+CONNECTOR_EXITS: Dict[Optional[int], str] = {          # read with the exit code or None (a state that holds no number)
+    0: "stopped", 1: "the uplink could not be opened", 2: "it could not be put together (a setting, a file, a part of the build)",
+    3: "an error nobody expected", 4: "its start was refused by its own start stamp"}
 STATE_ENV = "SDV_STATE"                       # the host's state directory: what must outlive a run directory
 STATE = Path(os.environ.get(STATE_ENV, "~/.local/state/sdv-local")).expanduser()
 CONNECTOR_NEEDS_VCAN = ("--connector needs --feed vcan: the dumpfile feed's namespace holds loopback only, so a connector there "
                         "could read the databroker but never reach its far end; the vcan feed puts every container in the host's "
                         "namespace")
-CONNECTOR_NOT_WITH_GUEST = ("--connector is refused with the guest monitor mode: nothing the QNX monitor produces goes to the cloud "
-                            "(owner decision S11), and this stack refuses a connector beside its guest monitor mode")
-CONNECTOR_NOT_LOADED = ("--connector is refused with --images loaded: an aarch64 host's connector is Phase 5's (its arm64 image is "
-                        "pinned in images.json, connector.arm64)")
+CONNECTOR_NOT_WITH_GUEST = ("--connector is refused with the guest monitor mode: nothing the QNX monitor produces goes to the cloud, "
+                            "and this stack refuses a connector beside its guest monitor mode")
+CONNECTOR_NOT_WITH_REMOTE = ("--connector is refused with the remote monitor mode: nothing the QNX monitor produces goes to the cloud, "
+                             "and this stack refuses a connector beside its remote monitor mode")
+CONNECTOR_NOT_LOADED = ("--connector with --images loaded is the Orin's alone (SDV_HOST_ROLE=orin, for the cloud twin: the arm64 "
+                        "image by its pin, images.json connector.arm64, loaded from the Orin's deploy set); refused on this host role")
+CONNECTOR_LOADED_NEEDS_NO_BRIDGE = ("--connector with --images loaded runs with --bridge none alone: the Orin's connector run (for the cloud "
+                                    "twin) starts no bridge and no monitor beside the connector")
 # SDV Phase 6 WP2 (module docstring, APP, HOST SPOOL AND STATUS, TWIN CONTROL; Phase 6 spec 2.2 and 2.7).
 APP_MODES = ("stack", "external")             # up --app: this run starts the app (Phase 1's way), or something outside the stack does
 APP_NOTES = {
@@ -562,6 +685,11 @@ HOST_DIRS_NEED_EXTERNAL_APP = ("%s and %s are taken only by up --app external --
                                "to the updater, which starts its app outside the stack, and a run that starts the stack's own app "
                                "(replay --connector, up --connector) would put a second app on the same databroker beside the one it "
                                "judges; unset both for this run" % (SPOOL_DIR_ENV, STATUS_DIR_ENV))
+COCKPIT_REPORT_ENV = "SDV_COCKPIT_REPORT_DIR"     # the cockpit agent's report directory, read-only in the connector
+COCKPIT_DESIRED_ENV = "SDV_COCKPIT_DESIRED_DIR"   # the directory the connector writes desired.json into
+COCKPIT_DOWNLINK_ENV = "SDV_COCKPIT_DOWNLINK"     # "1": the connector's own downlink switch on; unset, empty or "0": off
+COCKPIT_NEEDS_EXTERNAL_APP = ("%s, %s and %s are taken only by up --app external --connector, as %s is: unset them for this run"
+                              % (COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV, COCKPIT_DOWNLINK_ENV, SPOOL_DIR_ENV))
 TWIN_CONTROL_ENV = "SDV_TWIN_CONTROL_MARKER"  # the twin-control marker's path: while it exists no bridge starts (owner decision D11)
 TWIN_CONTROL_MARKER = "/run/sdv-local/twin-control"
 TWIN_CONTROL_REFUSAL = ("a run with a bridge is refused while the twin-control marker exists (%s, by default %s): in that mode no "
@@ -571,9 +699,23 @@ _SHA256_ID = re.compile(r"sha256:[0-9a-f]{64}")
 SAVE_BLOB_LIMIT = 4 << 20                     # a save stream's blobs kept to read a manifest and its config (sdv/arm64/arm64.py's bound)
 A64SCAN_FILE = REPO / "sdv" / "arm64" / "a64scan.py"     # the save stream's manifest and config reader (standard library only)
 BRIDGE_IMAGE_ENV = "SDV_BRIDGE_IMAGE"         # the bridge image's ID (sdv/bridge/build_image.py prints it)
+# BRIDGE IMPL: which claim bridge a broker run starts. py, the default, is the Python bridge
+# (SDV_BRIDGE_IMAGE, images.json bridge); cpp is the C++ bridge sdv-claim-bridge (sdv/cpp/bridge), broker mode only, its image
+# by ID in SDV_BRIDGECPP_IMAGE (sdv/cpp/bridge/build_bridge.py image prints it; images.json bridgecpp). Both take the same
+# command line, mounts and run header, so start() is the same for either; the run manifest names the impl and the image.
+BRIDGE_IMPLS = ("py", "cpp")
+BRIDGECPP_IMAGE_ENV = "SDV_BRIDGECPP_IMAGE"
+# What tells the C++ bridge's image from the Python one's (both carry the same three kind 4 labels): its entrypoint, the
+# binary, and its sdv.cpp labels, the binary's sources digest and sha256 (sdv/cpp/bridge/Dockerfile); with --images loaded
+# the binary label must be the pin's binary_sha256 (images.json bridgecpp.arm64, the deployed binary).
+BRIDGECPP_ENTRYPOINT = ["/app/bin/sdv-claim-bridge"]
+BRIDGECPP_SOURCES_LABEL, BRIDGECPP_BINARY_LABEL = "sdv.cpp.sources_sha256", "sdv.cpp.binary_sha256"
+BRIDGE_IMPL_NEEDS_BROKER = "--bridge-impl cpp needs --bridge broker: it chooses which claim bridge a broker run starts"
+BRIDGE_IMPL_BROKER_ONLY = ("--bridge-impl cpp runs broker mode only: bridge mode %r is the Python bridge's "
+                           "(--bridge-impl py)")
 BRIDGE_SCRIPT = "bridge-script.json"          # a step-3 run's script of control calls (step3.py), in its replay directory
 LOCK_IN_CONTAINER = "/run/lock/sdv-scenario.lock"     # the bridge image's designated lock path (sdv/bridge/Dockerfile)
-# The kind 4 svc monitor (wire spec 13: :7160, deadline 500 ms; :7161 is the stamp port, never the stack's).
+# The kind 4 svc monitor (:7160, deadline 500 ms; :7161 is the stamp port, never the stack's).
 MONITOR_PORT = 7160
 MONITOR_DEADLINE_MS = 500
 MONITOR_EXT_KINDS = "0x10"                    # the vss build (build-monitor-native.sh, monitor.c)
@@ -582,6 +724,25 @@ MONITOR_BIN = "monitor-vss"                   # in <run>/bin/, never the script'
 # guest's (SDV Phase 3 WP2), reached over br0 and started by the guest image itself.
 MONITOR_MODES = ("native", "guest")
 LOCAL_MONITOR_HOST = "127.0.0.1"              # native mode: the bridge reaches the native monitor on the host's loopback
+# Remote mode (module docstring, REMOTE MONITOR): the stack's replay and prepare take a third mode, a monitor on another machine.
+# MONITOR_MODES stays the two step3.py and up take as their --monitor choices.
+STACK_MONITOR_MODES = MONITOR_MODES + ("remote",)
+REMOTE_ROLES = ("pc", "orin", "g5g-vm")       # the roles that run remote mode
+REMOTE_ROLE_REFUSAL = "%s=%%s: --monitor remote runs on %s only" % (HOST_ROLE_ENV, ", ".join(REMOTE_ROLES))
+REMOTE_FILE_ENV = "SDV_REMOTE_MONITOR_FILE"   # the file that holds the remote monitor's address
+REMOTE_ADDR_KEY = "REMOTE_MONITOR_ADDR"       # its key there; never read from the environment, never typed
+REMOTE_HOST_WORDS = "remote (%s %s)" % (REMOTE_FILE_ENV, REMOTE_ADDR_KEY)
+REMOTE_NEEDS_BROKER = ("--monitor remote needs --bridge broker: the remote monitor judges the broker bridge's claims, and --bridge "
+                       "none, can and replay are refused beside it")
+REMOTE_IMAGE_NOT_REMOTE = "--remote-image-name and --remote-image-sha256 are remote mode's (--monitor remote), not the %s monitor's"
+REMOTE_GUEST_OPTIONS = "the guest's host, console and image are guest mode's (--monitor guest), not the remote monitor's"
+REMOTE_NOTE = ("a monitor on another machine, judged by the bridge's reply log; nothing built or started here; a functional mode: no "
+               "timing")
+REMOTE_CONSOLE_NOTE = "console: remote, not on this host: the remote monitor's liveness lines are judged where it runs, never here"
+REPLAY_NOT_GUEST = "stack.py's replay runs the native vss monitor only; guest mode is step3.py's (--monitor guest)"
+_REMOTE_IMAGE_NAME = re.compile(r"[A-Za-z0-9._-]+\Z")
+_REMOTE_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+SYS_NET = Path("/sys/class/net")
 # What starts the guest's monitor as `7160 svc 500`, by the image's file name: the build file that made it (ifs-vss.bin
 # Phase 2's, ifs-vss-carla.bin plan carla's, spec-2 2.3; ifs-ctl.bin Phase 8 WP5's, whose :7160 runs the ctl build,
 # kind 4 judged by the vss build's code, spec-2 2.1; ifs-ctl-p5.bin WP9 WP9c's, ifs-ctl.bin's twin whose monitor
@@ -1247,6 +1408,22 @@ def is_passive(run_type: Any) -> bool:
     return isinstance(run_type, str) and run_type in PASSIVE_RUN_TYPES
 
 
+def is_marked(line: Dict[str, Any]) -> bool:
+    """Whether a manifest line marks its recording as one with no hazard window (module docstring, A MARKED SIGSIM
+    RECORDING): source.params.hazard_window present with its one value "none", on a sigsim line. A line without the key
+    is not marked. Refused: the key with any other value, and the key on a line whose generator is not sigsim."""
+    source = line.get("source") if isinstance(line, dict) else None
+    if not isinstance(source, dict) or not isinstance(source.get("params"), dict) or HAZARD_WINDOW_PARAM not in source["params"]:
+        return False
+    value = source["params"][HAZARD_WINDOW_PARAM]
+    if not isinstance(value, str) or value != HAZARD_WINDOW_NONE:
+        raise StackError("the manifest line's source.params.%s %r: its one value is %r" % (HAZARD_WINDOW_PARAM, value, HAZARD_WINDOW_NONE))
+    if source.get("generator") != "sigsim":
+        raise StackError("the manifest line's source.params.%s: only a sigsim recording's manifest line carries it, this one's "
+                         "generator is %r" % (HAZARD_WINDOW_PARAM, source.get("generator")))
+    return True
+
+
 def no_seed_from(run_type: str = CARLA_AUTOWARE) -> str:
     """The run manifest's seed_from for a passive run type: its encoder writes no seed (NO_SEED_FROM is carla-autoware's)."""
     return "none: a %s recording has no seed (%s writes none) and none is read" % (run_type, PASSIVE_ENCODERS[run_type])
@@ -1272,12 +1449,29 @@ def passive_summary(rec_dir: Path, raw: bytes, summary: Dict[str, Any], trip: Di
     looked for: the trip is the drive Autoware made, and no window is derived from it (hard_brake_ms None)."""
     if summary.get("name") != line["name"]:
         raise StackError("summary.json does not describe this recording: name %r, the manifest line's %r" % (summary.get("name"), line["name"]))
-    segs = trip["segments"]
+    check_segments_form(trip["segments"])
+    return {"path": str(rec_dir / "summary.json"), "sha256": hashlib.sha256(raw).hexdigest(), "trip": trip, "hard_brake_ms": None}
+
+
+def check_segments_form(segs: List[Any]) -> None:
+    """A trip's segments, for a recording whose window is not derived from them (passive_summary, marked_summary): a list of
+    [name, start_ms, end_ms] with at least one segment, each with 0 <= start_ms <= end_ms (the log's clock starts at 0)."""
     if not segs or not all(isinstance(s, list) and len(s) == 3 and isinstance(s[0], str)
                            and all(isinstance(x, int) and not isinstance(x, bool) for x in s[1:]) and 0 <= s[1] <= s[2]
                            for s in segs):
         raise StackError("summary.json: trip.segments is not a list of [name, start_ms, end_ms] with 0 <= start_ms <= end_ms and at "
                          "least one segment: %r" % (segs[:3],))
+
+
+def marked_summary(rec_dir: Path, raw: bytes, trip: Dict[str, Any]) -> Dict[str, Any]:
+    """recording_summary's end for a marked sigsim recording (module docstring, A MARKED SIGSIM RECORDING), once its name and
+    seed have been checked: well-formed segments (check_segments_form) and no 'hard brake' among them, so the marker cannot
+    hide one. No window is derived from it (hard_brake_ms None)."""
+    check_segments_form(trip["segments"])
+    hard = [s for s in trip["segments"] if s[0] == rc.HARD_BRAKE_LABEL]
+    if hard:
+        raise StackError("summary.json: the recording's manifest line marks it source.params.%s %r, yet its trip holds %d %r "
+                         "segment(s): the marker cannot hide one" % (HAZARD_WINDOW_PARAM, HAZARD_WINDOW_NONE, len(hard), rc.HARD_BRAKE_LABEL))
     return {"path": str(rec_dir / "summary.json"), "sha256": hashlib.sha256(raw).hexdigest(), "trip": trip, "hard_brake_ms": None}
 
 
@@ -1286,7 +1480,9 @@ def recording_summary(rec_dir: Path, line: Dict[str, Any]) -> Dict[str, Any]:
     (trip.segments is what the windows are derived from) must be the manifest line's -- same name,
     same seed -- and have exactly one hard-brake segment. Its message counts are checked against
     the decoded log by check_summary_counts once the log is decoded. A carla-autoware or carla10-autoware
-    recording's is read by passive_summary instead: no seed, no hard brake."""
+    recording's is read by passive_summary instead: no seed, no hard brake. A marked sigsim recording's (is_marked) has its
+    name and seed checked as any sigsim one's, then marked_summary: no hard brake, and none allowed."""
+    marked = is_marked(line)
     raw = _read_recording_file(rec_dir, "summary.json")
     try:
         summary = json.loads(raw.decode("utf-8"))
@@ -1308,6 +1504,8 @@ def recording_summary(rec_dir: Path, line: Dict[str, Any]) -> Dict[str, Any]:
             trip["params"].get("seed") if isinstance(trip["params"], dict) else trip["params"], seed))
     if problems:
         raise StackError("summary.json does not describe this recording: " + "; ".join(problems))
+    if marked:
+        return marked_summary(rec_dir, raw, trip)
     try:
         start, end = rc.hard_brake_segment(trip)
     except (ValueError, KeyError, IndexError, TypeError) as exc:      # no hard brake, or a segment that is not [name, start, end]
@@ -1638,14 +1836,15 @@ BROKER_NEEDS_VCAN = ("--bridge broker needs --feed vcan: the dumpfile feed runs 
                      "container in its namespace, where the bridge could never reach the monitor on the host's :%d" % MONITOR_PORT)
 VSS_MONITOR = "vss-monitor-native"            # the native vss monitor's entry in the run manifest's components
 VSS_MONITOR_GUEST = "vss-monitor-guest"       # guest mode's entry: the QNX guest's vss monitor (SDV Phase 3 WP2)
+VSS_MONITOR_REMOTE = "vss-monitor-remote"     # remote mode's entry: a monitor on another machine
 
 
 def host_role() -> str:
-    """The run's host role (module docstring, HOST ROLE): SDV_HOST_ROLE, one of HOST_ROLES, pc when unset. Any other value
-    is refused."""
+    """The run's host role (module docstring, HOST ROLE): SDV_HOST_ROLE, one of STACK_ROLES (HOST_ROLES, the cloud
+    gate's c7g-vm included), pc when unset. Any other value is refused."""
     role = os.environ.get(HOST_ROLE_ENV, DEFAULT_HOST_ROLE)
-    if role not in HOST_ROLES:
-        raise StackError("%s=%r: one of %s (a role, never a hostname)" % (HOST_ROLE_ENV, role, ", ".join(HOST_ROLES)))
+    if role not in STACK_ROLES:
+        raise StackError("%s=%r: one of %s (a role, never a hostname)" % (HOST_ROLE_ENV, role, ", ".join(STACK_ROLES)))
     return role
 
 
@@ -1690,6 +1889,8 @@ def after_start_argv(role: str) -> Optional[List[str]]:
             raise StackError("%s=orin needs %s beside either monitor, the command run after each container start that re-pins "
                              "QEMU's threads and reads them back (plan 3.7)" % (HOST_ROLE_ENV, AFTER_START_ENV))
         return None
+    if role == CLOUD_GATE_ROLE:            # set at all, a value of any form: the cloud gate's host runs no QEMU
+        raise StackError(CLOUD_GATE_NO_HOOK)
     try:
         argv = shlex.split(raw)
     except ValueError as exc:
@@ -1826,17 +2027,23 @@ def guest_problems(host: Optional[str], console: Optional[Any], image: Optional[
 
 
 def monitor_mode(ctx: Any) -> str:
-    """native or guest (MONITOR_MODES); a context that names none is native."""
+    """native, guest or remote (STACK_MONITOR_MODES); a context that names none is native."""
     return getattr(ctx, "monitor_mode", "native")
 
 
 def monitor_host(ctx: Any) -> str:
-    """Where the bridge reaches the vss monitor (its --host): the guest's address in guest mode, else the loopback."""
+    """Where the bridge reaches the vss monitor (its --host): the file's address in remote mode, the guest's address in
+    guest mode, else the loopback."""
+    if monitor_mode(ctx) == "remote":
+        return str(ctx.remote["addr"])
     return str(ctx.guest["host"]) if monitor_mode(ctx) == "guest" else LOCAL_MONITOR_HOST
 
 
 def monitor_component(ctx: Any) -> Dict[str, Any]:
-    """The run manifest's component of the vss monitor that judges the run: the guest's, or the native build's."""
+    """The run manifest's component of the vss monitor that judges the run: the remote one's, the guest's, or the native
+    build's."""
+    if monitor_mode(ctx) == "remote":
+        return ctx.components[VSS_MONITOR_REMOTE]
     return ctx.components[VSS_MONITOR_GUEST if monitor_mode(ctx) == "guest" else VSS_MONITOR]
 
 
@@ -1856,6 +2063,121 @@ def guest_component(guest: Dict[str, Any]) -> Dict[str, Any]:
 def guest_info(ctx: Any) -> Dict[str, Any]:
     """A run's record of the monitor it did not start (guest mode): where the bridge reaches it."""
     return {"form": "guest", "host": str(ctx.guest["host"]), "port": MONITOR_PORT}
+
+
+# --- remote mode (module docstring, REMOTE MONITOR) ------------------------------------------------------------
+
+def read_remote_addr() -> str:
+    """REMOTE_MONITOR_ADDR's value in the file SDV_REMOTE_MONITOR_FILE names (KEY=VALUE lines; blank lines and # comments
+    skipped; the key once). Never read from the environment. Each refusal names the variable or the key, never a value."""
+    name = os.environ.get(REMOTE_FILE_ENV)
+    if not name:
+        raise StackError("%s is not set: remote mode reads the monitor's address from that file (key %s), never from the command "
+                         "line" % (REMOTE_FILE_ENV, REMOTE_ADDR_KEY))
+    try:
+        text = Path(name).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise StackError("%s names no file that can be read" % REMOTE_FILE_ENV) from None
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == REMOTE_ADDR_KEY:
+            found.append(value.strip())
+    if not found:
+        raise StackError("%s holds no %s line" % (REMOTE_FILE_ENV, REMOTE_ADDR_KEY))
+    if len(found) > 1:
+        raise StackError("%s holds %s more than once" % (REMOTE_FILE_ENV, REMOTE_ADDR_KEY))
+    return found[0]
+
+
+def check_remote_addr(addr: str) -> None:
+    """Refuses an address that is not IPv4, is loopback, unspecified, multicast or link-local, or is one of this host's own
+    addresses (on every role), and a host whose own addresses cannot be read. The address is never echoed."""
+    try:
+        a = ipaddress.IPv4Address(addr)
+    except ValueError:
+        raise StackError("%s is not an IPv4 address" % REMOTE_ADDR_KEY) from None
+    if a.is_loopback or a.is_unspecified or a.is_multicast or a.is_link_local:
+        raise StackError("%s is a loopback, unspecified, multicast or link-local address: the remote monitor is another machine, "
+                         "reached over a wire" % REMOTE_ADDR_KEY)
+    local = host_is_local(str(a))
+    if local:
+        raise StackError("%s is one of this host's own addresses: the remote monitor is never this host, and what listens here "
+                         "would judge the run" % REMOTE_ADDR_KEY)
+    if local is None:
+        raise StackError("this host's own addresses cannot be read (ip -j -4 addr show): remote mode refuses a monitor it cannot "
+                         "tell from this host")
+
+
+def ip_route(argv: Sequence[str], timeout: float) -> Tuple[int, str]:
+    """`ip -j route get` for the route check (routecheck.run_query); a test replaces it."""
+    return routecheck.run_query(argv, timeout)
+
+
+def route_check(addr: str, role: str) -> Dict[str, Any]:
+    """routecheck.route_check on this host (ip_route, SYS_NET) for role: {"dev", "dev_wired", "on_link"}, or StackError
+    naming the check, never the address."""
+    try:
+        return routecheck.route_check(ip_route, "ip", addr, SYS_NET, role)
+    except routecheck.RouteRefused as exc:
+        raise StackError(str(exc)) from None
+
+
+def remote_setup(role: str, bridge: str, connector: bool, guest_opts: Tuple[Any, Any, Any], image_name: Optional[str],
+                 image_sha256: Optional[str]) -> Dict[str, Any]:
+    """Remote mode's refusals, in this order: the role, the bridge mode, the connector, the guest options,
+    the declared image, the file and its key, the address, this host's own addresses, the route. Returns the run's remote
+    record: the address (kept in memory, written to no file of the stack's), the route's result and the declared image."""
+    if role not in REMOTE_ROLES:
+        raise StackError(REMOTE_ROLE_REFUSAL % role)
+    if bridge != "broker":
+        raise StackError(REMOTE_NEEDS_BROKER)
+    if connector:
+        raise StackError(CONNECTOR_NOT_WITH_REMOTE)
+    if guest_opts != (None, None, None):
+        raise StackError(REMOTE_GUEST_OPTIONS)
+    if image_name is None or image_sha256 is None:
+        raise StackError("remote mode needs both --remote-image-name and --remote-image-sha256: the image the remote monitor runs, "
+                         "declared (recorded, not read: it is on another machine)")
+    if not _REMOTE_IMAGE_NAME.match(image_name) or image_name in (".", ".."):
+        raise StackError("--remote-image-name is not an image's file name (letters, digits, '.', '_' and '-', no directory)")
+    if not _REMOTE_SHA256.match(image_sha256):
+        raise StackError("--remote-image-sha256 is not 64 lowercase hexadecimal digits")
+    addr = read_remote_addr()
+    check_remote_addr(addr)
+    return {"addr": addr, "route": route_check(addr, role), "image": image_name, "sha256": image_sha256}
+
+
+def remote_component(remote: Dict[str, Any]) -> Dict[str, Any]:
+    """Remote mode's component (nothing built): the host by its key, never its value; of the route only whether its device
+    is wired and whether it is on-link; the port and arguments the remote image starts its monitor with; the image as
+    declared."""
+    return {"class": "platform", "form": "remote", "host": REMOTE_HOST_WORDS,
+            "route": {"dev_wired": bool(remote["route"]["dev_wired"]), "on_link": bool(remote["route"]["on_link"])},
+            "port": MONITOR_PORT, "run_as": "%d svc %d" % (MONITOR_PORT, MONITOR_DEADLINE_MS),
+            "image": remote["image"], "sha256": remote["sha256"],
+            "declared": "--remote-image-name and --remote-image-sha256 as given: recorded, not read (the image is on another machine)",
+            "note": REMOTE_NOTE}
+
+
+def remote_info() -> Dict[str, Any]:
+    """A remote run's record of the monitor it did not start: no host, no route."""
+    return {"form": "remote", "port": MONITOR_PORT}
+
+
+def remote_route(before: Optional[Dict[str, Any]], after: Any, connects: Any) -> Dict[str, Any]:
+    """The remote_route gate: the route check's result after the bridge stops equal to the one before it (wired, on-link
+    or not, the same device) and one bridge connect. No device name is kept: only whether each held."""
+    after_ok = isinstance(after, dict)
+    same = (isinstance(before, dict) and after_ok and before.get("dev") == after.get("dev")
+            and before.get("dev_wired") is True and after.get("dev_wired") is True and before.get("on_link") == after.get("on_link"))
+    return {"ok": bool(same and connects == 1), "after_refused": not after_ok, "same_device": bool(
+        isinstance(before, dict) and after_ok and before.get("dev") == after.get("dev")),
+        "dev_wired": bool(after_ok and after.get("dev_wired") is True), "on_link": bool(after_ok and after.get("on_link")),
+        "connects": connects}
 
 
 def bridge_core() -> Any:
@@ -1930,6 +2252,9 @@ def bridge_image(contract: Any, dbc_sha: str, pin: Optional[Dict[str, str]] = No
     if info.get("Id") != ref:
         raise StackError("%s names %s, whose image ID is %s" % (BRIDGE_IMAGE_ENV, ref, info.get("Id")))
     labels = (info.get("Config") or {}).get("Labels") or {}
+    if BRIDGECPP_SOURCES_LABEL in labels:          # BRIDGE IMPL: both carry the kind 4 labels, only the C++ image this one
+        raise StackError("%s names %s, which is the C++ claim bridge's image (its %s label): --bridge-impl cpp runs it, "
+                         "with %s" % (BRIDGE_IMAGE_ENV, ref, BRIDGECPP_SOURCES_LABEL, BRIDGECPP_IMAGE_ENV))
     want = {"sdv.kind4.catalog_digest": "0x%08X" % contract.CATALOG_DIGEST, "sdv.kind4.contract_sha256": sha256_file(GEN / "vss_contract.py"),
             "sdv.kind4.dbc_sha256": dbc_sha}
     wrong = {k: {"image": labels.get(k), "this_run": v} for k, v in want.items() if labels.get(k) != v}
@@ -1941,6 +2266,64 @@ def bridge_image(contract: Any, dbc_sha: str, pin: Optional[Dict[str, str]] = No
                 "pull": {"via": "loaded", "pin": "images.json bridge.arm64", "built_by": "sdv/bridge/build_image.py --arch arm64"}}
     return {"class": "platform", "form": "container", "image_id": ref, "labels": want, "tag": (info.get("RepoTags") or [None])[0],
             "pull": {"via": "local-build", "built_by": "sdv/bridge/build_image.py"}}
+
+
+def bridgecpp_image(contract: Any, dbc_sha: str, pin: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """The C++ bridge's image (BRIDGE IMPL), as bridge_image() takes the Python bridge's: SDV_BRIDGECPP_IMAGE by ID only, its
+    three kind 4 labels this generation's (sdv/cpp/bridge/build_bridge.py sets them as the Python image's), its entrypoint
+    the binary and its sdv.cpp.sources_sha256 label 64 hex (what the Python image has not), and with pin (--images loaded:
+    images.json bridgecpp.arm64) that pin, present by its ID as linux/arm64, its sdv.cpp labels the pin's sources_sha256 and
+    binary_sha256 (the deployed binary)."""
+    ref = os.environ.get(BRIDGECPP_IMAGE_ENV, "")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", ref):
+        raise StackError("--bridge-impl cpp needs the C++ claim bridge image by ID: set %s to sha256:<64 hex> "
+                         "(sdv/cpp/bridge/build_bridge.py image prints it); got %r" % (BRIDGECPP_IMAGE_ENV, ref))
+    if pin is not None:
+        if ref != pin["id"]:
+            raise StackError("%s names %s; --images loaded runs the C++ bridge's arm64 pin %s (images.json bridgecpp.arm64)" % (
+                BRIDGECPP_IMAGE_ENV, ref, pin["id"]))
+        found, why = inspect_image(ref)
+        bad = bd.loaded_problems(bd.BRIDGECPP, pin, found, why, {BRIDGECPP_SOURCES_LABEL: pin.get("sources_sha256", ""),
+                                                                  BRIDGECPP_BINARY_LABEL: pin.get("binary_sha256", "")})
+        if bad or found is None:
+            raise StackError("--images loaded: " + "; ".join(bad))
+        info = found
+    else:
+        info = json.loads(docker("image", "inspect", ref).stdout)[0]
+    if info.get("Id") != ref:
+        raise StackError("%s names %s, whose image ID is %s" % (BRIDGECPP_IMAGE_ENV, ref, info.get("Id")))
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    want = {"sdv.kind4.catalog_digest": "0x%08X" % contract.CATALOG_DIGEST, "sdv.kind4.contract_sha256": sha256_file(GEN / "vss_contract.py"),
+            "sdv.kind4.dbc_sha256": dbc_sha}
+    wrong = {k: {"image": labels.get(k), "this_run": v} for k, v in want.items() if labels.get(k) != v}
+    if wrong:
+        raise StackError("the C++ bridge image %s was built from another generation (rebuild it with sdv/cpp/bridge/build_bridge.py "
+                         "image): %s" % (ref, wrong))
+    entrypoint = (info.get("Config") or {}).get("Entrypoint")
+    if entrypoint != BRIDGECPP_ENTRYPOINT:
+        raise StackError("%s names %s, which is not the C++ claim bridge's image: its entrypoint is %r, not %r" % (
+            BRIDGECPP_IMAGE_ENV, ref, entrypoint, BRIDGECPP_ENTRYPOINT))
+    if not re.fullmatch(r"[0-9a-f]{64}", str(labels.get(BRIDGECPP_SOURCES_LABEL))):
+        raise StackError("%s names %s, which is not the C++ claim bridge's image: its %s label is %r" % (
+            BRIDGECPP_IMAGE_ENV, ref, BRIDGECPP_SOURCES_LABEL, labels.get(BRIDGECPP_SOURCES_LABEL)))
+    built_by = "sdv/cpp/bridge/build_bridge.py image --arch %s" % ("arm64" if pin is not None else "amd64")
+    if pin is not None:
+        return {"class": "platform", "form": "container", "impl": "cpp", "image_id": ref, "labels": want, "tag": pin["tag"],
+                "config_digest": pin["config_digest"], "arch": bd.ARCH,
+                "pull": {"via": "loaded", "pin": "images.json bridgecpp.arm64", "built_by": built_by}}
+    return {"class": "platform", "form": "container", "impl": "cpp", "image_id": ref, "labels": want,
+            "tag": (info.get("RepoTags") or [None])[0], "pull": {"via": "local-build", "built_by": built_by}}
+
+
+def bridge_impl_refusal(bridge: str, impl: str) -> Optional[str]:
+    """Why --bridge-impl impl cannot run with --bridge bridge (BRIDGE IMPL), or None."""
+    if impl not in BRIDGE_IMPLS:
+        return "--bridge-impl %r: one of %s" % (impl, ", ".join(BRIDGE_IMPLS))
+    if impl == "cpp" and bridge in ("can", "replay"):
+        return BRIDGE_IMPL_BROKER_ONLY % bridge
+    if impl == "cpp" and bridge != "broker":
+        return BRIDGE_IMPL_NEEDS_BROKER
+    return None
 
 
 # --- the twin connector (SDV Phase 4 WP3) -----------------------------------------------------------
@@ -1999,16 +2382,32 @@ def device_dir() -> Path:
     return d
 
 
-def connector_image() -> Dict[str, Any]:
+def connector_image(pin: Optional[Dict[str, str]] = None, pin_labels: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """The connector image SDV_CONNECTOR_IMAGE names, by ID only, its labels checked against this generation: the
     allowlist version this stack runs on and the sha256 of the catalogue's id file the frozen allowlist in the image was
     generated from (sdv/connector/build_image.py sets them). An image built from another generation is refused: rebuild
-    it. So is an image whose own user is root (the stack starts it as the host user in any case)."""
+    it. So is an image whose own user is root (the stack starts it as the host user in any case). With pin (--images
+    loaded on the Orin, for the cloud twin: images.json connector.arm64, and pin_labels the entry's labels) the image must
+    also be that pin, present by its ID as linux/arm64 with the pin's labels (bundle.py's loaded_problems), as
+    bridge_image holds the bridge to its arm64 pin."""
     ref = os.environ.get(CONNECTOR_IMAGE_ENV, "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", ref):
         raise StackError("--connector needs the connector image by ID: set %s to sha256:<64 hex> (sdv/connector/build_image.py prints "
                          "it); got %r" % (CONNECTOR_IMAGE_ENV, ref))
-    info = json.loads(docker("image", "inspect", ref).stdout)[0]
+    if pin is not None:
+        if not (isinstance(pin_labels, dict) and all(isinstance(pin_labels.get(k), str) for k in CONNECTOR_LABELS)):
+            raise StackError("--images loaded: the connector's arm64 pin comes with images.json's three connector labels (%s); "
+                             "got %r" % (", ".join(CONNECTOR_LABELS), sorted(pin_labels or {})))
+        if ref != pin["id"]:
+            raise StackError("%s names %s; --images loaded runs the connector's arm64 pin %s (images.json connector.arm64)" % (
+                CONNECTOR_IMAGE_ENV, ref, pin["id"]))
+        found, why = inspect_image(ref)
+        bad = bd.loaded_problems(CONNECTOR, pin, found, why, pin_labels)
+        if bad or found is None:
+            raise StackError("--images loaded: " + "; ".join(bad))
+        info = found
+    else:
+        info = json.loads(docker("image", "inspect", ref).stdout)[0]
     if info.get("Id") != ref:
         raise StackError("%s names %s, whose image ID is %s" % (CONNECTOR_IMAGE_ENV, ref, info.get("Id")))
     config = info.get("Config") or {}
@@ -2025,6 +2424,10 @@ def connector_image() -> Dict[str, Any]:
     if user.split(":")[0] in ("", "0", "root"):
         raise StackError("the connector image %s runs as root by itself (its User is %r): the connector's image names a user of its own"
                          % (ref, user))
+    if pin is not None:
+        return {"class": "platform", "form": "container", "image_id": ref, "labels": got, "user": user, "tag": pin.get("tag"),
+                "config_digest": pin["config_digest"], "arch": bd.ARCH,
+                "pull": {"via": "loaded", "pin": "images.json connector.arm64", "built_by": "sdv/connector/build_image.py --arch arm64"}}
     return {"class": "platform", "form": "container", "image_id": ref, "labels": got, "user": user,
             "tag": (info.get("RepoTags") or [None])[0], "pull": {"via": "local-build", "built_by": "sdv/connector/build_image.py"}}
 
@@ -2111,6 +2514,62 @@ def host_spool_status() -> Optional[Tuple[Path, Path]]:
     return out[0], out[1]
 
 
+class Cockpit(NamedTuple):
+    """The cockpit settings of a run with a connector (module docstring, COCKPIT)."""
+    report: Path
+    desired: Optional[Path]
+    downlink: bool
+
+
+def host_cockpit(host_dirs: Optional[Tuple[Path, Path]]) -> Optional[Cockpit]:
+    """SDV_COCKPIT_REPORT_DIR, SDV_COCKPIT_DESIRED_DIR and SDV_COCKPIT_DOWNLINK (module docstring, COCKPIT): None when none
+    is set (a switch written off is not set). host_dirs is the run's host spool and status, or None. A refusal names the
+    variable, never its value."""
+    switch = os.environ.get(COCKPIT_DOWNLINK_ENV) or "0"
+    if switch not in ("0", "1"):
+        raise StackError("%s is neither 1 (on) nor 0, empty or unset (off)" % COCKPIT_DOWNLINK_ENV)
+    given = {name: os.environ.get(name) for name in (COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV)}
+    if switch == "1" and None in given.values():
+        raise StackError("%s=1 needs both %s and %s" % (COCKPIT_DOWNLINK_ENV, COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV))
+    if given[COCKPIT_REPORT_ENV] is None:
+        if given[COCKPIT_DESIRED_ENV] is not None:
+            raise StackError("%s needs %s: a desired directory with no report is no use" % (COCKPIT_DESIRED_ENV, COCKPIT_REPORT_ENV))
+        return None
+    dirs: Dict[str, Path] = {}
+    for name, value in given.items():
+        if value is None:
+            continue
+        d = Path(value)
+        if not value or not d.is_absolute() or not d.is_dir():
+            raise StackError("%s must be the absolute path of an existing directory: the stack never makes it" % name)
+        if inside_repo(d):
+            raise StackError("%s names a directory inside the repo: the cockpit's hand-off directories stay outside it" % name)
+        if any(c in value for c in ',"\r\n'):
+            raise StackError("%s holds a comma, a quote or a line break: docker's --mount reads it as more than a path" % name)
+        dirs[name] = d
+    out = Cockpit(dirs[COCKPIT_REPORT_ENV], dirs.get(COCKPIT_DESIRED_ENV), switch == "1")
+    refuse_cockpit_overlap(out, host_dirs)
+    return out
+
+
+def refuse_cockpit_overlap(cockpit: Cockpit, spool_status: Optional[Tuple[Path, Path]]) -> None:
+    """Refuse a cockpit directory that is, holds or lies inside another the connector is given (links followed): the spool
+    and the status when known, the device directory SDV_DEVICE_DIR names (checked itself by device_dir), the other one."""
+    others: List[Tuple[str, Path]] = []
+    if spool_status is not None:
+        others += [("the connector's spool directory", spool_status[0]), ("the connector's status directory", spool_status[1])]
+    if os.environ.get(DEVICE_DIR_ENV):
+        others.append(("the device directory", Path(os.environ[DEVICE_DIR_ENV]).expanduser()))
+    for name, d in ((COCKPIT_REPORT_ENV, cockpit.report), (COCKPIT_DESIRED_ENV, cockpit.desired)):
+        if d is None:
+            continue
+        for what, other in others:
+            a, b = d.resolve(), other.resolve()
+            if a == b or a in b.parents or b in a.parents:
+                raise StackError("%s is, holds or lies inside %s: each directory of the connector is its own" % (name, what))
+        others.append((name, d))
+
+
 def twin_control_marker() -> Path:
     """The twin-control marker's path: SDV_TWIN_CONTROL_MARKER, an absolute path, or TWIN_CONTROL_MARKER when unset."""
     raw = os.environ.get(TWIN_CONTROL_ENV)
@@ -2148,6 +2607,8 @@ def connector_checks(ctx: Any, feed: str) -> None:
         raise StackError(CONNECTOR_NEEDS_VCAN)
     if monitor_mode(ctx) == "guest":
         raise StackError(CONNECTOR_NOT_WITH_GUEST)
+    if monitor_mode(ctx) == "remote":
+        raise StackError(CONNECTOR_NOT_WITH_REMOTE)
     left = connector_spacing_left(wall_ms())
     if left > 0:
         raise spacing_refusal(left)
@@ -2200,11 +2661,12 @@ def instance_refusals(a: argparse.Namespace) -> None:
                          "its connector reaches out of" % (who, INSTANCE))
     if a.bridge != "none":
         raise StackError("%s takes --bridge none alone: a fleet runs no bridge and no vss monitor, and nothing the QNX monitor produces "
-                         "goes to the cloud (owner decision S11)" % who)
+                         "goes to the cloud" % who)
     if not a.connector:
         raise StackError("%s needs --connector: each car of a fleet is a twin connector's run, one device identity a car" % who)
     if a.images != "build":
-        raise StackError("%s takes --images build alone: an aarch64 host's connector is Phase 5's" % who)
+        raise StackError("%s takes --images build alone: a fleet runs the PC's images (--images loaded takes a connector "
+                         "on SDV_HOST_ROLE=orin only, outside a fleet)" % who)
     try:
         role: Optional[str] = host_role()
     except StackError:
@@ -2262,21 +2724,47 @@ class Context:
 
     def __init__(self, run_dir: Path, cli_seed: Optional[int] = None, bridge: str = "none", monitor: str = "native",
                  guest_host: Optional[str] = None, guest_console: Optional[Any] = None, guest_image: Optional[Any] = None,
-                 connector: bool = False, app: str = "stack") -> None:
+                 connector: bool = False, app: str = "stack", remote_image_name: Optional[str] = None,
+                 remote_image_sha256: Optional[str] = None, bridge_impl: str = "py") -> None:
         """monitor (SDV Phase 3 WP2): "native", the native vss monitor built and started here, or "guest", the QNX guest's,
         which needs a bridge mode, the guest's IPv4 host (never loopback; off the PC never this host's own), its console
-        file and its image file. connector (SDV Phase 4 WP3): the run starts the twin connector too; refused beside the
+        file and its image file; or "remote", a monitor on another machine (remote_setup: broker only, the address
+        from SDV_REMOTE_MONITOR_FILE, the route checked, the image declared by remote_image_name and remote_image_sha256,
+        which no other mode takes). connector: the run starts the twin connector too; refused beside the
         guest monitor mode. app (SDV Phase 6 WP2): who starts the app, APP_MODES. A context with a bridge is refused while
         the twin-control marker exists. SDV_SPOOL_DIR and SDV_STATUS_DIR are read here by a context with a connector, and
-        by no other, and taken only when the app is external. Every refusal comes before anything is written."""
+        by no other, and taken only when the app is external. On c7g-vm (HOST ROLE) a guest, a bridge and a connector are
+        refused first, and on g5g-vm a guest and a connector. Every refusal comes before anything is written."""
         self.host_role = host_role()
+        if self.host_role == ADAS_CLOUD_ROLE:
+            if monitor == "guest" or (guest_host, guest_console, guest_image) != (None, None, None):
+                raise StackError(ADAS_CLOUD_NO_GUEST)
+            if connector:
+                raise StackError(ADAS_CLOUD_NO_CONNECTOR)
+        if self.host_role == CLOUD_GATE_ROLE:
+            if monitor == "guest" or (guest_host, guest_console, guest_image) != (None, None, None):
+                raise StackError(CLOUD_GATE_NO_GUEST)
+            if bridge != "none":
+                raise StackError(CLOUD_GATE_NO_BRIDGE)
+            if connector:
+                raise StackError(CLOUD_GATE_NO_CONNECTOR)
         if bridge not in BRIDGE_MODES:
             raise StackError("--bridge %r: the stack runs %s" % (bridge, ", ".join(BRIDGE_MODES)))
+        why_impl = bridge_impl_refusal(bridge, bridge_impl)          # BRIDGE IMPL
+        if why_impl is not None:
+            raise StackError(why_impl)
+        self.bridge_impl = bridge_impl
         refuse_bridge_in_twin_control(bridge)          # TWIN CONTROL: step3.py makes its own contexts, so here as in main()
-        if monitor not in MONITOR_MODES:
-            raise StackError("--monitor %r: one of %s" % (monitor, ", ".join(MONITOR_MODES)))
+        if monitor not in STACK_MONITOR_MODES:
+            raise StackError("--monitor %r: one of %s" % (monitor, ", ".join(STACK_MONITOR_MODES)))
         if app not in APP_MODES:
             raise StackError("--app %r: one of %s" % (app, ", ".join(APP_MODES)))
+        self.remote: Optional[Dict[str, Any]] = None
+        if monitor == "remote":
+            self.remote = remote_setup(self.host_role, bridge, connector, (guest_host, guest_console, guest_image), remote_image_name,
+                                       remote_image_sha256)
+        elif (remote_image_name, remote_image_sha256) != (None, None):
+            raise StackError(REMOTE_IMAGE_NOT_REMOTE % monitor)
         if connector and monitor == "guest":
             raise StackError(CONNECTOR_NOT_WITH_GUEST)
         self.connector = bool(connector)
@@ -2286,6 +2774,10 @@ class Context:
         self.host_dirs = host_spool_status() if self.connector else None
         if self.host_dirs is not None and app != "external":
             raise StackError(HOST_DIRS_NEED_EXTERNAL_APP)
+        # COCKPIT: None, or the agent's hand-off directories, read, checked and taken by the same rule
+        self.cockpit = host_cockpit(self.host_dirs) if self.connector else None
+        if self.cockpit is not None and app != "external":
+            raise StackError(COCKPIT_NEEDS_EXTERNAL_APP)
         self.guest: Optional[Dict[str, Any]] = None
         if monitor == "guest":
             if bridge == "none":
@@ -2311,6 +2803,7 @@ class Context:
         self.run_type = "sigsim"
         self.log_name = LOG_NAMES["sigsim"]
         self.catalogue_file = SIGSIM_CATALOGUE         # the generation's file staged as in/vss-databroker.json (prepare)
+        self.window_note = HAZARD_WINDOW_NOTE          # a verdict's hazard_window when no window is judged; a marked recording's, prepare
         self.images = load_images()
         self.components: Dict[str, Any] = {}
         self.contract = load_contract()
@@ -2332,20 +2825,35 @@ class Context:
         runs (step3.py) take them without pulling or building the stack's own images.
         images (SDV Phase 3 WP1): "build", today's path, or "loaded", where pull and build mean inspecting the upstream images
         pulled before the run and the local images' arm64 pins (loaded_upstream, loaded_local), and the bridge must be its
-        arm64 pin; nothing is pulled or built, and a missing image is refused."""
+        arm64 pin, as must a connector, which loaded images take on SDV_HOST_ROLE=orin with --bridge none only (for the cloud
+        twin); nothing is pulled or built, and a missing image is refused. On c7g-vm loaded alone (HOST ROLE)."""
         if images not in IMAGE_MODES:
             raise StackError("--images %r: one of %s" % (images, ", ".join(IMAGE_MODES)))
+        if self.host_role == CLOUD_GATE_ROLE and images != "loaded":
+            raise StackError(CLOUD_GATE_LOADED_ONLY)
         loaded = images == "loaded"
         bridge_parts = build if bridge_parts is None else bridge_parts
+        cpin: Tuple[Dict[str, str], Dict[str, str]] = ({}, {})
         if self.connector:
-            # refused before anything is pulled or written: an aarch64 host's connector, and a missing device directory
-            # (it is checked here and read again at the start; its path is never recorded)
+            # refused before anything is pulled or written: loaded images off the Orin, or on it beside a bridge (for the cloud
+            # twin: the Orin's connector run is --bridge none alone), images.json's connector entry not whole (bundle.py's
+            # connector_pin, the rule build --connector holds it to), and a missing device directory (it is checked here and
+            # read again at the start; its path is never recorded)
             if loaded:
-                raise StackError(CONNECTOR_NOT_LOADED)
+                if self.host_role != "orin":
+                    raise StackError(CONNECTOR_NOT_LOADED)
+                if self.bridge != "none":
+                    raise StackError(CONNECTOR_LOADED_NEEDS_NO_BRIDGE)
+                try:
+                    cpin = bd.connector_pin(self.images)
+                except bd.BundleError as exc:
+                    raise StackError("--connector with --images loaded: %s" % exc) from exc
             device_dir()
         # the recording, its manifest line and its summary: refused before anything is pulled or written
         rec = recording_identity(RECORDING_DIR)
         line = rec["manifest_line"]
+        if self.remote is not None:     # remote_verdicts reads the recording's own files (rewrite_of, events.json)
+            self.remote["recording"] = {"dir": RECORDING_DIR, "line": line, "sha256": rec["sha256"]}
         # a carla-autoware or carla10-autoware recording (module docstring, A CARLA-AUTOWARE RECORDING): no seed, no hard
         # brake, no window
         passive = is_passive(rec["run_type"])
@@ -2353,6 +2861,10 @@ class Context:
             refuse_cli_seed(self.cli_seed, rec["run_type"])
         seed: Optional[int] = None if passive else recording_seed(line, self.cli_seed)
         self.seed = seed
+        # a marked sigsim recording (module docstring, A MARKED SIGSIM RECORDING): its seed, no hard brake, no window
+        marked = is_marked(line)
+        windowless = passive or marked
+        self.window_note = MARKED_WINDOW_NOTE if marked else HAZARD_WINDOW_NOTE
         summ = recording_summary(RECORDING_DIR, line)
         # the provenance, reported as sigsim's is for either kind (module docstring, THE RECORDING)
         provenance = ({"sigsim": sigsim_provenance(line)} if rec["run_type"] == "sigsim" else
@@ -2386,14 +2898,23 @@ class Context:
                 "note": "the recorder image (the pinned base, kuksa-client 0.6.0 with the same pinned versions and hashes as the app's "
                         "lock) with --entrypoint python and the program mounted read-only; a reader, not a writer"}
         if bridge_parts and self.bridge != "none":
-            self.components[attr.BRIDGE] = bridge_image(self.contract, line["source"]["params"]["dbc_sha256"],
-                                                        self.images["bridge"]["arm64"] if loaded else None)
-            if self.guest is not None:
+            if self.bridge_impl == "cpp":          # BRIDGE IMPL: the C++ bridge's image, its own pin when loaded
+                if loaded and "arm64" not in (self.images.get("bridgecpp") or {}):
+                    raise StackError("--bridge-impl cpp with --images loaded needs images.json bridgecpp.arm64")
+                self.components[attr.BRIDGE] = bridgecpp_image(self.contract, line["source"]["params"]["dbc_sha256"],
+                                                               self.images["bridgecpp"]["arm64"] if loaded else None)
+            else:
+                self.components[attr.BRIDGE] = bridge_image(self.contract, line["source"]["params"]["dbc_sha256"],
+                                                            self.images["bridge"]["arm64"] if loaded else None)
+            if self.remote is not None:
+                self.components[VSS_MONITOR_REMOTE] = remote_component(self.remote)     # nothing to build: another machine's
+            elif self.guest is not None:
                 self.components[VSS_MONITOR_GUEST] = guest_component(self.guest)        # nothing to build: the guest's own
             else:
                 self.components[VSS_MONITOR] = build_native_monitor(self.run_dir / "bin" / MONITOR_BIN)
-        if self.connector:
-            self.components[CONNECTOR] = connector_image()
+        if self.connector:          # loaded (the Orin's): its arm64 pin and the entry's labels; build: the PC's image by its ID
+            self.components[CONNECTOR] = (connector_image(*cpin)
+                                          if loaded else connector_image())
         # stage the exact inputs the containers read
         self.in_dir.mkdir(exist_ok=True)
         # the run type's catalogue under the one name the databroker's argv reads, the log under its own name
@@ -2415,7 +2936,7 @@ class Context:
         dyn = self.contract.RULE26_DBC_MESSAGE
         try:
             self.windows = (rc.anchor_windows(self.decoded["frames"], self.mapping[rc.V_PATH]["signal"], int(self.contract.DBC_PERIOD_MS[dyn]))
-                            if passive else
+                            if windowless else
                             rc.expected_windows(summ["trip"], self.decoded["frames"], self.mapping[rc.V_PATH]["signal"],
                                                 int(self.contract.DBC_PERIOD_MS[dyn])))
         except ValueError as exc:         # e.g. the vehicle never moves again after the hard brake
@@ -2423,12 +2944,19 @@ class Context:
         self.windows["summary_sha256"] = summ["sha256"]
         self.prediction = rc.predict(self.decoded["frames"], self.mapping[rc.V_PATH]["signal"], self.mapping[rc.A_PATH]["signal"], self.hz)
         # a passive (carla-autoware or carla10-autoware) recording: the prediction is recorded and held to no window (none is derived)
-        pred_ok = passive or (len(self.prediction) == 2 and self.prediction[0]["hazard"] and not self.prediction[1]["hazard"]
+        # (a marked sigsim recording too; its prediction must also be empty, below)
+        pred_ok = windowless or (len(self.prediction) == 2 and self.prediction[0]["hazard"] and not self.prediction[1]["hazard"]
                               and rc.in_window(self.prediction[0]["t_rec_ms"], self.windows["on_window_ms"])
                               and rc.in_window(self.prediction[1]["t_rec_ms"], self.windows["off_window_ms"]))
         if not pred_ok:
             raise StackError("the decision function applied to the decoded recording does not switch once inside the "
                              "windows summary.json gives: %s vs %s" % (self.prediction, self.windows))
+        # a marked sigsim recording: the decision function must switch nowhere in the decoded log, so the marker cannot
+        # hide a hard brake the data holds under another segment label (module docstring, A MARKED SIGSIM RECORDING)
+        if marked and self.prediction:
+            raise StackError("the recording's manifest line marks it source.params.%s %r, yet the decision function applied "
+                             "to the decoded recording switches the hazard light %d time(s): %s; the marker cannot hide a hard "
+                             "brake" % (HAZARD_WINDOW_PARAM, HAZARD_WINDOW_NONE, len(self.prediction), self.prediction))
         # the scenario table and its checks
         self.bridge_writes = bridge_writes(self.contract) if self.bridge == "broker" else []
         # attribution.scenario_rows labels the CAN provider's rows `sigsim seed N`, which with_provider_upstream replaces for
@@ -2476,7 +3004,11 @@ class Context:
                  APP_DIR / "Dockerfile",
                  APP_DIR / "requirements.lock", HERE / "recorder" / "Dockerfile", HERE / "recorder" / "requirements.lock"])},
             "bridge": {"mode": self.bridge, "writes": list(self.bridge_writes), "wheelbase": self.wheelbase, "monitor": self.monitor_mode,
-                       "note": BRIDGE_NOTES_GUEST[self.bridge] if self.guest is not None else BRIDGE_NOTES[self.bridge]},
+                       "note": (BRIDGE_NOTE_REMOTE if self.remote is not None else BRIDGE_NOTES_GUEST[self.bridge]
+                                if self.guest is not None else BRIDGE_NOTES[self.bridge]),
+                       # BRIDGE IMPL: named only for cpp, so a py run's manifest stays the one before the option
+                       **({"impl": "cpp", "image": (self.components.get(attr.BRIDGE) or {}).get("image_id")}
+                          if self.bridge_impl == "cpp" else {})},
             "docker": {"server": docker("version", "-f", "{{.Server.Version}}").stdout.strip(),
                        "storage": docker("info", "-f", "{{.Driver}} {{json .DriverStatus}}").stdout.strip(),
                        "image_id_note": "under the containerd image store a pulled image's ID is its index digest",
@@ -2497,7 +3029,10 @@ class Context:
             "staged_inputs_sha256": self.staged,
             "expected": {"windows": self.windows,
                          "windows_from": ("no hazard window is judged: summary.json %s scripts no hard brake; the anchor is the decoded "
-                                          "recording's" if passive else "summary.json %s (trip.segments) and the decoded recording") % summ["sha256"],
+                                          "recording's" if passive else
+                                          "no hazard window is judged: the manifest line marks the recording source.params.hazard_window "
+                                          "\"none\" and summary.json %s scripts no hard brake; the anchor is the decoded recording's"
+                                          if marked else "summary.json %s (trip.segments) and the decoded recording") % summ["sha256"],
                          "prediction": self.prediction,
                          "counts": {p: len(v) for p, v in self.decoded["values"].items()}, "half_lsb": self.decoded["half_lsb"]},
             "scenario_table": {"file": "ownership.json", "sha256": "sha256:" + self.ownership_sha256,
@@ -2512,6 +3047,8 @@ class Context:
                 "spool_status": ("the host's: %s and %s, mounted at the connector's spool and status paths (their paths are recorded "
                                  "nowhere here)" % (SPOOL_DIR_ENV, STATUS_DIR_ENV) if self.host_dirs is not None else
                                  "the replay's own spool/ and status/, made in each replay directory"),
+                "cockpit": {"report": self.cockpit is not None, "desired": self.cockpit is not None and self.cockpit.desired is not None,
+                            "downlink": self.cockpit is not None and self.cockpit.downlink},
                 "note": "the twin connector runs in this run's replays (vcan feed): a reader of the databroker with an uplink out of "
                         "the host. Its endpoint, its thing's and rule's names and its device directory are read from the "
                         "environment at the start and are recorded nowhere in this directory; what reached the far end is the far "
@@ -2858,9 +3395,9 @@ def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: 
         if script.is_file():
             args += ["--script", "/script.json"]
     elif component == CONNECTOR:
-        # Three mounts and no other, each with --mount, which refuses a missing
-        # source where -v would make a directory: the spool (read-write: the spool record and the connector's own start
-        # stamp), the status (read-only: the updater's record), the device directory (read-only). The spool and the
+        # Three mounts and no other (but the cockpit agent's two directories, when given: COCKPIT), each with --mount,
+        # which refuses a missing source where -v would make a directory: the spool (read-write: the spool record and the
+        # connector's own start stamp), the status (read-only: the updater's record), the device directory (read-only). The spool and the
         # status are the replay's own directories, or the host's (HOST SPOOL AND STATUS: SDV_SPOOL_DIR, SDV_STATUS_DIR) at
         # the same container paths. The endpoint and the thing's and the rule's names come in through --env-file from the
         # device directory, so none of them is on this argument vector; the databroker's address, the spool's and the
@@ -2879,6 +3416,15 @@ def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: 
                        "--mount", "type=bind,src=%s,dst=%s" % (spool, CONNECTOR_MOUNTS["spool"]),
                        "--mount", "type=bind,src=%s,dst=%s,readonly" % (status, CONNECTOR_MOUNTS["status"]),
                        "--mount", "type=bind,src=%s,dst=%s,readonly" % (device, CONNECTOR_MOUNTS["device"])]
+        cockpit: Optional[Cockpit] = getattr(ctx, "cockpit", None)
+        if cockpit is not None:           # COCKPIT: fixed container paths on -e, no host path and no secret
+            args += ["--mount", "type=bind,src=%s,dst=%s,readonly" % (cockpit.report, COCKPIT_MOUNTS["report"]),
+                     "-e", "SDV_TWIN_COCKPIT_REPORT=" + COCKPIT_MOUNTS["report"]]
+            if cockpit.desired is not None:
+                args += ["--mount", "type=bind,src=%s,dst=%s" % (cockpit.desired, COCKPIT_MOUNTS["desired"]),
+                         "-e", "SDV_TWIN_COCKPIT_DESIRED=" + COCKPIT_MOUNTS["desired"]]
+            if cockpit.downlink:
+                args += ["-e", "SDV_TWIN_COCKPIT_DOWNLINK=1"]
         if INSTANCE is not None:          # INSTANCE: its own databroker, not the image's default 127.0.0.1:55555
             args += ["-e", "SDV_TWIN_DATABROKER=" + BROKER]
         args += ["--env-file", str(device / CONNECTOR_ENV_FILE), ids[component]]
@@ -2996,7 +3542,9 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
     if ctx.bridge != "none":
         if header is None:
             raise StackError("a bridge run needs its run header")
-        if monitor_mode(ctx) == "guest":
+        if monitor_mode(ctx) == "remote":
+            info["monitor"] = remote_info()
+        elif monitor_mode(ctx) == "guest":
             info["monitor"] = guest_info(ctx)
         else:
             start_monitor(ctx, replay_dir, info)
@@ -3031,6 +3579,8 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
         wait_for(app_ready, START_TIMEOUT_S, "the app's subscription and its first heartbeat in the recorder")
     if ctx.bridge != "none":
         assert header is not None
+        if monitor_mode(ctx) == "remote":       # the route checked again right before the bridge (remote_route's "before")
+            ctx.remote_route_before = route_check(ctx.remote["addr"], ctx.host_role)
         start_bridge(ctx, feed, replay_dir, run_label, header)
     if has_connector(ctx):
         start_connector(ctx, feed, replay_dir, run_label)
@@ -3080,6 +3630,12 @@ def start_connector(ctx: Context, feed: str, replay_dir: Path, run_label: str) -
     if host_dirs is not None and not all(d.is_dir() for d in host_dirs):
         raise StackError("the connector needs the host's spool and status directories (%s, %s), and the stack never makes them"
                          % (SPOOL_DIR_ENV, STATUS_DIR_ENV))
+    cockpit: Optional[Cockpit] = getattr(ctx, "cockpit", None)
+    if cockpit is not None:
+        if not (cockpit.report.is_dir() and (cockpit.desired is None or cockpit.desired.is_dir())):
+            raise StackError("the connector needs the cockpit agent's directories (%s, and %s when set), and the stack never makes them"
+                             % (COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV))
+        refuse_cockpit_overlap(cockpit, host_dirs if host_dirs is not None else (replay_dir / "spool", replay_dir / "status"))
     mark_connector_start()
     if host_dirs is None:
         (replay_dir / "spool").mkdir(exist_ok=True)
@@ -3171,9 +3727,9 @@ def jsonl_records(path: Path) -> List[Dict[str, Any]]:
 
 
 def allowances(ctx: Context) -> List[Dict[str, Any]]:
-    """The stack's own non-loopback listeners, allowed by PID: the native vss monitor's, while it runs. None in guest mode,
-    where the stack starts no listener of its own."""
-    if monitor_mode(ctx) == "guest":
+    """The stack's own non-loopback listeners, allowed by PID: the native vss monitor's, while it runs. None in guest mode
+    or remote mode, where the stack starts no listener of its own."""
+    if monitor_mode(ctx) in ("guest", "remote"):
         return []
     return [ctx.monitor.allowance()] if ctx.monitor is not None else []
 
@@ -3232,7 +3788,8 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
     if app_mode(ctx) != "stack":
         raise StackError(APP_EXTERNAL_NOT_REPLAYED)
     if monitor_mode(ctx) == "guest":
-        raise StackError("stack.py's replay runs the native vss monitor only; guest mode is step3.py's (--monitor guest)")
+        raise StackError(REPLAY_NOT_GUEST)
+    remote = monitor_mode(ctx) == "remote"
     replay_dir = ctx.run_dir / replay_id
     if replay_dir.exists():
         raise StackError("%s exists: a replay directory is never reused" % replay_dir)
@@ -3327,6 +3884,13 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
         write_json(replay_dir / "listeners.json", info)
         result["listeners_end"] = info["listeners_end"]
         stop_containers(ctx)
+        if remote:      # the route checked again after the bridge stopped: recorded for remote_route, never raised
+            try:
+                route_after: Any = route_check(ctx.remote["addr"], ctx.host_role)
+            except StackError as exc:
+                route_after = str(exc)
+            result["remote_route"] = remote_route(getattr(ctx, "remote_route_before", None), route_after,
+                                                  bridge_connects(replay_dir))
     finally:
         if capture is not None:
             capture.close()
@@ -3339,12 +3903,16 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
             result[AFTER_START_KEY] = hooks
         remove_stack()
     result.update(analyse(ctx, replay_dir))
-    close = record_close(header, replay_dir)
+    close = record_close_remote(header, replay_dir) if remote else record_close(header, replay_dir)
     checks.append(close)
     result["c12b"] = list(close)
     write_table()
     if ctx.bridge != "none":
-        result["bridge"] = bridge_result(replay_dir, clock, ctx.manifest["bridge"].get("wheelbase"))
+        result["bridge"] = (bridge_result(replay_dir, clock, ctx.manifest["bridge"].get("wheelbase"), remote=True) if remote
+                            else bridge_result(replay_dir, clock, ctx.manifest["bridge"].get("wheelbase")))
+    if remote:
+        rec = ctx.remote["recording"]
+        result["remote_verdicts"] = remote_verdicts(replay_dir, clock, Path(rec["dir"]), rec["line"], rec["sha256"], ctx.contract)
     if has_connector(ctx):
         result["connector"] = connector_result(replay_dir, result["containers"])
     write_json(replay_dir / "result.json", result)
@@ -3353,7 +3921,7 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
 
 def window_judged(r: Dict[str, Any]) -> bool:
     """Whether a replay's result is judged on its hazard windows: every one but a passive (carla-autoware or carla10-autoware)
-    replay's, which analyse() marks (hazard_window: NOT_JUDGED)."""
+    replay's (or a marked sigsim replay's), which analyse() marks (hazard_window: NOT_JUDGED)."""
     return r.get("hazard_window") != NOT_JUDGED
 
 
@@ -3378,6 +3946,9 @@ def replay_gates(r: Dict[str, Any]) -> Dict[str, bool]:
         gates["bridge"] = bool(r.get("bridge", {}).get("ok", False))
     if r.get("connector") is not None:          # a replay with the twin connector: it stopped cleanly, its last flush run to its end
         gates["connector"] = bool(r["connector"].get("ok", False))
+    if ((r.get("setup") or {}).get("monitor") or {}).get("form") == "remote":     # remote mode: its two gates
+        gates["remote_verdicts"] = bool((r.get("remote_verdicts") or {}).get("ok", False))
+        gates["remote_route"] = bool((r.get("remote_route") or {}).get("ok", False))
     return gates
 
 
@@ -3392,6 +3963,118 @@ def record_close(header: Dict[str, Any], replay_dir: Path, console: Optional[Pat
     check = attr.check_close(header, text, records)
     header["header_check"] = attr.header_check(check)
     return check
+
+
+def record_close_remote(header: Dict[str, Any], replay_dir: Path) -> attr.Check:
+    """C12b at record close in remote mode (attribution.check_close_remote): the bridge's log and its reply log
+    (bridge/bridge.jsonl, bridge/replies.jsonl), each None when the run made none; no console is read. Writes header_check."""
+    blog = replay_dir / "bridge" / "bridge.jsonl"
+    rlog = replay_dir / "bridge" / "replies.jsonl"
+    records = jsonl_records(blog) if blog.is_file() else None
+    replies = [r for r in jsonl_records(rlog) if r.get("event") == "reply"] if rlog.is_file() else None
+    check = attr.check_close_remote(header, records, replies)
+    header["header_check"] = attr.header_check(check)
+    return check
+
+
+def bridge_connects(replay_dir: Path) -> Any:
+    """The bridge summary's `connects` counter, or None when the summary cannot be read."""
+    try:
+        s = json.loads((replay_dir / "bridge" / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (s.get("counters") or {}).get("connects") if isinstance(s, dict) else None
+
+
+def rules_module() -> Any:
+    """sdv/frame/rules.py, for the monitor's reason names (standard library only), under a name of the stack's own."""
+    name = "_sdv_rules_for_stack"
+    if name in sys.modules:
+        return sys.modules[name]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, str(FRAME_DIR / "rules.py"))
+    if spec is None or spec.loader is None:
+        raise StackError("cannot load %s" % (FRAME_DIR / "rules.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return mod
+
+
+def step3_module() -> Any:
+    """step3.py, imported lazily: it imports `stack` at module level, so when
+    this file runs as the script (`__main__`) that name is bound to the running module first, and no second stack module
+    with its own state is loaded."""
+    if __name__ == "__main__":
+        sys.modules.setdefault("stack", sys.modules["__main__"])
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import importlib
+    return importlib.import_module("step3")
+
+
+def _reason(r: Dict[str, Any]) -> Any:
+    v = r.get("reason")
+    return v if isinstance(v, int) and not isinstance(v, bool) else repr(v)
+
+
+def remote_verdicts(replay_dir: Path, clock: Dict[str, Optional[int]], rec_dir: Path, line: Dict[str, Any], rec_sha256: str,
+                    contract: Any) -> Dict[str, Any]:
+    """The remote_verdicts gate from the bridge's reply log: at least one ACCEPT
+    and one REJECT while the player played (bridge_result's split), every reply's reason one of rules.REASON_NAMES; and
+    for an injected recording (its manifest line's source.params.rewrite_of, never the presence of events.json) an
+    events.json that passes step3.py's check_events, each of whose intended reasons is among the REJECTs while playing.
+    Presence only, never windows. Reads the recording, never writes it."""
+    problems: List[str] = []
+    end = clock.get("player_end_realtime_ns")
+    rlog = replay_dir / "bridge" / "replies.jsonl"
+    replies = [r for r in jsonl_records(rlog) if r.get("event") == "reply"] if rlog.is_file() else []
+    playing = [r for r in replies if not (end is not None and r.get("src_now_ns", 0) > end)]
+    accepts = sum(1 for r in playing if _reason(r) == 0)
+    rejects = sorted({_reason(r) for r in playing if _reason(r) != 0}, key=str)
+    names = rules_module().REASON_NAMES
+    unknown = sorted({str(_reason(r)) for r in replies if _reason(r) not in names})
+    if not accepts:
+        problems.append("no ACCEPT while the player played")
+    if not rejects:
+        problems.append("no REJECT while the player played")
+    if unknown:
+        problems.append("reply reason(s) %s not one of rules.REASON_NAMES" % ", ".join(unknown))
+    injected = "rewrite_of" in ((line.get("source") or {}).get("params") or {})
+    intended: Optional[List[Any]] = None
+    missing: List[Any] = []
+    if injected:
+        try:
+            step3 = step3_module()
+        except Exception as exc:
+            step3 = None
+            problems.append("step3.py cannot be imported (%s): the injected recording's events.json cannot be checked"
+                            % type(exc).__name__)
+        events = Path(rec_dir) / "events.json"
+        if step3 is not None and not events.is_file():
+            problems.append("the injected recording has no events.json")
+        elif step3 is not None:
+            raw = events.read_bytes()
+            try:
+                doc = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                doc = None
+            bad = step3.check_events(doc, raw, rec_sha256, line, contract)
+            if bad:
+                problems.append("events.json fails step3.py's check_events: %s" % "; ".join(bad))
+            else:
+                intended = sorted({e.get("intended_reason") for e in doc.get("events") or [] if isinstance(e, dict)}, key=str)
+                missing = [x for x in intended if x not in rejects]
+                if missing:
+                    problems.append("injected reason(s) %s not among the REJECTs while the player played"
+                                    % ", ".join(str(x) for x in missing))
+    return {"ok": not problems, "recording": "injected" if injected else "honest",
+            "while_playing": {"accepts": accepts, "reject_reasons": rejects}, "unknown_reasons": unknown,
+            "injected_reasons": intended, "missing": missing, "problems": problems}
 
 
 _MISS = re.compile(r"^monitor: LIVENESS MISS: ", re.M)
@@ -3411,11 +4094,12 @@ def wheelbase_agrees(predicted: Optional[Dict[str, Any]], records: List[Dict[str
     return out
 
 
-def bridge_result(replay_dir: Path, clock: Dict[str, Optional[int]], wheelbase: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def bridge_result(replay_dir: Path, clock: Dict[str, Optional[int]], wheelbase: Optional[Dict[str, Any]] = None,
+                  remote: bool = False) -> Dict[str, Any]:
     """What a bridge run's own files say: the bridge's summary (its counters, the accounting identity), its replies
     by verdict and reason, split at the player's end (broker mode's src_now_ns is CLOCK_REALTIME, AGE_CLOCK, as the
-    player's end is), the native monitor's liveness lines, and its wheelbase record against the run manifest's
-    prediction (wheelbase). Functional evidence only: no field is a timing."""
+    player's end is), the native monitor's liveness lines (remote: null, with REMOTE_CONSOLE_NOTE: no console here), and
+    its wheelbase record against the run manifest's prediction (wheelbase). Functional evidence only: no field is a timing."""
     bdir = replay_dir / "bridge"
     out: Dict[str, Any] = {"clock": dict(clock)}
     try:
@@ -3436,9 +4120,13 @@ def bridge_result(replay_dir: Path, clock: Dict[str, Optional[int]], wheelbase: 
         key = "ACCEPT" if r.get("reason") == 0 else "REJECT %s" % r.get("reason")
         split[part][key] = split[part].get(key, 0) + 1
     out["replies"] = split
-    console = (replay_dir / "monitor.log").read_text(encoding="utf-8", errors="replace") if (replay_dir / "monitor.log").is_file() else ""
-    out["monitor"] = {"vss_rules": [ln for ln in console.splitlines() if ln.startswith("monitor: vss rules:")],
-                      "liveness_miss": len(_MISS.findall(console)), "liveness_restored": len(_RESTORED.findall(console))}
+    if remote:
+        out["monitor"] = None
+        out["monitor_note"] = REMOTE_CONSOLE_NOTE
+    else:
+        console = (replay_dir / "monitor.log").read_text(encoding="utf-8", errors="replace") if (replay_dir / "monitor.log").is_file() else ""
+        out["monitor"] = {"vss_rules": [ln for ln in console.splitlines() if ln.startswith("monitor: vss rules:")],
+                          "liveness_miss": len(_MISS.findall(console)), "liveness_restored": len(_RESTORED.findall(console))}
     out["wheelbase"] = wheelbase_agrees(wheelbase, jsonl_records(bdir / "bridge.jsonl"))
     out["ok"] = (out["identity_holds"] and out["fatal"] is None and split["while_playing"].get("ACCEPT", 0) > 0
                  and out["wheelbase"]["agrees"] is not False)
@@ -3745,7 +4433,8 @@ def verdict(ctx: Context, results: List[Dict[str, Any]], feed: str, n: int) -> D
     counted here). A passive (carla-autoware or carla10-autoware) run (every replay marked by analyse(): no hazard window) reports
     `lights_in_window` as NOT_JUDGED, which is no boolean and so no gate, says why (`hazard_window`),
     and takes the run header's check at each record close, C12b, as a gate (`header_checks_at_close`):
-    its oracle is the rows, the counts and the header."""
+    its oracle is the rows, the counts and the header. A marked sigsim run (module docstring, A MARKED SIGSIM RECORDING) is
+    reported the same way, its `hazard_window` the context's note (MARKED_WINDOW_NOTE)."""
     rs = [r for r in results if r["feed"] == feed]
     unjudged = bool(rs) and not any(window_judged(r) for r in rs)
     keys = [json.dumps(r["behaviour_key"], sort_keys=True) for r in rs]
@@ -3762,7 +4451,7 @@ def verdict(ctx: Context, results: List[Dict[str, Any]], feed: str, n: int) -> D
            "recorder_lights_consistent_replays": sum(1 for r in rs if r["lights"]["recorder"]["consistent"]["ok"]),   # a count: reported, not a gate
            "only_loopback_listeners": listeners}
     if unjudged:
-        out["hazard_window"] = HAZARD_WINDOW_NOTE
+        out["hazard_window"] = getattr(ctx, "window_note", HAZARD_WINDOW_NOTE)       # a marked recording's own (prepare)
         out["header_checks_at_close"] = all(bool(r.get("c12b", ("C12b", False))[1]) for r in rs)
     if feed == "vcan":
         out["bus_frames_identical"] = all(r.get("vcan_capture", {}).get("identical", False) for r in rs)
@@ -4718,6 +5407,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if cmd in ("prepare", "replay"):
             s.add_argument("--bridge", choices=REPLAY_BRIDGE_MODES, default="none",
                            help="broker: the claim bridge (SDV_BRIDGE_IMAGE) and the native vss monitor run too; needs --feed vcan")
+            s.add_argument("--bridge-impl", choices=BRIDGE_IMPLS, default="py",
+                           help="--bridge broker only: py (default), the Python bridge; cpp, the C++ bridge (SDV_BRIDGECPP_IMAGE; "
+                                "BRIDGE IMPL in the docstring)")
+            s.add_argument("--monitor", choices=STACK_MONITOR_MODES, default=None,
+                           help="native (default): the native vss monitor built and started here; remote (--bridge broker "
+                                "only): a monitor on another machine at SDV_REMOTE_MONITOR_FILE's REMOTE_MONITOR_ADDR (REMOTE "
+                                "MONITOR in the docstring); guest is step3.py's, refused by replay")
+            s.add_argument("--remote-image-name", default=None,
+                           help="remote mode: the remote monitor's image file name, declared (recorded, not read)")
+            s.add_argument("--remote-image-sha256", default=None,
+                           help="remote mode: that image's sha256 (64 lowercase hex), declared (recorded, not read)")
         if cmd == "exit-test":
             s.add_argument("--feeds", nargs="+", choices=FEEDS + (ROS_FEED,), default=list(FEEDS))
             s.add_argument("--replays", type=int, default=3)
@@ -4738,6 +5438,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if a.cmd == "live":
         return live_main(a)
+    if os.environ.get(HOST_ROLE_ENV) == ADAS_CLOUD_ROLE:     # the role's refusals before the argument checks below
+        if getattr(a, "monitor", None) == "guest" or any(getattr(a, k, None) is not None for k in GUEST_OPTION_KEYS):
+            raise StackError(ADAS_CLOUD_NO_GUEST)
+        if getattr(a, "connector", False):
+            raise StackError(ADAS_CLOUD_NO_CONNECTOR)
     ros_cli_refusals(a)
     if a.cmd == "up" and a.feed == ROS_FEED:
         return ros_main(a)
@@ -4757,6 +5462,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         kw["connector"] = True
     if app != "stack":
         kw["app"] = app
+    # REMOTE MONITOR: replay and prepare's --monitor and the declared image, handed to the context only when given
+    # (native, the default, adds nothing); replay refuses guest mode in replay_once's words, before anything is written
+    monitor = getattr(a, "monitor", None) if a.cmd in ("prepare", "replay") else None
+    if a.cmd == "replay" and monitor == "guest":
+        raise StackError(REPLAY_NOT_GUEST)
+    if monitor not in (None, "native"):
+        kw["monitor"] = monitor
+    for key in ("remote_image_name", "remote_image_sha256"):
+        if getattr(a, key, None) is not None:
+            kw[key] = getattr(a, key)
+    impl = getattr(a, "bridge_impl", "py")          # BRIDGE IMPL: refused before anything is written, and passed only as cpp
+    why_impl = bridge_impl_refusal(bridge, impl)
+    if why_impl is not None:
+        raise StackError(why_impl)
+    if impl != "py":
+        kw["bridge_impl"] = impl
     run_dir = new_run_dir(a.name)
     ctx = Context(run_dir, a.seed, bridge, **kw)
     ctx.prepare(images=a.images)
@@ -4795,7 +5516,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                                sort_keys=True))
         gates = replay_gates(r)
         if not window_judged(r):
-            print("hazard window: %s" % HAZARD_WINDOW_NOTE)
+            print("hazard window: %s" % getattr(ctx, "window_note", HAZARD_WINDOW_NOTE))
         print("gates: %s" % json.dumps(gates, sort_keys=True))
         return 0 if all(gates.values()) else 1
     results = []

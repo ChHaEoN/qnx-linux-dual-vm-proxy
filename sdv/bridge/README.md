@@ -20,6 +20,16 @@ come from the generated contract (`sdv-out/gen/vss_contract.py`; `SDV_GEN` or `-
 directory); none is copied here. The source adapters (`broker`, `can`, `replay`) are `bridge_sources.py`'s
 and import kuksa-client, python-can and cantools lazily; the core (`vss_claim_bridge.py`) imports no gRPC.
 
+## The reference for the C++ bridge
+
+In broker mode the bridge to deploy is the C++ one, `sdv-claim-bridge` (`sdv/cpp/bridge`; the stack's
+`--bridge-impl cpp`). This Python bridge is its reference: `tests/test_sdv_bridgecpp.py` holds the two
+together on the frame, the accounting, the logs, the replies, the summary, the start checks and the refusal
+texts, byte for byte on every case it plays. The Python bridge stays here unchanged. It is not retired:
+`--bridge-impl py` stays the stack's default, its arm64 image stays in the upload bundle's `sdv-arm64-images.tar`
+beside the C++ bridge's `sdv-bridgecpp-arm64.tar` (the named fallback for the board), and for the `can`
+and `replay` modes the C++ bridge refuses.
+
 ## The rules it keeps
 
 - **Threads (Phase 2 design decision c).** The intake writes the held values and the claim thread reads

@@ -1,0 +1,166 @@
+// types.proto -- Eclipse KUKSA's kuksa.val.v2 API, as the kuksa-client 0.6.0 wheel carries it (sdv/cpp/proto; CPP-0).
+//
+// Copyright (c) Contributors to the Eclipse Foundation (Eclipse KUKSA). Licensed under the Apache License, Version 2.0;
+// SPDX-License-Identifier: Apache-2.0 (sdv/licences.md, its kuksa.val.v2 row). Not project-written: this file is the
+// definition the pinned kuksa-client 0.6.0 wheel (sdv/bridge/requirements.lock, by its sha256) ships compiled into its
+// _pb2 modules, written back from their serialized descriptors (the wheel holds no .proto file and nothing was
+// fetched). Every package, message, field number, type, label, oneof, enum value, map entry and method is the
+// descriptor's; upstream's comments are not carried. A build compiles it with the build image's protoc.
+
+syntax = "proto3";
+
+import "google/protobuf/timestamp.proto";
+
+package kuksa.val.v2;
+
+option go_package = "kuksa/val/v2";
+
+message Datapoint {
+  google.protobuf.Timestamp timestamp = 1;
+  Value value = 2;
+}
+
+message Value {
+  oneof typed_value {
+    string string = 11;
+    bool bool = 12;
+    sint32 int32 = 13;
+    sint64 int64 = 14;
+    uint32 uint32 = 15;
+    uint64 uint64 = 16;
+    float float = 17;
+    double double = 18;
+    StringArray string_array = 21;
+    BoolArray bool_array = 22;
+    Int32Array int32_array = 23;
+    Int64Array int64_array = 24;
+    Uint32Array uint32_array = 25;
+    Uint64Array uint64_array = 26;
+    FloatArray float_array = 27;
+    DoubleArray double_array = 28;
+  }
+}
+
+message SampleInterval {
+  uint32 interval_ms = 1;
+}
+
+message Filter {
+  uint32 duration_ms = 1;
+  SampleInterval min_sample_interval = 2;
+}
+
+message SignalID {
+  oneof signal {
+    int32 id = 1;
+    string path = 2;
+  }
+}
+
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+message Metadata {
+  string path = 9;
+  int32 id = 10;
+  DataType data_type = 11;
+  EntryType entry_type = 12;
+  string description = 13;
+  string comment = 14;
+  string deprecation = 15;
+  string unit = 16;
+  Value allowed_values = 17;
+  Value min = 18;
+  Value max = 19;
+  SampleInterval min_sample_interval = 20;
+}
+
+message StringArray {
+  repeated string values = 1;
+}
+
+message BoolArray {
+  repeated bool values = 1;
+}
+
+message Int32Array {
+  repeated sint32 values = 1;
+}
+
+message Int64Array {
+  repeated sint64 values = 1;
+}
+
+message Uint32Array {
+  repeated uint32 values = 1;
+}
+
+message Uint64Array {
+  repeated uint64 values = 1;
+}
+
+message FloatArray {
+  repeated float values = 1;
+}
+
+message DoubleArray {
+  repeated double values = 1;
+}
+
+enum FilterError {
+  FILTER_ERROR_CODE_UNSPECIFIED = 0;
+  FILTER_ERROR_CODE_UNKNOWN_SINGAL_ID = 1;
+}
+
+enum ProviderError {
+  CODE_UNSPECIFIED = 0;
+  CODE_NETWORK_ERROR = 1;
+  CODE_OVERLOAD = 2;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_OK = 1;
+  ERROR_CODE_INVALID_ARGUMENT = 2;
+  ERROR_CODE_NOT_FOUND = 3;
+  ERROR_CODE_PERMISSION_DENIED = 4;
+}
+
+enum DataType {
+  DATA_TYPE_UNSPECIFIED = 0;
+  DATA_TYPE_STRING = 1;
+  DATA_TYPE_BOOLEAN = 2;
+  DATA_TYPE_INT8 = 3;
+  DATA_TYPE_INT16 = 4;
+  DATA_TYPE_INT32 = 5;
+  DATA_TYPE_INT64 = 6;
+  DATA_TYPE_UINT8 = 7;
+  DATA_TYPE_UINT16 = 8;
+  DATA_TYPE_UINT32 = 9;
+  DATA_TYPE_UINT64 = 10;
+  DATA_TYPE_FLOAT = 11;
+  DATA_TYPE_DOUBLE = 12;
+  DATA_TYPE_TIMESTAMP = 13;
+  DATA_TYPE_STRING_ARRAY = 20;
+  DATA_TYPE_BOOLEAN_ARRAY = 21;
+  DATA_TYPE_INT8_ARRAY = 22;
+  DATA_TYPE_INT16_ARRAY = 23;
+  DATA_TYPE_INT32_ARRAY = 24;
+  DATA_TYPE_INT64_ARRAY = 25;
+  DATA_TYPE_UINT8_ARRAY = 26;
+  DATA_TYPE_UINT16_ARRAY = 27;
+  DATA_TYPE_UINT32_ARRAY = 28;
+  DATA_TYPE_UINT64_ARRAY = 29;
+  DATA_TYPE_FLOAT_ARRAY = 30;
+  DATA_TYPE_DOUBLE_ARRAY = 31;
+  DATA_TYPE_TIMESTAMP_ARRAY = 32;
+}
+
+enum EntryType {
+  ENTRY_TYPE_UNSPECIFIED = 0;
+  ENTRY_TYPE_ATTRIBUTE = 1;
+  ENTRY_TYPE_SENSOR = 2;
+  ENTRY_TYPE_ACTUATOR = 3;
+}

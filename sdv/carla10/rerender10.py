@@ -40,7 +40,8 @@ spawned SPAWN_LIFT_M above the first step's transform, physics is turned off, an
 on it (VIEWS); no tick runs before the first step's transform is set, so no frame sees the lifted spawn. Then,
 for every step in the take's order: the vehicle is set at that step's transform (x, y, z, roll, pitch, yaw: CARLA's frame,
 as follow10.py recorded it), its front wheels are turned visually by set_wheel_steer_direction to the recorded steer times
-the front wheel's max_steer_angle where the client has that call (no physics, so nothing drives), the world is ticked once,
+the front wheel's max_steer_angle where the client has that call (no physics, so nothing drives; where the client also has
+set_wheel_animation_override, it is turned on once first, as 1.0's server refuses the steer call without it), the world is ticked once,
 and each camera's image of that tick's frame is awaited. Every EVERY-th step (from the first) each view's image is written
 as an 8-bit RGB PNG, <view>/frame-<step>.png, with a band at the bottom carrying LABEL: SIMULATED and the CARLA credit, so
 that every frame says what it is wherever it goes. No value is drawn on a frame but that label; frames.json gives per frame
@@ -53,9 +54,10 @@ destroyed, the vehicle is destroyed, the world is ticked once and its settings a
 A cleanup call that times out, or a Ctrl-C or SIGTERM that comes during the cleanup, skips the server calls left (each is
 named in errors as skipped; the run removes the server after); frames.json (FRAMES_KEYS) and frames.sha256 (every
 file written, in sha256sum form, sorted by path) are written last. The last line on stdout is the verdict, one JSON object
-(VERDICT_KEYS): "rendered" (exit 0), "refused" (1, or 2 before connecting), "failed" (1), "interrupted" (130 for a Ctrl-C,
-143 for a SIGTERM, docker stop's signal: follow10.py's handler is held for the render). A server that runs out of memory
-ends the render as a failure; it is a finding, never a cue for a lower quality.
+(VERDICT_KEYS): "rendered" (exit 0), "refused" (1, or 2 before connecting, a usage error's too, with argparse's usage on
+stderr), "failed" (1), "interrupted" (130 for a Ctrl-C, 143 for a SIGTERM, docker stop's signal: follow10.py's handler is
+held for the render). -h prints argparse's help and exits 0, with no verdict. A server that runs out of memory ends the
+render as a failure; it is a finding, never a cue for a lower quality.
 
 DOES NOT SHOW: that a rendering 1.0 server answers, renders on the Linux boot or delivers its cameras' images as the tests'
 stand-in does; that the wheels turn on 1.0; that 1.0 accepts the lifted spawn, or words a client time-out as libcarla
@@ -77,7 +79,7 @@ import struct
 import sys
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NoReturn, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -161,6 +163,14 @@ def _finite(x: Any) -> bool:
 
 def _verdict(verdict: str, take: Optional[str], why: Optional[str]) -> None:
     print(json.dumps(dict(zip(VERDICT_KEYS, (TOOL, verdict, take, why)))), flush=True)
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse's parser, but a usage error prints the refused verdict first (its subparsers are of this class too)."""
+
+    def error(self, message: str) -> NoReturn:
+        _verdict("refused", None, "usage: " + message)
+        super().error(message)
 
 
 class Take:
@@ -433,6 +443,8 @@ def render(t: Take, out: Path, *, carla: Any, host: str, every: int) -> int:
             queues[view] = q
         wheels: Any = getattr(carla, "VehicleWheelLocation", None)
         rec["wheel_steer"] = wheels is not None and hasattr(vehicle, "set_wheel_steer_direction")
+        if rec["wheel_steer"] and hasattr(vehicle, "set_wheel_animation_override"):
+            vehicle.set_wheel_animation_override(True)    # 1.0: the steer call is refused while the override is off
         for i, row in enumerate(t.steps):
             vehicle.set_transform(to_transform(carla, row["transform"]))
             if rec["wheel_steer"]:
@@ -504,7 +516,7 @@ def render(t: Take, out: Path, *, carla: Any, host: str, every: int) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None, *, carla: Any = None) -> int:
-    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    ap = _Parser(description=(__doc__ or "").split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="read the take alone (connects to nothing)")
     c.add_argument("--take", type=Path, default=TAKE_DIR)

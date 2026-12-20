@@ -1,25 +1,24 @@
 # sdv/cloud: the twin's account side
 
-SDV Phase 4, the minimal cloud twin. This directory is the account side of
+The minimal cloud twin. This directory is the account side of
 the twin: what creates, checks and removes the cloud resources the device side (`sdv/connector`) sends to.
 
-Labels such as A3 row 13, B2, C9, D8 and the gap letters name the project's local design notes, not in this tree.
 The code and its tests state the rules they implement.
 
 ## What it is
 
-The redactor, the driver and the breaker function. The work packages that filled it:
+The redactor, the driver and the breaker function:
 
 | file | state | what it is |
 |---|---|---|
-| `redact.py` | here (WP4) | What the driver prints and what it copies into a capture goes through it. It also runs the leak scanner over a capture, with the state directory's literals. |
-| `twinctl.py`, `templates/`, `.env.example` | here (WP6, WP7) | The create and teardown driver: standard-library Python over the AWS CLI, one step per resource, a dry run that executes nothing, each step applied only with the approval the owner gave for that step. It builds the function's zip. |
-| `breaker/breaker.py` | here (WP7) | The function an alarm invokes to cut the twin's traffic: one file, the standard library and the runtime's own SDK. It never restores. |
-| `breaker/requirements-dev.lock` | here (WP7) | The SDK for the function's second test tier, pinned by hash, for one dev venv outside every work tree. Never CI's venv, an image or the zip. |
-| `burst/burst.py`, `burst/burst_link.py`, `burst/Dockerfile` | here (the burst package) | The breaker's burst tool, test only: its own image, never pinned; `burst/README.md` says what it does and is bounded by. |
-| `twinctl.py` (the ECR and pull steps, `push`, `ecr-config`), `ecrlogin.py` | here (Phase 6 WP4) | The account side of the image transport: the twin's private repositories, the Orin's pull identity through the IoT credential provider, the push by digest, and the pulling host's login. Below, "Phase 6: the image transport". |
+| `redact.py` | here | What the driver prints and what it copies into a capture goes through it. It also runs the leak scanner over a capture, with the state directory's literals. |
+| `twinctl.py`, `templates/`, `.env.example` | here | The create and teardown driver: standard-library Python over the AWS CLI, one step per resource, a dry run that executes nothing, each step applied only with the approval the owner gave for that step. It builds the function's zip. |
+| `breaker/breaker.py` | here | The function an alarm invokes to cut the twin's traffic: one file, the standard library and the runtime's own SDK. It never restores. |
+| `breaker/requirements-dev.lock` | here | The SDK for the function's second test tier, pinned by hash, for one dev venv outside every work tree. Never CI's venv, an image or the zip. |
+| `burst/burst.py`, `burst/burst_link.py`, `burst/Dockerfile` | here | The breaker's burst tool, test only: its own image, never pinned; `burst/README.md` says what it does and is bounded by. |
+| `twinctl.py` (the ECR and pull steps, `push`, `ecr-config`), `ecrlogin.py` | here | The account side of the image transport: the twin's private repositories, the Orin's pull identity through the IoT credential provider, the push by digest, and the pulling host's login. Below, "The image transport". |
 
-The Phase 4 CI recipe type-checks this directory.
+The CI recipe type-checks this directory.
 
 ## The driver (`twinctl.py`)
 
@@ -40,10 +39,10 @@ twin, `apply` refuses it as not ours and names the owner's choice: delete it by 
 | `plan [--no-cli]` | Renders every call of every step and every call a command sends outside the table, checks every document, and gives each call to the CLI to read offline. Holds the operator role's rendered policy to every call it lists; with `--rehearsal`, whose table holds no role, the twin's policy is rendered from the same names, written nowhere, and held to the rehearsal's calls, which are sent under that role too. For a call whose sample reply fails the CLI's own validation only the options' names, the required options and each value's form were read, and `plan` names such calls by service and operation. Executes nothing. A step whose zip is not the build of the source as it stands is refused by the name `zip-not-the-source`, as apply refuses it. |
 | `apply STEP` | Prints the step's calls and documents, redacted, with the render's sha256, and stops. With `--approve STEP:HASH`: the caller must be an assumed session of the operator role; read (what exists and is not ours is refused); create; read back and compare; record. One printing lets one run of the calls through. A step recorded as being deleted is not made again before `verify-gone STEP`, or its teardown run again, recorded it as deleted. Before a certificate is created its listing is read: a name there that neither the baseline nor a state knows, and nothing is created. |
 | `update-code function` | Replaces the function's code in place with the zip at `TWIN_BREAKER_ZIP`, for a source change of `breaker/breaker.py` alone: printed, and run by its own approval (`--approve function-code:HASH`). Below, "Replacing the function's code in place". |
-| `update-config function` | Replaces the function's time-out and environment in place with its render for the breaker's set (video 3's fleet): printed, and run by its own approval (`--approve function-config:HASH`). Below, "Video 3's fleet". |
+| `update-config function` | Replaces the function's time-out and environment in place with its render for the breaker's set (the fleet): printed, and run by its own approval (`--approve function-config:HASH`). Below, "The fleet". |
 | `status` | The proving reads of every step as states, never values; each alarm's state, whether its actions are enabled and what they target; the function's reserved concurrency. Fails when the function's certificates are not exactly the twin's, or an ACTIVE certificate of the account is outside the twin's set. A read that is denied is said in its place and stops neither assertion; a read an assertion stands on, denied, fails it. A step that has no read at all (no id in the state) is said so, never "not found". A go-live step whose rule or certificate is read and is not live says `not live (tripped, or not made live)`: what a trip leaves is there. The function's code is held to the sha256 the state recorded when it was made. Says beside the function's line when the breaker's source has changed since the build the function was made from, or cannot be built: a word, no failure (the account runs what was approved). After the alarms' lines it prints the sha256 of the thresholds file the alarms are rendered from (`TWIN_THRESHOLDS`, as it stands): the burst tool is given that hash as `--thresholds-sha256` and refuses any other file (`burst/README.md`). A hash of the file's bytes, never a count of it. |
-| `trip` | Invokes the function with the manual trip, then `status`. No approval: stopping is the safe direction. Its first act is the file of the four calls by hand, `<state>/trip-by-hand.txt`, written before anything of the trip can be refused: for this twin, as far as the names file and the state give them. With a fleet car's certificate on record, the file also holds three calls for each fleet car (its certificate INACTIVE, its connection deleted, its own policy detached), by the same rule. Where the state's names cannot be compared with the names file's, or the state cannot be read, each car's certificate is a slot there, as the twin's is. A call that lacks a value is a comment there, each open slot is said by the key its value comes from, and the certificate's id is taken from the state only when the state was made under the account, region, prefix and thing the names file gives now (a state that records no names yet, one made before its first write or one whose entry `names` was taken out on the salt-missing advice, gives its certificate with no comparison). The file's place is printed; its content, which is unredacted, never is. It is not stopped by a literals file that is missing or behind, by a state that cannot be read, by an identity that cannot be read, or by another operator role or profile than the state was made under: it is held to the account only, and a caller of another account is refused. Nor is it stopped by another bucket suffix or notice's switch (the owner's A4 answers of 2026-10-16): no call of a stop is made of either. No ending of a trip is only a refusal: one that ends before its invoke holds the file already, the four calls are named once more after the refusal, and where no file could be written they are printed with their slots and the keys the slots are made of. A trip that ran prints what its record says each write was answered (below). `status` follows also when the invoke failed or ended in a function error: it is the proof for the calls by hand. An invoke that was throttled is said to have met a run of the function, which runs one invoke at a time: `status` is read first. An invoke that was sent and whose answer is not known (a reply that is no JSON, a CLI cut off) is said so: the function may have run, `status` follows, and the trip is not called refused before its invoke. The caller is read once more before a trip's status: when the profile now answers for another account, no status is printed (it would be that account's all-clear) and the trip ends as a refusal. The stop needs no operator role: a names file that lost `TWIN_OPERATOR_ROLE`, or gives it in a form the driver does not take, is said by the key and the trip goes on. In the file a call is written without `--profile` where the names file gives none in its form (the profile is then the shell's, as in the plan's own four calls), a comment gives the read that finds the certificate's id where the state does not give it, and a rehearsal's trip says in the file's head and on the terminal that the file is the rehearsal's set's (one file name serves both: a trip of the twin writes the twin's again). When the write could not take the file's place, the file it got as far as (`trip-by-hand.txt.tmp`) is named if it holds this run's calls whole. A command line that names `trip` and cannot be read gets the file too, in the state directory it names by `--state` or by `TWIN_STATE`; of the words it could not read only the options' names are printed, each as typed up to its `=`. With no CLI that runs, the plan's console way is named after the calls. |
-| `restore` | Renders the three reverse calls and their proofs for the owner to run. Refused while a breaker alarm is missing, in ALARM, or has its actions disabled. With a fleet car's certificate on record, it also gives one call for each fleet car of the set, its policy attached again; it never makes a fleet certificate ACTIVE (below, "Video 3's fleet"). |
+| `trip` | Invokes the function with the manual trip, then `status`. No approval: stopping is the safe direction. Its first act is the file of the four calls by hand, `<state>/trip-by-hand.txt`, written before anything of the trip can be refused: for this twin, as far as the names file and the state give them. With a fleet car's certificate on record, the file also holds three calls for each fleet car (its certificate INACTIVE, its connection deleted, its own policy detached), by the same rule. Where the state's names cannot be compared with the names file's, or the state cannot be read, each car's certificate is a slot there, as the twin's is. A call that lacks a value is a comment there, each open slot is said by the key its value comes from, and the certificate's id is taken from the state only when the state was made under the account, region, prefix and thing the names file gives now (a state that records no names yet, one made before its first write or one whose entry `names` was taken out on the salt-missing advice, gives its certificate with no comparison). The file's place is printed; its content, which is unredacted, never is. It is not stopped by a literals file that is missing or behind, by a state that cannot be read, by an identity that cannot be read, or by another operator role or profile than the state was made under: it is held to the account only, and a caller of another account is refused. Nor is it stopped by another bucket suffix or notice's switch: no call of a stop is made of either. No ending of a trip is only a refusal: one that ends before its invoke holds the file already, the four calls are named once more after the refusal, and where no file could be written they are printed with their slots and the keys the slots are made of. A trip that ran prints what its record says each write was answered (below). `status` follows also when the invoke failed or ended in a function error: it is the proof for the calls by hand. An invoke that was throttled is said to have met a run of the function, which runs one invoke at a time: `status` is read first. An invoke that was sent and whose answer is not known (a reply that is no JSON, a CLI cut off) is said so: the function may have run, `status` follows, and the trip is not called refused before its invoke. The caller is read once more before a trip's status: when the profile now answers for another account, no status is printed (it would be that account's all-clear) and the trip ends as a refusal. The stop needs no operator role: a names file that lost `TWIN_OPERATOR_ROLE`, or gives it in a form the driver does not take, is said by the key and the trip goes on. In the file a call is written without `--profile` where the names file gives none in its form (the profile is then the shell's, as in the plan's own four calls), a comment gives the read that finds the certificate's id where the state does not give it, and a rehearsal's trip says in the file's head and on the terminal that the file is the rehearsal's set's (one file name serves both: a trip of the twin writes the twin's again). When the write could not take the file's place, the file it got as far as (`trip-by-hand.txt.tmp`) is named if it holds this run's calls whole. A command line that names `trip` and cannot be read gets the file too, in the state directory it names by `--state` or by `TWIN_STATE`; of the words it could not read only the options' names are printed, each as typed up to its `=`. With no CLI that runs, the plan's console way is named after the calls. |
+| `restore` | Renders the three reverse calls and their proofs for the owner to run. Refused while a breaker alarm is missing, in ALARM, or has its actions disabled. With a fleet car's certificate on record, it also gives one call for each fleet car of the set, its policy attached again; it never makes a fleet certificate ACTIVE (below, "The fleet"). |
 | `teardown [STEP]` | The table in reverse, one approved step at a time, each with its precondition. Emptying the bucket is the step `bucket-objects`, approved for exactly what is listed at that moment. No file a create took its content from has to be there still. A render that stands on a value the state has lost (the certificate's id) is refused whatever it holds, and a step with nothing to read is never called "read back, not found". A create call whose reply was lost, or was an error, is not taken for one that never went through (below). |
 | `recover STEP` | Puts the certificate's id back into a state that lost it, from a reply file the driver itself wrote under the state directory: never a typed id. Printed and approved like a step; it sends reads only. |
 | `verify-gone [STEP]` | Read-only: nothing recorded is found by name, no listing holds a name the baseline lacks, the tag query is empty. A listing that says there is more of it is refused, here as in every read. A step that has no read at all is said so, never "not found". |
@@ -115,7 +114,7 @@ function from its render but its code, which it prints; a caller that is not the
   `twinctl apply operator-role` prints, which then reads it. Without the action the service refuses the call (from
   memory of IAM), and the record settles back to the zip the function was made from.
 - Its time-out and its environment are changed in place by `twinctl update-config function`, its sibling for the
-  breaker's set (below, "Video 3's fleet"), which holds the code fixed as this command holds those two. Any other
+  breaker's set (below, "The fleet"), which holds the code fixed as this command holds those two. Any other
   change of the function (its role, its memory, its runtime) is still the step's teardown and a new apply, after which
   `function-status` and the dry trip run again.
 
@@ -167,9 +166,9 @@ read until it was made.
 approves shows which bucket a delete goes to. The state therefore records, as salted fingerprints, the
 account, the region, the prefix, the thing and the bucket's suffix it was made under, and with them the
 operator role, the profile and the notice's switch. Under any other value every command is refused by the
-key's name, never by a value. One exception, the owner's decision of 2026-10-12: `trip` is not held to the
+key's name, never by a value. One exception: `trip` is not held to the
 role or to the profile. Under another of either it goes on, under the profile the names file gives now, and
-says so. Since the owner's A4 answers of 2026-10-16 the same holds for the bucket's suffix and the notice's
+says so. The same holds for the bucket's suffix and the notice's
 switch, of which no call of a stop is made. Under another account, region, prefix or thing it is refused like
 every command, with its file of the four calls written first. After a trip under a renamed profile or role, `trip`
 is the only command that runs: `status`, `restore` and `teardown` stay refused (`names-changed`) until the
@@ -259,12 +258,12 @@ reading, never the reading itself. An invoke of the function runs the handler of
 of the zip the function was created from, over fake clients that act on the stand-in's own account.
 `tests/test_sdv_cloud_fleet.py` drives the same stand-in, with update-code's two calls and
 update-function-configuration added in each test's own directory; it holds the fleet's steps, the breaker's set,
-update-config and its settle, fleet-active-k's checks, status's assertions, and one whole life in P4's order; it
+update-config and its settle, fleet-active-k's checks, status's assertions, and one whole life through the table's steps; it
 takes most of the cloud tests' time.
 
 ## The breaker (`breaker/breaker.py`)
 
-Owner decision S10: on a rate alarm the function disables the topic rule, sets every twin certificate
+On a rate alarm the function disables the topic rule, sets every twin certificate
 INACTIVE, deletes the client's connection and detaches the device policy, and it never restores. No call
 that enables, attaches or activates exists in the file. Its role allows no enabling and no attaching; it
 must hold iot:UpdateCertificate to deactivate, which IAM cannot narrow to INACTIVE, so that the function
@@ -276,7 +275,7 @@ by hand, with `twinctl restore`.
   the detach to the certificate, never to the policy, so the code selects the policy, by the environment's
   name alone. A test holds the operations the file calls to exactly the role's actions, each on the
   resource its call names.
-- **One policy, or the pairs** (video 3's fleet). `TWIN_POLICY` is one name, the policy of every certificate (the
+- **One policy, or the pairs** (the fleet). `TWIN_POLICY` is one name, the policy of every certificate (the
   one-car twin), or exactly one name per entry of `TWIN_CERTIFICATE_ARNS`, in its order: each certificate's own
   policy is detached from it, and the read-back lists each distinct policy once and judges each certificate against
   its own policy's targets. The pairs are counted over the certificate list's entries as given (an entry that is no
@@ -312,7 +311,7 @@ by hand, with `twinctl restore`.
   and the function's time-out is the owner's to raise for it (the file, and the driver's create call and
   read-back). A trip makes 3C + K + P + 2 calls (C certificates, K client ids, P distinct policies): the one-car
   twin's 7 fit its 30 s; the largest set, three cars, makes 17, counted at 42 s, and two or three cars are given
-  45 s (the owner's choice of 2026-11-15); `twinctl status` fails when the function's time-out is under the count
+  45 s; `twinctl status` fails when the function's time-out is under the count
   of its own lists. These are design values; nothing was measured.
 - **What it returns and raises holds states and counts,** never a value of its environment, of the event
   or of the request: the payload lands in the driver's state directory and `trip --capture` copies it. Its
@@ -355,7 +354,7 @@ whatever is found only once a text's percent escapes are decoded, have no mask: 
 holds, and a mask in its place would call the copy clean. The text, the document or the whole copy is refused
 by the finding's name, so that the reply is looked at and the field left out. A sha256, an image id, a path
 with one in it and a PEM block's body are not taken for encoded data. A function's invoke with its log tail
-carries such a field (`LogResult`); the driver never asks for it (WP6).
+carries such a field (`LogResult`); the driver never asks for it.
 
 **What a refusal says.** Never where anything lies on this machine: not the state directory, not the source's
 or the destination's place, and not the system's own message, which would name one (its reason alone is passed
@@ -407,17 +406,17 @@ without them passes it. Both scan commands list the first 50 findings and, when 
 every shape, so that a finding of a kind a copy refuses (encoded data, a document that does not parse) is
 seen although it lies past those 50.
 
-## Phase 6: the image transport
+## The image transport
 
-Phase 6 WP4: private image transport with a separate pull identity. **Nothing of it is there until its key is
+Private image transport with a separate pull identity. **Nothing of it is there until its key is
 given**: with `TWIN_ECR` unset or `0` and no `TWIN_PULL_ROLE`, every render, every hash, `status` and `exit-checks` are the ones the
-twin stands on, the operator role's policy among them (`tests/test_sdv_cloud.py` holds each existing step's
-render to the baseline recorded before Phase 6 WP4). The keys (`.env.example` has them):
+twin stands on, the operator role's policy among them (`tests/test_sdv_cloud.py` holds each other step's
+render to the baseline recorded without it). The keys (`.env.example` has them):
 
 | key | what it adds |
 |---|---|
-| `TWIN_ECR=1` | the steps `ecr-repository` and `ecr-lifecycle` (row B2), the operator policy's ECR grants, `push`, and the exit's ECR rows. `TWIN_ECR=0` takes effect only once no ECR step stands: while one does, the steps that stand keep all four |
-| `TWIN_PULL_ROLE` | the pull steps (rows B1 and B3), the operator policy's grants on the alias and the pull role, `ecr-config`, the exit's pull rows; bound once a pull step is recorded and held while any pull step is on record: once `apply pull-role` has read the role, for good (twinctl never deletes it) |
+| `TWIN_ECR=1` | the steps `ecr-repository` and `ecr-lifecycle`, the operator policy's ECR grants, `push`, and the exit's ECR rows. `TWIN_ECR=0` takes effect only once no ECR step stands: while one does, the steps that stand keep all four |
+| `TWIN_PULL_ROLE` | the pull steps, the operator policy's grants on the alias and the pull role, `ecr-config`, the exit's pull rows; bound once a pull step is recorded and held while any pull step is on record: once `apply pull-role` has read the role, for good (twinctl never deletes it) |
 | `TWIN_ORIN_CSR`, `TWIN_ORIN_CERTIFICATE_OUT` | the Orin's signing request (made on the board, where its key stays) and where the pull certificate's PEM is written |
 | `TWIN_PULL_THING` | only if a certificate attached to no thing gets no credentials: the thing it is attached to; bound once `pull-thing` is recorded, while that step is on record |
 
@@ -439,7 +438,7 @@ its table whatever the names file says, as row 19's.
   `aws ecr list-images --repository-name sdv-twin/<app>` and then `aws ecr batch-delete-image --repository-name sdv-twin/<app>
   --image-ids imageDigest=<digest>` for each, under the operator profile.
 - `ecr-lifecycle`: one rule, priority 1, any tag status, the newest 10 images kept (a design value: v1-v3 of a few apps fit).
-- `pull-role` (B1, the owner's kind): the role the IoT credential provider assumes, trusted by `credentials.iot.amazonaws.com`
+- `pull-role` (the owner's kind): the role the IoT credential provider assumes, trusted by `credentials.iot.amazonaws.com`
   alone, for this account and the role alias (the IoT developer guide's confused-deputy example for the credential provider). Its
   policy is `ecr:GetAuthorizationToken` on `*` and `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer` on the twin's
   repositories, and nothing else: not the `ecr:BatchImportUpstreamImage` of AWS's pull-only managed policy (no pull-through cache).
@@ -450,17 +449,17 @@ its table whatever the names file says, as row 19's.
 - `pull-active` and `pull-inactive`: actions that set the pull certificate ACTIVE for a board day and INACTIVE after it, each run
   by its own printed hash, every time.
 
-**The operator role's policy** (D8) gains, only with `TWIN_ECR=1`, the reads with no resource type on `*` (the token, the
+**The operator role's policy** gains, only with `TWIN_ECR=1`, the reads with no resource type on `*` (the token, the
 registry's description, policy, pull-through cache rules and scanning, the repositories' listing, and ECR Public's
 `DescribeRepositories`), every repository action of the twin's (management, lifecycle, the repository policy's read, image listing
 and deletion, push) on `repository/sdv-twin/*`, and a Deny that names ECR Public's write actions in place of `ecr-public:*`, so
 that the exit can read that ECR Public holds nothing. Only with `TWIN_PULL_ROLE`, it gains the alias's create, describe and
 delete on that alias, its listing on `*`, and `iam:GetRole`, `iam:GetRolePolicy` and `iam:PassRole` on the pull role alone. The
-owner remakes the policy from the render (B1) only when a key is given. The Service Authorization Reference's pages for ECR, ECR
-Public, IoT and IAM were read for the action list (2026-10-17); the listing of every repository is on `*` because a listing names
+owner remakes the policy from the render only when a key is given. The Service Authorization Reference's pages for ECR, ECR
+Public, IoT and IAM were read for the action list; the listing of every repository is on `*` because a listing names
 no repository, so no repository's ARN can hold it. A narrower `repository/*` of the twin's region and account would need a
 wildcard exception of its own; the driver permits `repository/sdv-twin/*` and nothing broader. Whether ECR answers
-that listing to this policy is first seen at B2, under the remade policy (`exit-checks` and `verify-gone` read it).
+that listing to this policy is first seen at the repository step, under the remade policy (`exit-checks` and `verify-gone` read it).
 
 **`status`** knows two certificate sets: the function's environment is held to the twin's data certificate alone, as before; an
 ACTIVE certificate outside the data set and the pull certificate fails; the pull certificate ACTIVE is said ("active: a board
@@ -487,7 +486,7 @@ anything is tagged (push-image-unnamed), so that the rmi only ever untags: `dock
 load of its own name comes first. A push refused by the proof of the image, or for its want of a name, tagged nothing and spends no
 approval: its printing still stands for the retry, and the approval is spent when the tag is made.
 
-**`twinctl ecr-config --out FILE`** writes the pulling host's one root-only file (D7): `credential_endpoint` (from
+**`twinctl ecr-config --out FILE`** writes the pulling host's one root-only file: `credential_endpoint` (from
 `describe-endpoint --endpoint-type iot:CredentialProvider`), `role_alias`, `region` and `registry`, as JSON, outside every work
 tree, mode 0600, and prints nothing of its content. It is refused until `role-alias` is recorded as made and proven. The file goes
 to the host, root-only; it is the updater's `--registry-file` and `ecrlogin.py`'s `--config`.
@@ -506,16 +505,95 @@ botocore 1.43.111's for the same request (`tests/test_sdv_ecrlogin.py`).
 (`<prefix>.credentials.iot.<region>.amazonaws.com`) is a form of the endpoint's shape and goes whole, and a role alias's ARN is an
 ARN and goes whole as one. Tests hold both in the forms the pull side meets them.
 
-What these Phase 6 WP4 unit tests do **not** demonstrate: the account configuration or a deployment; that the credential provider gives credentials to a certificate attached to no thing (C9),
-or the exchange end to end (B3 and the PC rehearsal); that ECR answers a listing of every repository to this policy; which
+What these unit tests do **not** demonstrate: the account configuration or a deployment; that the credential provider gives credentials to a certificate attached to no thing,
+or the exchange end to end (the pull certificate's step and the PC rehearsal); that ECR answers a listing of every repository to this policy; which
 service name `CreateRoleAlias` passes the pull role to (the statement names the one role and no service); that a push from
-Docker's containerd store keeps the manifest's bytes (the read-back settles it, D4); that `aws ecr get-login-password` takes no
+Docker's containerd store keeps the manifest's bytes (the read-back settles it); that `aws ecr get-login-password` takes no
 skeleton (`plan` takes it so, from memory); anything on the Orin or on a1.metal; secure OTA (no image signing, no root of trust: a
 token and a key on a host are files); or any timing.
 
-## Video 3's fleet: cars B and C beside the twin
+## The release repositories
 
-Video 3's fleet P2: the twin's account side for a set of up to three cars. Car A is the twin's own thing, certificate and
+Two more repositories beside the app's, under
+the same key. With `TWIN_ECR` unset or `0` nothing of it is there, and every render, hash, `status` and `plan` output is the one
+before it: also while the app's `ecr-repository` and `ecr-lifecycle` stand (which keep the app's steps and grants under any key),
+as long as neither OTA step does.
+
+- `ota-repositories`: `sdv-twin/releases`, where each release statement travels as a tiny image that runs nothing,
+  and `sdv-twin/pi5-payload`, for the Pi 5's payload. Each is made as `ecr-repository` makes the app's: tags
+  `IMMUTABLE`, encryption `AES256` given explicitly, the twin's tag, no scanning configuration, never a repository policy; one
+  that is there and not ours is refused, and the teardown is refused while one holds an image.
+- `ota-lifecycle`: the same one rule on each, the newest 10 images kept.
+
+They are steps of their own, right after `ecr-lifecycle` and before the pull steps (a teardown removes them before the app's
+repository), so that `ecr-repository` and `ecr-lifecycle` keep the renders they were made from. `TWIN_ECR=0` takes effect only
+once no ECR or OTA step stands; the two OTA steps, `plan`'s reads of their repositories and their place in the exit's set come
+with `TWIN_ECR=1` or a standing OTA step, never with the app's steps alone. On a twin whose app steps stand, setting `TWIN_ECR=1`
+therefore makes the exit's repository row FAIL (expected 3, listed 1) until `ota-repositories` and `ota-lifecycle` are applied. The first create is the owner's, by its own yes, as for every new kind.
+**The operator role's policy does not move**: its repository statement is on `repository/sdv-twin/*`, which holds both, and so
+is the pull role's; the tests hold the render to the one without these steps. Their tag is the twin's, which is exactly what the budget's
+one tag filter selects, so their storage is counted under it (ECR is outside the breaker). `exit-checks` expects the app's
+repository and these two, each `IMMUTABLE` and `AES256`. `pi5-payload` has no push here: the payload joins a release only once its
+cloud gate exists.
+
+**`twinctl push --statement FILE --store-id ID [--docker PREFIX] [--approve push:HASH]`** pushes a release statement's image into
+`sdv-twin/releases` under the tag its own sequence gives: `rel-NNNN`, in at least four digits (`rel-0007`), read from the
+statement and never typed. A test statement takes `test-NNNN`: `sign_release.py` keeps one ledger per key and kind, so a release's and a test
+statement's sequences may meet. **Each tag is used once and never moved**, and there are no MUTABLE tags: a rollback is a newer
+statement naming the older image, under the next tag. FILE is the statement as `sign_release.py` wrote it (canonical, the format
+`sdv-ota-release/1`, a sequence from 1 to 2^53-1, `test` true or absent, arch arm64), and the `statement.sig` it wrote beside FILE
+in the same directory is read with it (64 bytes). The signature **is held byte for byte to the statement.sig beside the file** and
+never verified: that is the board's. It takes none of `--app`, `--version`, `--arch` and `--config-digest` (push-form). It
+prints the repository, the tag, the kind, the sequence, the app, the image_id, the statement's and the signature's sha256, the
+store ID and docker's prefix, and is approved like an app's push; the render's hash covers both sha256s. It is refused before that
+when the state records the tag `pushed`, or records under it another statement, signature or store ID (statement-tag-used), and
+while `ota-repositories` is not recorded as made and proven. **A push that never ended is taken up again**: one of the same
+statement, signature and image on record as `sending` or `unverified` (its `docker push` or its read-back failed) is printed again,
+with a line saying so, and the registry's read under the new approval decides: the tag absent, it is sent; the store ID itself
+under the tag, the record is set `pushed` and nothing is sent; another image under it, statement-tag-taken. Nothing is moved by
+that: the registry never held the tag, or holds the very image. Under the approval it reads the tag in the repository first and is
+refused when it stands there (statement-tag-taken; nothing tagged, the approval not spent). The image is then proved from its
+`docker save` stream before anything is tagged: one platform's manifest, `linux/arm64`, no `Entrypoint` and no `Cmd`
+(statement-image-runnable), and 1 to 4 layers holding, at a layer's root, one `statement.json` equal in bytes to FILE and one
+`statement.sig` equal in bytes to the one beside FILE (statement-differs; a signature not of 64 bytes is statement-image-unreadable),
+as ota-lite reads them. **Nothing else may lie in the image** but a layer root's own directory entry: a key, a ledger or a docker
+configuration in the build directory would otherwise go into ECR (statement-image-unreadable; the stray name is not printed). From
+the tag on it is an app's push; the state's record adds the statement's and the signature's sha256. Beside that record, under the
+same key, the state's `statements` holds the statement's image_id, kind, sequence and sha256, written once the image is
+proved, before the tag, and again when a push is taken up again: it is what `select` reads. The push's record keeps its
+own fields: a statement is pushed when `pushes[key]` is `pushed` and `statements[key]`'s statement sha256 is `pushes[key]`'s, and its
+image_id, kind and sequence are read from `statements`, never from the push's record.
+
+**The step before it is `sign_release.py image`**: the statement is signed on Windows (`sign_release.py sign`, its key and
+ledger outside every work tree), and its image is built in WSL Ubuntu-24.04's Docker from the two signed files alone:
+
+```
+python3 sdv/ota/sign_release.py image --statement FILE --out-dir DIR [--docker PREFIX]
+```
+
+It reads FILE and the `statement.sig` beside it (64 bytes), refuses a DIR inside a git work tree, inside the repo, not empty or
+absent, copies exactly the two files into DIR with a two-line build file (`FROM scratch`, one `COPY` of the two to `/`: no
+`ENTRYPOINT`, no `CMD`, no label, no `RUN`), and runs `docker build --platform linux/arm64 --no-cache --provenance=false
+--sbom=false -q -t sdv-statement:<rel|test>-<NNNN> DIR`. The local name is the one `push --statement` needs (push-image-unnamed
+otherwise), its tag the one the push gives in `sdv-twin/releases`. It prints the image ID docker printed, given to the push as `--store-id`,
+the local name and the statement's and the signature's sha256, and touches no key and no ledger. It does not repeat the push's
+proof: the push proves the image before anything leaves the PC.
+
+The lifecycle rule keeps the newest 10 images of `sdv-twin/releases` whatever their tag, so **test and release statements share
+the 10**: ten test statements pushed after a release statement expire it, though the board may not have taken it yet. Push the
+release statement the board is to take next after the day's test statements, or check it with the repository's image listing
+before the board takes it. A rule per tag prefix (`rel-`, `test-`) would be the owner's change, not this one. An expired statement's
+tag stays used: the state's record still holds it.
+
+What this does **not** demonstrate: the account; that the board finds a statement under `rel-NNNN` (ota-lite looks it up by
+sequence, `sdv-twin/releases:rel-NNNN` or a test statement's `test-NNNN`, NNNN its kind's spent sequence + 1, and
+`sdv/ota`'s tests hold that, not the account); that WSL's Docker stores the image `sign_release.py image` builds as one platform
+with no attestation (the first real push proves it); that a statement verifies; or what the lifecycle rule and the tag filter do
+in the account.
+
+## The fleet: cars B and C beside the twin
+
+The twin's account side for a set of up to three cars. Car A is the twin's own thing, certificate and
 policy, unchanged; cars B and C are 2 and 3 (`sdv/stack/fleet.py`'s instances). **Nothing of it is there until its key
 is given**: with neither `TWIN_FLEET_THING_2` nor `TWIN_FLEET_THING_3`, every render and every output is the twin's own
 (`tests/test_sdv_cloud.py`'s pins hold them; only the function's pins moved, with the breaker's source). The keys
@@ -524,13 +602,13 @@ is given**: with neither `TWIN_FLEET_THING_2` nor `TWIN_FLEET_THING_3`, every re
 | key | what |
 |---|---|
 | `TWIN_FLEET_THING_2`, `TWIN_FLEET_THING_3` | car k's thing and MQTT client id, in `TWIN_THING`'s form, beginning with `TWIN_PREFIX`; refused by the key, never by the value, when `_3` is given without `_2` or a thing is the twin's, the pull thing's, the other car's or the rehearsal's (`<prefix>rh-thing`); bound once the first of the car's steps is recorded, and held while any is on record |
-| `TWIN_FLEET_CSR_k`, `TWIN_FLEET_CERTIFICATE_OUT_k` | car k's signing request (made in WSL, where its key stays) and where its PEM is written (`device.crt` in its device directory) |
+| `TWIN_FLEET_CSR_k`, `TWIN_FLEET_CERTIFICATE_OUT_k` | car k's signing request (made where its key is made and stays: in WSL for a PC car, on the board for a board's) and where its PEM is written (`device.crt` in its device directory) |
 
 No key names a policy: car k's is `<prefix>-device-<k>`. `trip` is held to none of these keys: a fleet key whose value
 has not its form, a fault between them, or another thing than the state's binding is said, and the stop goes on (a
 key twinctl does not know refuses every command, the stop's among them, as for every key).
 
-**The steps**, after every step of the twin's and Phase 6's, car 2's before car 3's, so that a teardown removes them
+**The steps**, after every step of the twin's and the image transport's, car 2's before car 3's, so that a teardown removes them
 first (car 3's, then car 2's, each car's attachments, policy, certificate, shadows, thing): `fleet-thing-k`;
 `fleet-shadows-k` (no create call; approved with `fleet-active-k`, and deleted before the thing by
 `teardown fleet-shadows-k`); `fleet-certificate-k` (INACTIVE, held to the certificates' listing before its create,
@@ -597,7 +675,7 @@ on a failure.
 
 **`restore`** gives the twin's three calls and, with a fleet car's certificate on record, one call for each fleet car of
 the set (its policy attached again). It never makes a fleet certificate ACTIVE: after a restore each
-`fleet-active-k` runs again by its own approval and checks (the owner's choice of 2026-11-15). The stop's file holds
+`fleet-active-k` runs again by its own approval and checks. The stop's file holds
 the four calls and, with a fleet car's certificate on record, three calls for each fleet car. A fleet car's
 policy or certificate that the function's environment names is not torn down (`fleet-still-covered`) unless the twin
 is read as cut (the rule disabled and every certificate the environment names INACTIVE, each read); `restore` and
@@ -605,7 +683,7 @@ go-live's checks are refused while the environment names what is not found (`fle
 teardown, the last resort, needs no IAM change and no `update-config`: `twinctl trip` first, then the fleet's steps in
 reverse.
 
-**The thresholds stay derived for one thing** (`DECIDED_THINGS` stays 1, the owner's choice of 2026-11-15). The
+**The thresholds stay derived for one thing** (`DECIDED_THINGS` stays 1). The
 fleet's normal traffic stays under every threshold by design values, but derive.py's checks for the limiter's worst
 case and for restarts do not hold for three connectors: a fleet that misbehaves trips the breaker, which is the safe
 direction, and the bound on a leak stands. Things, certificates, policies and named shadows have no monthly price in
@@ -643,6 +721,84 @@ the tag catches the twin's whole cost: a charge AWS does not attribute to a tagg
 the spend as it happens (Budgets follows billing data at least once a day), or that the cap is held: a budget alerts,
 and cuts nothing.
 
+## The cockpit keys in `config`
+
+The cockpit's settings ride the `config` shadow the connector already reads and reports: no new topic, no change to the device policy's grants, no IAM change.
+
+- **The device policy's size.** Every render of a device policy, the twin's and each fleet car's, is held to AWS's IoT
+  policy quota: at most `IOT_POLICY_MAX_CHARS` (2048) characters without white space, else
+  `document-refused:<id>`. The count is the compact JSON's: white space inside a string would be counted (the device
+  policy holds none). No length is printed.
+- **S11 in `exit-checks`.** The keys of `config` reported other than the rate, the paths and the status record's three
+  must be among the twelve cockpit keys and `cockpit_link`, for the twin and each fleet car
+  (`config_keys_outside_the_cockpit`, a count; no key is printed). It also admits `cockpit_last`, the reasons the
+  car's connector reports when it clears an operator's write: an object (an empty one too) whose keys are among the
+  eight settable keys and whose values are among the six reasons (`superseded_local`, `not_allowed`, `out_of_range`,
+  `expired`, `apply_failed`, `busy_scenario`; twinctl's own copy, `COCKPIT_REASONS`, held to the agent's words by a
+  test). Each other entry counts one into the same counter, and a `cockpit_last` that is no object counts one.
+- **`cockpit-desired`** writes one cockpit key into `config` desired:
+
+  ```
+  twinctl cockpit-desired --key KEY (--value V | --clear) [--car K] [--approve cockpit-desired:HASH]
+  ```
+
+  The key and the value are checked against `sdv/aaos/cockpit_table.py` before anything is printed:
+  `cockpit-key-unknown`, `cockpit-key-is-config` (rate_hz, paths, image_id, scenario), `cockpit-not-settable` (the
+  speed display units, the rear areas), `cockpit-value-refused` (an enum is a decimal or 0x code of its configArray, a
+  bool `true` or `false`, a temperature a decimal on the grid, never rounded). It is refused under `--rehearsal`
+  (`cockpit-desired-rehearsal`: the rehearsal's thing has no `config` shadow) and when the thing's step is not on record
+  as made, `thing` or `fleet-thing-K` (`cockpit-needs-thing`); go-live need not be. Then it prints, like a push, the thing,
+  a line saying that a first write makes the `config` shadow (deleted by the teardown of `shadows` or `fleet-shadows-K`),
+  the payload `{"state":{"desired":{KEY:value}}}` (null with `--clear`), the one `iot-data update-thing-shadow
+  --shadow-name config` call and its render hash. With `--approve` it reads the operator role's identity, records the
+  write in the state (`cockpit_desired`: key, value, car, time, status), sends it and prints the reply through the
+  redactor. One printing, one write; one key per call. `cockpit_last` is no key of the table:
+  `cockpit-key-unknown`.
+- **What the connector clears.** With its downlink switch on, once the car's cockpit agent decided a write, the
+  connector's next `config` report nulls that key in desired and writes the agent's reason in reported
+  `cockpit_last.KEY`, or null after an apply (which deletes an earlier reason); a `dry` decision is never cleared, so
+  a value `dry` recorded is written again after the switch goes to `apply`. The clear checks the shadow's desired stamp
+  as the connector last read it, not the write in flight: an operator's write that reaches the shadow just before the
+  clear may be deleted by it (the value lost in the cloud, never a wrong value in the car); write it again.
+
+Not shown here: the connector taking the key (`sdv/connector`, its own tests), the cockpit agent or the Pi 5 setting it
+(not part of these tests), or any of it on the account. What the clear leans on is unverified on the account: the service
+merging a nested `cockpit_last` key by key with null removing a member (it may remove the attribute when its last
+member goes, which S11 admits either way), a device's update allowed to null a desired key, and no delta for a key
+removed from desired. The reasons are not on the twin's page.
+
+## Select: the image a car installs
+
+`select` writes the one `config` key `cockpit-desired` never writes, `image_id`, beside it and in its form:
+
+```
+twinctl select --image-id sha256:<64 hex> [--car K] [--approve select:HASH]
+```
+
+- Refused before anything is read or printed: an ID not `sha256:` and 64 lower-case hex digits (`select-id-form`), and under
+  `--rehearsal` (`select-rehearsal`: the rehearsal's thing has no `config` shadow).
+- Refused before anything is printed: a car the names file gives no thing (`select-car-unknown`), the thing's step not on record
+  as made, `thing` or `fleet-thing-K` (`select-needs-thing`), and **an ID no pushed statement names** (`select-unsigned`): only a push into `sdv-twin/releases` the state records `pushed`, whose `statements` note (above, the
+  statement push) holds that image_id and the record's own statement sha256, names it. A push on record as `sending` or `unverified`, one
+  recorded with no such note, and the statement image's own digests never match: the board would refuse such an
+  image at the statement anyway.
+- Then it prints, like `cockpit-desired`, the thing, the image_id, each statement record naming it (its key, kind and
+  sequence), the payload `{"state":{"desired":{"image_id":ID}}}`, image_id and no other key of `config` (`scenario` and the rest
+  stay the connector's and the stack's), the one `iot-data update-thing-shadow --shadow-name config` call and its render hash,
+  which covers the ID, the car and the statement records it stands on.
+- With `--approve` it reads the operator role's identity and the breaker's alarms: one missing, in ALARM or with its actions
+  disabled refuses the write (`select-breaker-not-armed`; the approval is not spent). It then records the write in the state
+  (`select`: image_id, car, time, status) before it is sent, sends it and prints the reply through the redactor; a write the
+  service refused is recorded `failed` (`select-failed`). One printing, one write.
+- There is no `--clear`: a release is withdrawn by a newer statement.
+- When a pushed statement of the same kind with a higher sequence names another image, the printing says so: ota-lite looks a
+  statement up at its kind's spent sequence + 1 only, so a board past this statement's sequence takes the image only by a newer
+  statement naming it.
+
+Not shown here: the account (no write is made by the tests), that the connector takes the selection on the Orin, that the board
+verifies the statement, or any timing. select stands on the state's record of the push, not on the registry: a statement the
+lifecycle rule expired, or a repository torn down since, still reads as pushed.
+
 ## What it is not
 
 - **Not the device side.** The connector, its locks and its probes are `sdv/connector`.
@@ -661,11 +817,11 @@ and cuts nothing.
   across a line, or in an encoding the scanner does not read: a base64 block under 64 characters, the
   URL-safe alphabet, hex, text encoded twice. A literal is taken out wherever its characters stand, so a
   chosen name that is a common word, or a short one, also cuts into records that only happen to hold it;
-  which values may be literals is the driver's to settle (WP6).
+  which values may be literals is the driver's to settle.
   A JSON number is kept even when it equals a literal. A secret access key and a session token have no
   shape, and an IAM unique id is known by four prefixes only (a group's, a policy's or an instance profile's
   begins otherwise): a reply that holds one passes both unless the value is a literal, so which replies are
-  ever copied is the driver's to settle (WP6).
+  ever copied is the driver's to settle.
 - **Not an account verification record.** Files here hold templates and documentation values. Live
   configuration, credentials and run records stay outside every work tree. Unit tests use a CLI stand-in;
   its reply shapes, error codes, action names and resource forms do not establish the service's behaviour.

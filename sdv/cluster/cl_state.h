@@ -24,6 +24,22 @@
  * speed received (a datagram over the backstop leaves the mode live with the speed absent and needle_kmh10 at 0).
  * mode is CL_MODE_LIVE or CL_MODE_NO_DATA. A zeroed cl_state is NO DATA with nothing present.
  *
+ * THE EXTENSION FAMILY, after those fields: the slots only the feed v2 carries, indexed by CL_XSLOT_* (extension slot i
+ * is the feed v2's flag bit 6 + i), with xpresent and xfresh as present and fresh. A v1 datagram leaves all of them
+ * absent, and the link's record (cl_link.h) does not carry them. Every one of them, the slowly written ones too, is
+ * drawn only while xfresh[slot] is 1, and its value is 0 while it is not:
+ *   ay_cms2      cm/s^2, positive left (ISO 8855);
+ *   odo_km       the odometer in whole km, trip_hm the trip in hundreds of metres, range_km the range in whole km,
+ *                each truncated, so none shows more than was received;
+ *   temp_c       the outside temperature in whole degrees C;
+ *   engage       CL_ENGAGE_*;
+ *   takeover     the takeover request's level, 0 (none) to CL_TAKEOVER_LEVEL_MAX;
+ *   takeover_s   the takeover time left in whole seconds, truncated, so it never shows more time than is left. It
+ *                belongs to the level it came with: draw it only while xfresh and xpresent of CL_XSLOT_TAKEOVER_LEFT
+ *                are both 1, since after a level sent without one the earlier level's time is still fresh.
+ * An engaged state with the takeover level absent stays so: the producer fills the level (feed.py), the cluster never
+ * guesses it.
+ *
  * Plain C99; integers only.
  */
 #ifndef CL_STATE_H
@@ -39,6 +55,17 @@
 #define CL_SLOT_CTL_V 5
 #define CL_SLOT_COUNT 6
 
+/* The extension family: the feed v2's further slots. */
+#define CL_XSLOT_AY 0
+#define CL_XSLOT_ODO 1
+#define CL_XSLOT_TRIP 2
+#define CL_XSLOT_RANGE 3
+#define CL_XSLOT_TEMP 4
+#define CL_XSLOT_ENGAGE 5
+#define CL_XSLOT_TAKEOVER 6
+#define CL_XSLOT_TAKEOVER_LEFT 7
+#define CL_XSLOT_COUNT 8
+
 #define CL_MODE_NO_DATA 0
 #define CL_MODE_LIVE 1
 
@@ -47,6 +74,18 @@
 #define CL_CTL_KMH10_MAX 3000
 #define CL_AX_CMS2_ABS_MAX 2000
 #define CL_STEER_D10_ABS_MAX 900
+#define CL_AY_CMS2_ABS_MAX 2000
+#define CL_ODO_KM_MAX 999999
+#define CL_TRIP_HM_MAX 99999
+#define CL_RANGE_KM_MAX 9999
+#define CL_TEMP_C_ABS_MAX 99
+#define CL_TAKEOVER_S_MAX 60
+
+/* The engagement state, and the takeover level's end: a datagram with a value above them is dropped, not clamped. */
+#define CL_ENGAGE_MANUAL 0
+#define CL_ENGAGE_ENGAGED 1
+#define CL_ENGAGE_ENDING 2
+#define CL_TAKEOVER_LEVEL_MAX 2
 
 typedef struct cl_state {
 	uint8_t present[CL_SLOT_COUNT];
@@ -59,6 +98,16 @@ typedef struct cl_state {
 	uint8_t hazard;
 	int32_t needle_kmh10;
 	uint8_t mode;
+	uint8_t xpresent[CL_XSLOT_COUNT];
+	uint8_t xfresh[CL_XSLOT_COUNT];
+	int32_t ay_cms2;
+	int32_t odo_km;
+	int32_t trip_hm;
+	int32_t range_km;
+	int32_t temp_c;
+	uint8_t engage;
+	uint8_t takeover;
+	int32_t takeover_s;
 } cl_state;
 
 #endif /* CL_STATE_H */

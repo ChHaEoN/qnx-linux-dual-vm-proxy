@@ -7,9 +7,24 @@ Non-Commercial End User License Agreement (NCEULA) and are NOT distributed by,
 included in, or relicensed by this repository. Users must obtain and install
 QNX components themselves.
 
-Two files are not covered by the MIT License:
+The files named below are not covered by the MIT License.
+
 `sdv/carlaif/config/autoware-main-sdv.yaml` and
 `sdv/carlaif/config/autoware-main-sdv2.yaml` are each a modified copy of a
 file of the Autoware Foundation's `autoware_launch` (versions 0.52.0 and
 0.53.0 of the same file); both are licensed under the Apache License,
 Version 2.0, whose text is in `sdv/carlaif/config/LICENSE-Apache-2.0.txt`.
+
+`sdv/cpp/proto/val.proto` and `sdv/cpp/proto/types.proto` are the Eclipse
+KUKSA project's kuksa.val.v2 API, written back from the descriptors in the
+kuksa-client wheel; they are licensed under the Apache License, Version 2.0.
+
+`sdv/cluster/fonts/inter-outlines.txt` and `sdv/cluster/cl_font_inter.h` hold
+outlines taken from the typeface Inter 4.1, licensed under the SIL Open Font
+License, Version 1.1, whose text is in `sdv/cluster/fonts/OFL-Inter.txt`.
+
+`gradlew`, `gradlew.bat` and `gradle/wrapper/gradle-wrapper.jar` in
+`sdv/aaos/cockpit-app/` are Gradle's wrapper, unmodified, licensed under the
+Apache License, Version 2.0.
+
+`sdv/licences.md` lists the third-party components that the builds fetch.

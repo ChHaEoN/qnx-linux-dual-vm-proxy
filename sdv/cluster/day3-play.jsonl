@@ -1,0 +1,29 @@
+# day3-play.jsonl -- the feed v2's play walk, sent by `feed.py play FILE --feed v2` (feed.py's docstring, THE FEED V2);
+# with v1 the file is refused.
+#
+# In order: manual; engaged; a takeover request at level 1 and then at level 2, its time left counting down by a second in
+# each line of 1000 ms; back to manual; a silent gap, long enough for the cluster to reach NO DATA; manual again; engaged;
+# engaged with the takeover level left out, which the feeder sends as level 2 (the producer's rule); manual. Each state,
+# the two countdowns whole, is held longer than two CL_STALE_MS, so a slot the next state does not name has gone stale
+# well before that state ends.
+#
+# Every hold is a design value and every value is a simulated vehicle value, in the databroker's units. Checked by
+# tests/test_sdv_cluster_feed2.py. It does not show a display, a board or any timing.
+{"hold_ms": 5000, "v": 8.0, "a_x": 0.4, "steer": 2.0, "gear": 2, "hazard": false, "a_y": 0.1, "odo_m": 18342000, "trip_m": 12300, "range_m": 284000, "temp": 11.5, "engage": 0, "takeover": 0}
+{"hold_ms": 10000, "v": 13.5, "a_x": 0.2, "steer": -4.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.7, "odo_m": 18342100, "trip_m": 12400, "range_m": 283900, "temp": 11.5, "engage": 1, "takeover": 0}
+{"hold_ms": 1000, "v": 13.5, "a_x": 0.0, "steer": -1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.2, "odo_m": 18342200, "trip_m": 12500, "range_m": 283800, "temp": 11.5, "engage": 1, "takeover": 1, "takeover_left_ms": 9000}
+{"hold_ms": 1000, "v": 13.5, "a_x": 0.0, "steer": -1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.2, "odo_m": 18342200, "trip_m": 12500, "range_m": 283800, "temp": 11.5, "engage": 1, "takeover": 1, "takeover_left_ms": 8000}
+{"hold_ms": 1000, "v": 13.5, "a_x": 0.0, "steer": -1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.2, "odo_m": 18342200, "trip_m": 12500, "range_m": 283800, "temp": 11.5, "engage": 1, "takeover": 1, "takeover_left_ms": 7000}
+{"hold_ms": 1000, "v": 13.5, "a_x": 0.0, "steer": -1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.2, "odo_m": 18342200, "trip_m": 12500, "range_m": 283800, "temp": 11.5, "engage": 1, "takeover": 1, "takeover_left_ms": 6000}
+{"hold_ms": 1000, "v": 13.5, "a_x": 0.0, "steer": -1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": -0.2, "odo_m": 18342200, "trip_m": 12500, "range_m": 283800, "temp": 11.5, "engage": 1, "takeover": 1, "takeover_left_ms": 5000}
+{"hold_ms": 1000, "v": 11.0, "a_x": -1.2, "steer": 0.0, "gear": 3, "hazard": false, "ctl_v": 8.0, "a_y": 0.0, "odo_m": 18342300, "trip_m": 12600, "range_m": 283700, "temp": 11.0, "engage": 1, "takeover": 2, "takeover_left_ms": 4000}
+{"hold_ms": 1000, "v": 11.0, "a_x": -1.2, "steer": 0.0, "gear": 3, "hazard": false, "ctl_v": 8.0, "a_y": 0.0, "odo_m": 18342300, "trip_m": 12600, "range_m": 283700, "temp": 11.0, "engage": 1, "takeover": 2, "takeover_left_ms": 3000}
+{"hold_ms": 1000, "v": 11.0, "a_x": -1.2, "steer": 0.0, "gear": 3, "hazard": false, "ctl_v": 8.0, "a_y": 0.0, "odo_m": 18342300, "trip_m": 12600, "range_m": 283700, "temp": 11.0, "engage": 1, "takeover": 2, "takeover_left_ms": 2000}
+{"hold_ms": 1000, "v": 11.0, "a_x": -1.2, "steer": 0.0, "gear": 3, "hazard": false, "ctl_v": 8.0, "a_y": 0.0, "odo_m": 18342300, "trip_m": 12600, "range_m": 283700, "temp": 11.0, "engage": 1, "takeover": 2, "takeover_left_ms": 1000}
+{"hold_ms": 1000, "v": 11.0, "a_x": -1.2, "steer": 0.0, "gear": 3, "hazard": false, "ctl_v": 8.0, "a_y": 0.0, "odo_m": 18342300, "trip_m": 12600, "range_m": 283700, "temp": 11.0, "engage": 1, "takeover": 2, "takeover_left_ms": 0}
+{"hold_ms": 5000, "v": 9.0, "a_x": 0.0, "steer": 3.5, "gear": 2, "hazard": false, "a_y": 0.4, "odo_m": 18342400, "trip_m": 12700, "range_m": 283600, "temp": 11.0, "engage": 0, "takeover": 0}
+{"hold_ms": 5000, "silent": true}
+{"hold_ms": 5000, "v": 9.0, "a_x": 0.1, "steer": 0.0, "gear": 2, "hazard": false, "a_y": 0.0, "odo_m": 18342500, "trip_m": 12800, "range_m": 283500, "temp": 11.0, "engage": 0, "takeover": 0}
+{"hold_ms": 5000, "v": 13.5, "a_x": 0.3, "steer": 1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": 0.2, "odo_m": 18342600, "trip_m": 12900, "range_m": 283400, "temp": 10.5, "engage": 1, "takeover": 0}
+{"hold_ms": 5000, "v": 13.5, "a_x": 0.0, "steer": 1.0, "gear": 3, "hazard": false, "ctl_v": 13.9, "a_y": 0.2, "odo_m": 18342700, "trip_m": 13000, "range_m": 283300, "temp": 10.5, "engage": 1}
+{"hold_ms": 5000, "v": 8.0, "a_x": -0.5, "steer": 0.0, "gear": 2, "hazard": false, "a_y": 0.0, "odo_m": 18342800, "trip_m": 13100, "range_m": 283200, "temp": 10.5, "engage": 0, "takeover": 0}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#FF101418</color>
+    <color name="text">#FFECEFF1</color>
+    <color name="label">#FF90A4AE</color>
+    <color name="telltale_on">#FFFFA000</color>
+    <color name="telltale_off">#FF263238</color>
+    <color name="marking">#FFFFD54F</color>
+</resources>

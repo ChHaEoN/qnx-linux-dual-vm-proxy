@@ -6,8 +6,10 @@ Standard library only, and the verify side runs on Python 3.10 (the instance's s
 python3, before any venv exists), so nothing here may need a later Python:
 
     python3 sdv/stack/bundle.py build --out DIR --commit SHA [--gen DIR] [--recordings DIR] [--cache DIR]
-                                      [--python-src DIR] [--docker PREFIX]        # the PC, in WSL
-    python3 sdv/stack/bundle.py verify --in DIR [--loaded] [--docker PREFIX]      # the instance; the PC's rehearsal
+                                      [--python-src DIR] [--docker PREFIX] [--connector]
+                                      [--extra-recording NAME ...]                 # the PC, in WSL
+    python3 sdv/stack/bundle.py verify --in DIR [--loaded] [--connector] [--bridgecpp] [--extra-recording NAME ...]
+                                       [--docker PREFIX]                           # the instance; the PC's rehearsal
     python3 sdv/stack/bundle.py verify-upstream [--docker PREFIX]                 # the instance, after the pulls
 
 Every docker call takes its argv prefix from --docker (default `docker`). The setup harness passes 'sudo -n docker':
@@ -39,6 +41,29 @@ removes what the build wrote. The members, each under a name the upload accepts 
   bundle.json           written last: the format, the commit, and per member its name, role, bytes and sha256, with the
                         image pins, the labels, each recording's log and the log's sha256, the tarball's asset name and
                         release, and `pins`: the sha256 of the images.json and python-aarch64.json it was built from.
+BUILD --connector (for the cloud twin: the Orin's deploy set, which reaches the board by scp from the PC)  One more member,
+  listed last: sdv-connector-arm64.tar (role connector), `docker save` of the twin connector's arm64 pin by its ID alone
+  (images.json connector.arm64), first found in the daemon by that ID as linux/arm64 with the entry's three labels, and
+  the generation's vss-ids.vspec hashing to the entry's sdv.twin.catalogue_sha256 (the stack's rule on the board), before
+  anything is written; the tar is then checked as verify checks it (exactly that one image). Its bundle.json entry carries
+  its bytes and sha256 like every member's, the pin {id, config_digest, tag} and the labels; bundle.json's connector_report
+  is the tar's check. Without --connector the bundle is as before, with no such member, and the connector is not looked for.
+THE C++ BRIDGE  When images.json has a bridgecpp entry with an arm64 pin, build carries one
+  more member, after the connector's: sdv-bridgecpp-arm64.tar (role bridgecpp), `docker save` of that pin by its ID alone,
+  first found in the daemon by that ID as linux/arm64 with the bridge entry's three kind 4 labels (the C++ bridge bakes in
+  the same generation) and the pin's sources_sha256 and binary_sha256 as its sdv.cpp labels (the binary the pin names),
+  and checked as verify checks it; its bundle.json entry carries the pin and the five labels. verify
+  then requires the member and checks its tar (exactly that one image); only with --bridgecpp does --loaded also find the
+  pin in the daemon (on the Orin, after its tar is loaded too): --loaded alone never looks for it, as it never looks
+  for the connector, since the setup harnesses load sdv-arm64-images.tar only. Without a bridgecpp pin the bundle is as
+  before and the C++ bridge is not looked for; --bridgecpp then refuses.
+BUILD --extra-recording NAME (repeatable)  One more recording beside the four: rec-NAME.tar (role recording), from
+  --recordings/NAME, NAME one directory there (a name the upload accepts, of at most 100 characters), neither one of the
+  four nor given twice. It is checked as the four are (recording_contents: its log by its manifest line, which may carry
+  the marker source.params.hazard_window "none"; its DBC the generation's), before anything is written, and listed after
+  the four, in the order given, with its log, the log's sha256 and its files. Without the flag the bundle is byte for byte
+  as before, whatever else lies under --recordings: the default bundle, the Orin's deploy set and the gate's upload bundle are
+  unchanged.
 
 RECORDINGS (SDV Phase 7 WP3b; spec-2 2.1 and 2.3)  The plans' recordings (PLAN_RECORDINGS; vss_suite.py holds the same
   table): v1 and v2 replay the sigsim pair, 20260930-sigsim-1b and its injected twin 20261002-sigsim-1b-inj4; carla replays
@@ -63,7 +88,15 @@ VERIFY  bundle.json's `pins` against the repo's own images.json and python-aarch
   labels as build checks it, and its manifest.json against the one the bridge image bakes in; the recordings against the
   generation's DBC, the DBC against its name, the tarball against python-aarch64.json. With --loaded (after `docker
   load`): each pin's ID found in the daemon with that ID, as linux/arm64, the bridge with its labels; and the daemon's
-  server version and image store driver type recorded.
+  server version and image store driver type recorded. The connector's member, when bundle.json lists it, is checked
+  as the image tar is, against the connector's arm64 pin alone (connector_image in the record), and the generation's
+  vss-ids.vspec against the entry's catalogue label (also with --connector); --connector requires it listed, and with
+  --loaded also finds that pin in the daemon by its ID, as linux/arm64, with the entry's labels. --loaded alone never
+  looks for the connector (the setup harness loads sdv-arm64-images.tar only). The C++ bridge's member likewise
+  (THE C++ BRIDGE): required and checked as a tar whenever images.json pins it, its pin in the daemon only with --loaded
+  --bridgecpp, with the bridge's labels and its binary's. An extra recording's member (rec-NAME.tar,
+  role recording, NAME not one of the four), when bundle.json lists it, is checked as the four are; --extra-recording NAME
+  requires it listed. One on disk that bundle.json does not list is refused as any extra file is.
 VERIFY-UPSTREAM  The four upstream images (images.json upstream), pulled before by repo@index-digest, inspected and
   never pulled: the image ID is the index digest (a pulled image's ID under the containerd store), the revision label is
   the pinned commit, repo@index-digest is among its RepoDigests, and it is linux/arm64. stack.py's `--images loaded` path
@@ -74,8 +107,9 @@ OUTPUT  Each command prints one JSON line of selected fields, never a raw `docke
   with one error line.
 
 Does not demonstrate: that the carry holds from the PC's Docker Engine to the instance's, or that the instance's image
-store is containerd's (verify --loaded there records both); that the images run on the instance; anything about the
-guest; any timing.
+store is containerd's (verify --loaded there records both); that the images run on the instance, or that the connector's
+image runs on the Orin or connects to anything; that an extra recording reaches the board intact, or that anything there
+replays it; anything about the guest; any timing.
 """
 from __future__ import annotations
 
@@ -124,7 +158,16 @@ PLAN_RECORDINGS = {
 RECORDINGS = tuple(dict.fromkeys(n for p in PLAN_RECORDINGS.values() for n in (p["honest"], p["injected"])))
 # What every recording holds besides its log and <log>.sha256, which its manifest line names (log_name_of).
 RECORDING_NEEDS = ("manifest-line.json", "summary.json")
-ROLES = ("images", "gen", "recording", "dbc", "python")
+ROLES = ("images", "gen", "recording", "dbc", "python", "connector", "bridgecpp")
+# The twin connector's arm64 image in the Orin's deploy set (for the cloud twin; module docstring, BUILD --connector): a
+# member of its own, saved by images.json connector.arm64's ID. CONNECTOR names the entry, the pin in a report and the role.
+CONNECTOR_TAR = "sdv-connector-arm64.tar"
+BRIDGECPP, BRIDGECPP_TAR = "bridgecpp", "sdv-bridgecpp-arm64.tar"          # the C++ bridge's member (THE C++ BRIDGE)
+CONNECTOR = "connector"
+CONNECTOR_LABELS = ("sdv.twin.allowlist_digest", "sdv.twin.allowlist_version", "sdv.twin.catalogue_sha256")
+# The connector pin's label that names its generation: the sha256 of the catalogue's id file the frozen allowlist in the image
+# was made from (sdv/connector/build_image.py), which stack.py's connector_image() holds equal to this generation's on the board.
+CATALOGUE_LABEL, VSS_IDS = "sdv.twin.catalogue_sha256", "vss-ids.vspec"
 ARCH, OS = "arm64", "linux"
 BRIDGE = "bridge"
 REVISION = "org.opencontainers.image.revision"
@@ -254,6 +297,43 @@ def arm64_pins(images: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
         if not (DIGEST.fullmatch(str(pin.get("id"))) and DIGEST.fullmatch(str(pin.get("config_digest")))):
             raise BundleError("images.json: %s's arm64 pin is not {id, config_digest} as sha256:<64 hex>: %r" % (name, pin))
     return pins
+
+
+def connector_pin(images: Dict[str, Any]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """The twin connector's arm64 pin (images.json connector.arm64) and the entry's three labels: what build --connector
+    saves and verify --connector checks. Its amd64 member is the PC's and is never read here."""
+    try:
+        entry = images[CONNECTOR]
+        pin, labels = dict(entry["arm64"]), entry["labels"]
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise BundleError("images.json has no connector entry with an arm64 pin and labels (%r)" % (exc,)) from exc
+    if not (DIGEST.fullmatch(str(pin.get("id"))) and DIGEST.fullmatch(str(pin.get("config_digest")))):
+        raise BundleError("images.json: the connector's arm64 pin is not {id, config_digest} as sha256:<64 hex>: %r" % (pin,))
+    missing = [k for k in CONNECTOR_LABELS if not (isinstance(labels, dict) and isinstance(labels.get(k), str))]
+    if missing:
+        raise BundleError("images.json: the connector entry has no %s label" % ", ".join(missing))
+    return pin, {k: labels[k] for k in CONNECTOR_LABELS}
+
+
+def bridgecpp_pin(images: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The C++ bridge's arm64 pin (images.json bridgecpp.arm64), or None when images.json has none (THE C++ BRIDGE)."""
+    entry = images.get(BRIDGECPP)
+    if entry is None:
+        return None
+    pin = entry.get("arm64") if isinstance(entry, dict) else None
+    if pin is None:
+        return None
+    if not (isinstance(pin, dict) and DIGEST.fullmatch(str(pin.get("id"))) and DIGEST.fullmatch(str(pin.get("config_digest")))
+            and HEX64.fullmatch(str(pin.get("sources_sha256"))) and HEX64.fullmatch(str(pin.get("binary_sha256")))):
+        raise BundleError("images.json: the C++ bridge's arm64 pin is not {id, config_digest} as sha256:<64 hex> with its "
+                          "binary's sources_sha256 and binary_sha256 as 64 hex: %r" % (pin,))
+    return dict(pin)
+
+
+def bridgecpp_labels(bpin: Dict[str, str], labels: Dict[str, str]) -> Dict[str, str]:
+    """The labels the C++ bridge's image must carry: the bridge's three kind 4 labels and its binary's, the pin's (THE C++
+    BRIDGE: the image holds the binary the pin names)."""
+    return dict(labels, **{"sdv.cpp.sources_sha256": bpin["sources_sha256"], "sdv.cpp.binary_sha256": bpin["binary_sha256"]})
 
 
 def bridge_labels(images: Dict[str, Any]) -> Dict[str, str]:
@@ -519,6 +599,18 @@ def gen_problems(man: Dict[str, Any], contract_sha: str, labels: Dict[str, str],
     return out
 
 
+def connector_gen_problems(files: Dict[str, bytes], clabels: Dict[str, str]) -> List[str]:
+    """Why a generation ({name: bytes}) is not the one the connector pin was built from: it holds no vss-ids.vspec, or
+    that file's sha256 is not the pin's catalogue label. stack.py's connector_image() refuses such a pin on the board."""
+    data = files.get(VSS_IDS)
+    if data is None:
+        return ["the generation holds no %s, whose sha256 the connector pin's label %s names" % (VSS_IDS, CATALOGUE_LABEL)]
+    got = sha256_bytes(data)
+    if got != clabels[CATALOGUE_LABEL]:
+        return ["the generation's %s hashes to %s, the connector pin's label says %s" % (VSS_IDS, got, clabels[CATALOGUE_LABEL])]
+    return []
+
+
 def baked_gen_problems(manifest_sha: str, report: Dict[str, Any]) -> List[str]:
     """Why a generation is not the one the bridge image was built from as a whole: its manifest.json (whose outputs list
     every generated file's sha256) is not the one the bridge image bakes in (check_images_tar's report). The three labels
@@ -569,6 +661,32 @@ def log_name_of(line: Any) -> Tuple[Optional[str], Optional[str]]:
         return None, "its manifest line pairs generator %r with the log %r: a %s recording's log is %s, and no other name is read" % (
             gen, base, gen, LOG_NAMES[gen])
     return base, None
+
+
+EXTRA_NAME_MAX = 100          # an extra recording's name: ustar's name field, so its tar never fails late on a long name
+
+
+def extra_recording_problem(name: Any) -> Optional[str]:
+    """Why --extra-recording NAME names no extra recording (module docstring, BUILD --extra-recording): NAME is not one
+    directory under --recordings by a name the upload accepts, it is longer than EXTRA_NAME_MAX, or it is one of the four
+    the bundle carries already."""
+    if not good_name(name):
+        return "--extra-recording %r: a recording's name under --recordings, in %s, never . or .." % (name, NAME_RULE)
+    if len(name) > EXTRA_NAME_MAX:
+        return "--extra-recording %s: a recording's name of at most %d characters (ustar's name field), not %d" % (
+            name, EXTRA_NAME_MAX, len(name))
+    if name in RECORDINGS:
+        return "--extra-recording %s: one of the four recordings the bundle carries already" % name
+    return None
+
+
+def extra_recording_of(member: str) -> Optional[str]:
+    """The extra recording a member's name carries (rec-NAME.tar, NAME a name extra_recording_problem takes), else None."""
+    prefix, suffix = REC_TAR.split("%s")
+    if not (member.startswith(prefix) and member.endswith(suffix) and len(member) > len(prefix) + len(suffix)):
+        return None
+    name = member[len(prefix):-len(suffix)]
+    return name if extra_recording_problem(name) is None else None
 
 
 def recording_contents(name: str, files: Dict[str, bytes]) -> Tuple[Dict[str, Any], List[str]]:
@@ -656,8 +774,12 @@ def read_tar(path: Path, top: str, f: Optional[Any] = None) -> Dict[str, bytes]:
 
 # --- build -------------------------------------------------------------------------------------------
 
-def build(out: Path, commit: str, docker: Docker, gen: Path, recordings: Path, cache: Path, python_src: Path) -> Dict[str, Any]:
-    """Write the bundle into out (see the module docstring) and return bundle.json's document."""
+def build(out: Path, commit: str, docker: Docker, gen: Path, recordings: Path, cache: Path, python_src: Path,
+          connector: bool = False, extra_recordings: Sequence[str] = ()) -> Dict[str, Any]:
+    """Write the bundle into out (see the module docstring) and return bundle.json's document. connector (build
+    --connector, the Orin's deploy set): the twin connector's arm64 image too, as a member of its own. extra_recordings
+    (build --extra-recording): recordings under recordings carried after the four, in this order, checked as
+    they are."""
     if not COMMIT.fullmatch(commit or ""):
         raise BundleError("--commit %r: the source commit as 40 lowercase hex digits (read in Git Bash)" % (commit,))
     out = outside_repo(out)
@@ -665,16 +787,33 @@ def build(out: Path, commit: str, docker: Docker, gen: Path, recordings: Path, c
         raise BundleError("%s exists and is not an empty directory" % out)
     images = load_json(IMAGES_FILE)
     pins, labels = arm64_pins(images), bridge_labels(images)
+    cpin, clabels = connector_pin(images) if connector else ({}, {})
+    bpin = bridgecpp_pin(images)
     py = python_pin(load_json(PYTHON_FILE))
     # every input, before anything is written
+    extras = tuple(extra_recordings)
+    for i, r in enumerate(extras):
+        why = extra_recording_problem(r)
+        if why is None and r in extras[:i]:
+            why = "--extra-recording %s: given twice" % r
+        if why is None and not (recordings / r).is_dir():
+            why = "--extra-recording %s: no such recording under %s" % (r, recordings)
+        if why is not None:
+            raise BundleError(why)
+    carried = RECORDINGS + extras          # the four, then the extra recordings in the order given
     gen_files = dir_files(gen)
-    man, bad = gen_contents({n: p.read_bytes() for n, p in gen_files})
+    gen_bytes = {n: p.read_bytes() for n, p in gen_files}
+    man, bad = gen_contents(gen_bytes)
     if bad:
         raise BundleError("%s: %s" % (gen, "; ".join(bad)))
+    if connector:          # the connector pin's generation is this one (its catalogue label), as the bridge pin's is below
+        bad = connector_gen_problems(gen_bytes, clabels)
+        if bad:
+            raise BundleError("the generation is not the connector pin's: " + "; ".join(bad))
     rec_files: Dict[str, List[Tuple[str, Path]]] = {}
     rec_info: Dict[str, Dict[str, Any]] = {}
     dbc_shas = {"the repo's sdv/vss/slice.dbc": sha256_file(SLICE_DBC)}
-    for name in RECORDINGS:
+    for name in carried:
         files = dir_files(recordings / name)
         summary, bad = recording_contents(name, {n: p.read_bytes() for n, p in files})
         if bad:
@@ -702,8 +841,20 @@ def build(out: Path, commit: str, docker: Docker, gen: Path, recordings: Path, c
         bad = loaded_problems(name, pin, info, why, labels if name == BRIDGE else None)
         if bad:
             raise BundleError("; ".join(bad))
+    if connector:          # the connector's arm64 pin in the daemon by its ID, linux/arm64, with the entry's labels
+        info, why = docker.inspect(cpin["id"])
+        bad = loaded_problems(CONNECTOR, cpin, info, why, clabels)
+        if bad:
+            raise BundleError("; ".join(bad))
+    if bpin is not None:          # the C++ bridge's arm64 pin in the daemon by its ID, linux/arm64, with the bridge's labels
+        info, why = docker.inspect(bpin["id"])
+        bad = loaded_problems(BRIDGECPP, bpin, info, why, bridgecpp_labels(bpin, labels))
+        if bad:
+            raise BundleError("; ".join(bad))
     # the members, then bundle.json last
-    names = [IMAGES_TAR, GEN_TAR] + [REC_TAR % r for r in RECORDINGS] + ["%s.dbc" % dbc_sha, py["upload_name"]]
+    dbc_name = "%s.dbc" % dbc_sha
+    names = ([IMAGES_TAR, GEN_TAR] + [REC_TAR % r for r in carried] + [dbc_name, py["upload_name"]]
+             + ([CONNECTOR_TAR] if connector else []) + ([BRIDGECPP_TAR] if bpin is not None else []))
     created = not out.exists()
     out.mkdir(parents=True, exist_ok=True)
     try:
@@ -717,26 +868,54 @@ def build(out: Path, commit: str, docker: Docker, gen: Path, recordings: Path, c
         if bad:
             raise BundleError("; ".join(bad))
         write_tar(out / GEN_TAR, GEN_TOP, gen_files)
-        for r in RECORDINGS:
+        for r in carried:
             write_tar(out / (REC_TAR % r), r, rec_files[r])
-        shutil.copyfile(str(dbc_src), str(out / names[-2]))
+        shutil.copyfile(str(dbc_src), str(out / dbc_name))
         shutil.copyfile(str(py_src), str(out / py["upload_name"]))
-        roles = ["images", "gen"] + ["recording"] * len(RECORDINGS) + ["dbc", "python"]
+        creport: Dict[str, Any] = {}
+        if connector:          # its own save, by the pin's ID alone, checked as verify checks it
+            p = docker.run(["save", "-o", str(out / CONNECTOR_TAR), cpin["id"]], timeout=3600)
+            if p.returncode != 0:
+                raise BundleError("docker save (the connector): exit %d: %s" % (p.returncode, tail(p.stderr or p.stdout)))
+            creport, bad = check_images_tar(out / CONNECTOR_TAR, {CONNECTOR: cpin})
+            if bad:
+                raise BundleError("the saved connector tar: " + "; ".join(bad))
+        breport: Dict[str, Any] = {}
+        if bpin is not None:          # its own save, by the pin's ID alone, checked as verify checks it
+            p = docker.run(["save", "-o", str(out / BRIDGECPP_TAR), bpin["id"]], timeout=3600)
+            if p.returncode != 0:
+                raise BundleError("docker save (the C++ bridge): exit %d: %s" % (p.returncode, tail(p.stderr or p.stdout)))
+            breport, bad = check_images_tar(out / BRIDGECPP_TAR, {BRIDGECPP: bpin})
+            if bad:
+                raise BundleError("the saved C++ bridge tar: " + "; ".join(bad))
+        roles = (["images", "gen"] + ["recording"] * len(carried) + ["dbc", "python"] + (["connector"] if connector else [])
+                 + (["bridgecpp"] if bpin is not None else []))
         members: List[Dict[str, Any]] = []
         for name, role in zip(names, roles):
             members.append({"name": name, "role": role, "bytes": (out / name).stat().st_size, "sha256": sha256_file(out / name)})
-        if members[-2]["sha256"] != dbc_sha or members[-1]["sha256"] != py["sha256"]:
+        by_name = {m["name"]: m for m in members}
+        if by_name[dbc_name]["sha256"] != dbc_sha or by_name[py["upload_name"]]["sha256"] != py["sha256"]:
             raise BundleError("a copied member does not hash to its source")
         members[0]["images"] = {n: {"id": pin["id"], "config_digest": pin["config_digest"], "tag": pin.get("tag")} for n, pin in pins.items()}
         members[1].update(labels=labels, contract_sha256=labels[CONTRACT_LABEL], dbc_sha256=dbc_sha)
-        for m, r in zip(members[2:2 + len(RECORDINGS)], RECORDINGS):
+        for m, r in zip(members[2:2 + len(carried)], carried):
             m.update(recording=r, log=rec_info[r]["log"], log_sha256=rec_info[r]["log_sha256"], files=rec_info[r]["files"])
-        members[-1].update(asset=py["asset"], release=py["release"])
+        by_name[py["upload_name"]].update(asset=py["asset"], release=py["release"])
+        if connector:
+            by_name[CONNECTOR_TAR].update(images={CONNECTOR: {"id": cpin["id"], "config_digest": cpin["config_digest"], "tag": cpin.get("tag")}},
+                                          labels=clabels)
+        if bpin is not None:
+            by_name[BRIDGECPP_TAR].update(images={BRIDGECPP: {"id": bpin["id"], "config_digest": bpin["config_digest"], "tag": bpin.get("tag")}},
+                                          labels=bridgecpp_labels(bpin, labels))
         doc = {"format": FORMAT,
                "about": "The upload bundle for the VSS slice on an aarch64 instance (sdv/stack/bundle.py build; SDV Phase 3 WP1): "
                         "check it with `bundle.py verify --in <dir>` from the commit named here.",
                "commit": commit, "built_utc": utc_now(), "members": members,
                "pins": {key: sha256_file(p) for key, p in pin_files()}, "images_report": report}
+        if connector:
+            doc["connector_report"] = creport
+        if bpin is not None:
+            doc["bridgecpp_report"] = breport
         tmp = out / (BUNDLE_JSON + ".tmp")
         tmp.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(str(tmp), str(out / BUNDLE_JSON))
@@ -762,10 +941,11 @@ def build_record(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 # --- verify ------------------------------------------------------------------------------------------
 
-def verify(in_dir: Path, docker: Docker, loaded: bool) -> Dict[str, Any]:
-    rec: Dict[str, Any] = {"tool": "bundle.py verify", "loaded": loaded, "ok": False, "problems": []}
+def verify(in_dir: Path, docker: Docker, loaded: bool, connector: bool = False,
+           extra_recordings: Sequence[str] = (), bridgecpp: bool = False) -> Dict[str, Any]:
+    rec: Dict[str, Any] = {"tool": "bundle.py verify", "loaded": loaded, "connector": connector, "ok": False, "problems": []}
     try:
-        _verify(in_dir, docker, loaded, rec)
+        _verify(in_dir, docker, loaded, rec, connector, extra_recordings, bridgecpp)
     except BundleError as exc:
         rec["problems"].append(str(exc))
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as exc:
@@ -774,15 +954,21 @@ def verify(in_dir: Path, docker: Docker, loaded: bool) -> Dict[str, Any]:
     return rec
 
 
-def _verify(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, Any]) -> None:
+def _verify(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, Any], connector: bool = False,
+            extra_recordings: Sequence[str] = (), bridgecpp: bool = False) -> None:
     with contextlib.ExitStack() as opened:          # every member's one handle, closed at the end
-        _verify_members(in_dir, docker, loaded, rec, opened)
+        _verify_members(in_dir, docker, loaded, rec, opened, connector, extra_recordings, bridgecpp)
 
 
-def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, Any], opened: contextlib.ExitStack) -> None:
+def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, Any], opened: contextlib.ExitStack,
+                    connector: bool = False, extra_recordings: Sequence[str] = (), bridgecpp: bool = False) -> None:
     """verify's checks (module docstring, VERIFY). Each member is opened once: its sha256 is taken through that handle and
     its content is read through it, so the bytes checked are the bytes bundle.json names; at the end each is read again
-    through it and its path must still name that file."""
+    through it and its path must still name that file. connector (verify --connector): the connector's member must be
+    listed, and with loaded its pin must be in the daemon; without it a listed connector member is checked all the same.
+    extra_recordings (verify --extra-recording): each one's member must be listed; a listed one is checked all the same.
+    bridgecpp (verify --bridgecpp): images.json must pin the C++ bridge, and with loaded its pin must be in the daemon; its
+    member is required and checked whenever images.json pins it."""
     problems: List[str] = rec["problems"]
     doc = load_json(in_dir / BUNDLE_JSON)
     if not isinstance(doc, dict):
@@ -799,6 +985,14 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
     images = load_json(IMAGES_FILE)
     pins, labels = arm64_pins(images), bridge_labels(images)
     py = python_pin(load_json(PYTHON_FILE))
+    # the connector's pin, read only when it is asked for or the bundle lists its member (a bundle without one never reads it)
+    cpin: Dict[str, str] = {}
+    clabels: Dict[str, str] = {}
+    if connector or any(m.get("name") == CONNECTOR_TAR for m in members):
+        cpin, clabels = connector_pin(images)
+    bpin = bridgecpp_pin(images)          # THE C++ BRIDGE: its member is required when images.json pins it
+    if bridgecpp and bpin is None:
+        raise BundleError("images.json has no bridgecpp entry with an arm64 pin")
     # 0. the pin files the bundle was built from are the repo's: the content checks below use the repo's
     built_from: Dict[str, Any] = doc["pins"] if isinstance(doc.get("pins"), dict) else {}
     for key, pin_path in pin_files():
@@ -808,6 +1002,17 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
     # 1. every member against bundle.json
     fixed = {IMAGES_TAR: "images", GEN_TAR: "gen", py["upload_name"]: "python"}
     fixed.update({REC_TAR % r: "recording" for r in RECORDINGS})
+    required = set(fixed) | ({CONNECTOR_TAR} if connector else set())          # the connector's member: optional unless asked for
+    fixed[CONNECTOR_TAR] = "connector"
+    if bpin is not None:
+        fixed[BRIDGECPP_TAR] = "bridgecpp"
+        required.add(BRIDGECPP_TAR)
+    for r in extra_recordings:          # an extra recording's member: optional unless asked for, like the connector's
+        why = extra_recording_problem(r)
+        if why is not None:
+            problems.append(why)
+        else:
+            required.add(REC_TAR % r)
     held: Dict[str, Tuple[str, Path, Any, str]] = {}
     listed: List[str] = []
     rec["members"] = []
@@ -822,7 +1027,8 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
             problems.append("%s: listed twice in bundle.json" % name)
             continue
         listed.append(name)
-        want_role = fixed.get(name, "dbc" if re.fullmatch(r"[0-9a-f]{64}\.dbc", name) else None)
+        want_role = fixed.get(name, "dbc" if re.fullmatch(r"[0-9a-f]{64}\.dbc", name) else
+                              "recording" if extra_recording_of(name) is not None else None)
         if want_role is None or role != want_role:
             problems.append("%s: role %r; this bundle carries %s" % (name, role, "no such member" if want_role is None else want_role))
             continue
@@ -841,7 +1047,7 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
             problems.append("%s: sha256 %s, bundle.json says %s" % (name, got, m.get("sha256")))
             continue
         held[name] = (role, path, f, got)
-    for name in sorted(set(fixed) - set(listed)):
+    for name in sorted(required - set(listed)):
         problems.append("%s: not in bundle.json" % name)
     if len([n for n in listed if n.endswith(".dbc")]) != 1:
         problems.append("bundle.json lists %d DBC members, the bundle carries one" % len([n for n in listed if n.endswith(".dbc")]))
@@ -869,6 +1075,18 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
             rec["images"] = report
             problems.extend(bad)
         guarded(name, images_tar)
+    for name, path, f, _got in by_role.get("connector", []):
+        def connector_tar(path: Path = path, f: Any = f) -> None:
+            report, bad = check_images_tar(path, {CONNECTOR: cpin}, f)
+            rec["connector_image"] = report
+            problems.extend(bad)
+        guarded(name, connector_tar)
+    for name, path, f, _got in by_role.get("bridgecpp", []):
+        def bridgecpp_tar(path: Path = path, f: Any = f) -> None:
+            report, bad = check_images_tar(path, {BRIDGECPP: bpin or {}}, f)
+            rec["bridgecpp_image"] = report
+            problems.extend(bad)
+        guarded(name, bridgecpp_tar)
     dbc_shas = {"the repo's sdv/vss/slice.dbc": sha256_file(SLICE_DBC)}
     for name, path, f, _got in by_role.get("recording", []):
         def recording(name: str = name, path: Path = path, f: Any = f) -> None:
@@ -885,6 +1103,8 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
             files = read_tar(path, GEN_TOP, f)
             man, bad = gen_contents(files)
             problems.extend(bad)
+            if clabels:          # the connector asked for or listed: the generation is its pin's too
+                problems.extend(connector_gen_problems(files, clabels))
             if man:
                 contract = sha256_bytes(files.get("vss_contract.py", b""))
                 problems.extend(gen_problems(man, contract, labels, dbc_shas))
@@ -928,6 +1148,16 @@ def _verify_members(in_dir: Path, docker: Docker, loaded: bool, rec: Dict[str, A
             problems.extend(loaded_problems(name, pin, info, why, labels if name == BRIDGE else None))
             rec["loaded_images"][name] = None if info is None else {
                 "id": info.get("Id"), "platform": "%s/%s" % (info.get("Os"), info.get("Architecture"))}
+        if connector:          # the connector's pin too, by its ID, linux/arm64, with the entry's labels
+            info, why = docker.inspect(cpin["id"])
+            problems.extend(loaded_problems(CONNECTOR, cpin, info, why, clabels))
+            rec["loaded_images"][CONNECTOR] = None if info is None else {
+                "id": info.get("Id"), "platform": "%s/%s" % (info.get("Os"), info.get("Architecture"))}
+        if bridgecpp and bpin is not None:          # asked for: its pin too, by its ID, linux/arm64, with the bridge's labels
+            info, why = docker.inspect(bpin["id"])
+            problems.extend(loaded_problems(BRIDGECPP, bpin, info, why, bridgecpp_labels(bpin, labels)))
+            rec["loaded_images"][BRIDGECPP] = None if info is None else {
+                "id": info.get("Id"), "platform": "%s/%s" % (info.get("Os"), info.get("Architecture"))}
 
 
 def verify_upstream(docker: Docker) -> Dict[str, Any]:
@@ -962,9 +1192,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     b.add_argument("--cache", default=os.environ.get("SDV_CACHE", "~/sdv-cache"), help="where dbc/<sha256>.dbc is")
     b.add_argument("--python-src", default=os.environ.get("SDV_BUNDLE_SRC", "~/sdv-bundle-src"),
                    help="where python-aarch64.json's asset was downloaded")
+    b.add_argument("--connector", action="store_true",
+                   help="the Orin's deploy set: the twin connector's arm64 image too (images.json connector.arm64), a member of its own")
+    b.add_argument("--extra-recording", action="append", default=[], metavar="NAME",
+                   help="one more recording under --recordings, carried as rec-NAME.tar after the four (repeatable)")
     v = sub.add_parser("verify", help="check a bundle directory against bundle.json and the repo's pins")
     v.add_argument("--in", dest="in_dir", required=True)
     v.add_argument("--loaded", action="store_true", help="also check the loaded images in the daemon")
+    v.add_argument("--connector", action="store_true",
+                   help="the connector's member must be listed; with --loaded its pin must be in the daemon too")
+    v.add_argument("--extra-recording", action="append", default=[], metavar="NAME",
+                   help="rec-NAME.tar must be listed (repeatable); a listed one is checked without it too")
+    v.add_argument("--bridgecpp", action="store_true",
+                   help="images.json must pin the C++ bridge; with --loaded its arm64 pin must be in the daemon too")
     u = sub.add_parser("verify-upstream", help="check the four pulled upstream images (never pulls)")
     for p in (b, v, u):
         p.add_argument("--docker", default="docker", help="the docker argv prefix, e.g. 'sudo -n docker' (default: docker)")
@@ -974,10 +1214,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         docker = Docker(a.docker)
         if a.cmd == "build":
             doc = build(Path(a.out).expanduser(), a.commit, docker, Path(a.gen).expanduser(), Path(a.recordings).expanduser(),
-                        Path(a.cache).expanduser(), Path(a.python_src).expanduser())
+                        Path(a.cache).expanduser(), Path(a.python_src).expanduser(), connector=a.connector,
+                        extra_recordings=a.extra_recording)
             print(json.dumps(build_record(doc), sort_keys=True))
             return 0
-        rec = verify(Path(a.in_dir).expanduser(), docker, a.loaded) if a.cmd == "verify" else verify_upstream(docker)
+        rec = (verify(Path(a.in_dir).expanduser(), docker, a.loaded, a.connector, a.extra_recording, a.bridgecpp) if a.cmd == "verify"
+               else verify_upstream(docker))
     except (BundleError, OSError, ValueError, tarfile.TarError) as exc:
         if a.cmd == "build":
             print("bundle.py: %s" % exc, file=sys.stderr)

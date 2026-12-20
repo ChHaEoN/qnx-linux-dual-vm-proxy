@@ -45,21 +45,21 @@ read (a take that is not a JSON object is one), rclpy cannot be imported, rclpy 
 (no item is judged then), or the record cannot be written. No timer, no publisher of its own, no parameter services;
 rclpy is given the program's name alone, and the node ignores the context's global arguments.
 
-THE EDGE (--edge, defined here). Across a bridge "exactly one publisher" does not hold:
-zenoh_bridge_ros2dds publishes beside the real publisher on each allow-listed topic that has a
-subscriber on its side. --edge names the side whose graph is read, pc (the vehicle side) or orin (the Autoware side), and
-then: every endpoint of the node /zenoh_bridge_ros2dds (that name, in the root namespace, and no other) is left out of every
-publisher count, and that node must be in the graph exactly once (a second is a leftover bridge); each topic of item 1 and item
-6 belongs to one side, EDGE_OWNER (the Autoware side's three of item 1 to the orin, the rest to the pc): on its own side exactly
-one publisher as above, on the other side none but the bridge; and what crosses the link into a side has the bridge as its one
-publisher there (exactly one endpoint of the bridge's, item 1): EDGE_IN's topics (at the orin /clock and the kinematic state,
-at the pc Autoware's control and gear commands) and each topic of the other side's that a node of this side but the bridge
-subscribes to (crossing_in), so a bridge that does not route one of them into this side fails the check (whether the link is up is not
-read here: this rule takes the bridge's writer as standing for a local subscriber). Items 2, 3 and 5 are the
-interface's and are read on the pc side alone, so --edge orin takes no --log or --capture; on the orin side a publisher on /initialpose
-but the bridge is a problem of item 1 (it is published on the PC alone); item 4 is read on both. Without
---edge every rule above is the PC rehearsal's, unchanged, and a bridge there counts like any other node. The record names the side (edge)
-and the node excepted (bridge_excepted, null without --edge).
+THE EDGE (--edge, defined here). Across a bridge "exactly one publisher" does not hold: zenoh_bridge_ros2dds publishes
+beside the real publisher on each allow-listed topic that has a subscriber on its side. --edge names the side whose
+graph is read, pc (the vehicle side) or orin (the Autoware side), and then: every endpoint of the node
+/zenoh_bridge_ros2dds (that name, in the root namespace, and no other) is left out of every publisher count, and that
+node must be in the graph exactly once (a second is a leftover bridge); each topic of item 1 and item 6 belongs to one
+side, EDGE_OWNER (the Autoware side's three of item 1 to the orin, the rest to the pc): on its own side exactly one
+publisher as above, on the other side none but the bridge; and what crosses the link into a side has the bridge as its
+one publisher there (exactly one endpoint of the bridge's, item 1): EDGE_IN's topics (at the orin /clock and the
+kinematic state, at the pc Autoware's control and gear commands) and each topic of the other side's that a node of this
+side but the bridge subscribes to (crossing_in), so a bridge that does not route one of them into this side fails the
+check (whether the link is up is not read here: this rule takes the bridge's writer as standing for a local subscriber).
+Items 2, 3 and 5 are the interface's and are read on the pc side alone, so --edge orin takes no --log or --capture; on
+the orin side a publisher on /initialpose but the bridge is a problem of item 1 (it is published on the PC alone); item
+4 is read on both. Without --edge every rule above is the PC rehearsal's, unchanged, and a bridge there counts like any
+other node. The record names the side (edge) and the node excepted (bridge_excepted, null without --edge).
 
 DOES NOT SHOW: an endpoint discovery has not shown by the end of the settle; that a publisher publishes (a count of
 endpoints, not of messages); that the grid is made from the cloud; any timing; at the edge, that the bridge carries what it

@@ -1,0 +1,1 @@
+HalPropValue{Property ID: HAZARD_LIGHTS_STATE(0x11400e03), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, Status: AVAILABLE(0x0), Value: OFF(0x0)}

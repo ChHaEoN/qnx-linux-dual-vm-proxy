@@ -1,0 +1,11 @@
+#!/bin/sh
+# orin-adb -- adb for the AAOS bridge's sink on the Orin (sdv/aaos): the sink's `--adb`, run as a host process.
+#
+# Every call goes to the adb client inside the adb server's container, sdv-aaos-adb, which vhal_orin.py starts (or
+# finds running) from the adb tool image by its pinned ID; adb is never installed on L4T. The arguments are passed on
+# as they are, each one word, through no shell and no eval; `-i` keeps stdin, so the sink's persistent `adb shell`
+# works through it. The exit status is docker's, which is adb's when the container runs.
+# ANDROID_SERIAL, when set, is passed into the container by name only, so the serial is on no command line; adb reads it
+# when no -s is given.
+if [ -n "${ANDROID_SERIAL:-}" ]; then exec docker exec -i -e ANDROID_SERIAL sdv-aaos-adb adb "$@"; fi
+exec docker exec -i sdv-aaos-adb adb "$@"

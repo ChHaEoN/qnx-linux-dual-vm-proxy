@@ -1,21 +1,21 @@
-"""test_sdv_ota.py -- the updater ota-lite (sdv/ota; SDV Phase 6 WP1).
+"""test_sdv_ota.py -- the updater ota-lite (sdv/ota).
 
 Every test runs on stand-ins: Docker is a fake that interprets the argv the updater
 builds (and once an executable stand-in, for the save stream's subprocess path); sudo, systemd-run and systemctl are a
 recording runner; the AppState source is a fake fed from the fake Docker's containers; the clock is a fake one. Nothing
 starts a container, reaches a registry or the network, or writes under /run, /etc or /var/lib.
 
-What it holds (spec.md sections 2.4, 2.6 and 3, and section 7's WP1 mutants):
+What it holds:
   * the interfaces: the module-level names, the app's start argv word for word with stack.COMMON verbatim inside it,
     and the status record (three keys, compact, ASCII, in order, at most 256 bytes, by write-then-rename, mode 0644,
     and never a value outside the rules);
-  * the manifest's loader: manifest-classes section 9's schema with the spec's changes, the cross-entry checks, the
+  * the manifest's loader: the schema, the cross-entry checks, the
     given host role and arch, a manifest inside the repo refused; the standard-library validator agrees with
     jsonschema's draft 2020-12 validator (the vss venv) on every case;
   * the spool reader: every record the connector's writer writes is read back, every one its rules refuse is refused,
     at most 256 bytes (refused on the 257th), duplicate keys refused, a record equal in bytes to the last processed one
     not processed again, across restarts too, until `reprocess`;
-  * decisions 4 to 8 with D11 (no scenario request without the twin-control marker; the lock rule with it);
+  * the record's checks 4 to 8 (no scenario request without the twin-control marker; the lock rule with it);
   * getting and proving an image by ecr, tar and local-build, the proof before the running container is touched, an
     index refused; the health check, its source's calls each bounded; the rollback to the rollback target, never to
     a crashed image or one gone from the store; the hour's bound on starts; the cpuset rule; the transient unit, which
@@ -23,13 +23,13 @@ What it holds (spec.md sections 2.4, 2.6 and 3, and section 7's WP1 mutants):
   * Docker's truth over the state: the status's image and "no restart" read from the running container's own label,
     so a crash between a start and the state's write leaves no false status; an old container that cannot be removed
     refuses the record before any start; a scenario's hand-off staged before anything is touched;
-  * the bounds a mutant run showed untested: the lock held through the act (a second process's flock), the mark written
+  * bounds that need a test of their own: the lock held through the act (a second process's flock), the mark written
     before the act (a crash mid-check), the twelfth start, the health deadline from both sides, the unit's absolute
     paths and its read-back, the run loop as a process (reprocess while it runs, SIGTERM), and the size bounds of the
     manifest and the registry file.
 
 Every digest, date, account id and host here is a documentation value. Does not demonstrate: the updater against a real
-Docker, a real databroker or a real app (WP5 and the drill), a pull through the credential provider, any timing, or
+Docker, a real databroker or a real app, a pull through the credential provider, any timing, or
 secure OTA.
 """
 from __future__ import annotations
@@ -44,6 +44,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import types
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
@@ -94,7 +95,7 @@ def ota() -> Any:
 
 @pytest.fixture(scope="module")
 def spool() -> Any:
-    """The connector's spool writer, the definition the reader is held to (spec 2.3)."""
+    """The connector's spool writer, the definition the reader is held to."""
     return _import(CONNECTOR_DIR, "spool")
 
 
@@ -426,7 +427,7 @@ def touching(host: Host) -> List[str]:
     return [w for w in host.docker.words() if w != "inspect"]
 
 
-# --- the interfaces (spec 2.2, 2.4, 2.6) ---------------------------------------------------------------------------
+# --- the interfaces ---------------------------------------------------------------------------
 
 def test_the_module_level_names_are_the_specs_constants(ota):
     lite = ota.lite
@@ -443,13 +444,13 @@ def test_the_module_level_names_are_the_specs_constants(ota):
 
 
 def test_the_poll_period_and_the_lock_path_are_the_specs(ota):
-    """poll-every-0s (spec section 3 item 3: every second), lock-default-moved (the bridge image's designated path)."""
+    """The spool is read every second; the lock's default is the bridge image's designated path."""
     assert ota.lite.POLL_S == 1.0
     assert ota.lite.SCENARIO_LOCK == _import(STACK_DIR, "stack").LOCK_IN_CONTAINER == "/run/lock/sdv-scenario.lock"
 
 
 def test_run_sleeps_poll_s_between_two_reads_of_the_spool(host, ota):
-    """run-loop-sleeps-5s: spec section 3 item 3, the spool is read every second (the loop sleeps POLL_S, not only defines it)."""
+    """The spool is read every second (the loop sleeps POLL_S, not only defines it)."""
     import signal
     slept = []
 
@@ -553,7 +554,7 @@ def test_write_status_refuses_a_value_outside_the_rules_and_touches_nothing(ota,
     assert list(tmp_path.iterdir()) == []
 
 
-# --- the manifest (spec 2.5, section 3 item 2) -----------------------------------------------------------------------
+# --- the manifest -----------------------------------------------------------------------
 
 def _fixture() -> Dict[str, Any]:
     return json.loads(FIXTURE_MANIFEST.read_text(encoding="utf-8"))
@@ -680,7 +681,7 @@ def test_the_loader_refuses_each_schema_violation(ota, tmp_path, what, mutate):
 
 
 def _cross() -> List[Tuple[str, Callable[[Dict[str, Any]], None]]]:
-    """Each a manifest the schema takes and a cross-entry check refuses (manifest-classes:73-76, and the loader's own)."""
+    """Each a manifest the schema takes and a cross-entry check, or another of the loader's own, refuses."""
     def dup_pair(m: Dict[str, Any]) -> None:
         m["components"].append(dict(m["components"][0], added="2099-01-05"))
 
@@ -732,13 +733,185 @@ def test_the_loader_refuses_another_host_role_or_arch(ota, tmp_path, role, arch)
         ota.manifest.load(_write(tmp_path, _fixture()), role, arch)
 
 
-# --- the c7g-metal role (SDV Phase 6 WP6) ---------------------------------------------------------------------------
+# --- the manifest's pi5 section ---------------------------------------------------------
+
+PI5_SECTION = {"serial_file": "/etc/sdv-local/pi5-serial", "adb": "/opt/sdv/aaos/orin-adb", "payloads": "~/sdv-ota/pi5-payloads",
+               "push": "~/sdv-deploy/bin/sdv-ota-pi5", "push_sha256": "c" * 64}   # the binary and its pin (made up)
+PI5_PATHS = sorted(k for k in PI5_SECTION if k != "push_sha256")
+TEST_KEY = {"pub": "/etc/sdv-local/test.pub.pem", "pin": "sha256:" + "a" * 64}
+
+
+def _with_pi5(section: Any = None, test_key: bool = True, role: str = "orin") -> Dict[str, Any]:
+    m = dict(_fixture(), host_role=role)
+    m["ota"] = {"statements": {"via": "ecr"}, "release_key": {"pub": "/etc/sdv-local/release.pub.pem", "pin": "sha256:" + "b" * 64}}
+    if test_key:
+        m["ota"]["test_key"] = TEST_KEY
+    m["pi5"] = dict(PI5_SECTION) if section is None else section
+    return m
+
+
+def _pi5_schema_cases() -> List[Any]:
+    out: List[Any] = [("the section", dict(PI5_SECTION), True)]
+    for k in PI5_SECTION:
+        out.append(("no " + k, {j: v for j, v in PI5_SECTION.items() if j != k}, False))
+        out.append((k + " relative", dict(PI5_SECTION, **{k: "sdv/x"}), False))
+        out.append((k + " with ..", dict(PI5_SECTION, **{k: "/etc/../x"}), False))
+    out += [("another field", dict(PI5_SECTION, serial="192.0.2.10:5555"), False), ("not an object", "/etc/x", False),
+            ("a space in a path", dict(PI5_SECTION, adb="/opt/orin adb"), False)]
+    for what, v in (("upper-case", "C" * 64), ("63 hex", "c" * 63), ("65 hex", "c" * 65), ("prefixed", "sha256:" + "c" * 64),
+                    ("a path", "/opt/x"), ("a number", 7)):
+        out.append(("push_sha256 " + what, dict(PI5_SECTION, push_sha256=v), False))
+    out.append(("push a link-free path", dict(PI5_SECTION, push="/opt/sdv/bin/sdv-ota-pi5"), True))
+    return out
+
+
+def test_m1_the_pi5_sections_schema_agrees_with_jsonschema(ota):
+    """M1: each field required, no other field, each a path of the manifest's form; jsonschema's validator agrees."""
+    schema = ota.manifest.load_schema()
+    assert schema["properties"]["pi5"] == {"$ref": "#/$defs/pi5"}
+    cases = _pi5_schema_cases()
+    docs = [_with_pi5(section=s) for _w, s, _ok in cases]
+    mine = [ota.manifest.validate(schema, d) == [] for d in docs]
+    assert mine == [ok for _w, _s, ok in cases], [w for (w, _s, ok), m in zip(cases, mine) if ok != m]
+    gate = importlib.import_module("twin_gate")
+    py = gate.vss_venv()
+    r = subprocess.run([str(py), "-B", "-c", _ORACLE, str(ota.manifest.SCHEMA_FILE)], input=json.dumps(docs),
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert json.loads(r.stdout) == mine
+
+
+def test_m1_a_pi5_section_on_the_orin_with_a_test_key_loads(ota, tmp_path):
+    m = ota.manifest.load(_write(tmp_path, _with_pi5()), "orin", "arm64")
+    assert m["pi5"] == PI5_SECTION
+
+
+@pytest.mark.parametrize("ota_too", [True, False], ids=["ota-without-test-key", "no-ota-section"])
+def test_m2_a_pi5_section_with_no_test_key_is_refused(ota, tmp_path, ota_too):
+    m = _with_pi5(test_key=False)
+    if not ota_too:
+        del m["ota"]
+    with pytest.raises(ota.manifest.ManifestRefused, match="/pi5: no test key pinned"):
+        ota.manifest.load(_write(tmp_path, m), "orin", "arm64")
+
+
+@pytest.mark.parametrize("role", ["c7g-vm", "pc", "a1-metal", "c7g-metal"])
+def test_m3_a_pi5_section_on_any_role_but_orin_is_refused(ota, tmp_path, role):
+    m = _with_pi5(role=role)
+    assert ota.manifest.validate(ota.manifest.load_schema(), m) == []
+    with pytest.raises(ota.manifest.ManifestRefused, match="/pi5: only the orin"):
+        ota.manifest.load(_write(tmp_path, m), role, "arm64")
+
+
+@pytest.mark.parametrize("field", PI5_PATHS)
+def test_m4_a_pi5_path_in_another_accounts_home_is_refused(ota, tmp_path, field):
+    m = _with_pi5(section=dict(PI5_SECTION, **{field: "~root/x"}))
+    with pytest.raises(ota.manifest.ManifestRefused, match="another account's home"):
+        ota.manifest.load(_write(tmp_path, m), "orin", "arm64")
+
+
+def test_m5_push_sha256_is_a_digest_never_a_path_and_push_is_a_path(ota, tmp_path):
+    """The binary's pin is no path (the '~' rule reads paths only), and push is one (in the paths list)."""
+    m = _with_pi5()
+    got = ota.manifest._paths(m)
+    assert PI5_SECTION["push"] in got and PI5_SECTION["push_sha256"] not in got
+    assert ota.manifest.load(_write(tmp_path, m), "orin", "arm64")["pi5"]["push_sha256"] == "c" * 64
+    m = _with_pi5(section=dict(PI5_SECTION, push="~root/sdv-ota-pi5"))
+    with pytest.raises(ota.manifest.ManifestRefused, match="another account's home"):
+        ota.manifest.load(_write(tmp_path, m), "orin", "arm64")
+
+
+SERIAL_VALUE = "192.0.2.10:5555"
+
+
+def _pi5_mod() -> Any:
+    return _import(OTA_DIR, "ota_pi5")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a file's mode bits and O_NOFOLLOW are POSIX's")
+@pytest.mark.parametrize("what", ["a link", "group bit", "other bit", "two lines", "not host:port", "a host name",
+                                  "a directory", "missing", "empty", "over the bound", "a trailing empty line", "a FIFO"])
+def test_m5_the_serial_files_checks_refuse_and_never_repeat_the_value(tmp_path, capsys, what):
+    pi5 = _pi5_mod()
+    p = tmp_path / "pi5-serial"
+    body, mode = (SERIAL_VALUE + "\n").encode("ascii"), 0o600
+    if what == "two lines":
+        body = (SERIAL_VALUE + "\n" + SERIAL_VALUE + "\n").encode("ascii")
+    elif what == "not host:port":
+        body = b"192.0.2.10\n"
+    elif what == "a host name":
+        body = b"pi5.invalid:5555\n"
+    elif what == "empty":
+        body = b""
+    elif what == "a trailing empty line":                 # one line, so a second, empty one is two
+        body = (SERIAL_VALUE + "\n\n").encode("ascii")
+    elif what == "over the bound":
+        body = (SERIAL_VALUE + " " * 200 + "\n").encode("ascii")
+    mode = {"group bit": 0o640, "other bit": 0o604}.get(what, mode)
+    if what == "a link":
+        real = tmp_path / "real"
+        real.write_bytes(body)
+        os.chmod(str(real), mode)
+        os.symlink(str(real), str(p))
+    elif what == "a directory":
+        p.mkdir(mode=0o700)
+    elif what == "a FIFO":                                # opened without blocking, then refused
+        os.mkfifo(str(p), 0o600)
+    elif what != "missing":
+        p.write_bytes(body)
+        os.chmod(str(p), mode)
+    got: List[Any] = []
+
+    def read() -> None:
+        try:
+            pi5.read_serial_file(str(p))
+        except pi5.Stop as stop:
+            got.append(stop)
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    t.join(10)
+    if t.is_alive():                                      # the open blocked on the FIFO: a writer releases it, then fail
+        os.close(os.open(str(p), os.O_WRONLY | os.O_NONBLOCK))
+        t.join(10)
+        pytest.fail("the serial file's open blocked")
+    assert len(got) == 1
+    exc = got[0]
+    assert exc.step == "serial" and exc.result == "refused"
+    assert SERIAL_VALUE not in exc.reason and "192.0.2.10" not in exc.reason
+    assert "pi5.invalid" not in exc.reason
+    cap = capsys.readouterr()
+    assert "192.0.2.10" not in cap.out + cap.err
+
+
+def test_m5_a_serial_file_inside_the_repo_is_refused_before_it_is_opened():
+    """The serial file holds a LAN address, so, like the registry file, it never enters the repo; the path is
+    refused by where it is, before any open (none is made here: the path names no file)."""
+    pi5 = _pi5_mod()
+    with pytest.raises(pi5.Stop) as exc:
+        pi5.read_serial_file(str(REPO / "sdv" / "ota" / "pi5-serial"))
+    assert (exc.value.step, exc.value.reason, exc.value.result) == (
+        "serial", "the serial file is inside the repo: it never enters the repo", "refused")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a file's mode bits and O_NOFOLLOW are POSIX's")
+@pytest.mark.parametrize("body", [SERIAL_VALUE + "\n", SERIAL_VALUE])
+def test_m5_one_line_of_host_and_port_at_0600_is_read(tmp_path, body):
+    pi5 = _pi5_mod()
+    p = tmp_path / "pi5-serial"
+    p.write_bytes(body.encode("ascii"))
+    os.chmod(str(p), 0o600)
+    assert pi5.read_serial_file(str(p)) == SERIAL_VALUE
+
+
+# --- the c7g-metal role ---------------------------------------------------------------------------
 
 def test_the_host_roles_are_the_stacks_in_the_schema_and_in_both_commands(ota):
     """The updater takes the roles sdv/stack/stack.py's HOST_ROLES names (c7g-metal: AWS c7g.metal, what a1-metal is on
-    another bare-metal host), in the manifest schema's enum and in `check`'s, `run`'s and `unit start`'s choices."""
+    another bare-metal host; c7g-vm: the cloud gate's non-metal c7g), in the manifest schema's enum and in
+    `check`'s, `run`'s and `unit start`'s choices."""
     stack = _import(STACK_DIR, "stack")
-    assert ota.lite.HOST_ROLES == stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin")
+    assert ota.lite.HOST_ROLES == stack.HOST_ROLES == ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux")
     assert ota.manifest.load_schema()["properties"]["host_role"] == {"enum": list(stack.HOST_ROLES)}
     p = ota.lite.build_parser()
     for argv in (["check", "--manifest", "m.json", "--arch", "arm64"],
@@ -748,6 +921,8 @@ def test_the_host_roles_are_the_stacks_in_the_schema_and_in_both_commands(ota):
             assert p.parse_args(argv + ["--host-role", role]).host_role == role, (argv[0], role)
         with pytest.raises(SystemExit):
             p.parse_args(argv + ["--host-role", "c7g.metal"])
+        with pytest.raises(SystemExit):
+            p.parse_args(argv + ["--host-role", "c7g-vm "])
 
 
 @pytest.mark.parametrize("role", ["a1-metal", "c7g-metal"])
@@ -766,12 +941,12 @@ def test_a_bare_metal_manifest_loads_for_its_own_role_only(ota, tmp_path, capsys
 def test_jsonschema_takes_every_host_role_and_refuses_another(ota):
     gate = importlib.import_module("twin_gate")
     py = gate.vss_venv()
-    cases = [dict(_fixture(), host_role=r) for r in ("pc", "a1-metal", "c7g-metal", "orin", "c7g.metal", "laptop")]
+    cases = [dict(_fixture(), host_role=r) for r in ("pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "c7g.metal", "c7g_vm", "laptop")]
     r = subprocess.run([str(py), "-B", "-c", _ORACLE, str(ota.manifest.SCHEMA_FILE)], input=json.dumps(cases),
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-2000:]
     mine = [ota.manifest.validate(ota.manifest.load_schema(), c) == [] for c in cases]
-    assert json.loads(r.stdout) == mine == [True, True, True, True, False, False]
+    assert json.loads(r.stdout) == mine == [True, True, True, True, True, False, False, False]
 
 
 def test_the_loader_refuses_duplicate_keys_and_what_is_not_json(ota, tmp_path):
@@ -828,27 +1003,27 @@ def test_the_validator_agrees_with_jsonschema_on_every_case(ota):
 
 
 def test_a_pattern_is_matched_to_the_end_of_the_value_not_before_a_trailing_newline(ota):
-    """pattern-dollar-python: the validator's ECMA-262 `$`, stricter than jsonschema's (so not in the oracle's cases)."""
+    """The validator's ECMA-262 `$`, stricter than jsonschema's (so not in the oracle's cases)."""
     m = json.loads(FIXTURE_MANIFEST.read_text(encoding="utf-8"))
     m["components"][0]["image_id"] += "\n"
     assert ota.manifest.validate(ota.manifest.load_schema(), m) != []
 
 
 def test_an_integer_is_never_a_float(ota):
-    """integer-takes-float: profile_id 1.0 (jsonschema takes it, so it is not in the oracle's cases)."""
+    """profile_id 1.0 is refused (jsonschema takes it, so it is not in the oracle's cases)."""
     m = json.loads(FIXTURE_MANIFEST.read_text(encoding="utf-8"))
     m["scenarios"][0]["profile_id"] = 1.0
     assert ota.manifest.validate(ota.manifest.load_schema(), m) != []
 
 
 def test_a_boolean_is_never_an_integer(ota):
-    """integer-takes-a-boolean: profile_id true (jsonschema refuses it too; true == 1 would pass minimum 1)."""
+    """profile_id true is refused (jsonschema refuses it too; true == 1 would pass minimum 1)."""
     m = json.loads(FIXTURE_MANIFEST.read_text(encoding="utf-8"))
     m["scenarios"][0]["profile_id"] = True
     assert ota.manifest.validate(ota.manifest.load_schema(), m) != []
 
 
-# --- the spool reader (section 3 item 3) ---------------------------------------------------------------------------
+# --- the spool reader ---------------------------------------------------------------------------
 
 def test_every_record_the_connectors_writer_writes_is_read_back(ota, spool, tmp_path):
     for image_id, scenario in [("sha256:" + "a" * 64, None), (None, S42), ("sha256:" + "0" * 64, "x" * 48), (None, "0"),
@@ -928,7 +1103,7 @@ def test_a_spool_path_that_is_not_a_regular_file_is_refused(ota, tmp_path):
         ota.lite.read_spool(tmp_path)
 
 
-# --- processing: marks, status, the log (section 3 items 3, 10; spec 2.4) ------------------------------------------
+# --- processing: marks, status, the log ------------------------------------------
 
 def test_no_status_file_exists_before_the_first_record_is_processed(host):
     u = host.updater()
@@ -999,7 +1174,7 @@ def test_the_status_has_no_image_when_the_container_has_exited(host):
 
 
 def test_a_running_sdv_ota_app_without_the_image_label_is_no_image(host):
-    """label-not-checked: a container of that name the updater did not start (no sdv.ota.image label) names no image."""
+    """A container of that name the updater did not start (no sdv.ota.image label) names no image."""
     host.docker.containers["sdv-ota-app"] = Container("sdv-ota-app", "r", "x", {"sdv.ota.app": APP}, [], host.clock.t)
     u = host.updater()
     host.spool(host.stranger.image_id)
@@ -1009,7 +1184,7 @@ def test_a_running_sdv_ota_app_without_the_image_label_is_no_image(host):
 
 @pytest.mark.parametrize("label", ["sha256:" + "A" * 64, "sha256:" + "a" * 63, "sha256:"])
 def test_a_running_sdv_ota_app_whose_image_label_is_no_config_digest_is_no_image(host, label):
-    """label-any-sha256-prefix: a label that only starts like a config digest names no image either."""
+    """A label that only starts like a config digest names no image either."""
     host.docker.containers["sdv-ota-app"] = Container("sdv-ota-app", "r", "x", {"sdv.ota.app": APP, "sdv.ota.image": label}, [],
                                                       host.clock.t)
     u = host.updater()
@@ -1089,7 +1264,7 @@ def test_a_container_that_runs_unrecorded_is_started_again_and_checked_never_tak
     assert [e["image_id"] for e in host.log() if e["event"] == "check"][-1] == host.v2.image_id
 
 
-# --- decisions 4 to 8 and D11 (section 3 item 4) ---------------------------------------------------------------------
+# --- the record's checks 4 to 8: the twin-control marker and the lock ----------------------------------------------
 
 def test_an_image_outside_the_manifest_is_refused_at_step_4_and_nothing_is_touched(host):
     u = host.updater()
@@ -1152,7 +1327,7 @@ def test_every_scenario_request_is_refused_without_the_marker(host):
 
 
 def test_a_dangling_link_is_no_twin_control_marker(host):
-    """marker-lexists: a link to nothing is no marker, so a scenario request is refused (D11 is never weaker here)."""
+    """A link to nothing is no marker, so a scenario request is refused (the marker rule is never weaker here)."""
     host.marker.symlink_to(host.base / "nowhere")
     u = host.updater()
     host.spool(None, S42)
@@ -1161,7 +1336,7 @@ def test_a_dangling_link_is_no_twin_control_marker(host):
 
 
 def test_a_directory_is_a_twin_control_marker(host):
-    """marker-must-be-a-regular-file: the marker's existence is the mode (spec 2.2, D11), whatever kind of entry it is."""
+    """The marker's existence is the mode, whatever kind of entry it is."""
     host.marker.mkdir()
     u = host.updater()
     host.spool(None, S42)
@@ -1247,7 +1422,7 @@ def _lock_seen_by_another_process(lock: Path) -> str:
 
 
 def test_the_updater_holds_the_lock_through_a_switch_with_a_scenario(host):
-    """The lock is the updater's through the whole act (the owner's 2026-10-01 call, MC step 8): a child process's
+    """The lock is the updater's through the whole act (step 8 of the record's checks): a child process's
     non-blocking flock reads `held` at every read of the health check, and `free` once the record is done."""
     host.marker.write_bytes(b"")
     seen = []
@@ -1348,7 +1523,7 @@ def test_a_scenario_alone_whose_hand_off_cannot_be_renamed_is_refused(host, ota,
 
 
 def test_an_accepted_scenario_is_kept_across_a_restart(host):
-    """accepted-scenario-not-saved: spec 2.4's scenario is the one last accepted, also after the unit restarts."""
+    """The status's scenario is the one last accepted, also after the unit restarts."""
     host.marker.write_bytes(b"")
     u = host.updater()
     host.spool(None, S42)
@@ -1358,7 +1533,7 @@ def test_an_accepted_scenario_is_kept_across_a_restart(host):
     assert host.status() == {"image_id": None, "scenario": S42, "result": "refused"}
 
 
-# --- getting and proving an image (section 3 item 5) ---------------------------------------------------------------
+# --- getting and proving an image ---------------------------------------------------------------
 
 def test_a_local_build_is_proved_before_anything_is_stopped_and_started_with_the_specs_flags(host, ota):
     u = host.updater(cpuset="3,5")
@@ -1615,7 +1790,7 @@ def test_O8_a_save_that_exits_non_zero_is_no_proof(ota, tmp_path):
 
 
 def test_a_pull_keeps_the_environment_and_adds_docker_config(ota, tmp_path, monkeypatch):
-    """call-env-without-environ."""
+    """The pull's environment is this process's with DOCKER_CONFIG added, never DOCKER_CONFIG alone."""
     script = tmp_path / "env-stand-in.py"
     script.write_text("import json, os\nprint(json.dumps({k: os.environ.get(k) for k in ('DOCKER_CONFIG', 'OTA_MARK')}))\n",
                       encoding="utf-8")
@@ -1625,7 +1800,7 @@ def test_a_pull_keeps_the_environment_and_adds_docker_config(ota, tmp_path, monk
 
 
 def test_a_saves_standard_error_reaches_no_one(ota, tmp_path, capfd):
-    """save-stderr-inherited: for an ecr reference docker's error text can name the registry."""
+    """For an ecr reference docker's error text can name the registry."""
     img = make_image("quiet")
     tar = tmp_path / "save.tar"
     save_tar(tar, img)
@@ -1636,7 +1811,7 @@ def test_a_saves_standard_error_reaches_no_one(ota, tmp_path, capfd):
     assert "registry host" not in capfd.readouterr().err
 
 
-# --- the health check (section 3 item 7) -----------------------------------------------------------------------------
+# --- the health check -----------------------------------------------------------------------------
 
 class Scripted:
     """A source that replays records at times: each (t, record) holds from t on."""
@@ -1811,7 +1986,7 @@ def test_only_one_module_imports_kuksa_client_and_nothing_imports_it_at_module_l
 
 
 def test_the_health_checks_source_is_made_for_the_kuksa_address_given(host, ota, monkeypatch):
-    """kuksa-argument-ignored."""
+    """The databroker address the updater is given is the one its source is made for."""
     seen = []
     monkeypatch.setattr(ota.lite, "kuksa_source", lambda address: seen.append(address) or host.source)
     u = host.updater(source_factory=None, kuksa="127.0.0.1:55556")
@@ -1819,7 +1994,7 @@ def test_the_health_checks_source_is_made_for_the_kuksa_address_given(host, ota,
     assert u.poll_once() == "applied" and seen == ["127.0.0.1:55556"]
 
 
-# --- acting, rollback, bounds (section 3 items 6, 8, 9) ------------------------------------------------------------
+# --- acting, rollback, bounds ------------------------------------------------------------
 
 def test_v1_then_v2_then_a_broken_v3_rolls_back_to_v2(host):
     host.behaviour[host.v3.image_id] = "silent"
@@ -1918,7 +2093,7 @@ def test_a_rollback_to_an_image_no_longer_in_the_store_is_never_started(host):
 
 
 def test_a_previous_image_reclassed_as_platform_is_never_rolled_back_to(host):
-    """app-entry-any-class: the updater never starts a platform image, a rollback's included (manifest-classes section 5)."""
+    """The updater never starts a platform image, a rollback's included."""
     host.behaviour[host.v3.image_id] = "silent"
     u = host.updater()
     for img in (host.v1, host.v2):
@@ -2080,7 +2255,7 @@ def test_starts_are_kept_in_the_state_across_restarts(host):
     assert len(state["starts"]) == 1 and state["current"]["image_id"] == host.v1.image_id
 
 
-# --- placement, the unit, teardown (section 3 items 8, 11, 12) -----------------------------------------------------
+# --- placement, the unit, teardown -----------------------------------------------------
 
 CPUSET_CASES = [
     (None, "orin", False), (None, "pc", True), (None, "a1-metal", True), ("3,5", "orin", True), ("3", "orin", True),
@@ -2168,7 +2343,7 @@ def test_unit_start_off_the_orin_needs_no_cpus(host, ota):
 
 @pytest.mark.parametrize("role", ["a1-metal", "c7g-metal"])
 def test_unit_start_on_a_bare_metal_role_needs_no_cpus_and_hands_the_unit_its_role(host, ota, role):
-    """WP6: the bare-metal session's updater (spec-2 section 4 item 3: off the Orin the updater takes no cpuset)."""
+    """The bare-metal session's updater: off the Orin the updater takes no cpuset."""
     host.write_manifest(host.manifest_dict(role, "arm64"))
     r = Runner(["inactive", "active"])
     args = ["unit", "start", "--manifest", str(host.manifest_path), "--host-role", role, "--arch", "arm64",
@@ -2234,7 +2409,7 @@ def test_O23_unit_start_hands_the_unit_absolute_paths_from_relative_ones(host, o
 
 
 def test_unit_start_hands_the_unit_its_docker_prefix_and_kuksa_address(host, ota):
-    """unit-drops-docker, unit-drops-kuksa."""
+    """The unit gets the Docker prefix and the databroker address it was given."""
     r = Runner(["inactive", "active"])
     args = _unit_args(host, "pc") + ["--docker", "docker --context sdv", "--kuksa", "127.0.0.1:55556"]
     assert ota.lite.main(args, runner=r) == 0
@@ -2245,7 +2420,7 @@ def test_unit_start_hands_the_unit_its_docker_prefix_and_kuksa_address(host, ota
 
 @pytest.mark.parametrize("where", ["file", "parent"])
 def test_unit_start_never_opens_the_registry_file_and_run_still_reads_it(host, ota, capsys, where):
-    """The registry file is root-only on a pulling host (D7, spec 2.5); unit start runs as the login. Mode 0 on the file,
+    """The registry file is root-only on a pulling host; unit start runs as the login. Mode 0 on the file,
     or a parent the login cannot search, stands for root's file as the login sees it: the launcher starts the unit and
     `run`, which reads the file as root in the unit, still refuses it when it cannot be read."""
     if os.geteuid() == 0:
@@ -2340,7 +2515,7 @@ def test_teardown_exits_1_and_says_how_many_are_left_when_a_removal_fails(host, 
 
 
 def test_teardown_lists_every_container_with_ps_a_and_stops_each_before_removing_it(host, ota):
-    """ps-without-a, teardown-without-stop."""
+    """teardown lists with `ps -a` and stops each container before it removes it."""
     u = host.updater()
     host.spool(host.v1.image_id)
     assert u.poll_once() == "applied"

@@ -1,5 +1,4 @@
-"""Instrument cluster feed step: the feed step and cluster-sim (sdv/cluster; the cluster specification, the project's local design
-notes, sections 4.4 and 6.1, with its tests in 6.2; not in this tree).
+"""Instrument cluster feed step: the feed step and cluster-sim (sdv/cluster).
 
 What is tested, and how:
 
@@ -35,16 +34,21 @@ What is tested, and how:
     `--dump`, prints the counts and exits 0. Datagrams sent here, and by `feed.py play`, drive it to the stale-slot
     and frozen goldens; an empty and an oversized datagram are counted as length drops; `--frames DIR` writes the
     first frame as no data and stops at `--max-frames`; with frames far slower than the datagrams every datagram is
-    still stepped; `--seconds` ends the run with the dump. The socket is bound to ADDR itself (127.0.0.2 takes no
-    datagram sent to 127.0.0.1), and addresses outside loopback are refused, each refusal case run on an ephemeral
-    port with `--seconds 1`.
-- The build: gcc with the specification's flags (-std=c99 -Wall -Wextra -ffp-contract=off, -lm) and -Werror
+    still stepped; with no `--period-ms` a second holds more frames than one a 300 ms period gives; a frame held up
+    past several periods is not followed by the missed ones back to back, nor the catching-up frame by the next;
+    `--seconds` ends the run with the dump, no earlier than its seconds and, with a 60000 ms period, within a margin
+    of them, long before the next frame would be due; a dump or a frame that cannot be written exits 1 with one
+    counts line. The socket is bound to ADDR itself (127.0.0.2 takes no datagram sent to 127.0.0.1), and addresses
+    outside loopback are refused, each refusal case run on an ephemeral port with `--seconds 1`, as are a number
+    with a character just above or below '0'..'9', `--frames` naming a regular file or a device and
+    `--max-frames 0` beside an existing directory.
+- The build: gcc with the design's flags (-std=c99 -Wall -Wextra -ffp-contract=off, -lm) and -Werror
   -Wpedantic, at -O0, at -O2, and at -O1 under -fsanitize=address,undefined -fno-sanitize-recover=all where gcc links
   and runs it, into pytest's temporary directory. The step's C reads no clock and calls no socket or Screen function;
   only cluster_sim.c reads CLOCK_MONOTONIC.
 
-Nothing here is a result: the values are simulated vehicle values a datagram can carry, and every number is the
-specification's or a design value of sdv/cluster.
+Nothing here is a result: the values are simulated vehicle values a datagram can carry, and every number is a
+design value of sdv/cluster.
 
 What this does NOT show: the QNX back end and its build, that a display shows these pixels, any timing (the UDP
 tests' sleeps are margins, not figures), the feeder on the Orin, and any safety property: the cluster judges nothing.
@@ -178,7 +182,7 @@ def ease(pos, target, ms):
 
 
 class Model:
-    """The feed step as the specification states it, written here apart from cl_step.c."""
+    """The feed step as the design states it, written here apart from cl_step.c."""
 
     def __init__(self):
         self.now = 0
@@ -280,7 +284,7 @@ def parse_snap(line):
 
 # ============================================================ the C build
 
-CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the specification's
+CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the design's
 STRICT = ("-Werror", "-Wpedantic")
 SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 
@@ -1229,11 +1233,114 @@ def test_cluster_sim_writes_at_most_max_frames(sim_o2, tmp_path):
 
 def test_cluster_sim_ends_by_itself_after_seconds_and_writes_the_dump(sim_o2, tmp_path):
     out = tmp_path / "d.ppm"
+    t0 = time.monotonic()
     p = subprocess.run([sim_o2, "--listen", "127.0.0.1", "--port", str(free_port()), "--seconds", "1", "--size",
                         "320x120", "--dump", str(out)], capture_output=True, timeout=60)
+    assert time.monotonic() - t0 >= 1.0, "the run lasts at least its --seconds"
     assert p.returncode == 0 and p.stdout.startswith(b"cluster-sim: ready\n"), p.stderr
     assert counts(p.stdout.decode("ascii"))[0] == 0
     assert out.read_bytes() == (RENDER / "no-data.ppm").read_bytes(), "no datagram: the dump is no data"
+
+
+def test_cluster_sim_ends_at_its_seconds_not_at_the_next_frame_of_a_long_period(sim_o2):
+    """--period-ms 60000: the only frame is at the start, so a wait that ran to the next frame would end the run a
+    minute in, and one that ran a second past the end, or twice as long as it should, would end it two seconds in.
+    The end is counted from cluster-sim's ready line, so a slow start is not counted; its bound, 0.7 s over
+    --seconds, is a margin."""
+    t0 = time.monotonic()
+    live = Live(sim_o2, "--seconds", "1", "--size", "320x120", "--period-ms", "60000")
+    try:
+        live.sock.close()
+        t_ready = time.monotonic()
+        out, err = live.p.communicate(timeout=120)
+        t_end = time.monotonic()
+    finally:
+        live.kill()
+    assert live.p.returncode == 0 and err == b"", err
+    assert t_end - t0 >= 1.0, "the run lasts at least its --seconds"
+    assert t_end - t_ready < 1.7, "ends at --seconds, not later"
+    assert out.decode("ascii").count("cluster-sim: accepted") == 1
+
+
+def test_cluster_sim_frames_at_its_default_period_without_period_ms(sim_o2, tmp_path):
+    """No --period-ms, --seconds 1: a 1000 ms period would give the frame at the start alone (the end comes before
+    the next one) and a 300 ms period 4 frames at most; the default gives more, at least 5."""
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    p = subprocess.run([sim_o2, "--listen", "127.0.0.1", "--port", str(free_port()), "--seconds", "1", "--size",
+                        "320x120", "--frames", str(frames)], capture_output=True, timeout=60)
+    assert p.returncode == 0 and p.stderr == b"", p.stderr
+    names = sorted(q.name for q in frames.iterdir())
+    assert len(names) >= 5 and names == ["frame-%06d.ppm" % i for i in range(len(names))], names
+
+
+def test_cluster_sim_live_exits_1_when_the_dump_cannot_be_written_with_one_counts_line(sim_o2):
+    if not os.path.exists("/dev/full"):
+        pytest.skip("needs /dev/full")
+    p = subprocess.run([sim_o2, "--listen", "127.0.0.1", "--port", str(free_port()), "--seconds", "1", "--size",
+                        "320x120", "--dump", "/dev/full"], capture_output=True, timeout=60)
+    assert p.returncode == 1 and p.stderr.startswith(b"cluster-sim: --dump"), p.stderr
+    assert p.stdout.decode("ascii").count("cluster-sim: accepted") == 1
+
+
+def test_cluster_sim_exits_1_when_a_frame_cannot_be_written_with_one_counts_line(sim_o2, tmp_path):
+    if not os.path.exists("/dev/full"):
+        pytest.skip("needs /dev/full")
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    (frames / "frame-000000.ppm").symlink_to("/dev/full")
+    p = subprocess.run([sim_o2, "--listen", "127.0.0.1", "--port", str(free_port()), "--seconds", "1", "--size",
+                        "320x120", "--frames", str(frames)], capture_output=True, timeout=60)
+    assert p.returncode == 1 and p.stderr.startswith(b"cluster-sim: --frames"), p.stderr
+    assert p.stdout.decode("ascii").count("cluster-sim: accepted") == 1
+    assert sorted(q.name for q in frames.iterdir()) == ["frame-000000.ppm"], "it stops at the first frame"
+
+
+def test_cluster_sim_does_not_fire_the_frames_it_missed_back_to_back_after_a_slow_one(sim_o2, tmp_path):
+    """The first frame is a FIFO no one reads for about a second, so its write holds the loop up past ten periods of
+    100 ms. Taken from there, the frames go on one period apart, about ten more in the run's two seconds, and the run
+    ends at its --seconds. A loop that kept the missed frames' times would be behind its clock: it would fire them back
+    to back, about twenty in all, and its wait, taken to a frame time already past, would no longer be bounded. The
+    second is counted from cluster-sim's ready line, so a late start does not shorten the hold-up, and the FIFO is
+    read without blocking, so a run that ends before its first frame fails at once. The frame that catches up with
+    the clock (the second) is followed by the third a period later, not at once (both times are the files' own). The
+    bound on the count, the 20 ms between those two writes and the run's timeout are margins."""
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    fifo = frames / "frame-000000.ppm"
+    os.mkfifo(str(fifo))
+    live = Live(sim_o2, "--seconds", "2", "--size", "320x120", "--period-ms", "100", "--frames", frames)
+    try:
+        live.sock.close()
+        time.sleep(1.0)
+        got = b""
+        fd = os.open(str(fifo), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    chunk = None
+                if chunk:
+                    got += chunk
+                elif chunk == b"" and (got or live.p.poll() is not None):
+                    break
+                else:
+                    time.sleep(0.01)
+        finally:
+            os.close(fd)
+        out, err = live.p.communicate(timeout=60)
+    finally:
+        live.kill()
+    assert live.p.returncode == 0 and err == b"", err
+    assert got == (RENDER / "no-data.ppm").read_bytes(), "the first frame went through the FIFO"
+    names = sorted(q.name for q in frames.iterdir())
+    assert names == ["frame-%06d.ppm" % i for i in range(len(names))]
+    assert len(names) <= 15, "the missed frames were fired back to back"
+    assert len(names) >= 3, names
+    gap_ns = (frames / "frame-000002.ppm").stat().st_mtime_ns - (frames / "frame-000001.ppm").stat().st_mtime_ns
+    assert gap_ns >= 20_000_000, "the frame after the catching-up one came at once, not a period later"
 
 
 def test_cluster_sim_reads_every_waiting_datagram_before_each_frame_however_slow_its_frames(sim_o2, tmp_path):
@@ -1288,11 +1395,20 @@ def test_cluster_sim_binds_the_listen_address_itself_and_no_other(sim_o2):
     ("--listen", "127.0.0.1", "--frames", "NODIR"),
     ("--listen", "127.0.0.1", "--period-ms", "60001"), ("--listen", "127.0.0.1", "--seconds", "86401"),
     ("--listen", "127.0.0.1", "--max-frames", "0", "--frames", "NODIR"), ("--listen", "127.0.0.1", "--port", "-1"),
-    ("--listen", "127.0.0.1.5"), ("--listen", "127.0.0.256")])
+    ("--listen", "127.0.0.1.5"), ("--listen", "127.0.0.256"), ("--listen", "127.0.0.1", "--port", "12:"),
+    ("--listen", "127.0.0.1", "--port", "12/"),
+    ("--listen", "127.0.0.1", "--size", "320x12:"), ("--listen", "127.0.0.1", "--frames", "FILE"),
+    ("--listen", "127.0.0.1", "--frames", "/dev/null"),
+    ("--listen", "127.0.0.1", "--max-frames", "0", "--frames", "DIR")])
 def test_cluster_sim_refuses_a_listen_command_line_it_cannot_take_and_binds_nothing(sim_o2, tmp_path, args):
+    if "/dev/null" in args and not os.path.exists("/dev/null"):
+        pytest.skip("needs /dev/null")
     # an ephemeral --port and --seconds 1 where the case gives none: were a refusal ever lost, the run would end by
-    # itself within a second, on a port chosen here (never 7190), and fail on its return code
-    argv = [tmp_path / "missing" if a == "NODIR" else a for a in args]
+    # itself within a second, on a port chosen here (never 7190), and fail on its return code; DIR is an existing
+    # directory and FILE a regular file, so only the option beside them is refused
+    (tmp_path / "file").write_bytes(b"")
+    there = {"NODIR": tmp_path / "missing", "DIR": tmp_path, "FILE": tmp_path / "file"}
+    argv = [there.get(a, a) for a in args]
     argv += [] if "--port" in args else ["--port", str(free_port())]
     argv += [] if "--seconds" in args else ["--seconds", "1"]
     r = sim_run(sim_o2, *argv, timeout=30)

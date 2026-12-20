@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 import tarfile
 
@@ -799,11 +800,11 @@ def test_the_host_mode_is_the_drills_role_everywhere_and_never_assumed(tmp_path,
     assert res.doc["host_mode"] == want and res.doc["preflight"]["setup_host_mode"] == want
 
 
-@pytest.mark.parametrize("mode", ["orin", "", "c7g.metal", "a1.metal", "laptop"])
-def test_a_mode_other_than_the_two_bare_metal_roles_is_refused_before_the_preflight(tmp_path, mode):
+@pytest.mark.parametrize("mode", ["orin", "", "c7g.metal", "a1.metal", "laptop", "c7g-vm ", "C7G-VM"])
+def test_a_mode_other_than_the_three_aws_roles_is_refused_before_the_preflight(tmp_path, mode):
     res = Rig(tmp_path, host_mode=mode).run()
     assert res.rc == 1 and res.status == ["status=FAILED at=preflight"], res.why()
-    assert "is none of a1-metal and c7g-metal" in res.log, res.log
+    assert "is none of a1-metal, c7g-metal and c7g-vm" in res.log, res.log
     assert not [c for c in res.calls if c[0] in ("docker", "stack.py", "drill.py", "pbs-python", "id")], res.calls
 
 
@@ -1010,14 +1011,16 @@ def test_a_sum_file_in_the_form_git_bashs_sha256sum_prints_is_taken(tmp_path):
 
 def test_the_drill_reads_its_files_from_drill_in_and_nothing_from_setups_bundle_directory(tmp_path):
     """The drill's three files are in DRILL_IN (remote-ladder.sh's setup moved them out of in/, which setup's bundle.py
-    verify takes whole): the harness reads nothing from VSS_IN, and runs whole with VSS_IN naming no directory."""
+    verify takes whole): the harness reads nothing from VSS_IN, and runs whole with VSS_IN naming no directory. The one
+    exception is the gate's (GATE=1): gate_recording runs bundle.py verify on it for RECORDING's member."""
     rig = Rig(tmp_path)
     res = rig.run(VSS_IN=str(rig.base / "no-such-directory"))
     assert res.rc == 0 and res.status == ["status=DONE"], res.why()
     assert res.doc["preflight"]["drill_files"] == ["%s %s" % (n, rig.files[n]) for n in ("drill-images.json", "sdv-drill.tar",
                                                                                           "sdv-drill.tar.sha256")]
     with open(HARNESS, encoding="utf-8") as f:
-        assert "VSS_IN" not in _code(f.read()), "the harness reads no file of setup's bundle directory"
+        code = re.sub(r"^gate_recording\(\) \{.*?^\}$", "", _code(f.read()), flags=re.M | re.S)
+    assert "VSS_IN" not in code, "the harness reads no file of setup's bundle directory but the gate's check"
 
 
 def test_a_second_start_by_hand_is_refused_before_it_touches_the_first_runs_work(tmp_path):
@@ -1407,3 +1410,427 @@ def test_the_harness_tool_parses_as_python_3_10():
     m = re.search(r"<<'PY'\n(.*?)\nPY\n", text, re.S)
     assert m is not None
     ast.parse(m.group(1), feature_version=(3, 10))
+
+
+# --- the cloud gate: GATE=1 ------------------------------------------------------------------------
+# GATE=1 is required on VSS_HOST=c7g-vm, taken on c7g-metal and refused on a1-metal (unset included). With it RECORDING=<name>
+# is required and is the bundle's extra recording (bundle.py verify --extra-recording NAME), the pins hold 2.0.0 and the tar
+# is the save of exactly the four, the drill runs with --hazard-check, and a gate unit after down runs drill.py gate with
+# the pins' 2.0.0 config digest. On c7g-vm the setup is run-gate-setup.sh's (rec/gate-setup). Documentation values only.
+
+IMAGES4 = IMAGES + [_image("2.0.0")]
+GATE_REC = "20261210-hazard-v2-1"          # a made-up extra recording's name, none of the four
+
+# sdv/stack/bundle.py, a stand-in: its argv logged; STUB_BUNDLE_RC its exit status
+_BUNDLE = r'''#!/usr/bin/env python3
+import os, sys
+with open(os.path.join(os.environ["STUB_DIR"], "calls.log"), "a") as f:
+    f.write("bundle.py\t%s\t%s\n" % (os.environ.get("STUB_VIA_SUDO", "0"), " ".join(sys.argv[1:])))
+rc = int(os.environ.get("STUB_BUNDLE_RC", "0"))
+print("bundle.py stand-in: %s" % ("ok" if rc == 0 else "--extra-recording: not listed in bundle.json"))
+sys.exit(rc)
+'''
+# drill.py gate, a stand-in: STUB_GATE_RC 0 writes a PASS record into --out, 1 a FAIL record, 2 writes nothing
+_GATE = r'''
+if cmd == "gate":
+    grc = int(os.environ.get("STUB_GATE_RC", "0"))
+    if grc in (0, 1):
+        wj(opt("--out"), {"gate": "sdv-ota-gate/1", "record": opt("--record"), "run_id": opt("--run-id"),
+                          "image_id": opt("--image-id"), "verdict": "PASS" if grc == 0 else "FAIL"})
+    print("drill.py gate stand-in: exit %d" % grc)
+    sys.exit(grc)
+'''
+
+
+def _pins4(images=IMAGES4):
+    doc = _pins(images[:3])
+    for img in images[3:]:
+        v = img["version"]
+        doc["arm64"][v] = {"id": img["id"], "config_digest": img["config_digest"],
+                           "tag": "sdv-drill/hard-brake-hazard:%s-arm64" % v}
+    return doc
+
+
+def _gate_rig(tmp_path, mode="c7g-vm", pins=IMAGES4, tar=IMAGES4, release=True, recording=GATE_REC, release_cfg=None):
+    """A Rig for GATE=1: the pins and the tar of `pins` and `tar`, the stand-ins of bundle.py and drill.py gate, release.py's
+    three files in the repo tarball, the extra recording staged, and on c7g-vm setup's record under rec/gate-setup.
+    `release_cfg` puts an arm64 2.0.0 whose config_digest is that string into the pins."""
+    rig = Rig(tmp_path, host_mode=mode)
+    sdv = rig.repo / "sdv"
+    _write(sdv / "stack" / "bundle.py", _BUNDLE)
+    src = (sdv / "drill" / "drill.py").read_text(encoding="utf-8")
+    _write(sdv / "drill" / "drill.py", src.replace('\ncmd = argv[0]\n', '\ncmd = argv[0]\n' + _GATE, 1))
+    if release:
+        for n in ("release.py", "release.schema.json", "ota_manifest.py"):
+            _write(sdv / "ota" / n, "# stand-in: drill.py gate reads it, never this harness\n")
+    doc = _pins4(pins)
+    if release_cfg is not None:
+        doc["arm64"]["2.0.0"] = {"id": IMAGES4[3]["id"], "config_digest": release_cfg,
+                                 "tag": "sdv-drill/hard-brake-hazard:2.0.0-arm64"}
+    rig.pins_text = json.dumps(doc, indent=1)
+    _write(sdv / "drill" / "drill-images.json", rig.pins_text)
+    for img in IMAGES4:
+        (rig.stub / "saves" / (img["id"].split(":")[1] + ".tar")).write_bytes(_save(img))
+    rig.drill_files(tar=_save_many(tar))
+    rig.inputs()
+    if recording:
+        _write(rig.vss_home / "recordings" / recording / "replay.log", "(0.0) vcan0 123#00\n")
+    if mode == "c7g-vm":
+        shutil.move(str(rig.setup), str(rig.w / "rec" / "gate-setup"))
+        rig.setup = rig.w / "rec" / "gate-setup"
+        rig.setup_record("c7g-vm")
+    return rig
+
+
+def _gate_run(rig, **cfg):
+    cfg.setdefault("GATE", "1")
+    cfg.setdefault("RECORDING", GATE_REC)
+    return rig.run(**{k: v for k, v in cfg.items() if v is not None})
+
+
+@pytest.mark.parametrize("mode", ["c7g-vm", "c7g-metal"])
+def test_a_gate_run_checks_the_extra_recording_runs_the_hazard_check_and_writes_gate_json_after_down(tmp_path, mode):
+    rig = _gate_rig(tmp_path, mode)
+    res = _gate_run(rig)
+    assert res.rc == 0 and res.status == ["status=DONE"], res.why()
+    assert [u["name"] for u in res.doc["units"]] == UNITS + ["gate"] and all(u["state"] == "ran" for u in res.doc["units"])
+    assert res.doc["host_mode"] == mode and res.doc["preflight"]["setup_host_mode"] == mode
+    b = [c for c in res.calls if c[0] == "bundle.py"]
+    assert [c[2] for c in b] == ["verify --in %s --extra-recording %s" % (rig.vss_in, GATE_REC)], b
+    assert res.idx("bundle.py") < res.idx("docker"), "the recording is checked in the preflight"
+    assert {c["env"]["SDV_RECORDING"] for c in res.stack} == {str(rig.vss_home / "recordings" / GATE_REC)}, res.stack
+    assert {c["env"]["SDV_HOST_ROLE"] for c in res.stack} == {mode}
+    run = [c["argv"] for c in res.drill if c["argv"][0] == "run"]
+    assert len(run) == 1 and run[0][-1] == "--hazard-check", run
+    gate = [c["argv"] for c in res.drill if c["argv"][0] == "gate"]
+    assert len(gate) == 1, res.drill
+    g = gate[0]
+    work = rig.vss_home / "drill-work"
+    opts = dict(zip(g[1::2], g[2::2]))
+    assert len(g) == 11 and set(opts) == {"--result", "--record", "--run-id", "--image-id", "--out"}, g
+    assert opts["--result"] == str(work / "record") and opts["--out"] == str(rig.out / "gate.json")
+    assert opts["--image-id"] == IMAGES4[3]["config_digest"], "the pins' arm64 2.0.0 config digest"
+    assert opts["--record"] == res.unit("gate")["record"] and opts["--run-id"] == res.unit("gate")["run_id"], res.unit("gate")
+    assert re.fullmatch(r"ota-gate-[0-9a-f]{12}", opts["--record"]) and opts["--record"].endswith(COMMIT[:12])
+    assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-%s" % mode, opts["--run-id"]), opts
+    assert res.idx("drill.py", r"^gate ") > res.idx("stack.py", r"^down$") >= 0, "the gate unit runs after down"
+    kept = json.loads((rig.out / "gate.json").read_text(encoding="utf-8"))
+    assert kept["verdict"] == "PASS" and kept["image_id"] == opts["--image-id"]
+    assert res.unit("gate")["exit"] == 0 and res.doc["preflight"]["release_image_id"] == opts["--image-id"]
+
+
+@pytest.mark.parametrize("grc,why,kept", [
+    (1, "drill.py gate wrote FAIL (exit 1): gate.json is kept", True),
+    (2, "drill.py gate refused (exit 2): no gate record was written", False),
+    (3, "drill.py gate exited 3", False),
+], ids=["fail-written", "refused", "other"])
+def test_a_gate_that_is_no_pass_ends_the_harness_failed_at_gate(tmp_path, grc, why, kept):
+    rig = _gate_rig(tmp_path)
+    res = _gate_run(rig, STUB_GATE_RC=grc)
+    assert res.rc == 1 and res.status == ["status=FAILED at=gate"], res.why()
+    assert why in res.log, res.log[-2000:]
+    assert (rig.out / "gate.json").exists() is kept
+    assert res.unit("gate")["exit"] == grc and res.unit("gate")["state"] == "failed"
+    assert [u["name"] for u in res.doc["units"]] == UNITS + ["gate"] and res.doc["not_run"] == []
+    assert res.containers() == [], "the sweep ran"
+
+
+def test_a_gate_cut_by_its_cap_is_a_step_timeout_in_the_gate_unit(tmp_path):
+    """drill.py gate runs under vss_capped like every other unit's call: cut by its cap, the gate unit ends step-timeout,
+    no gate.json is kept, and the sweep still runs."""
+    rig = _gate_rig(tmp_path)
+    res = _gate_run(rig, STUB_CAP_RE=r"drill\.py gate ", STUB_CAP_AT_ONCE="1")
+    assert res.rc == 0 and res.status == ["status=TIMEOUT at=gate reason=step-timeout"], res.why()
+    assert res.unit("gate")["state"] == "step-timeout", res.doc["units"]
+    assert not (rig.out / "gate.json").exists() and res.doc["stop"]["swept"] is True and res.containers() == []
+
+
+def test_a_gate_after_a_drill_whose_verdict_is_not_ok_still_runs_and_its_fail_is_kept(tmp_path):
+    rig = _gate_rig(tmp_path)
+    res = _gate_run(rig, STUB_DRILL_RC=1, STUB_GATE_RC=1)
+    assert res.rc == 1 and res.status == ["status=FAILED at=gate"], res.why()
+    assert json.loads((rig.out / "gate.json").read_text(encoding="utf-8"))["verdict"] == "FAIL"
+
+
+GATE_REFUSED = [
+    ("c7g-vm-without-gate", "c7g-vm", {"GATE": None, "RECORDING": None},
+     "VSS_HOST=c7g-vm runs only the cloud gate: GATE=1 is required"),
+    ("gate-on-a1-unset", None, {}, "GATE=1 is refused on a1-metal"),
+    ("gate-on-a1", "a1-metal", {}, "GATE=1 is refused on a1-metal"),
+    ("gate-not-1", "c7g-vm", {"GATE": "yes"}, "GATE='yes' is not 1"),
+    ("gate-empty-on-c7g-vm", "c7g-vm", {"GATE": ""}, "VSS_HOST=c7g-vm runs only the cloud gate: GATE=1 is required"),
+    ("no-recording", "c7g-vm", {"RECORDING": None}, "GATE=1 needs RECORDING=<the bundle's extra recording>"),
+    ("empty-recording", "c7g-metal", {"RECORDING": ""}, "GATE=1 needs RECORDING=<the bundle's extra recording>"),
+    ("recording-path", "c7g-vm", {"RECORDING": "../x"}, "RECORDING='../x' is not a recording's name"),
+    ("recording-without-gate", "c7g-metal", {"GATE": None}, "RECORDING= is the gate's word: it needs GATE=1"),
+    ("recording-the-default", "c7g-vm", {"RECORDING": RECORDING}, "RECORDING=%s is one of the four" % RECORDING),
+]
+
+
+@pytest.mark.parametrize("what,mode,cfg,msg", GATE_REFUSED, ids=[g[0] for g in GATE_REFUSED])
+def test_the_gates_words_are_refused_before_the_preflight_calls_anything(tmp_path, what, mode, cfg, msg):
+    rig = _gate_rig(tmp_path, mode or "a1-metal")
+    rig.host_mode = mode
+    res = _gate_run(rig, **cfg)
+    assert res.rc == 1 and res.status == ["status=FAILED at=preflight"], res.why()
+    assert msg in res.log, res.log[-2000:]
+    assert not [c for c in res.calls if c[0] in ("docker", "stack.py", "drill.py", "bundle.py", "pbs-python", "id")], res.calls
+
+
+GATE_PREFLIGHT = [
+    ("three-pins", dict(pins=IMAGES, tar=IMAGES), {}, "the pins hold no arm64 2.0.0: GATE=1 tests the release image"),
+    ("tar-of-three", dict(tar=IMAGES), {}, "index.json lists other images than drill-images.json's pins"),
+    ("release-digest-not-sha256", dict(pins=IMAGES, tar=IMAGES, release_cfg="sha256:2.0.0"), {},
+     "the pins hold no arm64 2.0.0: GATE=1 tests the release image"),
+    ("tar-of-five", dict(tar=IMAGES4 + [_image("9.9.9")]), {}, "index.json lists other images than drill-images.json's pins"),
+    ("five-pins", dict(pins=IMAGES4 + [_image("9.9.9")], tar=IMAGES4 + [_image("9.9.9")]), {},
+     "the drill's tar holds 5 image(s): GATE=1 needs exactly the four pins"),
+    ("not-the-extra-member", {}, {"STUB_BUNDLE_RC": "1"},
+     "bundle.py verify --extra-recording %s failed (exit 1): RECORDING is not the bundle's extra recording" % GATE_REC),
+    ("recording-not-staged", dict(recording=None), {}, "no VSS_HOME/recordings/%s: setup did not stage" % GATE_REC),
+    ("no-release-files", dict(release=False), {}, "no repo/sdv/ota/release.py: the repo tarball cannot write a gate record"),
+]
+
+
+@pytest.mark.parametrize("what,rigcfg,cfg,msg", GATE_PREFLIGHT, ids=[g[0] for g in GATE_PREFLIGHT])
+def test_the_gates_preflight_refuses_before_any_unit(tmp_path, what, rigcfg, cfg, msg):
+    rig = _gate_rig(tmp_path, **rigcfg)
+    res = _gate_run(rig, **cfg)
+    assert res.rc == 1 and res.status == ["status=FAILED at=preflight"], res.why()
+    assert msg in res.log, res.log[-2000:]
+    assert not [c for c in res.calls if c[0] in ("docker", "stack.py", "drill.py")], res.calls
+
+
+def test_four_pins_without_the_gate_are_refused_as_before_by_the_tar_and_the_three_pin_path_is_unchanged(tmp_path):
+    """Without GATE=1 the preflight is today's: the three pins and their tar pass (the `done` run), four pins with a
+    three-image tar are refused by tarindex, no bundle.py, no --hazard-check, no gate unit and the default recording."""
+    rig = _gate_rig(tmp_path, "c7g-metal", tar=IMAGES)
+    res = _gate_run(rig, GATE=None, RECORDING=None)
+    assert res.rc == 1 and res.status == ["status=FAILED at=preflight"], res.why()
+    assert "index.json lists other images than drill-images.json's pins" in res.log
+
+
+def test_the_run_without_the_gate_calls_neither_bundle_py_nor_the_gate_and_stages_the_default_recording(done):
+    assert done.rc == 0 and [u["name"] for u in done.doc["units"]] == UNITS, done.why()
+    assert not [c for c in done.calls if c[0] == "bundle.py"]
+    assert [c["argv"][0] for c in done.drill] == ["manifest", "run"] and "--hazard-check" not in done.drill[1]["argv"]
+    assert {c["env"]["SDV_RECORDING"].rsplit("/", 1)[1] for c in done.stack} == {RECORDING}
+    assert "gate" not in [u["name"] for u in done.doc["units"]] and not (done.rig.out / "gate.json").exists()
+
+
+def test_on_c7g_vm_the_drill_reads_the_gate_setups_record_and_never_vss_setups(tmp_path):
+    rig = _gate_rig(tmp_path)
+    assert not (rig.w / "rec" / "vss-setup").exists()
+    _write(rig.w / "rec" / "gate-setup" / "status", "status=FAILED at=load\n")
+    res = _gate_run(rig)
+    assert res.rc == 1 and "run-gate-setup.sh's last status line is 'status=FAILED at=load'" in res.log, res.why()
+    rig2 = _gate_rig(tmp_path / "b")
+    rig2.setup_record("c7g-metal")
+    res = _gate_run(rig2)
+    assert res.rc == 1 and "records host mode c7g-metal" in res.log, res.why()
+
+
+# --- run-gate-setup.sh: the cloud gate's no-guest setup ------------------------------------------------
+# A stand-in run-vss-setup.sh beside the harness (its `_step NAME` entry logged with its environment) and a stand-in
+# bundle.py; the real lib-vss-deadline.sh and vss_setup.py. Documentation values only.
+
+GATE_SETUP = os.path.join(os.path.dirname(HARNESS), "run-gate-setup.sh")
+_STEP_STANDIN = r'''#!/usr/bin/env bash
+printf '%s\t%s\t%s\t%s\n' "$*" "${VSS_HOST-<unset>}" "${IFS_BIN-<unset>}" "${DISK-<unset>}" >> "$STUB_DIR/steps.log"
+[ "${1:-}" = _step ] || exit 3
+mkdir -p "$VSS_HOME/setup-work/facts/$2"
+printf '%s' "the stand-in's" > "$VSS_HOME/setup-work/facts/$2/ran.s"
+if [ "$2" = vcan ] && [ -n "${STUB_SKIP:-}" ]; then
+	printf '%s\tvcan\tthe stand-in skips\n' $STUB_SKIP >> "$VSS_HOME/setup-work/skip.tsv"
+fi
+if [ "$2" = "${STUB_FAIL_STEP:-}" ]; then
+	printf '%s' "the stand-in's failure in $2" > "$VSS_HOME/setup-work/facts/$2/failure.s"
+	exit 1
+fi
+exit 0
+'''
+_SETUP_BUNDLE = r'''#!/usr/bin/env python3
+import os, sys
+with open(os.path.join(os.environ["STUB_DIR"], "steps.log"), "a") as f:
+    f.write("bundle.py %s\n" % " ".join(sys.argv[1:]))
+sys.exit(int(os.environ.get("STUB_BUNDLE_RC", "0")))
+'''
+
+
+class SetupRig:
+    def __init__(self, base, bundle_commit=COMMIT):
+        self.base, self.w, self.stub = base, base / "w", base / "stub"
+        self.g = self.w / "repo" / "orin-native" / "gpu-concurrency"
+        self.stem = self.w / "rec" / "gate-setup"
+        self.out, self.status = self.stem / "raw", self.stem / "status"
+        for d in (self.g, self.stem, self.stub, self.w / "in", self.w / "sdv"):
+            os.makedirs(str(d), exist_ok=True)
+        if os.path.exists(GATE_SETUP):
+            shutil.copy(GATE_SETUP, str(self.g / "run-gate-setup.sh"))
+        for f in (LIB, VSS_SETUP):
+            shutil.copy(f, str(self.g / os.path.basename(f)))
+        _write(self.g / "run-vss-setup.sh", _STEP_STANDIN)
+        _write(self.w / "repo" / "sdv" / "stack" / "bundle.py", _SETUP_BUNDLE)
+        _write(self.w / "in" / "bundle.json", json.dumps({"format": 1, "commit": bundle_commit}))
+        _write(self.w / "inputs.env", "IFS_NAME=none\nREPO_COMMIT=%s\n" % COMMIT)
+        _write(self.stub / "pgrep", '#!/usr/bin/env bash\necho "pgrep $*" >> "$STUB_DIR/steps.log"\n'
+               '[ -n "${STUB_QEMU:-}" ]\n', 0o755)
+        _write(self.stub / "sync", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+        _write(base / "deadline", str(int(time.time()) + 180 * 60))
+
+    def run(self, **cfg):
+        drop = {k for k in os.environ if k.startswith(("STUB_", "VSS_", "SDV_", "QNX_"))} | {"IFS_BIN", "DISK", "W", "OUT"}
+        e = {k: v for k, v in os.environ.items() if k not in drop}
+        e.update(W=str(self.w), OUT=str(self.out), STATUS=str(self.status), VSS_IN=str(self.w / "in"),
+                 VSS_HOME=str(self.w / "sdv"), VSS_HOST="c7g-vm", QNX_METAL_DEADLINE_FILE=str(self.base / "deadline"),
+                 STUB_DIR=str(self.stub), PATH=str(self.stub) + os.pathsep + os.environ["PATH"], PYTHONDONTWRITEBYTECODE="1")
+        e.update({k: str(v) for k, v in cfg.items() if v is not None})
+        for k in [k for k, v in cfg.items() if v is None]:
+            e.pop(k, None)
+        p = subprocess.run([BASH, str(self.g / "run-gate-setup.sh")], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, cwd=str(self.g), env=e, timeout=120)
+        log = (self.stub / "steps.log").read_text(encoding="utf-8") if (self.stub / "steps.log").exists() else ""
+        doc = json.loads((self.out / "setup.json").read_text(encoding="utf-8")) if (self.out / "setup.json").exists() else None
+        status = self.status.read_text(encoding="utf-8").splitlines() if self.status.exists() else []
+        return p, log, doc, status
+
+
+GATE_SETUP_STEPS = ["docker", "vcan", "load", "pulls", "venv", "stage"]
+
+
+def test_the_gate_setup_runs_run_vss_setups_no_guest_steps_alone_and_writes_a_c7g_vm_setup_json(tmp_path):
+    rig = SetupRig(tmp_path)
+    p, log, doc, status = rig.run(STUB_SKIP="")
+    assert p.returncode == 0 and status == ["status=DONE"], p.stdout + p.stderr
+    steps = [ln.split("\t") for ln in log.splitlines() if ln.startswith("_step")]
+    assert [s[0] for s in steps] == ["_step " + n for n in GATE_SETUP_STEPS], log
+    assert {tuple(s[1:]) for s in steps} == {("c7g-vm", "none", "none")}, steps
+    assert "bundle.py verify --in %s" % (rig.w / "in") in log and log.index("bundle.py") < log.index("_step docker")
+    assert doc["status"] == "DONE" and doc["host_mode"] == "c7g-vm" and doc["harness"] == "run-gate-setup.sh", doc
+    assert [s["name"] for s in doc["steps"]] == ["preflight"] + GATE_SETUP_STEPS and doc["not_run"] == []
+    assert doc["skip_modes"] == [] and doc["skip"] == []
+    assert doc["facts"]["preflight"]["qemu_running"] is False and doc["facts"]["vcan"]["ran"] == "the stand-in's"
+    about = doc["about"]
+    assert about.startswith("run-gate-setup.sh, the record") and "no guest booted" in about, about
+    assert "smoke" not in about and "probe" not in about and "run-vss-suite" not in about, about
+
+
+def test_the_gate_setups_record_is_one_the_drills_preflight_takes_for_c7g_vm_and_refuses_for_another_mode(tmp_path,
+                                                                                                         capsys, monkeypatch):
+    rig = SetupRig(tmp_path)
+    assert rig.run()[0].returncode == 0
+    m = re.search(r"<<'PY'\n(.*?)\nPY\n", open(HARNESS, encoding="utf-8").read(), re.S)
+    tool = tmp_path / "drill-tool.py"
+    tool.write_text(m.group(1) + "\n", encoding="utf-8")
+    env = dict(os.environ, DRILL_HERE=os.path.dirname(HARNESS), PYTHONDONTWRITEBYTECODE="1")
+    for mode, rc in (("c7g-vm", 0), ("c7g-metal", 1), ("a1-metal", 1)):
+        r = subprocess.run([sys.executable, "-B", str(tool), "setup", str(rig.out / "setup.json"), mode, str(tmp_path / mode)],
+                           capture_output=True, text=True, env=env, timeout=60)
+        assert r.returncode == rc, (mode, r.stdout, r.stderr)
+
+
+def test_the_gate_setup_never_names_a_guest_qemu_or_kvm_step():
+    with open(GATE_SETUP, encoding="utf-8") as f:
+        code = _code(f.read())
+    assert re.search(r"^GATE_STEPS=\(docker vcan load pulls venv stage\)$", code, re.M)
+    for word in ("launch-qnx", "qemu-system-aarch64", "/dev/kvm", "net-before", "after-docker", "probes", "30min-rule",
+                 "_step guest", "IMG_", "$IFS_BIN", "$DISK"):
+        assert word not in code, word
+    assert code.count("qemu-system") == 1 and "pgrep -x qemu-system-aar" in code, "QEMU is only looked for, never started"
+
+
+@pytest.mark.parametrize("host", [None, "", "c7g-metal", "a1-metal", "orin", "c7g-vm "])
+def test_the_gate_setup_refuses_any_role_but_c7g_vm_before_any_step(tmp_path, host):
+    """A refused role changes nothing first: an earlier run's VSS_HOME/setup-work (its facts, its skip list) stays as it
+    was, and the refusal's record is written from a work directory of its own, removed after."""
+    rig = SetupRig(tmp_path)
+    earlier = rig.w / "sdv" / "setup-work"
+    _write(earlier / "facts" / "vcan" / "ran.s", "an earlier run's")
+    _write(earlier / "skip.tsv", "broker\tvcan\tan earlier run's\n")
+    p, log, doc, status = rig.run(VSS_HOST=host)
+    assert p.returncode == 1 and status == ["status=FAILED at=preflight"], p.stdout + p.stderr
+    assert "is not c7g-vm" in p.stdout and log == "", log
+    assert doc["status"] == "FAILED" and doc["not_run"] == ["preflight"] + GATE_SETUP_STEPS
+    assert doc["skip"] == [] and "vcan" not in doc["facts"], doc
+    assert (earlier / "facts" / "vcan" / "ran.s").read_text(encoding="utf-8") == "an earlier run's"
+    assert (earlier / "skip.tsv").exists() and sorted(os.listdir(str(earlier))) == ["facts", "skip.tsv"]
+
+
+@pytest.mark.parametrize("what,cfg,commit,msg", [
+    ("qemu-running", {"STUB_QEMU": "1"}, COMMIT, "a QEMU runs: the gate's setup boots no guest"),
+    ("bundle-verify-fails", {"STUB_BUNDLE_RC": "1"}, COMMIT, "bundle.py verify --in VSS_IN failed (exit 1)"),
+    ("other-commit", {}, "f" * 40, "bundle.json's commit '%s' is not inputs.env's REPO_COMMIT" % ("f" * 40)),
+])
+def test_the_gate_setups_preflight_refuses_before_any_step(tmp_path, what, cfg, commit, msg):
+    p, log, doc, status = SetupRig(tmp_path, bundle_commit=commit).run(**cfg)
+    assert p.returncode == 1 and status == ["status=FAILED at=preflight"], p.stdout + p.stderr
+    assert msg in p.stdout and "_step" not in log, (p.stdout, log)
+
+
+@pytest.mark.parametrize("step", GATE_SETUP_STEPS)
+def test_a_failed_step_ends_the_gate_setup_there_and_the_rest_do_not_run(tmp_path, step):
+    p, log, doc, status = SetupRig(tmp_path).run(STUB_FAIL_STEP=step)
+    k = GATE_SETUP_STEPS.index(step)
+    assert p.returncode == 1 and status == ["status=FAILED at=%s" % step], p.stdout + p.stderr
+    assert [ln.split("\t")[0] for ln in log.splitlines() if ln.startswith("_step")] == [
+        "_step " + n for n in GATE_SETUP_STEPS[:k + 1]]
+    assert doc["reason"] == "the stand-in's failure in %s" % step and doc["not_run"] == GATE_SETUP_STEPS[k + 1:]
+
+
+def test_a_vcan_skip_reaches_setup_json_and_the_drill_refuses_it(tmp_path):
+    rig = SetupRig(tmp_path)
+    p, log, doc, status = rig.run(STUB_SKIP="broker can")
+    assert p.returncode == 0 and doc["skip_modes"] == ["broker", "can"], doc
+
+
+def test_the_gate_setup_over_the_real_run_vss_setup_steps_ends_done_with_a_record_capture_and_the_drill_take(tmp_path):
+    """The setup's mechanism with no stand-in of run-vss-setup.sh: the real harness, lib-vss-deadline.sh and vss_setup.py in
+    tests/test_vss_harness.py's rig (its stub sudo, apt-get, docker, modprobe and python-build-standalone), inputs.env in a
+    GUEST=none session's form and IFS_BIN, DISK and the IMG_ words none. The six `_step` entries run in order with
+    VSS_HOST=c7g-vm on the a1.metal path, none reads IFS_BIN or DISK, every file left under the stem is on capture.py's
+    whitelist, and the drill's preflight takes the record for c7g-vm. Stand-ins only: no Docker, no network."""
+    import test_vss_harness as V
+    rig = V.Rig(tmp_path)
+    stem = rig.w / "rec" / "gate-setup"
+    os.makedirs(str(stem / "raw"))
+    shutil.copy(GATE_SETUP, str(rig.g / "run-gate-setup.sh"))
+    (rig.w / "img" / "ifs-vss.bin").unlink()
+    (rig.w / "img" / "disk-qemu").unlink()
+    _write(rig.w / "inputs.env", "GUEST=none\nREMOTE_LADDER_SHA256=%s\nCAPTURE_SHA256=%s\nREPO_COMMIT=%s\n"
+           % ("a" * 64, "b" * 64, V.COMMIT))
+    e = rig.env()
+    e.update(IFS_BIN="none", IMG_S="none", IMG_B="none", DISK="none", OUT=str(stem / "raw"), STATUS=str(stem / "status"),
+             VSS_HOST="c7g-vm", STUB_JUMP_FILE=str(stem / "run.log"))
+    with open(str(stem / "run.log"), "ab") as log:
+        p = subprocess.run([BASH, str(rig.g / "run-gate-setup.sh")], stdin=subprocess.DEVNULL, stdout=log,
+                           stderr=subprocess.STDOUT, cwd=str(rig.g), env=e, timeout=300)
+    runlog = (stem / "run.log").read_text(encoding="utf-8", errors="replace")
+    status = (stem / "status").read_text(encoding="utf-8").splitlines()
+    assert p.returncode == 0 and status == ["status=DONE"], runlog[-4000:]
+    calls = (rig.stub / "calls.log").read_text(encoding="utf-8").splitlines()
+    steps = [ln for ln in calls if "/run-vss-setup.sh _step " in ln]
+    assert [ln.rsplit(" _step ", 1)[1] for ln in steps] == GATE_SETUP_STEPS, steps
+    assert all("env VSS_HOST=c7g-vm IFS_BIN=none DISK=none bash " in ln for ln in steps), steps
+    assert not [ln for ln in calls if ln.split("\t", 1)[0].startswith(("qemu-system", "launch-qnx"))], calls
+    doc = json.loads((stem / "raw" / "setup.json").read_text(encoding="utf-8"))
+    assert doc["status"] == "DONE" and doc["harness"] == "run-gate-setup.sh" and doc["host_mode"] == "c7g-vm", doc
+    assert [s["name"] for s in doc["steps"]] == ["preflight"] + GATE_SETUP_STEPS and doc["not_run"] == []
+    assert "smoke" not in doc["about"] and "probe" not in doc["about"], doc["about"]
+    rec = tmp_path / "rec"
+    shutil.copytree(str(stem), str(rec / "gate-setup"))     # the rig's own rec/vss-setup is not this session's
+    (rec / "gate-setup" / "done").write_text("")
+    _write(rec / "gate-setup" / "host-after.txt", "== a stand-in host-after\n")
+    _write(tmp_path / "red.sh", "cat\n")
+    c = subprocess.run([sys.executable, CAPTURE, str(rec), str(tmp_path / "pub"), str(tmp_path / "red.sh")],
+                       capture_output=True, text=True, timeout=120)
+    assert c.returncode == 0 and "gate-setup: DONE (status=DONE, with raw/setup.json)" in c.stdout, c.stdout + c.stderr
+    excluded = [ln for ln in c.stdout.splitlines() if ln.startswith("excluded: gate-setup/")]
+    assert excluded == ["excluded: gate-setup/done (not on the vss whitelist)"], excluded
+    assert sorted(os.listdir(str(tmp_path / "pub" / "gate-setup" / "raw"))) == sorted(os.listdir(str(stem / "raw")))
+    m = re.search(r"<<'PY'\n(.*?)\nPY\n", open(HARNESS, encoding="utf-8").read(), re.S)
+    tool = tmp_path / "drill-tool.py"
+    tool.write_text(m.group(1) + "\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, "-B", str(tool), "setup", str(stem / "raw" / "setup.json"), "c7g-vm",
+                        str(tmp_path / "facts")], capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, DRILL_HERE=os.path.dirname(HARNESS), PYTHONDONTWRITEBYTECODE="1"))
+    assert r.returncode == 0, (r.stdout, r.stderr)

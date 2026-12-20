@@ -1,0 +1,22 @@
+# sdv_ota_launch: the Pi 5's OTA launcher (sdv-ota-launch.sh beside this file, installed as /vendor/bin/sdv-ota-launch.sh).
+# Installed with the verifier by Android.bp's init_rc, on the vendor image built on the Linux build day, together with
+# vhal-persist's script as its vendor copy.
+#
+# The only launcher on the image: init.car_units_persist.rc is never installed beside it (two instances would poll and
+# save one units.txt). A disabled oneshot started on sys.boot_completed=1; `setprop ctl.restart
+# vendor.sdv_ota_launch` (the Orin's push) starts it again. Root, for the slots and the car_service set; seclabel
+# u:r:shell:s0 relies on androidboot.selinux=permissive (a limit, not a policy). The slot root is made at post-fs-data,
+# root only; a whole-card rewrite wipes /data, and the slots then start empty.
+
+on post-fs-data
+    mkdir /data/vendor/sdv-ota 0700 root root
+
+service vendor.sdv_ota_launch /system/bin/sh /vendor/bin/sdv-ota-launch.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:shell:s0
+
+on property:sys.boot_completed=1
+    start vendor.sdv_ota_launch

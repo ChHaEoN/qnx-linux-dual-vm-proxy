@@ -5,14 +5,14 @@ described below. This directory provides no harness for a complete drive.
 
 | file | what |
 |---|---|
-| `Dockerfile`, `build_image.py` | the interface's image, `sdv-carlaif:local`, run by ID only (`sdv/stack/images.json`'s `carlaif` entry) |
-| `pin.json` | the pinned source: `simulator/autoware_carla_interface` of `autoware_universe` at commit `94b8fbd3a8e4df661568270494369b06eb913d66`, tree `472ed962c44bdd6da71d32a5b8253a7fee6a5fc4`; each path with its mode and blob id, no upstream text |
+| `Dockerfile`, `build_image.py` | the interface's image, `sdv-carlaif:local`, by ID only (`images.json`'s `carlaif`) |
+| `pin.json` | `simulator/autoware_carla_interface` of `autoware_universe` at `94b8fbd3`, by blob id, no upstream text |
 | `wheel.lock` | the CARLA 0.10.0 client wheel, `carla-0.10.0-cp312-cp312-linux_x86_64.whl`, by its sha256 |
 | `launch/sdv_carla.launch.xml` | the vehicle side: the interface's node and Autoware's actuation converter |
-| `launch/sdv_autoware.launch.xml` | the Autoware side: `autoware.launch.xml` in planning-simulation mode, the simulator component without its dummies, `twist2accel` |
-| `launch/sdv_autoware2.launch.xml` | the Autoware side on Autoware 2.1.0: the same `autoware.launch.xml` include, the simulator component's nine arguments with `launch_fault_injection` false, the perception simulation with `map_based_prediction`'s three `lane_change_path_suppression` parameters set, `twist2accel` |
-| `config/autoware-main-sdv.yaml` | the CARLA 1.0 runs' `sdv_graph_path`: Autoware's `autoware-main.yaml` (Apache-2.0) with `timeout: 3.0` on `/adapi/mrm_request/delegate`, its `files:` by path in the image |
-| `config/autoware-main-sdv2.yaml` | the CARLA 1.0 runs' `sdv_graph_path` on Autoware 2.1.0: autoware_launch 0.53.0's `autoware-main.yaml` (Apache-2.0) with the same `timeout: 3.0` and `files:` by path in the image |
+| `launch/sdv_autoware.launch.xml` | the 1.9.0 Autoware side: planning simulation, no simulator dummies, `twist2accel` |
+| `launch/sdv_autoware2.launch.xml` | the Autoware side on Autoware 2.1.0, the perception simulation, `twist2accel` |
+| `config/autoware-main-sdv.yaml` | the 1.9.0 graph (Apache-2.0), `timeout: 3.0` on `/adapi/mrm_request/delegate` |
+| `config/autoware-main-sdv2.yaml` | Autoware 2.1.0's `sdv_graph_path`: 0.53.0's graph (Apache-2.0), `timeout: 3.0` |
 | `config/LICENSE-Apache-2.0.txt` | the Apache License 2.0 text for the two modified diagnostic graphs |
 | `config/sensor_mapping_sdv.yaml` | the interface's sensor mapping: an IMU and a GNSS, nothing else |
 | `pubcheck.py` | the publisher checks, read before a run's first route and after its last drive |
@@ -22,10 +22,12 @@ described below. This directory provides no harness for a complete drive.
 ## The image
 
 `build_image.py build --source DIR --wheels DIR [--proof]` builds the image in WSL from the repo root. `--source` is a
-copy of the pinned package; every file is checked by its git blob id against `pin.json`, whose list hashes back to the
-tree id, and the one file `pin.json` leaves out (`docs/images/rviz_multi_camera_view.png`) is never staged. `--wheels`
-holds the wheel, checked against `wheel.lock`'s sha256. Nothing is fetched: the base is Autoware's Jazzy 1.9.0 image by
-its amd64 manifest digest, kept in the image store, and the build runs with `--pull=false` and `--network=none`.
+copy of the pinned package (commit `94b8fbd3a8e4df661568270494369b06eb913d66`, tree
+`472ed962c44bdd6da71d32a5b8253a7fee6a5fc4`); `pin.json` lists each path with its mode and blob id, every file is checked
+by its git blob id against `pin.json`, whose list hashes back to the tree id, and the one file `pin.json` leaves out
+(`docs/images/rviz_multi_camera_view.png`) is never staged. `--wheels` holds the wheel, checked against `wheel.lock`'s
+sha256. Nothing is fetched: the base is Autoware's Jazzy 1.9.0 image by its amd64 manifest digest, kept in the image
+store, and the build runs with `--pull=false` and `--network=none`.
 
 The pinned package is built by colcon into an overlay prefix of its own, `/opt/sdv-carlaif/install`; the wheel goes into
 a venv, `/opt/sdv-carlaif/venv`, with the system's site packages, installed with `--no-index --no-deps
@@ -74,6 +76,10 @@ block and the node aborts at start without it. The three reach every node launch
 0.53.0's `autoware-main.yaml` with the kept graph's two changes and no other: 0.53.0 no longer defines the service log
 checker's unit the 0.52.0 graph linked, and the 2.1.0 image's aggregator treats a dead link or an unlinked diag unit as
 an error, so the kept graph is for 1.9.0 only.
+
+The CARLA 1.0 runs take each graph as `sdv_graph_path`, its `files:` listed by path in the image:
+`autoware-main-sdv.yaml` on Autoware 1.9.0, `autoware-main-sdv2.yaml` on 2.1.0, each Autoware's `autoware-main.yaml`
+(Apache-2.0) with those `files:` and `timeout: 3.0` on `/adapi/mrm_request/delegate`.
 
 ## The checks and the two small nodes
 

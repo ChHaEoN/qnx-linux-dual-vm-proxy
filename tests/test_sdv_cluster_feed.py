@@ -1,9 +1,8 @@
-"""Instrument cluster feed: the cluster feed v1 in Python and in C (sdv/cluster; the cluster specification, the project's local
-design notes, sections 4.4 and 6.1, with its tests in 6.2; not in this tree).
+"""Instrument cluster feed: the cluster feed v1 in Python and in C (sdv/cluster).
 
 What is tested, and how:
 
-- The datagram: 48 bytes, little-endian, at the offsets of the specification's table, written out here; the magic
+- The datagram: 48 bytes, little-endian, at the offsets of the design's table, written out here; the magic
   `QCF1`, version 1, the six presence flags b0..b5 and their slots, b6 and b7 zero, bytes 42..47 zero; port 7190. An
   absent slot is all zero bytes (0.0, never -0.0); a present -0.0 keeps its flag.
 - The encoder: an honest datagram decodes to the binary32 of what was given; what an honest datagram cannot carry is
@@ -24,7 +23,7 @@ What is tested, and how:
   the smallest subnormal and its negative, +-IN_ABS_MAX and the next binary32 beyond each), exact ties of each conversion
   in both directions of the even rule, inputs whose binary32 product is a tie though their exact product is not (where
   one rounding and two differ), and the display clamps' edges.
-- The C decoder: sdv/cluster/cl_feed.c and a driver written here, built by gcc with the specification's flags
+- The C decoder: sdv/cluster/cl_feed.c and a driver written here, built by gcc with the design's flags
   (-std=c99 -Wall -Wextra -ffp-contract=off, -lm) and -Werror -Wpedantic, at -O0 and at -O2, into pytest's tmp
   directory. It agrees with clfeed on every vector and on a seeded corpus, byte for byte of the driver's lines; a drop
   leaves the caller's cl_feed as it was; the headers' constants are clfeed's; cl_state has the fields and types
@@ -35,7 +34,7 @@ What is tested, and how:
 - The words the renderer draws from: cl_state.h and the README say that the needle is drawn only while the speed
   is fresh and the mode live, and hidden otherwise, and that the hazard telltale goes by presence and the mode.
 
-Nothing here is a result: every value is the specification's, a design value of sdv/cluster or a hand case.
+Nothing here is a result: every value is the design's, a design value of sdv/cluster or a hand case.
 
 What this does NOT show: the feeder (the databroker's reads, the age bound on the feeder's side, the socket), the
 feed step (the order rule, RESTART_MS, STALE_MS, NO DATA, the drop counters), the renderer, anything of the
@@ -73,7 +72,7 @@ import clfeed as cf  # noqa: E402
 
 sys.dont_write_bytecode = _saved
 
-# The specification's table, written out here.
+# The design's table, written out here.
 LAYOUT = {"magic": (0, 4), "version": (4, 5), "flags": (5, 6), "age": (6, 8), "seq": (8, 16), "mono": (16, 24),
           "v": (24, 28), "a_x": (28, 32), "steer": (32, 36), "ctl_v": (36, 40), "gear": (40, 41), "hazard": (41, 42),
           "zero": (42, 48)}
@@ -455,6 +454,19 @@ def test_the_vector_cli_writes_the_committed_file_and_checks_it(tmp_path):
     assert subprocess.run(cli, capture_output=True, timeout=120).returncode == 2
 
 
+def test_the_vector_cli_leaves_out_as_it_was_when_the_text_cannot_be_made(tmp_path, monkeypatch):
+    out = tmp_path / "v.txt"
+    out.write_bytes(b"keep\n")
+
+    def boom():
+        raise cf.FeedError("stand-in")
+
+    monkeypatch.setattr(cf, "vectors_text", boom)
+    with pytest.raises(cf.FeedError):
+        cf.main(["vectors", str(out)])
+    assert out.read_bytes() == b"keep\n"
+
+
 def test_the_vector_file_is_ascii_lf_with_unique_names_and_each_result_is_clfeeds():
     raw = VECTORS.read_bytes()
     assert b"\r" not in raw and all(c < 0x80 for c in raw)
@@ -671,7 +683,7 @@ def test_every_file_of_the_package_is_lf_only():
 
 # ============================================================ the C decoder
 
-CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the specification's
+CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the design's
 STRICT = ("-Werror", "-Wpedantic")
 
 # The driver: `decode` reads one hex datagram per line on stdin and prints clfeed.result_line's text for it; `consts`
@@ -973,4 +985,13 @@ def test_cl_state_has_the_fields_and_types_the_specification_fixes_and_each_head
     assert body, "cl_state is a typedef'd struct"
     fields = re.findall(r"\b(\w+)(?:\[\w+\])?;", re.sub(r"/\*.*?\*/", "", body.group(1), flags=re.S))
     assert fields == ["present", "fresh", "speed_kmh10", "ctl_kmh10", "ax_cms2", "steer_d10", "gear", "hazard",
-                      "needle_kmh10", "mode"]
+                      "needle_kmh10", "mode",
+                      # the extension family, the feed v2's slots, after v1's fields (tests/test_sdv_cluster_feed2.py)
+                      "xpresent", "xfresh", "ay_cms2", "odo_km", "trip_hm", "range_km", "temp_c", "engage", "takeover",
+                      "takeover_s"]
+
+
+def test_cl_feed_h_states_cl_state_from_feed_s_precondition():
+    words = " ".join(re.sub(r"\n\s*\*", " ", (CLUSTER / "cl_feed.h").read_text(encoding="ascii")).split())
+    assert "feed must be one cl_feed_decode filled (its f32 fields finite); for any other the result is unspecified" \
+        in words

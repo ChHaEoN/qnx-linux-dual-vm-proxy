@@ -15,8 +15,8 @@
 #   publisher, /adapi/node/mrm_request, at diagnostic_updater's default, so the stop mode could go stale between two
 #   reports. 3.0 is the value upstream's own autoware-carla.yaml sets on this unit.
 #
-# Every unit it links is defined in those component files, and every diag unit they define is linked, as that image's
-# aggregator requires: its loader treats a dead link or an unlinked diag unit as an error.
+# Every unit it links is defined in those component files or in this one, and every diag unit they define is linked, as
+# that image's aggregator requires: its loader treats a dead link or an unlinked diag unit as an error.
 
 files:
   - { path: /opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/control.yaml }

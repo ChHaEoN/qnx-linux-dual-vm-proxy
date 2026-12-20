@@ -561,8 +561,9 @@ SPEC_DRILL = {
                 "[--pins FILE] [--store-ids FILE] [--tar FILE] [--recording DIR]",
     "run": "drill.py run --manifest FILE --state DIR --record DIR --stack-run DIR --sim-python PY --ota-python PY "
            "[--via spool|twin] [--cpuset LIST] [--registry-file F] [--docker-config D] [--home D] "
-           "[--spool-dir D] [--status-dir D] [--sudo PREFIX] [--docker PREFIX] [--step-timeout-s N]",
+           "[--spool-dir D] [--status-dir D] [--sudo PREFIX] [--docker PREFIX] [--step-timeout-s N] [--hazard-check]",
     "compare": "drill.py compare --host ROLE=DIR [--host ROLE=DIR ...] --out DIR",
+    "gate": "drill.py gate --result R --record NAME --run-id ID --image-id ID --out FILE",
 }
 COMMIT = "0123456789abcdef0123456789abcdef01234567"                # a documentation commit
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -610,7 +611,7 @@ def _sh_vars(text: str) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
     return scalars, arrays
 
 
-_SH_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?-)([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_SH_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _expand(word: str, env: Dict[str, str], scalars: Dict[str, str]) -> str:
@@ -619,6 +620,8 @@ def _expand(word: str, env: Dict[str, str], scalars: Dict[str, str]) -> str:
     def one(m: Any) -> str:
         name = m.group(1) or m.group(4)
         value = env[name] if name in env else _expand(scalars[name], env, scalars) if name in scalars else None
+        if m.group(2) == ":+":                                  # the alternative when set and not empty, else nothing
+            return _expand(m.group(3), env, scalars) if value else ""
         if (m.group(2) == "-" and value is None) or (m.group(2) == ":-" and not value):
             return _expand(m.group(3), env, scalars)
         assert value is not None, "the harness reads %s, which neither the phase nor the harness sets" % name
@@ -633,13 +636,15 @@ def _sh_function(text: str, name: str) -> str:
 
 
 def _drill_calls(env: Dict[str, str]) -> Dict[str, List[str]]:
-    """The harness's drill.py command lines (`"$DRILL" CMD ... < /dev/null`), each word expanded: CMD -> argv."""
+    """The harness's drill.py command lines (`"$DRILL" CMD ... < /dev/null`), each word expanded: CMD -> argv. A word that
+    is one `${NAME:+...}` and expands to nothing is no word, as in bash."""
     text = _sh()
     scalars, _arrays = _sh_vars(text)
     calls: Dict[str, List[str]] = {}
     for m in re.finditer(r'"\$DRILL" ([a-z]+) (.*?) < /dev/null', re.sub(r"\\\n[ \t]*", " ", text)):
         assert m.group(1) not in calls, m.group(1)
-        calls[m.group(1)] = [m.group(1)] + [_expand(w, env, scalars) for w in shlex.split(m.group(2))]
+        words = [(w, _expand(w, env, scalars)) for w in shlex.split(m.group(2))]
+        calls[m.group(1)] = [m.group(1)] + [x for w, x in words if x or not re.fullmatch(r"\$\{[A-Za-z_]\w*:\+[^}]*\}", w)]
     return calls
 
 
@@ -878,13 +883,23 @@ def test_the_harnesss_tarindex_agrees_with_drill_pys_check_save(drill, bd, tmp_p
     assert (rc == 0, taken) == want, out
 
 
-def test_the_harnesss_pin_walk_over_drill_images_json_yields_read_pins_three(drill, tmp_path, monkeypatch, capsys):
+def test_the_harnesss_pin_walk_over_drill_images_json_yields_read_pins_own(drill, tmp_path, monkeypatch, capsys):
     """The pins the session carries are sdv/drill/drill-images.json byte for byte (the preflight's cmp): the harness's walk
-    over every object holding an id and a config_digest yields drill.py's three, in order, each once (a base that names a
-    version's pair counts once; a base naming another pair would add a fourth and refuse the session's save)."""
+    over every object holding an id and a config_digest yields read_pins' own entries (the three versions, then RELEASE
+    when the file pins it), in order, each once (a base that names a pinned pair counts once; a base naming any other pair
+    would add one more and refuse the session's save)."""
     pins = drill.read_pins(drill.PINS_FILE)
+    assert list(pins)[:3] == list(drill.VERSIONS) and set(pins) <= set(drill.VERSIONS) | {drill.RELEASE}
     rc, out = _tool(_harness_tool(tmp_path), capsys, monkeypatch, "pins", drill.PINS_FILE)
-    assert rc == 0 and out.splitlines() == ["%s %s" % (pins[v]["id"], pins[v]["config_digest"]) for v in drill.VERSIONS], out
+    assert rc == 0 and out.splitlines() == ["%s %s" % (pins[v]["id"], pins[v]["config_digest"]) for v in pins], out
+
+
+def test_the_pins_file_pins_the_release_on_v1s_pair(drill):
+    """The committed pins hold RELEASE, built on v1's pinned pair."""
+    import json
+    arm = json.loads(drill.PINS_FILE.read_text(encoding="utf-8"))["arm64"]
+    assert drill.RELEASE in drill.read_pins(drill.PINS_FILE)
+    assert arm[drill.RELEASE]["base"] == {"id": arm["1.0.0"]["id"], "config_digest": arm["1.0.0"]["config_digest"]}
 
 
 # --- the harness's command lines and names (spec-2 2.1; section 4 items 1, 3 and 4) ----------------------------------
@@ -900,8 +915,10 @@ def _subparser(parser: Any, path: Sequence[str]) -> Any:
     return parser
 
 
-@pytest.mark.parametrize("vss_host,role", [(None, "a1-metal"), ("c7g-metal", "c7g-metal")], ids=["vss-host-unset", "c7g-metal"])
-def test_the_harness_calls_drill_py_by_2_1s_command_lines(drill, ota, vss_host, role):
+@pytest.mark.parametrize("vss_host,role,gate", [(None, "a1-metal", False), ("c7g-metal", "c7g-metal", False),
+                                               ("c7g-metal", "c7g-metal", True), ("c7g-vm", "c7g-vm", True)],
+                         ids=["vss-host-unset", "c7g-metal", "c7g-metal-gate", "c7g-vm-gate"])
+def test_the_harness_calls_drill_py_by_2_1s_command_lines(drill, ota, vss_host, role, gate):
     """Spec-2 2.1, word for word: drill.py's parser takes exactly the options of 2.1's three lines (compare's too), the
     required ones and the choice words each writes (`--arch amd64|arm64`, `--transport local-build|tar|ecr`, `--via
     spool|twin`); the harness's two calls use only 2.1's options with every required one, and each parses to what the
@@ -911,8 +928,13 @@ def test_the_harness_calls_drill_py_by_2_1s_command_lines(drill, ota, vss_host, 
     env = dict(SESSION, STACK_RUN=SESSION["VSS_HOME"] + "/drill-work/runs/%sota-drill" % RUN_NAME)
     if vss_host is not None:
         env["VSS_HOST"] = vss_host
+    if gate:                     # the word, and what the preflight sets from the pins and the session
+        env.update(GATE="1", HAZARD_CHECK="--hazard-check", RELEASE_IMAGE_ID="sha256:" + "2a" * 32,
+                   GATE_RECORD="ota-gate-" + COMMIT[:12], GATE_RUN_ID="20991231T000000Z-" + role)
+    else:
+        env.update(HAZARD_CHECK="", RELEASE_IMAGE_ID="", GATE_RECORD="", GATE_RUN_ID="")
     calls = _drill_calls(env)
-    assert sorted(calls) == ["manifest", "run"]
+    assert sorted(calls) == ["gate", "manifest", "run"]
     for cmd, line in SPEC_DRILL.items():                          # all three of 2.1's lines, compare's too: the parser takes them
         spec, required = _options(line)
         sub = _subparser(drill.build_parser(), [cmd])
@@ -939,21 +961,27 @@ def test_the_harness_calls_drill_py_by_2_1s_command_lines(drill, ota, vss_host, 
     assert (r.via, shlex.split(r.sudo), r.cpuset, r.registry_file, r.docker, r.step_timeout_s) == (
         "spool", ["sudo", "-n"], None, None, "docker", 300)
     assert r.spool_dir == drill.SPOOL_DIR == ota.SPOOL_DIR and r.status_dir == drill.STATUS_DIR == ota.STATUS_DIR
+    assert r.hazard_check is gate
+    g = got["gate"]
+    if gate:
+        assert (g.result, g.out, g.image_id, g.record, g.run_id) == (
+            work + "/record", SESSION["OUT"] + "/gate.json", env["RELEASE_IMAGE_ID"], env["GATE_RECORD"], env["GATE_RUN_ID"])
 
 
 def test_the_host_roles_are_one_set_in_the_stack_the_drill_the_updater_its_schema_and_the_harness(drill, ota, stack):
     """Spec-2 section 3 item 2 and section 4 item 1: drill.py's roles are stack.py's HOST_ROLES read at run time; the
     updater's (its HOST_ROLES, the choices of check, run and unit start, the manifest schema's host_role enum) are the same
-    set, c7g-metal included; the harness takes a1-metal (VSS_HOST unset) and c7g-metal, two of them; the drill's CPU-list
-    role is one of them."""
+    set, c7g-metal and c7g-vm included; the harness takes a1-metal (VSS_HOST unset), c7g-metal and c7g-vm, three of
+    them; the drill's CPU-list role is one of them and none of the harness's."""
     roles = set(drill.host_roles())
-    assert roles == set(stack.HOST_ROLES) == set(ota.HOST_ROLES) and {"a1-metal", "c7g-metal", drill.CPUSET_ROLE} <= roles
+    assert roles == set(stack.HOST_ROLES) == set(ota.HOST_ROLES) and {"a1-metal", "c7g-metal", "c7g-vm", drill.CPUSET_ROLE} <= roles
     assert set(json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))["properties"]["host_role"]["enum"]) == roles
     for path in (["check"], ["run"], ["unit", "start"]):
         assert set(next(a for a in _subparser(ota.build_parser(), path)._actions if "--host-role" in a.option_strings).choices) == roles
     text = _sh()
     arm = re.search(r'case "\$HOST_MODE" in\s*\n\s*([a-z0-9|-]+)\)', _sh_function(text, "host_refusal"))
-    assert arm is not None and set(arm.group(1).split("|")) == {"a1-metal", "c7g-metal"} <= roles
+    assert arm is not None and set(arm.group(1).split("|")) == {"a1-metal", "c7g-metal", "c7g-vm"} <= roles
+    assert drill.CPUSET_ROLE not in arm.group(1).split("|")
     scalars, _arrays = _sh_vars(text)
     assert _expand(scalars["HOST_MODE"], {}, scalars) == "a1-metal"
 

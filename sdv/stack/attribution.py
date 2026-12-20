@@ -551,6 +551,74 @@ def check_close(header: Dict[str, Any], console: Optional[str], bridge_records: 
     return ("C12b", True, "checked: %s" % "; ".join(seen) if seen else "no operand: no bridge ran and no CARLA source")
 
 
+FRAME_HEADER_BYTES = 16                     # kind 4's frame: the header, then the payload
+P_PROFILE, P_DIGEST = 1, 2                  # payload offsets: the profile byte and the catalogue digest (u32, little-endian)
+
+
+def accept_under(reply: Dict[str, Any], digest: int, profile: Any) -> bool:
+    """Whether a reply-log record is an ACCEPT of a frame that carried digest and profile (its 64 bytes sent, `frame`, hex)."""
+    if reply.get("event") != "reply" or reply.get("reason") != 0 or not isinstance(reply.get("frame"), str):
+        return False
+    try:
+        frame = bytes.fromhex(reply["frame"])
+    except ValueError:
+        return False
+    at = FRAME_HEADER_BYTES + P_DIGEST
+    if len(frame) < at + 4:
+        return False
+    return frame[FRAME_HEADER_BYTES + P_PROFILE] == profile and int.from_bytes(frame[at:at + 4], "little") == digest
+
+
+def check_close_remote(header: Dict[str, Any], bridge_records: Optional[List[Dict[str, Any]]],
+                       replies: Optional[List[Dict[str, Any]]]) -> Check:
+    """C12b at record close in the stack's remote monitor mode, beside check_close (unchanged): the CARLA
+    operand as there; the bridge's connect records carrying the header's digest, AGE_MAX, profile and mode, as there;
+    and, for the console that is not on this host, at least one ACCEPT in the bridge's reply log of a frame under the
+    header's kind4_digest and profile_id (a frame of another digest is REJECTed vss-catalog-mismatch, of an uncompiled
+    profile profile-unbound). The monitor's own `monitor: vss rules:` line is judged where it runs, never here. A
+    missing operand fails the check."""
+    problems: List[str] = []
+    seen: List[str] = []
+    if header["run_type"] in CARLA_RUN_TYPES:
+        rtf = header.get("source_rtf")
+        if not isinstance(rtf, dict) or not all(isinstance(rtf.get(k), (int, float)) for k in ("min", "mean", "max")):
+            problems.append("source_rtf is not filled for a CARLA-sourced run")
+        elif rtf["max"] > 1:
+            problems.append("source_rtf max %r > 1: the feeder's pacing did not hold" % (rtf["max"],))
+        seen.append("source_rtf")
+    if header["bridge_mode"] == "none":
+        problems.append("the remote monitor mode judges a bridge's claims, and this run had no bridge")
+    else:
+        digest, age, pid = header["catalogue"]["kind4_digest"], header["age_max_ms"], header["profile_id"]
+        if bridge_records is None:
+            problems.append("no bridge log was captured")
+            connects: List[Dict[str, Any]] = []
+        else:
+            connects = [r for r in bridge_records if r.get("event") == "connect"]
+            if not connects:
+                problems.append("the bridge's log holds no connect record")
+        for c in connects:
+            for key, want in (("digest", digest), ("age_max_ms", age), ("profile_id", pid), ("mode", header["bridge_mode"])):
+                if c.get(key) != want:
+                    problems.append("bridge connect: %s %r, the header's %r" % (key, c.get(key), want))
+        accepts = 0
+        if replies is None:
+            problems.append("no reply log was captured")
+        else:
+            try:
+                want_digest: Optional[int] = int(str(digest), 16)
+            except ValueError:
+                want_digest = None
+            accepts = 0 if want_digest is None else sum(1 for r in replies if accept_under(r, want_digest, pid))
+            if not accepts:
+                problems.append("no ACCEPT under the header's digest %s and profile %r in the bridge's reply log" % (digest, pid))
+        seen.append("%d bridge connect record(s), %d ACCEPT(s) under the header's digest and profile; console: remote, not on "
+                    "this host" % (len(connects), accepts))
+    if problems:
+        return ("C12b", False, "; ".join(problems) + "; console: remote, not on this host")
+    return ("C12b", True, "checked: %s" % "; ".join(seen))
+
+
 def header_check(check: Check) -> str:
     """The run header's header_check value from C12b (attribution-table 3.1): ok, or failed C12b: <items>."""
     return "ok" if check[1] else "failed C12b: %s" % check[2]

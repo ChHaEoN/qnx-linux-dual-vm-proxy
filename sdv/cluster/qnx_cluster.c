@@ -1,47 +1,66 @@
 /*
- * qnx_cluster.c -- qnx-cluster's QNX back end: the Screen calls (sdv/cluster; the project's local design
- * notes, not in this tree).
+ * qnx_cluster.c -- qnx-cluster's QNX back end: the Screen calls and the link region's attach (sdv/cluster).
  *
- * The one file of the cluster that is not portable. It holds the Screen calls listed below, software 2D
- * drawing into Screen's own buffers, and nothing else of Screen, and hands cl_app_main (cl_app.c, which cl_app.h describes) a display,
- * every address and the feed's port 7190 for the socket, and the frame period. --route picks one of two routes:
+ * The one file of the cluster that is not portable. It holds the Screen calls listed below, software 2D drawing into
+ * Screen's own buffers, and nothing else of Screen, and hands cl_app_main (cl_app.c, which cl_app.h describes) a
+ * display, every address and the feed's port 7190 for the socket, the backup source's port CL_BACKUP_PORT (7193), the
+ * frame period, and for --source link the link's port CL_LINK_PORT (7192) and the attach of its region. --route picks
+ * one of two routes:
  *
  *   both     screen_create_context(&ctx, SCREEN_APPLICATION_CONTEXT); screen_create_window; on the window
  *            SCREEN_PROPERTY_FORMAT SCREEN_FORMAT_RGBX8888, SCREEN_PROPERTY_USAGE SCREEN_USAGE_WRITE |
  *            SCREEN_USAGE_NATIVE and SCREEN_PROPERTY_BUFFER_SIZE the size: --size, or without it the window's own
  *            SCREEN_PROPERTY_BUFFER_SIZE, read before anything is set and taken as the display's;
  *            screen_create_window_buffers(win, 2).
- *   window   each frame: the window's SCREEN_PROPERTY_RENDER_BUFFERS, of which the first is one free to draw into; its
+ *   window   each frame: the window's SCREEN_PROPERTY_RENDER_BUFFERS, the first of them taken; its
  *            SCREEN_PROPERTY_POINTER, SCREEN_PROPERTY_STRIDE and SCREEN_PROPERTY_BUFFER_SIZE; the frame drawn there;
  *            screen_post_window(win, buf, 1, the whole buffer, 0).
  *   pixmap   once: screen_create_pixmap, the same three properties on it, screen_create_pixmap_buffer, and the
  *            pixmap's SCREEN_PROPERTY_RENDER_BUFFERS, its one buffer. Each frame: the frame drawn into the pixmap's
  *            buffer, screen_blit of the whole of it into the window's first render buffer, then screen_post_window
- *            with SCREEN_WAIT_IDLE, which returns once the display shows the post, so the blit has read the pixmap
- *            before the next frame writes it again.
+ *            with SCREEN_WAIT_IDLE, so that the blit has read the pixmap before the next frame writes it again.
  *
  * A buffer is drawn into only when its pointer is set and aligned for a pixel, its stride is a whole number of pixels
  * and at least the width, and its size is the size set; otherwise the frame fails and qnx-cluster exits 1, so nothing
  * is written outside a buffer. No event is read, and the context, the window and the pixmap go with the process. No
- * window size, position or z-order is set: those properties are not set here, so where the window sits beside
- * the launcher remains unverified.
+ * window size, position or z-order is set.
  *
- * Built only by qcc (sdv/cluster/Makefile's qnx-cluster target: -lscreen -lsocket -lm). The binary is QNX-derived
- * and is never committed. Nothing of the safety monitor is used.
+ * THE LINK'S REGION (--source link --link shmem): the vdev-shmem region named cl-qcs1, which qnx-cluster-guest makes
+ * through its factory, attached from this host by hyp_shm_create, then hyp_shm_attach_ext by the name, one page asked
+ * for, with no notification channel (no poke: the host reads the region once a frame period), then hyp_shm_data for
+ * the data's address and hyp_shm_size for its size. Both sizes are taken as 4 KiB pages, and cl_app.c refuses a region
+ * smaller than CL_LINK_SHM_BYTES. Anything but 0 from the attach is taken as a failure. Each of the three steps that
+ * can fail prints its own line, naming the step and no value. The attach has run on the Raspberry Pi 4 under the QNX
+ * Hypervisor, functionally, with a guest's records drawn from the region; the sizes' unit and the region's caching
+ * were not checked apart from that. The attachment is never detached and goes with the process. <hyp_shm.h> is the
+ * SDP's, included at build time and never copied here.
+ *
+ * Built only by qcc (sdv/cluster/Makefile's qnx-cluster target: -lhyp -lscreen -lsocket -lm). The binary is
+ * QNX-derived and is never committed. Nothing of the safety monitor is used.
  */
 #define _POSIX_C_SOURCE 200809L
 
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/types.h>
+#include <unistd.h>
 
+#include <hyp_shm.h>
 #include <screen/screen.h>
 
 #include "cl_app.h"
+#include "cl_backup.h"
 #include "cl_feed.h"
+#include "cl_link.h"
 #include "cl_render.h"
 
 #define BACK_WINDOW_BUFFERS 2	/* window buffers */
+#define BACK_REGION_NAME "cl-qcs1"	/* the link's vdev-shmem region (design value) */
+#define BACK_REGION_PAGES 1u	/* the region asked for: one page */
+#define BACK_PAGE_BYTES 4096u	/* the unit taken for the region's sizes */
+#define BACK_REGION_MODE 0600	/* the attach's mode: this user alone */
 
 static struct back {
 	screen_context_t ctx;
@@ -155,6 +174,26 @@ static int open_display(cl_app_display *d, int route, int width, int height)
 	return 0;
 }
 
+/* The link's region, attached by its name: its data's address and size. 0, or -1 after one line. */
+static int open_region(void **data, size_t *bytes)
+{
+	struct hyp_shm *h = hyp_shm_create(0);
+	void *ptr;
+
+	if (!h)
+		return fail("the link's region: hyp_shm_create failed");
+	/* anything but 0 is taken as a failure */
+	if (hyp_shm_attach_ext(h, BACK_REGION_NAME, BACK_REGION_PAGES, -1, 0, 0, NULL, BACK_REGION_MODE,
+			       getegid()) != 0)
+		return fail("the link's region: hyp_shm_attach_ext failed");
+	ptr = hyp_shm_data(h);
+	if (!ptr)
+		return fail("the link's region: hyp_shm_data gave no address");
+	*data = ptr;
+	*bytes = (size_t)hyp_shm_size(h) * BACK_PAGE_BYTES;
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	cl_app_platform p;
@@ -162,6 +201,13 @@ int main(int argc, char **argv)
 	p.open = open_display;
 	p.addr = INADDR_ANY;
 	p.port = CL_FEED_PORT;
+	p.backup_port = CL_BACKUP_PORT;
 	p.period_ms = CL_APP_PERIOD_MS;
+	p.link_region = open_region;
+	p.link_port = CL_LINK_PORT;
+	p.score_open = cl_load_open;
+	p.r2 = &cl_app_r2_ops;
+	p.now_us = NULL;
+	p.clock_min = NULL;
 	return cl_app_main(argc, argv, &p);
 }

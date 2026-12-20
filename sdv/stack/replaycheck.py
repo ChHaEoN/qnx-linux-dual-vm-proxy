@@ -151,9 +151,9 @@ NOT_JUDGED = "not judged"           # how a record names a gate that a recording
 
 def anchor_windows(frames: Sequence[Tuple[int, str, Dict[str, Any]]], v_signal: str, dyn_period_ms: int) -> Dict[str, Any]:
     """expected_windows' shape for a recording whose trip scripts no hard brake (run type carla-autoware or
-    carla10-autoware: one passive segment, the drive Autoware made): no window, `judged` false, and the anchor the
-    replay's times are mapped by, the first non-zero velocity of the decoded recording (None when the vehicle never
-    moves; nothing is then mapped)."""
+    carla10-autoware: one passive segment, the drive Autoware made), or a marked sigsim recording: no window, `judged`
+    false, and the anchor the replay's times are mapped by, the first non-zero velocity of the decoded recording (None
+    when the vehicle never moves; nothing is then mapped)."""
     first_motion = [t for t, _name, dec in frames if v_signal in dec and dec[v_signal] != 0.0]
     return {
         "source": "the decoded recording alone: no hazard window is judged (the trip scripts no %r)" % HARD_BRAKE_LABEL,
@@ -228,39 +228,85 @@ MAX_GAP = 3   # consecutive unrecorded values an alignment may skip: a slow v1 s
 
 
 def align(expected: Sequence[Any], recorded: Sequence[Any], tol: float, max_gap: int = MAX_GAP) -> Dict[str, Any]:
-    """Match every recorded value, in order, to the decoded value at its position, allowing the
+    """Place every recorded value, in order, on a decoded value it equals within tol, allowing the
     recorder to have missed values (a v1 subscriber of databroker 0.7.1 has a buffer of one and
-    drops on lag, which the databroker logs). Returns the skipped (unrecorded) indices, the matched
-    pairs' largest error and float32-exact count, and the first recorded value that matches no
-    decoded value within max_gap skips (None when all match)."""
-    i = 0
-    skipped: List[int] = []
-    errs: List[float] = []
-    exact = 0
-    for j, got in enumerate(recorded):
-        g = float(got)
-        k = i
-        while k < len(expected) and k - i <= max_gap and abs(g - float(expected[k])) > tol:
+    drops on lag, which the databroker logs): at most max_gap in a row, before the first recorded
+    value too. The values missed after the last one are not held to max_gap, only counted.
+
+    Where the decoded value repeats, a missed one cannot be seen at its place: it shows only where
+    the repetition ends, and several single misses look like one long gap there. So a recorded value
+    stands at the earliest place the rule allows, and moves on only when a later one needs it to
+    (_settle); the values are refused when no placement at all obeys the rule.
+
+    What that accepts: inside a stretch of one repeated value a real loss of many in a row cannot be
+    told from single ones, and is accepted as long as the stretch's places (max_gap before, between
+    and after the values kept) and the databroker's count (compare_values) cover it. There max_gap
+    is no bound on a real gap. The witness's exact gate stands beside this one for that.
+
+    Returns the skipped (unrecorded) indices of that earliest placement, the matched pairs' largest
+    error and float32-exact count, and the first recorded value up to which no placement exists
+    (None when all match; the other entries are then those of the values before it)."""
+    n = len(expected)
+
+    def match(j: int, k: int) -> int:
+        """The first decoded place from k on that recorded value j may stand on, or n."""
+        g = float(recorded[j])
+        while k < n and abs(g - float(expected[k])) > tol:
             k += 1
-        if k >= len(expected) or k - i > max_gap:
-            return {"ok": False, "first_unmatched": {"recorded_index": j, "recorded": got, "expected_from": i,
-                                                     "expected": list(expected[i:i + max_gap + 1])},
-                    "skipped": skipped, "max_abs_error": max(errs) if errs else None, "float32_exact": exact}
-        skipped.extend(range(i, k))
-        errs.append(abs(g - float(expected[k])))
-        exact += g == f32(float(expected[k]))
-        i = k + 1
-    skipped.extend(range(i, len(expected)))
-    return {"ok": True, "first_unmatched": None, "skipped": skipped, "max_abs_error": max(errs) if errs else None,
-            "float32_exact": exact}
+        return k
+
+    place: List[int] = []
+    bad: Optional[int] = None
+    for j in range(len(recorded)):
+        before = place[-1] if place else -1
+        k = match(j, before + 1)
+        if k - before - 1 <= max_gap and k < n:
+            place.append(k)
+            continue
+        moved = _settle(place + [k], match, n, max_gap) if k < n else None
+        if moved is None:
+            bad = j
+            break
+        place = moved
+    held = set(place)
+    upto = n if bad is None else (place[-1] + 1 if place else 0)
+    errs = [abs(float(recorded[j]) - float(expected[k])) for j, k in enumerate(place)]
+    return {"ok": bad is None,
+            "first_unmatched": None if bad is None else {"recorded_index": bad, "recorded": recorded[bad], "expected_from": upto,
+                                                         "expected": list(expected[upto:upto + max_gap + 1])},
+            "skipped": [k for k in range(upto) if k not in held], "max_abs_error": max(errs) if errs else None,
+            "float32_exact": sum(float(recorded[j]) == f32(float(expected[k])) for j, k in enumerate(place))}
+
+
+def _settle(place: List[int], match: Callable[[int, int], int], n: int, max_gap: int) -> Optional[List[int]]:
+    """The earliest places, none before the one given, at which each value stands on a match, after the
+    value before it and with at most max_gap places between; None when there are none. A value is only
+    ever moved on, and only as far as its neighbour requires, so no placement is passed over."""
+    i = len(place) - 1
+    while i < len(place):
+        before = place[i - 1] if i else -1
+        if place[i] <= before:                      # the value before was moved onto or past this one
+            place[i] = match(i, before + 1)
+            if place[i] >= n:
+                return None
+        elif place[i] - before - 1 > max_gap:       # too far from the value before, which has to follow
+            if i == 0:
+                return None
+            place[i - 1] = match(i - 1, place[i] - max_gap - 1)
+            if place[i - 1] >= n:
+                return None
+            i -= 1
+        else:
+            i += 1
+    return place
 
 
 def compare_values(expected: Dict[str, List[Any]], half_lsb: Dict[str, float], got: Dict[str, List[Any]],
                    allowed_misses: Optional[int] = None) -> Dict[str, Any]:
     """Recorded against decoded, per path. Exact: equal counts and every value within half an LSB at
     its index. Otherwise the recorded values must still align with the decoded ones in order (every
-    recorded value within half an LSB of its decoded value, at most MAX_GAP consecutive values
-    unrecorded), and the unrecorded values in all must not exceed allowed_misses (the updates the
+    recorded value within half an LSB of its decoded value, in some placement that leaves at most MAX_GAP
+    consecutive values unrecorded: see align), and the unrecorded values in all must not exceed allowed_misses (the updates the
     databroker says its slow subscribers missed)."""
     out: Dict[str, Any] = {}
     exact_all, aligned_all, missed = True, True, 0
@@ -497,8 +543,8 @@ def mock_log_offending(text: str) -> List[str]:
     """The lines of the mock provider's `docker logs -t` text whose body after the dockerd stamp is not
     an INFO record (a Traceback and its lines, an ERROR or a WARNING line, 'Exception in thread', a
     DEBUG line, an empty line), and any line with no stamp at all. The mock logs 'Feeding ... with
-    value X' just before it calls the databroker (the pinned image's mockservice.py, as the r4 critic
-    read it), and its client turns a failed call into an exception its own handler does not catch: a
+    value X' just before it calls the databroker (read in the pinned image's
+    mockservice.py), and its client turns a failed call into an exception its own handler does not catch: a
     write the databroker refused leaves the 'Feeding' line and then lines this returns."""
     lines = text.split("\n")
     if lines and lines[-1] == "":

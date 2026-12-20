@@ -5,8 +5,9 @@
 # 2026-10-19. A functional session: no field of its record is a measurement.
 #
 # HOW IT RUNS. Only as remote-ladder.sh's harness phase starts it, detached, in a vss session (scripts/aws/README.md, "An
-# OTA drill session"): LADDER_ENV="HARNESS=run-ota-drill.sh [VSS_HOST=a1-metal|c7g-metal]", once per session, after
-# run-vss-setup.sh ended status=DONE, from a later login than setup's (the docker group setup added applies from it). It
+# OTA drill session"): LADDER_ENV="HARNESS=run-ota-drill.sh [VSS_HOST=a1-metal|c7g-metal|c7g-vm] [GATE=1 RECORDING=<name>]",
+# once per session, after run-vss-setup.sh (on c7g-vm run-gate-setup.sh, rec/gate-setup) ended status=DONE, from a later
+# login than setup's (the docker group setup added applies from it). It
 # takes no IMAGE, PLAN, K or IMG_ word and boots no image: the drill runs without the guest and the bridge. The
 # detached runner runs it from $R = $W/repo/orin-native/gpu-concurrency with stdout and stderr in rec/ota-drill/run.log and
 # SIGPIPE, SIGHUP, SIGINT and SIGQUIT ignored (a unit under its cap starts with only SIGPIPE of them ignored:
@@ -20,14 +21,15 @@
 #             cache/dbc/, recordings/; drill-work/, this harness's own working files (never captured): its tool, its
 #             facts, the stack's run directories (runs/), the drill's manifest, the updater's state and the drill's record
 #             directory; and ota-venv/, the updater's venv, which this harness makes
-#   VSS_HOST  the host's role: a1-metal (unset is a1-metal) or c7g-metal, the role of the instance METAL_TYPE launched
+#   VSS_HOST  the host's role: a1-metal (unset is a1-metal), c7g-metal or c7g-vm, the role of the instance METAL_TYPE launched
+#   GATE, RECORDING  the cloud gate's words (THE GATE): GATE=1 and the bundle's extra recording's name
 # IFS_BIN, IMG_S, IMG_B, DISK, VPROBE, CSTATE and VSS_IN (in/, the bundle) come with the phase's environment, not used here.
 # For the tests, QNX_METAL_DEADLINE_FILE overrides the deadline file, and QNX_L4T_RELEASE_FILE and QNX_DT_COMPATIBLE_FILE
 # L4T's release file (/etc/nv_tegra_release) and the device tree's compatible (/proc/device-tree/compatible), HOST-NEUTRAL's.
 #
 # HOST-NEUTRAL. The instance is METAL_TYPE's and the role is VSS_HOST's: nothing here names an instance type, a core
 # count or a core list. Off the Orin the stack and the updater take no cpuset (the stack's cpuset variable unset, drill.py
-# run given none), so both run on the instance's own cores. Any VSS_HOST but the two roles, an empty one included, is
+# run given none), so both run on the instance's own cores. Any VSS_HOST but the three roles, an empty one included, is
 # refused before the preflight (status=FAILED at=preflight), orin too: the board's drill is its own helper's (WP7); and so
 # is either role on a host that L4T's release file or an NVIDIA device tree marks as a Jetson.
 #
@@ -79,6 +81,9 @@
 #             verdict ok) and 1 (it ran, and the verdict is not ok) are results, once its record holds drill-result.json;
 #             2 (a refusal) and any other a failure
 #   down      stack.py down. A non-zero exit is recorded, and the sweep removes what it left
+#   gate      with GATE=1 only (THE GATE): drill.py gate --result drill-work/record --record NAME --run-id ID --image-id
+#             <the pins' arm64 2.0.0 config_digest> --out OUT/gate.json. Exit 0 is PASS; 1 a FAIL written (gate.json kept,
+#             status=FAILED at=gate); 2 a refusal (nothing written) and any other exit status are FAILED at=gate too
 # stack.py runs from W/repo with the sim venv's python and SDV_HOST_ROLE=VSS_HOST, SDV_GEN, SDV_CACHE, SDV_SIM_VENV,
 # SDV_RUNS=drill-work/runs and SDV_RECORDING=VSS_HOME/recordings/20260930-sigsim-1b (the drill's one scenario, the honest
 # recording); up also with SDV_SPOOL_DIR and SDV_STATUS_DIR, the host's spool and status directories (the updater's unit
@@ -117,6 +122,20 @@
 # docker call, systemctl stop and such read this harness runs itself runs under sudo -n; stack.py and drill.py reach
 # Docker through the login's docker group.
 #
+# THE GATE. GATE=1 is required on VSS_HOST=c7g-vm (the OTA cloud gate's non-metal c7g), taken
+# on c7g-metal (its fallback) and refused on a1-metal; any other GATE value is refused, and RECORDING without GATE=1. With
+# it, before the preflight: RECORDING=<name> is required, a recording's name and not the default one. In the preflight:
+# bundle.py verify --in VSS_IN --extra-recording NAME (the system python3) must pass, so NAME is bundle.json's extra member
+# (role recording, a name outside the four), and setup staged VSS_HOME/recordings/NAME; the repo tarball holds
+# sdv/ota/release.py, release.schema.json and ota_manifest.py (drill.py gate reads them); the pins hold arm64 2.0.0 and the
+# tar is the save of exactly the four pins. The stack stages NAME (SDV_RECORDING), the drill runs with --hazard-check, and
+# the gate unit runs after down. Its record name is ota-gate-<the repo tarball's commit, 12 hex> and its run id
+# <UTC start, YYYYMMDDTHHMMSSZ>-<VSS_HOST>, both in drill.json's gate unit and in run.log (the release statement's
+# cloud_gate names them). Without GATE=1 nothing of this runs: the three-pin preflight and the recording 20260930-sigsim-1b
+# stay as they were. The drill's cap does not grow: every unit's cap ends at one moment, stop_at + 10 minutes
+# (lib-vss-deadline.sh), so the hazard check's two holds and two step waits (drill.py's constants) come out of the
+# session's minutes, which METAL_SESSION_MIN sets.
+#
 # DESIGN VALUES (not measured): the wait for a removed container's shim (SHIM_WAIT_S, 10 s); the sweep's bounds (60 s a
 # listing or a stop, 120 s a removal or a sync).
 #
@@ -151,6 +170,8 @@ PINS="$DRILL_IN/drill-images.json"
 TAR="$DRILL_IN/sdv-drill.tar"
 TARSUM="$DRILL_IN/sdv-drill.tar.sha256"
 DRILL_FILES=(drill-images.json sdv-drill.tar sdv-drill.tar.sha256)
+GATE_WORD="${GATE-}"               # THE GATE's words, read before RECORDING is set below
+RECORDING_WORD="${RECORDING-}"
 RECORDING=20260930-sigsim-1b       # the drill's one scenario: the honest recording run-vss-setup.sh staged
 STACK_NAME=ota-drill
 PREPARE_NAME=ota-drill-prepare
@@ -163,9 +184,20 @@ LABELS=(sdv.ota.app sdv.stack.run)
 FALLBACK_NAMES=(sdv-ota-app sdv-stack-app sdv-stack-bridge sdv-stack-can-provider sdv-stack-connector sdv-stack-databroker
 	sdv-stack-mock-provider sdv-stack-recorder sdv-stack-witness)
 UNITS=(load venv prepare up manifest drill down)
+[ "$GATE_WORD" != 1 ] || UNITS+=(gate)
+GATE_FILES=(release.py release.schema.json ota_manifest.py)   # what drill.py gate reads in sdv/ota
+HAZARD_CHECK=""                    # THE GATE: drill.py run's --hazard-check, the gate's image and its record's names
+RELEASE_IMAGE_ID=""
+GATE_RECORD=""
+GATE_RUN_ID=""
 SHIM_WAIT_S=10
-# HOST-NEUTRAL: VSS_HOST unset is a1-metal; a1-metal and c7g-metal are taken; any other value is refused
+# HOST-NEUTRAL: VSS_HOST unset is a1-metal; a1-metal, c7g-metal and c7g-vm are taken; any other value is refused
 HOST_MODE="${VSS_HOST-a1-metal}"
+SETUP_HARNESS=run-vss-setup.sh
+if [ "$HOST_MODE" = c7g-vm ]; then   # the cloud gate's host: the no-guest setup's record
+	SETUP_REC="$W/rec/gate-setup"
+	SETUP_HARNESS=run-gate-setup.sh
+fi
 L4T_RELEASE="${QNX_L4T_RELEASE_FILE:-/etc/nv_tegra_release}"
 DT_COMPATIBLE="${QNX_DT_COMPATIBLE_FILE:-/proc/device-tree/compatible}"
 STACK_ENV=()
@@ -198,6 +230,7 @@ python-build-standalone runs `prove`. The facts and the record's writer are vss_
   repocommit TAR                       prints the commit git archive wrote into TAR's pax header
   pins PINS_JSON                       prints `ID CONFIG_DIGEST` for each distinct pin, in the file's order
   prove OTA_DIR PINS_TXT               each pin proved by OTA_DIR/ota_docker.py through `sudo -n docker save`
+  release PINS_JSON                    prints the pins' arm64 2.0.0 config_digest (the gate's image), or refuses
   verdict RESULT_JSON                  prints drill-result.json's verdict
   record WORK OUT STATUS LINE AT REASON MODE UNITS   drill.json from WORK/facts, written whole
 """
@@ -214,6 +247,7 @@ TAR_LINE = re.compile(r"[0-9a-f]{64} [ *]sdv-drill[.]tar")   # sha256sum's text 
 COMMIT_LINE = re.compile(r"commit [0-9a-f]{40}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 VCAN_MODES = ("broker", "can")
+RELEASE = "2.0.0"                     # drill.py's RELEASE: the image the gate tests
 ABOUT = ("run-ota-drill.sh's record (SDV plan Phase 6 WP6): the OTA drill on this bare-metal host, the drill's "
          "images loaded from the session's tar and proved, the updater's venv, the slice's stack up without its app, "
          "WP3's drill.py on tar transport with local spool records, the stack down, and the sweep.")
@@ -435,6 +469,22 @@ def cmd_record(work, out, status, line, at, reason, mode, unit_names):
     return 0
 
 
+def cmd_release(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as exc:
+        return refuse("drill-images.json cannot be read: %s" % one(exc))
+    arm = doc.get("arm64") if isinstance(doc, dict) else None
+    pin = arm.get(RELEASE) if isinstance(arm, dict) else None
+    cfg = pin.get("config_digest") if isinstance(pin, dict) else None
+    if not isinstance(cfg, str) or not SHA.fullmatch(cfg):
+        return refuse("the pins hold no arm64 %s: GATE=1 tests the release image (drill-images.json's arm64 %s "
+                      "config_digest)" % (RELEASE, RELEASE))
+    print(cfg)
+    return 0
+
+
 def main(argv):
     cmd, a = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "setup" and len(a) == 3:
@@ -451,6 +501,8 @@ def main(argv):
         return cmd_pins(*a)
     if cmd == "prove" and len(a) == 2:
         return cmd_prove(*a)
+    if cmd == "release" and len(a) == 1:
+        return cmd_release(*a)
     if cmd == "verdict" and len(a) == 1:
         return cmd_verdict(*a)
     if cmd == "record" and len(a) == 8:
@@ -475,14 +527,44 @@ on_jetson() {   # whether L4T's release file or an NVIDIA device tree marks this
 }
 host_refusal() {   # why this mode or host is refused before the preflight, or nothing
 	case "$HOST_MODE" in
-		a1-metal|c7g-metal)
+		a1-metal|c7g-metal|c7g-vm)
 			if on_jetson; then
 				echo "VSS_HOST=$HOST_MODE on a host that L4T's release file or an NVIDIA device tree marks as a Jetson: the" \
 					"bare-metal drill is not the board's (its own helper's)"
+			else
+				gate_refusal
 			fi ;;
-		*) echo "VSS_HOST='${HOST_MODE//[^A-Za-z0-9._-]/?}' is none of a1-metal and c7g-metal (unset is a1-metal; the board's" \
-			"drill is its own helper's)" ;;
+		*) echo "VSS_HOST='${HOST_MODE//[^A-Za-z0-9._-]/?}' is none of a1-metal, c7g-metal and c7g-vm (unset is a1-metal; the" \
+			"board's drill is its own helper's)" ;;
 	esac
+}
+gate_refusal() {   # THE GATE's words: why they are refused for this mode, or nothing
+	case "$GATE_WORD" in
+		"")
+			if [ "$HOST_MODE" = c7g-vm ]; then
+				echo "VSS_HOST=c7g-vm runs only the cloud gate: GATE=1 is required (with RECORDING=<name>)"
+			elif [ -n "$RECORDING_WORD" ]; then
+				echo "RECORDING= is the gate's word: it needs GATE=1 (without it the drill stages $RECORDING)"
+			fi
+			return 0 ;;
+		1) ;;
+		*) echo "GATE='${GATE_WORD//[^A-Za-z0-9._-]/?}' is not 1: the gate's one word is GATE=1"; return 0 ;;
+	esac
+	if [ "$HOST_MODE" = a1-metal ]; then
+		echo "GATE=1 is refused on a1-metal: the gate runs on c7g-vm, or on c7g-metal as its fallback"
+	elif [ -z "$RECORDING_WORD" ]; then
+		echo "GATE=1 needs RECORDING=<the bundle's extra recording>"
+	elif ! [[ "$RECORDING_WORD" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+		echo "RECORDING='${RECORDING_WORD//[^A-Za-z0-9._\/-]/?}' is not a recording's name"
+	elif [ "$RECORDING_WORD" = "$RECORDING" ]; then
+		echo "RECORDING=$RECORDING is one of the four: the gate's recording is the bundle's extra one"
+	fi
+}
+gate_words() {   # THE GATE's settings, once its words passed gate_refusal
+	[ "$GATE_WORD" = 1 ] || return 0
+	RECORDING="$RECORDING_WORD"
+	HAZARD_CHECK=--hazard-check
+	GATE_RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$HOST_MODE"
 }
 
 # --- the preflight ---------------------------------------------------------------------------------------------------
@@ -499,8 +581,8 @@ preflight() {
 	last="$(grep '^status=' "$SETUP_REC/status" 2>/dev/null | tail -n 1 || true)"
 	fact $s setup_status_line s "${last:-none}"
 	fact $s setup_done b "$([ -e "$SETUP_REC/done" ] && echo true || echo false)"
-	[ -e "$SETUP_REC/done" ] || refuse "$SETUP_REC has no done: run-vss-setup.sh has not finished (wait for it with wait-run)"
-	[ "$last" = status=DONE ] || refuse "run-vss-setup.sh's last status line is '${last:-none}', not status=DONE"
+	[ -e "$SETUP_REC/done" ] || refuse "$SETUP_REC has no done: $SETUP_HARNESS has not finished (wait for it with wait-run)"
+	[ "$last" = status=DONE ] || refuse "$SETUP_HARNESS's last status line is '${last:-none}', not status=DONE"
 	out="$(tool setup "$SETUP_REC/raw/setup.json" "$HOST_MODE" "$WORK/facts/$s" 2>&1)" || refuse "setup's record: $out"
 	if pgrep -x qemu-system-aar >/dev/null 2>&1; then
 		fact $s qemu_running b true
@@ -510,33 +592,65 @@ preflight() {
 	for f in "$DRILL" "$STACK" "$REPO_PINS" "$APP_LOCK" "$OTA_DOCKER"; do
 		[ -r "$f" ] || refuse "no ${f#"$W"/}: the repo tarball is not the drill's (its vss form from a commit with sdv/drill)"
 	done
+	if [ "$GATE_WORD" = 1 ]; then
+		for f in "${GATE_FILES[@]}"; do
+			[ -r "$REPO/sdv/ota/$f" ] || refuse "no repo/sdv/ota/$f: the repo tarball cannot write a gate record (drill.py gate reads it)"
+		done
+	fi
 	out="$(tool files "$W/inputs.env" "$DRILL_IN" "$WORK/facts/$s" "${DRILL_FILES[@]}" 2>&1)" || refuse "the drill's files: $out"
 	tarhex="$(printf '%s\n' "$out" | awk '$1 == "sdv-drill.tar" { print $2 }')"
 	commit="$(tool tarsum "$TARSUM" "$tarhex" 2>&1)" || refuse "the drill's files: $commit"
 	fact $s drill_tar_commit s "$commit"
 	repo="$(tool repocommit "$W/repo.tar" 2>&1)" || refuse "$repo"
 	fact $s repo_commit s "$repo"
+	if [ "$GATE_WORD" = 1 ]; then
+		GATE_RECORD="ota-gate-${repo:0:12}"
+		fact gate record s "$GATE_RECORD"
+		fact gate run_id s "$GATE_RUN_ID"
+	fi
 	[ "$commit" = "$repo" ] || refuse "sdv-drill.tar was built at commit $commit and the repo tarball is $repo (the sum file's" \
 		"commit line, the tarball's git archive header): build both from one commit"
 	cmp -s "$PINS" "$REPO_PINS" \
 		|| refuse "drill-in/drill-images.json differs from the repo tarball's sdv/drill/drill-images.json: the pins are another commit's"
 	tool pins "$PINS" > "$WORK/pins.txt" 2>&1 || refuse "$(cat "$WORK/pins.txt")"
 	fact $s pins i "$(grep -c . "$WORK/pins.txt" || true)"
+	if [ "$GATE_WORD" = 1 ]; then
+		RELEASE_IMAGE_ID="$(tool release "$PINS" 2>&1)" || refuse "$RELEASE_IMAGE_ID"
+		fact $s release_image_id s "$RELEASE_IMAGE_ID"
+	fi
 	out="$(tool tarindex "$TAR" "$WORK/pins.txt" 2>&1)" || refuse "the drill's files: $out"
 	fact $s drill_tar_images i "$out"
+	[ "$GATE_WORD" != 1 ] || [ "$out" = 4 ] || refuse "the drill's tar holds $out image(s): GATE=1 needs exactly the four pins"
 	[ -x "$SIM_PY" ] || refuse "no VSS_HOME/venv/bin/python: setup did not build the sim venv"
 	[ -x "$PBS_PY" ] || refuse "no VSS_HOME/py312/python/bin/python3: setup did not unpack python-build-standalone"
 	[ -r "$VSS_HOME/gen/manifest.json" ] || refuse "no VSS_HOME/gen/manifest.json: setup did not stage gen"
 	dbc="$(find "$VSS_HOME/cache/dbc" -maxdepth 1 -name '*.dbc' 2>/dev/null | head -n 1 || true)"
 	[ -n "$dbc" ] || refuse "no VSS_HOME/cache/dbc/<sha256>.dbc: setup did not stage the DBC"
-	[ -r "$VSS_HOME/recordings/$RECORDING/sigsim.log" ] \
-		|| refuse "no VSS_HOME/recordings/$RECORDING/sigsim.log: setup did not stage the drill's recording"
+	if [ "$GATE_WORD" = 1 ]; then
+		gate_recording
+	else
+		[ -r "$VSS_HOME/recordings/$RECORDING/sigsim.log" ] \
+			|| refuse "no VSS_HOME/recordings/$RECORDING/sigsim.log: setup did not stage the drill's recording"
+	fi
 	fact $s recording s "$RECORDING"
 	[ ! -e "$OTA_VENV" ] || refuse "VSS_HOME/ota-venv exists already: the updater's venv is made once, by this harness"
 	STACK_ENV=(SDV_HOST_ROLE="$HOST_MODE" SDV_GEN="$VSS_HOME/gen" SDV_CACHE="$VSS_HOME/cache" SDV_SIM_VENV="$VSS_HOME/venv"
 		SDV_RUNS="$RUNS" SDV_RECORDING="$VSS_HOME/recordings/$RECORDING")
 	say "preflight: VSS_HOST=$HOST_MODE, setup DONE, $(grep -c . "$WORK/pins.txt" || true) pin(s), the drill's tar at the" \
 		"repo tarball's commit"
+}
+
+gate_recording() {   # THE GATE: RECORDING is bundle.json's extra member (bundle.py verify's check) and setup staged it
+	local s=preflight rc=0 out
+	[ -n "${VSS_IN:-}" ] || refuse "no VSS_IN: the gate checks RECORDING against the upload bundle"
+	out="$(python3 -B "$REPO/sdv/stack/bundle.py" verify --in "$VSS_IN" --extra-recording "$RECORDING" 2>&1)" || rc=$?
+	fact $s bundle_extra_recording_rc i "$rc"
+	if [ "$rc" != 0 ]; then
+		printf '%s\n' "$out" | tail -n 20
+		refuse "bundle.py verify --extra-recording $RECORDING failed (exit $rc): RECORDING is not the bundle's extra recording"
+	fi
+	[ -d "$VSS_HOME/recordings/$RECORDING" ] \
+		|| refuse "no VSS_HOME/recordings/$RECORDING: setup did not stage the gate's recording"
 }
 
 # --- the units -------------------------------------------------------------------------------------------------------
@@ -659,7 +773,7 @@ unit_drill() {
 	mkdir -p "$WORK/ota-state"
 	RC=0; vss_capped "$OTA_PY" "$DRILL" run --manifest "$WORK/manifest.json" --state "$WORK/ota-state" --record "$WORK/record" \
 		--stack-run "$STACK_RUN" --sim-python "$SIM_PY" --ota-python "$OTA_PY" --via spool --spool-dir "$SPOOL_DIR" \
-		--status-dir "$STATUS_DIR" --sudo "sudo -n" < /dev/null || RC=$?
+		--status-dir "$STATUS_DIR" --sudo "sudo -n" ${HAZARD_CHECK:+"$HAZARD_CHECK"} < /dev/null || RC=$?
 	cap_check $u
 	fact $u exit i "$RC"
 	case "$RC" in
@@ -680,6 +794,23 @@ unit_down() {
 	fact $u exit i "$RC"
 	[ "$RC" = 0 ] || say "stack.py down exited $RC: the sweep removes what it left"
 	unit_ran $u "stack.py down exited $RC"
+}
+
+unit_gate() {   # THE GATE: drill.py gate on the drill's record, after down
+	local u=gate
+	check_point $u
+	say "gate: record $GATE_RECORD, run id $GATE_RUN_ID, image $RELEASE_IMAGE_ID"
+	RC=0; vss_capped "$OTA_PY" -B "$DRILL" gate --result "$WORK/record" --record "$GATE_RECORD" --run-id "$GATE_RUN_ID" \
+		--image-id "$RELEASE_IMAGE_ID" --out "$OUT/gate.json" < /dev/null || RC=$?
+	cap_check $u
+	fact $u exit i "$RC"
+	case "$RC" in
+		0) ;;
+		1) unit_failed $u "drill.py gate wrote FAIL (exit 1): gate.json is kept" ;;
+		2) unit_failed $u "drill.py gate refused (exit 2): no gate record was written" ;;
+		*) unit_failed $u "drill.py gate exited $RC" ;;
+	esac
+	unit_ran $u "drill.py gate wrote PASS (exit 0): gate.json"
 }
 
 # --- the stops -------------------------------------------------------------------------------------------------------
@@ -896,6 +1027,7 @@ main() {
 	say "run-ota-drill.sh VSS_HOST=${HOST_MODE//[^A-Za-z0-9._-]/?}: the OTA drill, a functional session, nothing timed"
 	why="$(host_refusal)"
 	[ -z "$why" ] || refuse "$why"
+	gate_words
 	if ! vss_deadline_load; then refuse "no readable deadline file (lib-vss-deadline.sh)"; fi
 	fact preflight deadline_readable b true
 	preflight
@@ -907,6 +1039,7 @@ main() {
 	unit_manifest
 	unit_drill
 	unit_down
+	[ "$GATE_WORD" != 1 ] || unit_gate
 	finish DONE
 }
 

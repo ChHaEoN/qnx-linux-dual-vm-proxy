@@ -36,6 +36,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import signal
 import struct
@@ -146,18 +147,22 @@ class FakeSim:
                  interrupt_at: Optional[int] = None, interrupt: type = KeyboardInterrupt, wheel_steer: bool = True,
                  size: Optional[tuple] = None, appears_on_load: tuple = (), dead_at: Optional[int] = None,
                  interrupt_on: Optional[str] = None, sync_sticks: bool = True, later_image_at: Optional[int] = None,
-                 fail_on: Optional[str] = None) -> None:
+                 fail_on: Optional[str] = None, interrupt_on_exc: Optional[type] = None, start_no_rendering: bool = False,
+                 fd_reads: Optional[float] = None, wheel_override: bool = True) -> None:
         self.calls: List[tuple] = []
         self.server_version, self.map_name, self.loads = server_version, map_name, loads
         self.skip_image_at, self.no_rendering_sticks = skip_image_at, no_rendering_sticks
         self.interrupt_at, self.interrupt, self.wheel_steer, self.size = interrupt_at, interrupt, wheel_steer, size
         self.appears_on_load, self.dead_at, self.interrupt_on = appears_on_load, dead_at, interrupt_on
         self.sync_sticks, self.later_image_at, self.fail_on = sync_sticks, later_image_at, fail_on
+        self.interrupt_on_exc = interrupt_on_exc      # the interrupt_on call's own exception, when not `interrupt`
+        self.fd_reads = fd_reads                      # the fixed step the server reads back, when not the one applied
+        self.wheel_override = wheel_override          # 1.0's form: set_wheel_animation_override exists and the steer needs it on
         self.bp_attrs: List[tuple] = []              # (blueprint, its attributes) of every spawn
         self.dead = False                            # past dead_at every server call times out, as a dead server's does
         self.frame = 9000
         self.ticks = 0
-        self.settings = Obj(synchronous_mode=False, fixed_delta_seconds=None, no_rendering_mode=False, substepping=True,
+        self.settings = Obj(synchronous_mode=False, fixed_delta_seconds=None, no_rendering_mode=start_no_rendering, substepping=True,
                             max_substep_delta_time=0.01, max_substeps=10)
         self.actors: List[Any] = []
         self.next_id = 100
@@ -181,7 +186,7 @@ class FakeSim:
             raise RuntimeError(TIME_OUT)
         if self.interrupt_on == name:
             self.interrupt_on = None
-            raise self.interrupt("interrupted")
+            raise (self.interrupt_on_exc or self.interrupt)("interrupted")
         if self.fail_on == name:
             self.fail_on = None
             raise RuntimeError("the server refused %s" % name)
@@ -209,7 +214,7 @@ class FakeSim:
 
 # The calls that reach the server, and the client's error when it does not answer (libcarla's wording, as 0.9.x has it).
 SERVER_CALLS = ("tick", "stop", "destroy", "apply_settings", "spawn_actor", "set_transform", "load_world", "listen",
-                "set_simulate_physics", "set_wheel_steer_direction")
+                "set_simulate_physics", "set_wheel_steer_direction", "set_wheel_animation_override")
 TIME_OUT = "time-out of 5000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000"
 
 
@@ -224,8 +229,15 @@ class FakeActor:
         self.physics = True
         self.callback: Any = None
         self.alive = True
+        self.override = False
         if sim.wheel_steer and type_id.startswith("vehicle."):
             self.set_wheel_steer_direction = self._steer
+            if sim.wheel_override:
+                self.set_wheel_animation_override = self._override
+
+    def _override(self, enabled: bool) -> None:
+        self.sim.record("set_wheel_animation_override", enabled)
+        self.override = enabled
 
     def set_simulate_physics(self, on: bool) -> None:
         self.sim.record("set_simulate_physics", self.type_id, on)
@@ -237,6 +249,9 @@ class FakeActor:
 
     def _steer(self, wheel: str, angle: float) -> None:
         self.sim.record("set_wheel_steer_direction", wheel, angle)
+        if self.sim.wheel_override and not self.override:    # the 1.0 server's answer, as read from one
+            raise RuntimeError("Responding error from function set_wheel_steer_direction: Wheel animation override is off, "
+                               "enable it with set_wheel_animation_override first.")
         self.sim.steer_set.append((self.sim.ticks, wheel, angle))
 
     def listen(self, cb: Any) -> None:
@@ -287,6 +302,8 @@ class FakeWorld:
             self.sim.settings.no_rendering_mode = True
         if not self.sim.sync_sticks and s.synchronous_mode:
             self.sim.settings.synchronous_mode = False
+        if self.sim.fd_reads is not None and s.synchronous_mode:
+            self.sim.settings.fixed_delta_seconds = self.sim.fd_reads
         return self.sim.frame
 
     def get_blueprint_library(self) -> Any:
@@ -435,6 +452,13 @@ def _refused_before(tmp_path: Path, capsys: Any, take: Path, words: str, out: Op
     ("no-step-s", "fixed_delta_seconds"),
     ("no-max-steer", "max_steer_angle"),
     ("settings-not-object", "fixed_delta_seconds"),
+    ("step-s-zero", "fixed_delta_seconds above zero"),
+    ("max-steer-zero", "max_steer_angle"),
+    ("no-map", "names no map"),
+    ("map-empty", "names no map"),
+    ("transform-long", "not six finite numbers"),
+    ("elapsed-nan", "elapsed_s"),
+    ("frame-bool", "not the previous plus one"),
 ]])
 def test_each_take_refusal_exits_2_and_writes_nothing(tmp_path, capsys, case, words):
     cap: Dict[str, Any] = {}
@@ -453,6 +477,14 @@ def test_each_take_refusal_exits_2_and_writes_nothing(tmp_path, capsys, case, wo
         "no-step-s": lambda: cap.update(world_settings=[]),
         "settings-not-object": lambda: cap.update(world_settings=[{"at": "attach", "settings": [1, 2]}]),
         "no-max-steer": lambda: cap.update(physics_read={"max_steer_angle": [], "steering_curve": []}),
+        "step-s-zero": lambda: cap.update(world_settings=[{"at": "attach", "settings": {"synchronous_mode": True,
+                                                                                         "fixed_delta_seconds": 0.0}}]),
+        "max-steer-zero": lambda: cap.update(physics_read={"max_steer_angle": [0.0, 0.0, 0.0, 0.0], "steering_curve": []}),
+        "no-map": lambda: cap.update(map=None), "map-empty": lambda: cap.update(map=""),
+        "transform-long": lambda: rows[1].update(transform=[1.0, 2.0, 3.0, 0.0, 0.0, 30.0, 0.0]),
+        "elapsed-nan": lambda: rows[2].update(elapsed_s=float("nan")),
+        # True is an int to Python: a first frame of True with 2, 3, ... after it would chain if a bool were taken
+        "frame-bool": lambda: [r.update(frame=True if k == 0 else k + 1) for k, r in enumerate(rows)],
     }
     if case in edit:
         edit[case]()
@@ -512,6 +544,42 @@ def test_every_must_be_a_positive_integer(tmp_path):
     out.mkdir()
     with pytest.raises(SystemExit):
         rr.main(["render", "--take", str(take), "--out", str(out), "--every", "0"], carla=make_carla())
+
+
+@pytest.mark.parametrize("extra", [("--every", "0"), ("--every", "two"), ("--frobnicate",), ("--every",)],
+                         ids=["every-0", "every-not-an-integer", "unknown-option", "every-without-a-value"])
+def test_a_usage_error_exits_2_with_a_refused_verdict_as_its_one_stdout_line(tmp_path, capsys, extra):
+    """argparse's usage error and --every's own: the usage on stderr, exit 2, and a refused verdict (no take named) as the
+    one line on stdout, so the last stdout line is the verdict here too. Nothing is written and nothing connects."""
+    take = write_take(tmp_path)
+    out = tmp_path / "frames"
+    out.mkdir()
+    carla = make_carla()
+    with pytest.raises(SystemExit) as ex:
+        rr.main(["render", "--take", str(take), "--out", str(out), *extra], carla=carla)
+    cap = capsys.readouterr()
+    assert ex.value.code == 2 and "usage:" in cap.err, (ex.value.code, cap.err)
+    lines = cap.out.splitlines()
+    assert len(lines) == 1, lines
+    v = json.loads(lines[0])
+    assert list(v) == list(rr.VERDICT_KEYS) and v["verdict"] == "refused" and v["take"] is None and v["why"].startswith("usage: "), v
+    assert list(out.iterdir()) == [] and not carla.sim.calls
+    assert "a usage error's too, with argparse's usage on stderr" in " ".join((rr.__doc__ or "").split())
+    assert "2 when it was refused before connecting (a usage error included)" in " ".join(README.read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize("argv", [["-h"], ["render", "-h"], ["check", "-h"]], ids=["top", "render", "check"])
+def test_h_prints_argparses_help_and_exits_0_with_no_verdict_as_the_docstring_and_readme_say(capsys, argv):
+    """The one exit whose last stdout line is not the verdict: -h, at the top or a command's, prints argparse's
+    help and exits 0. The docstring and the README say so beside the verdict's rule."""
+    carla = make_carla()
+    with pytest.raises(SystemExit) as ex:
+        rr.main(argv, carla=carla)
+    cap = capsys.readouterr()
+    assert ex.value.code == 0 and cap.out.startswith("usage:") and '"verdict"' not in cap.out, (ex.value.code, cap.out)
+    assert not carla.sim.calls
+    assert "-h prints argparse's help and exits 0, with no verdict." in " ".join((rr.__doc__ or "").split())
+    assert "`-h` prints argparse's help and exits 0, with no verdict." in " ".join(README.read_text(encoding="utf-8").split())
 
 
 def test_a_carla_module_that_cannot_be_imported_is_refused(tmp_path, capsys, monkeypatch):
@@ -696,6 +764,21 @@ def test_the_wheels_are_left_when_the_client_cannot_turn_them(tmp_path, monkeypa
     assert json.loads((out / "frames.json").read_text(encoding="utf-8"))["wheel_steer"] is False
 
 
+def test_the_wheel_override_is_turned_on_once_before_the_first_steer(tmp_path, monkeypatch):
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch)
+    names = [c[0] for c in carla.sim.calls]
+    assert rc == 0 and carla.sim.steer_set
+    assert [c for c in carla.sim.calls if c[0] == "set_wheel_animation_override"] == [("set_wheel_animation_override", True)]
+    assert names.index("set_wheel_animation_override") < names.index("set_wheel_steer_direction")
+    assert names.index("set_wheel_animation_override") < names.index("tick")
+
+
+def test_a_client_without_the_override_still_turns_the_wheels(tmp_path, monkeypatch):
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, wheel_override=False)
+    assert rc == 0 and carla.sim.steer_set
+    assert "set_wheel_animation_override" not in [c[0] for c in carla.sim.calls]
+
+
 def test_another_map_is_loaded_and_refused_when_it_stays_another(tmp_path, monkeypatch, capsys):
     rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, map_name="Carla/Maps/Town01")
     assert rc == 0 and ("load_world", "Town10HD_Opt") in carla.sim.calls
@@ -878,6 +961,136 @@ def test_the_sigterm_handler_is_follow10_s_while_it_renders(tmp_path, monkeypatc
     monkeypatch.setattr(FakeSim, "tick", tick)
     rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch)
     assert rc == 0 and seen and all(h is rr.follow10._on_sigterm for h in seen)
+
+
+def test_a_second_interrupt_in_the_cleanup_keeps_the_first_ones_code(tmp_path, monkeypatch, capsys):
+    """A Ctrl-C in the render (130), then a SIGTERM during the cleanup: the exit code and the verdict stay the first's."""
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, interrupt_at=3, interrupt=KeyboardInterrupt,
+                                interrupt_on="stop", interrupt_on_exc=rr.follow10.Terminated)
+    assert rc == 130
+    doc = json.loads((out / "frames.json").read_text(encoding="utf-8"))
+    assert any("Terminated" in e and "cleanup" in e for e in doc["errors"]), doc["errors"]
+    v = last_json_line(capsys.readouterr().out)
+    assert v["verdict"] == "interrupted" and "KeyboardInterrupt" in v["why"] and "cleanup" not in v["why"], v
+
+
+def test_the_render_sets_the_take_s_own_fixed_step_and_turns_rendering_on(tmp_path, monkeypatch):
+    """A take at 0.1 s is rendered at 0.1 s, not at a step of the module's; a server found with rendering off has it turned on."""
+    take = write_take(tmp_path, capture={"world_settings": [{"at": "attach", "settings": {"synchronous_mode": True,
+                                                                                            "fixed_delta_seconds": 0.1}}]})
+    rc, carla, out = run_render(tmp_path, take=take, monkeypatch=monkeypatch, start_no_rendering=True)
+    assert rc == 0
+    applied = [c[1] for c in carla.sim.calls if c[0] == "apply_settings"]
+    assert applied[0]["fixed_delta_seconds"] == 0.1 and applied[0]["no_rendering_mode"] is False
+    assert json.loads((out / "frames.json").read_text(encoding="utf-8"))["step_s"] == 0.1
+    assert applied[-1]["no_rendering_mode"] is True, "put back as it was read at the start"
+
+
+def test_a_fixed_step_that_reads_back_off_by_more_than_the_tolerance_is_refused(tmp_path, monkeypatch, capsys):
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, fd_reads=0.06)
+    assert rc == 1
+    _refused_after(carla, out, "fixed_delta_seconds 0.06, not the take's 0.05", capsys)
+
+
+def test_a_fixed_step_that_reads_back_within_the_tolerance_renders(tmp_path, monkeypatch):
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, fd_reads=0.05 + rr.FLOAT_TOL / 2)
+    assert rc == 0
+
+
+def test_the_cameras_mount_at_the_design_views(tmp_path, monkeypatch):
+    """The two mounts as VIEWS sets them, behind and above the car looking down, and at the windscreen looking ahead."""
+    assert rr.VIEWS == {"chase": {"x": -7.0, "y": 0.0, "z": 3.0, "pitch": -12.0},
+                        "front": {"x": 0.6, "y": 0.0, "z": 1.55, "pitch": -2.0}}
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch)
+    assert rc == 0
+    cams = [tr for bp, tr in carla.sim.spawned if bp == rr.CAMERA]
+    assert cams == [[m["x"], m["y"], m["z"], 0.0, m["pitch"], 0.0] for m in rr.VIEWS.values()]
+
+
+def test_the_label_band_is_eleven_rows_at_the_label_s_scale():
+    """The band holds the glyphs' seven rows and two rows of margin above and below, each at the scale: 33 rows at WIDTH."""
+    assert [rr.label_scale(w) for w in (320, 800, 1280)] == [1, 2, 3]
+    assert [rr.band_height(w) for w in (320, 800, 1280)] == [11, 22, 33]
+
+
+def test_the_cleanup_stops_and_destroys_the_cameras_in_reverse_then_the_vehicle_then_ticks_and_puts_the_settings_back(
+        tmp_path, monkeypatch):
+    seen: List[tuple] = []
+    for call in ("stop", "destroy"):
+        orig = getattr(FakeActor, call)
+
+        def wrapped(self: FakeActor, _orig: Any = orig, _call: str = call) -> Any:
+            seen.append((_call, self.attributes.get("role_name") or self.type_id))
+            return _orig(self)
+        monkeypatch.setattr(FakeActor, call, wrapped)
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch)
+    assert rc == 0
+    assert seen == [("stop", "front"), ("destroy", "front"), ("stop", "chase"), ("destroy", "chase"),
+                    ("destroy", rr.ROLE_NAME)], seen
+    names = [c[0] for c in carla.sim.calls]
+    tail = names[len(names) - 1 - names[::-1].index("destroy") + 1:]
+    assert tail == ["tick", "apply_settings"], tail
+
+
+@pytest.mark.parametrize("mode", [0o555, 0o500])
+def test_an_output_folder_this_user_cannot_write_is_refused_before_connecting(tmp_path, capsys, mode):
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes any folder")
+    if sys.platform == "win32":
+        pytest.skip("folder modes do not bind on Windows")
+    take = write_take(tmp_path)
+    out = tmp_path / "frames"
+    out.mkdir()
+    out.chmod(mode)
+    try:
+        carla = make_carla()
+        assert rr.main(["render", "--take", str(take), "--out", str(out)], carla=carla) == 2
+        assert "is not writable by this user" in capsys.readouterr().err and not carla.sim.calls
+    finally:
+        out.chmod(0o755)
+
+
+def test_the_sigterm_handler_found_is_put_back_after_a_render(tmp_path, monkeypatch):
+    def own(signum: int, frame: Any) -> None:
+        pass
+    before = signal.signal(signal.SIGTERM, own)
+    try:
+        rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch)
+        assert rc == 0 and signal.getsignal(signal.SIGTERM) is own
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_a_refusal_after_connecting_names_the_take_and_one_before_names_none(tmp_path, monkeypatch, capsys):
+    rc, carla, out = run_render(tmp_path, monkeypatch=monkeypatch, server_version="0.10.0")
+    assert rc == 1 and last_json_line(capsys.readouterr().out)["take"] == NAME
+    (tmp_path / "x").mkdir()
+    rc, carla, out = run_render(tmp_path / "x", monkeypatch=monkeypatch, extra=("--host", "203.0.113.5"))
+    assert rc == 2 and last_json_line(capsys.readouterr().out)["take"] is None
+
+
+@pytest.mark.parametrize("case", ["capture-not-json", "steps-not-json"])
+def test_a_take_file_that_is_not_json_is_refused_with_2(tmp_path, capsys, case):
+    take = write_take(tmp_path)
+    (take / ("capture.json" if case == "capture-not-json" else "steps.jsonl")).write_text("{not json\n", encoding="ascii")
+    resum(take)
+    out = tmp_path / "frames"
+    out.mkdir()
+    carla = make_carla()
+    assert rr.main(["render", "--take", str(take), "--out", str(out)], carla=carla) == 2
+    v = last_json_line(capsys.readouterr().out)
+    assert v["verdict"] == "refused" and not carla.sim.calls and list(out.iterdir()) == []
+
+
+def test_take_sums_in_another_order_or_with_a_short_digest_are_refused(tmp_path, capsys):
+    take = write_take(tmp_path)
+    lines = (take / "take.sha256").read_text(encoding="ascii").splitlines()
+    (take / "take.sha256").write_text("\n".join(reversed(lines)) + "\n", encoding="ascii")
+    _refused_before(tmp_path, capsys, take, "not follow10.py's")
+    take = write_take(tmp_path / "short")
+    lines = (take / "take.sha256").read_text(encoding="ascii").splitlines()
+    (take / "take.sha256").write_text("\n".join([lines[0][1:]] + lines[1:]) + "\n", encoding="ascii")
+    _refused_before(tmp_path / "short", capsys, take, "not in sha256sum form")
 
 
 # =================================================================================================================

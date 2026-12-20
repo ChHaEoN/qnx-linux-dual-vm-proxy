@@ -1,0 +1,1 @@
+HalPropValue{Property ID: EV_BATTERY_DISPLAY_UNITS(0x11400603), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, Status: AVAILABLE(0x0), Value: KILOWATT_HOUR(0x65)}

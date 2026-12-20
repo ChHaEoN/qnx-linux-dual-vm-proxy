@@ -1,0 +1,1 @@
+HalPropValue{Property ID: PERF_VEHICLE_SPEED_DISPLAY(0x11600208), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, Status: AVAILABLE(0x0), Value: 0.0 METER_PER_SEC}

@@ -28,16 +28,16 @@ counters. JSON therefore separates strings from numbers:
   other    text files through the redactor as they are; *.so and the
            .run-start marker are not published.
 
-A VSS RECORD (plan Phase 3 WP3i) is a
-REC with a top-level vss-* directory, or ota-drill (run-ota-drill.sh's, SDV
-Phase 6 WP6), or aw-setup or aw-suite (run-aw-setup.sh's and run-aw-suite.sh's,
-SDV Phase 8 WP6 9.2), or aw-g1 (run-aw-g1.sh's, SDV Phase 8 WP8), which only
-the harness phase's vss harnesses make. For it:
+A VSS RECORD is a REC with a top-level vss-* directory, or ota-drill
+(run-ota-drill.sh's), or aw-setup or aw-suite (run-aw-setup.sh's and
+run-aw-suite.sh's), or aw-g1 (run-aw-g1.sh's), or gate-setup
+(run-gate-setup.sh's), which only the harness phase's vss harnesses make.
+For it:
 
   - the evidence is a vss stem whose status file's last status= line is DONE
     and that has its own result file (raw/setup.json, raw/suite.json,
     ota-drill's raw/drill.json, aw-setup's raw/setup.json, aw-suite's
-    raw/suite.json, aw-g1's raw/g1.json); or one
+    raw/suite.json, aw-g1's raw/g1.json, gate-setup's raw/setup.json); or one
     whose last line is TIMEOUT or FAILED, with or without a result file: a stem
     that stopped before its end is packed as it stands, for its diagnostics,
     marked by that line and in this report, a missing result file noted; or one
@@ -155,10 +155,11 @@ def ran_sets(skip=()):
 
 
 # --- a vss record (plan Phase 3 WP3i) ------------------------------------------------------------
-VSS_STEM = re.compile(r"^(vss-[A-Za-z0-9._-]+|ota-drill|aw-setup|aw-suite|aw-g1)$")
+VSS_STEM = re.compile(r"^(vss-[A-Za-z0-9._-]+|ota-drill|aw-setup|aw-suite|aw-g1|gate-setup)$")
 # A stem's own result file under raw/: a vss harness's is named after its stem (setup.json, suite.json), run-ota-drill.sh's
 # is drill.json (SDV Phase 6 WP6), and the aw harnesses' are setup.json and suite.json (SDV Phase 8 WP6 9.2).
-RESULT_FILE = {"ota-drill": "drill.json", "aw-setup": "setup.json", "aw-suite": "suite.json", "aw-g1": "g1.json"}
+RESULT_FILE = {"ota-drill": "drill.json", "aw-setup": "setup.json", "aw-suite": "suite.json", "aw-g1": "g1.json",
+               "gate-setup": "setup.json"}
 # Every path a vss record publishes, relative to REC, one fnmatch pattern per path component
 # (each stem's detach.log is the detached runner's own output). "*" never crosses a "/".
 VSS_WHITELIST = (
@@ -175,6 +176,11 @@ VSS_WHITELIST = (
     "ota-drill/host-before.txt", "ota-drill/host-after.txt", "ota-drill/run.log", "ota-drill/status",
     "ota-drill/raw/drill.json", "ota-drill/raw/drill-result.json", "ota-drill/raw/ota-lite.jsonl", "ota-drill/raw/state.json",
     "ota-drill/raw/status*.json", "ota-drill/raw/manifest.json", "ota-drill/raw/venv.txt",
+    # The cloud gate's record (drill.py gate's, GATE=1) and run-gate-setup.sh's stem: its run.log, status,
+    # host-before.txt and host-after.txt and its record, the files run-vss-setup.sh's no-guest steps leave in raw/
+    "ota-drill/raw/gate.json",
+    "gate-setup/host-before.txt", "gate-setup/host-after.txt", "gate-setup/run.log", "gate-setup/status",
+    "gate-setup/raw/setup.json", "gate-setup/raw/docker-facts.txt", "gate-setup/raw/apt.log", "gate-setup/raw/venv.txt",
     # run-aw-setup.sh and run-aw-suite.sh (SDV Phase 8 WP6 9.2): each stem's run.log, status,
     # host-before.txt and host-after.txt (the host check in both), and its record; never its detach.log, never a ROS
     # log directory, a bag directory or ~/.ros

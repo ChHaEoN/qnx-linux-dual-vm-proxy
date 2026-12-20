@@ -29,6 +29,15 @@
  *     fresh) the needle is put at the speed at once; while the speed is not fresh, or under NO DATA, it is hidden and
  *     needle_kmh10 is 0.
  *   - A call with an earlier now_ms than one before is taken at the latest now_ms seen.
+ *   - The feed v2. A datagram of exactly CL_FEED2_BYTES that begins QCF2 goes through cl_feed2_decode and
+ *     cl_state_from_feed2; any other goes v1's way above, so a QCF2 datagram of another length is v1's length or magic
+ *     drop. One seq, one order rule and one restart rule hold for both versions, and an order drop of either is counted
+ *     in drops[CL_DROP_ORDER]. A v2 drop is counted in drops2[CL_DROP2_*] under the first rule it breaks, never in
+ *     drops, and is no datagram in the same way. An extension slot (cl_state.h's CL_XSLOT_*), fast or slow, keeps
+ *     CL_STALE_MS as a periodic slot does, since every accepted datagram refreshes what it carries.
+ *   - The age of the last accepted datagram and of the last rejected one, for the screen that says a connection is
+ *     lost or its data refused: cl_step_since_accepted and cl_step_since_rejected. Every datagram not accepted is
+ *     rejected, an order drop included.
  *
  * Plain C99, integers only. No socket, clock or Screen call here: those are the back ends' (cluster_sim.c,
  * qnx_cluster.c).
@@ -52,6 +61,16 @@
 #define CL_STEP_DROPS (CL_DROP_COUNT + 1)
 
 /*
+ * What cl_feed_step returns for every v2 drop, whichever rule: the CL_DROP_* number that says "of a version that is not
+ * taken", so a caller that indexes a name table of CL_STEP_DROPS by a result stays inside it. drops2 has the rule; this
+ * one's drops[] does not move.
+ */
+#define CL_STEP_DROP2 CL_DROP_VERSION
+
+/* cl_step_since_accepted and cl_step_since_rejected with no such datagram yet. */
+#define CL_STEP_NEVER UINT64_MAX
+
+/*
  * The step's context, which the caller owns: cl_step_init sets it up, and a cl_step zeroed by memset is the same.
  * The caller reads state (what the renderer draws) and the counters, and writes none of it; the fields after them
  * are the step's own.
@@ -61,6 +80,7 @@ typedef struct cl_step {
 	uint64_t accepted;			/* datagrams accepted, restarts included */
 	uint64_t restarts;			/* accepted by the RESTART_MS exception */
 	uint64_t drops[CL_STEP_DROPS];		/* by CL_DROP_* and CL_DROP_ORDER; drops[CL_FEED_OK] stays 0 */
+	uint64_t drops2[CL_DROP2_COUNT];	/* v2's, by CL_DROP2_*; its length and magic stay 0 (v1's drops) */
 
 	uint64_t now_ms;			/* the latest now_ms seen */
 	uint64_t last_ms;			/* when the last datagram was accepted */
@@ -71,6 +91,11 @@ typedef struct cl_step {
 	uint8_t last_present[CL_SLOT_COUNT];	/* the slot was present in the last accepted datagram */
 	uint8_t have_last;			/* a datagram was accepted */
 	cl_state held;				/* each slot's value as last present, in its cl_state field */
+	uint64_t xrefresh_ms[CL_XSLOT_COUNT];	/* refresh_ms, refreshed and last_present of the extension slots */
+	uint8_t xrefreshed[CL_XSLOT_COUNT];
+	uint8_t xlast_present[CL_XSLOT_COUNT];
+	uint8_t have_rejected;			/* a datagram was rejected */
+	uint64_t rejected_ms;			/* when the last one was */
 } cl_step;
 
 /* Set ctx up: nothing accepted, every counter 0, the state NO DATA. */
@@ -78,11 +103,19 @@ void cl_step_init(cl_step *ctx);
 
 /*
  * Bring the state to now_ms, then take the len bytes at buf (buf may be NULL when len is 0) as one datagram. Returns
- * CL_FEED_OK when it is accepted, or the drop counted: the first cl_feed_decode rule it breaks, or CL_DROP_ORDER.
+ * CL_FEED_OK when it is accepted, or the drop counted: the first cl_feed_decode rule it breaks, CL_DROP_ORDER, or
+ * CL_STEP_DROP2 for a v2 datagram that breaks a cl_feed2_decode rule. Every result is below CL_STEP_DROPS.
  */
 int cl_feed_step(cl_step *ctx, uint64_t now_ms, const unsigned char *buf, size_t len);
 
 /* Bring the state to now_ms with no datagram: the needle eased, the stale and NO DATA rules applied. */
 void cl_tick(cl_step *ctx, uint64_t now_ms);
+
+/*
+ * The ms from the last accepted datagram, or the last rejected one, to the latest now_ms the step has seen;
+ * CL_STEP_NEVER when there was none.
+ */
+uint64_t cl_step_since_accepted(const cl_step *ctx);
+uint64_t cl_step_since_rejected(const cl_step *ctx);
 
 #endif /* CL_STEP_H */

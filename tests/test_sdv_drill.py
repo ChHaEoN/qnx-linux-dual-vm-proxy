@@ -24,7 +24,19 @@ What it holds (the OTA drill contract sections 2.1 to 2.3 and 3, and section 3's
     or unanswered on every host alike included;
   * `build_drill.py`: v2's edit of exactly two constants on a staged copy (missing or doubled old text refused), v3's
     config differing from v2's in the entrypoint alone with no layer, an index refused, the build's and the save's argv,
-    the pins file, the amd64 store IDs, and the v1 arm64 pin held equal to images.json's.
+    the pins file, the amd64 store IDs, and the v1 arm64 pin held equal to images.json's;
+  * hazard v2's release image 2.0.0: with three pins the manifest and the save byte for byte as with three versions
+    alone; with 2.0.0 pinned one more app entry, a save of four and check_save taking exactly four; its staged copy
+    hazard_v2's own, byte for byte, staged outside the repo only; its build on v1 (one layer, label 2.0.0, scanned) and
+    its pin's base v1's pair; edit_v2 counting its lines as hazard_v2 does;
+  * the hazard check and the gate record: `run --hazard-check` adds step 7 (image v1) and step 8 (image
+    2.0.0) after the six, each held until the looped replay has played through once in full, reads the light from the
+    mock provider's own log (its 'Feeding' lines since the step began, the log clean) and the app's IsHazardRequested
+    (its decisions and heartbeats), and records `hazard` ok only when v1 wrote no True and 2.0.0 wrote True then False;
+    without the flag the run is as before; `compare` compares steps 1 to 6 only; `gate` writes an sdv-ota-gate/1 record,
+    PASS only for a run whose verdict and hazard verdict are ok and whose step 8 applied the given image_id, the pins'
+    2.0.0 config digest, checked against release.gate_record_problems and never written over; a PASS that
+    sign_release.py's sign accepts (the release statement fixtures as the pattern, a key made in pytest's tmp dir only).
 
 Every digest, date, account id and host here is a documentation value. Does not demonstrate: anything on a real stack,
 updater, Docker or host; that v2's change shows on the bus or in the twin; any timing.
@@ -32,6 +44,7 @@ updater, Docker or host; that v2's change shows on the bus or in the twin; any t
 from __future__ import annotations
 
 import ast
+import datetime
 import difflib
 import hashlib
 import importlib
@@ -39,11 +52,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tarfile
+import types
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -57,6 +72,7 @@ CONNECTOR_DIR = REPO / "sdv" / "connector"
 STACK_FILE = REPO / "sdv" / "stack" / "stack.py"
 IMAGES_FILE = REPO / "sdv" / "stack" / "images.json"
 HAZARD_FILE = REPO / "sdv" / "apps" / "hard-brake-hazard" / "hazard.py"
+HAZARD_V2_FILE = REPO / "sdv" / "apps" / "hard-brake-hazard" / "hazard_v2.py"
 OTA_LITE = OTA_DIR / "ota_lite.py"
 FIX = HERE / "fixtures" / "drill"
 STORE_IDS = FIX / "store-ids-amd64.json"
@@ -70,6 +86,8 @@ APP = "hard-brake-hazard"
 BRIDGE = "vss-claim-bridge"
 SCENARIO = "20990101-sigsim-42"
 VERSIONS = ("1.0.0", "1.1.0", "1.2.0")
+RELEASE = "2.0.0"                     # hazard v2's release image: pinned beside the three, never one of the six steps
+WRITTEN = "2099-01-01"                # the manifest's `written`, held fixed where its bytes are compared
 SUDO = ["fakesudo", "-n"]
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 # spec-2 section 2.2's table: n, asks, app_version, scenario, result, the log's refusal step, a rollback event came
@@ -86,8 +104,9 @@ USAGE = (
     "[--pins FILE] [--store-ids FILE] [--tar FILE] [--recording DIR]",
     "drill.py run      --manifest FILE --state DIR --record DIR --stack-run DIR --sim-python PY --ota-python PY",
     "[--via spool|twin] [--cpuset LIST] [--registry-file F] [--docker-config D] [--home D]",
-    "[--spool-dir D] [--status-dir D] [--sudo PREFIX] [--docker PREFIX] [--step-timeout-s N]",
+    "[--spool-dir D] [--status-dir D] [--sudo PREFIX] [--docker PREFIX] [--step-timeout-s N] [--hazard-check]",
     "drill.py compare  --host ROLE=DIR [--host ROLE=DIR ...] --out DIR",
+    "drill.py gate     --result R --record NAME --run-id ID --image-id ID --out FILE",
 )
 
 
@@ -131,6 +150,23 @@ def ota() -> Any:
 @pytest.fixture(scope="module")
 def spool() -> Any:
     return _import(CONNECTOR_DIR, "spool")
+
+
+@pytest.fixture(scope="module")
+def hv2() -> Any:
+    """sdv/apps/hard-brake-hazard/hazard_v2.py, read where the app keeps it under a name of its own (never put in
+    sys.modules, so test_sdv_hazard_v2.py's import of it is untouched). Only edited_source and EDITS are used here: its
+    stage() is never called by a test."""
+    spec = importlib.util.spec_from_file_location("hazard_v2_seen_by_the_drill_tests", str(HAZARD_V2_FILE))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = saved
+    return mod
 
 
 # --- images: what a docker save holds ------------------------------------------------------------------------------
@@ -177,6 +213,14 @@ def drill_set(arch: str = "arm64") -> Dict[str, Img]:
     top = base + [("%s v2 hazard layer" % arch).encode()]
     return {"1.0.0": synth(arch, base, "1.0.0"), "1.1.0": synth(arch, top, "1.1.0"),
             "1.2.0": synth(arch, top, "1.1.0", ("python", "-c", "raise SystemExit(3)"))}
+
+
+def drill_set4(arch: str = "arm64") -> Dict[str, Img]:
+    """drill_set's three and hazard v2's release image 2.0.0: v1 plus one layer of its own (not v2's)."""
+    imgs = drill_set(arch)
+    base = list(imgs["1.0.0"].layers)
+    imgs[RELEASE] = synth(arch, base + [("%s 2.0.0 hazard layer" % arch).encode()], RELEASE)
+    return imgs
 
 
 def _add(tf: tarfile.TarFile, name: str, data: bytes) -> None:
@@ -247,6 +291,9 @@ def write_pins(path: Path, imgs: Dict[str, Img], ecr: Optional[Dict[str, str]] =
                   "base": {"id": v1.id, "config_digest": v1.config_digest}},
         "1.2.0": {"id": v3.id, "config_digest": v3.config_digest, "tag": "sdv-drill/hard-brake-hazard:1.2.0-arm64",
                   "base": {"id": v2.id, "config_digest": v2.config_digest}}}}
+    if RELEASE in imgs:
+        doc["arm64"][RELEASE] = {"id": imgs[RELEASE].id, "config_digest": imgs[RELEASE].config_digest,
+                                 "tag": "sdv-drill/hard-brake-hazard:2.0.0-arm64", "base": {"id": v1.id, "config_digest": v1.config_digest}}
     for v, digest in (ecr or {}).items():
         doc["arm64"][v]["ecr_manifest_digest"] = digest
     path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
@@ -299,7 +346,7 @@ def bridge_pin_arm64() -> Dict[str, str]:
 
 # --- the command lines -----------------------------------------------------------------------------------------------
 
-def test_the_usage_block_holds_the_three_command_lines_word_for_word(dr: Any) -> None:
+def test_the_usage_block_holds_the_four_command_lines_word_for_word(dr: Any) -> None:
     doc = " ".join((dr.__doc__ or "").split())
     for line in USAGE:
         assert " ".join(line.split()) in doc, line
@@ -309,8 +356,9 @@ def test_the_usage_block_holds_the_three_command_lines_word_for_word(dr: Any) ->
     ("manifest", ["--host-role", "--arch", "--transport", "--stack-run", "--out"], ["--pins", "--store-ids", "--tar", "--recording"]),
     ("run", ["--manifest", "--state", "--record", "--stack-run", "--sim-python", "--ota-python"],
      ["--via", "--cpuset", "--registry-file", "--docker-config", "--home", "--spool-dir", "--status-dir", "--sudo", "--docker",
-      "--step-timeout-s"]),
+      "--step-timeout-s", "--hazard-check"]),
     ("compare", ["--host", "--out"], []),
+    ("gate", ["--result", "--record", "--run-id", "--image-id", "--out"], []),
 ])
 def test_each_command_takes_exactly_its_options(dr: Any, cmd: str, needed: List[str], optional: List[str]) -> None:
     sub = dr.build_parser()._subparsers._group_actions[0].choices[cmd]
@@ -660,6 +708,204 @@ def test_a_recording_directory_that_matches_is_taken(dr: Any, tmp_path: Path) ->
     assert dr.main(argv + ["--recording", str(rec)]) == 0 and out.exists()
 
 
+# --- manifest and save: hazard v2's release image 2.0.0 beside the three ---------------------------------
+
+RELEASE_AMD64 = {"store_id": "sha256:" + "2a" * 32, "config_digest": "sha256:" + "2b" * 32}    # documentation digests
+
+
+def store_ids_with_release(tmp_path: Path) -> Path:
+    """The fixture's amd64 store IDs file with 2.0.0's pair added, as build_drill.py build --arch amd64 now writes it."""
+    doc = json.loads(STORE_IDS.read_text(encoding="utf-8"))
+    doc["images"][RELEASE] = dict(RELEASE_AMD64)
+    p = tmp_path / "store-ids-amd64-with-2.0.0.json"
+    p.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    return p
+
+
+def todays_manifest(host_role: str, arch: str, transport: str, sr: Path, apps: Dict[str, Tuple[str, str]],
+                    bridge: Tuple[str, str], tars: Optional[Dict[str, Path]] = None) -> bytes:
+    """The bytes `drill.py manifest` wrote for three versions alone, rebuilt here field by
+    field in its key order: apps maps each version to (config digest, store ID), bridge is (config digest, store ID)."""
+    log, own = sr / "in" / "sigsim.log", sr / "ownership.json"
+    owned = json.loads(own.read_text(encoding="utf-8"))
+    comps: List[Dict[str, Any]] = []
+    for v, (cd, sid) in apps.items():
+        if transport == "local-build":
+            pull: Dict[str, Any] = {"via": "local-build", "store_id": sid}
+        elif transport == "tar":
+            assert tars is not None
+            pull = {"via": "tar", "tar_path": str(tars[v]), "tar_sha256": "sha256:" + _sha(tars[v].read_bytes())}
+        else:
+            pull = {"via": "ecr", "ref": "<registry>/sdv-twin/hard-brake-hazard@" + sid, "manifest_digest": sid}
+        comps.append({"name": APP, "class": "app", "form": "container", "image_id": cd, "pull": pull, "app_version": v,
+                      "allowed_scenarios": [SCENARIO], "added": WRITTEN})
+    comps.append({"name": BRIDGE, "class": "platform", "form": "container", "image_id": bridge[0],
+                  "pull": {"via": "local-build", "store_id": bridge[1]}, "added": WRITTEN})
+    scn = {"name": owned["scenario"],
+           "recording": {"path": str(log), "sha256": "sha256:" + _sha(log.read_bytes()), "format": owned["recording"]["format"]},
+           "source": owned.get("source"), "profile_id": owned.get("profile_id"),
+           "ownership": {"file": str(own), "sha256": "sha256:" + _sha(own.read_bytes())}}
+    doc = {"manifest_version": 1, "host_role": host_role, "arch": arch, "written": WRITTEN, "components": comps, "scenarios": [scn]}
+    return (json.dumps(doc, indent=1) + "\n").encode("utf-8")
+
+
+@pytest.mark.parametrize("arch, transport", [("arm64", "local-build"), ("arm64", "tar"), ("arm64", "ecr"), ("amd64", "local-build")])
+def test_three_pins_give_todays_manifest_byte_for_byte(dr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str,
+                                                       transport: str) -> None:
+    """With no 2.0.0 among the pins (or the store IDs) the manifest is the one drill.py writes for three versions, byte for
+    byte, and tar transport splits exactly the three tars."""
+    monkeypatch.setattr(dr, "today", lambda: WRITTEN)
+    role = {"amd64": "pc", "ecr": "orin"}.get(arch if arch == "amd64" else transport, "a1-metal")
+    sr = stack_run(tmp_path, role)
+    imgs = drill_set()
+    argv, out = manifest_argv(tmp_path, role, arch, transport, sr, imgs)
+    assert dr.main(argv) == 0
+    if arch == "arm64":
+        apps = {v: (imgs[v].config_digest, imgs[v].id) for v in VERSIONS}
+        b = bridge_pin_arm64()
+        bridge = (b["config_digest"], b["id"])
+    else:
+        ids = json.loads(STORE_IDS.read_text(encoding="utf-8"))
+        apps = {v: (ids["images"][v]["config_digest"], ids["images"][v]["store_id"]) for v in VERSIONS}
+        bridge = (ids["bridge"]["config_digest"], ids["bridge"]["store_id"])
+    tars = {v: out.parent / "drill-tars" / ("%s-%s-arm64.tar" % (APP, v)) for v in VERSIONS} if transport == "tar" else None
+    assert out.read_bytes() == todays_manifest(role, arch, transport, sr, apps, bridge, tars)
+    if transport == "tar":
+        names = sorted(p.name for p in (out.parent / "drill-tars").iterdir())
+        assert names == sorted(p.name for p in tars.values())  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("arch, transport", [("arm64", "local-build"), ("arm64", "tar"), ("arm64", "ecr"), ("amd64", "local-build")])
+def test_four_pins_add_the_release_entry_and_change_nothing_else(dr: Any, ota: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 arch: str, transport: str) -> None:
+    """With 2.0.0 among the pins (arm64) or the store IDs (amd64) the manifest gains one app entry, 2.0.0, allowed the
+    stack run's one scenario, pulled like the three; without that entry it is the three-version manifest byte for
+    byte. The updater's own check takes it."""
+    monkeypatch.setattr(dr, "today", lambda: WRITTEN)
+    role = {"amd64": "pc", "ecr": "orin"}.get(arch if arch == "amd64" else transport, "a1-metal")
+    sr = stack_run(tmp_path, role)
+    imgs = drill_set4()
+    argv, out = manifest_argv(tmp_path, role, arch, transport, sr, imgs)
+    if arch == "amd64":
+        argv[argv.index("--store-ids") + 1] = str(store_ids_with_release(tmp_path))
+    assert dr.main(argv) == 0
+    m = json.loads(out.read_text(encoding="utf-8"))
+    assert updater_check(out, role, arch) == 0
+    apps = [c for c in m["components"] if c["class"] == "app"]
+    assert [c["app_version"] for c in apps] == list(VERSIONS) + [RELEASE]
+    rel = apps[-1]
+    want_cd, want_sid = (imgs[RELEASE].config_digest, imgs[RELEASE].id) if arch == "arm64" else \
+        (RELEASE_AMD64["config_digest"], RELEASE_AMD64["store_id"])
+    assert (rel["name"], rel["class"], rel["form"], rel["image_id"]) == (APP, "app", "container", want_cd)
+    assert rel["allowed_scenarios"] == [SCENARIO] and rel["added"] == WRITTEN
+    if transport == "local-build":
+        assert rel["pull"] == {"via": "local-build", "store_id": want_sid}
+    elif transport == "ecr":
+        assert rel["pull"] == {"via": "ecr", "ref": "<registry>/sdv-twin/hard-brake-hazard@" + want_sid, "manifest_digest": want_sid}
+    else:
+        part = Path(rel["pull"]["tar_path"])
+        assert part == out.parent / "drill-tars" / ("%s-2.0.0-arm64.tar" % APP)
+        assert ota[2].tar_manifest_digest(part) == imgs[RELEASE].id and rel["pull"]["tar_sha256"] == "sha256:" + _sha(part.read_bytes())
+        assert len(list((out.parent / "drill-tars").iterdir())) == 4
+    # the rest is the three-version manifest, byte for byte
+    m["components"] = [c for c in m["components"] if c.get("app_version") != RELEASE]
+    if arch == "arm64":
+        three = {v: (imgs[v].config_digest, imgs[v].id) for v in VERSIONS}
+        b = bridge_pin_arm64()
+        bridge = (b["config_digest"], b["id"])
+    else:
+        ids = json.loads(STORE_IDS.read_text(encoding="utf-8"))
+        three = {v: (ids["images"][v]["config_digest"], ids["images"][v]["store_id"]) for v in VERSIONS}
+        bridge = (ids["bridge"]["config_digest"], ids["bridge"]["store_id"])
+    tars = {v: out.parent / "drill-tars" / ("%s-%s-arm64.tar" % (APP, v)) for v in VERSIONS} if transport == "tar" else None
+    assert (json.dumps(m, indent=1) + "\n").encode("utf-8") == todays_manifest(role, arch, transport, sr, three, bridge, tars)
+
+
+def test_the_release_pins_registry_digest_is_its_ecr_pull(dr: Any, tmp_path: Path) -> None:
+    """2.0.0 follows the pins' one rule for ecr_manifest_digest (build_drill.py writes none; it is added by hand
+    after the push): the ecr pull's digest when it stands, the store ID otherwise."""
+    sr = stack_run(tmp_path, "orin")
+    imgs = drill_set4()
+    argv, out = manifest_argv(tmp_path, "orin", "arm64", "ecr", sr, imgs)
+    pushed = "sha256:" + _sha(b"the registry's manifest of 2.0.0")
+    write_pins(tmp_path / "pins.json", imgs, {RELEASE: pushed})
+    assert dr.main(argv) == 0
+    rel = [c for c in json.loads(out.read_text(encoding="utf-8"))["components"] if c.get("app_version") == RELEASE]
+    assert [c["pull"] for c in rel] == [{"via": "ecr", "ref": "<registry>/sdv-twin/hard-brake-hazard@" + pushed, "manifest_digest": pushed}]
+
+
+@pytest.mark.parametrize("case", ["release-id-is-v1s", "release-config-is-v2s", "release-not-a-pair", "release-null",
+                                  "release-ecr-is-v1s-id", "tar-without-the-release", "tar-release-exists",
+                                  "amd64-release-id-is-v1s", "amd64-release-null"])
+def test_manifest_refuses_a_release_pin_that_is_not_its_own_and_writes_nothing(dr: Any, tmp_path: Path, case: str) -> None:
+    arch, transport, role = ("amd64", "local-build", "pc") if case.startswith("amd64") else ("arm64", "local-build", "a1-metal")
+    if case.startswith("tar-"):
+        transport = "tar"
+    if case == "release-ecr-is-v1s-id":
+        transport = "ecr"
+    sr = stack_run(tmp_path, role)
+    imgs = drill_set4()
+    argv, out = manifest_argv(tmp_path, role, arch, transport, sr, imgs)
+    pins = tmp_path / "pins.json"
+    if arch == "arm64":
+        doc = json.loads(pins.read_text(encoding="utf-8"))
+        rel = doc["arm64"][RELEASE]
+        if case == "release-id-is-v1s":
+            rel["id"] = doc["arm64"]["1.0.0"]["id"]
+        elif case == "release-config-is-v2s":
+            rel["config_digest"] = doc["arm64"]["1.1.0"]["config_digest"]
+        elif case == "release-not-a-pair":
+            rel["config_digest"] = "sha256:" + "z" * 64
+        elif case == "release-null":
+            doc["arm64"][RELEASE] = None
+        elif case == "release-ecr-is-v1s-id":
+            rel["ecr_manifest_digest"] = doc["arm64"]["1.0.0"]["id"]
+        pins.write_text(json.dumps(doc), encoding="utf-8")
+    else:
+        ids = json.loads(store_ids_with_release(tmp_path).read_text(encoding="utf-8"))
+        if case == "amd64-release-null":
+            ids["images"][RELEASE] = None                  # a null 2.0.0 is not an absent one
+        else:
+            ids["images"][RELEASE]["store_id"] = ids["images"]["1.0.0"]["store_id"]
+        (tmp_path / "ids.json").write_text(json.dumps(ids), encoding="utf-8")
+        argv[argv.index("--store-ids") + 1] = str(tmp_path / "ids.json")
+    held: List[Path] = []
+    if case == "tar-without-the-release":
+        save_tar(tmp_path / "in" / "sdv-drill.tar", [imgs[v] for v in VERSIONS])        # the save of the three alone
+    elif case == "tar-release-exists":
+        d = out.parent / "drill-tars"
+        d.mkdir()
+        held = [d / ("%s-2.0.0-arm64.tar" % APP)]
+        held[0].write_bytes(b"an earlier session's tar of 2.0.0")
+    assert dr.main(argv) == 2
+    assert not out.exists()
+    tars = out.parent / "drill-tars"
+    assert sorted(tars.iterdir() if tars.exists() else []) == held
+    if held:
+        assert held[0].read_bytes() == b"an earlier session's tar of 2.0.0"
+
+
+def test_check_save_takes_the_four_when_the_pins_hold_2_0_0_and_never_fewer_or_more(dr: Any, tmp_path: Path) -> None:
+    imgs = drill_set4()
+    four = dr.read_pins(write_pins(tmp_path / "pins4.json", imgs))
+    assert list(four) == list(VERSIONS) + [RELEASE]
+    assert four[RELEASE] == {"id": imgs[RELEASE].id, "config_digest": imgs[RELEASE].config_digest}
+    three = dr.read_pins(write_pins(tmp_path / "pins3.json", drill_set()))
+    assert list(three) == list(VERSIONS)
+    save_tar(tmp_path / "four.tar", imgs.values())
+    save_tar(tmp_path / "three.tar", [imgs[v] for v in VERSIONS])
+    with dr.OciTar(tmp_path / "four.tar") as t:
+        proved = dr.check_save(t, four, "arm64")
+    assert {v: proved[v][2] for v in proved} == {v: imgs[v].config_digest for v in list(VERSIONS) + [RELEASE]}
+    with dr.OciTar(tmp_path / "three.tar") as t:
+        assert sorted(dr.check_save(t, three, "arm64")) == sorted(VERSIONS)
+        with pytest.raises(dr.DrillError, match="the pins' four"):
+            dr.check_save(t, four, "arm64")                         # a save of three is not the four pins
+    with dr.OciTar(tmp_path / "four.tar") as t:
+        with pytest.raises(dr.DrillError, match="the pins' three"):
+            dr.check_save(t, three, "arm64")                        # nor a save of four the three
+
+
 # --- run: the world the drill runs against -------------------------------------------------------------------------
 
 class Done(NamedTuple):
@@ -728,6 +974,7 @@ class FakeUpdater:
             else:
                 self.log("start", image_id=img, exit=0)
                 self.current = img
+                self.w.app_started(img, e["app_version"])
         else:
             self.log("refused", step="8", reason="a scenario request with no twin-control marker")
             result = "refused"
@@ -752,7 +999,7 @@ class FakeProc:
         self.w, self.cmd, self.polls = w, cmd, 0
         self.returncode: Optional[int] = None
         self.args = cmd
-        k = len(w.procs)                                  # this start's index: its exit status is player_rcs[k], or 0
+        self.k = k = len(w.procs)                         # this start's index: its exit status is player_rcs[k], or 0
         self.rc = w.player_rcs[k] if k < len(w.player_rcs) else 0
 
     def poll(self) -> Optional[int]:
@@ -760,6 +1007,8 @@ class FakeProc:
             self.polls += 1
             if self.polls >= self.w.player_exit_after:
                 self.returncode = self.rc
+                if self.rc == 0:
+                    self.w.play_ended(self.k)             # a whole play: what the app did during it reaches the logs
         return self.returncode
 
     def terminate(self) -> None:
@@ -819,6 +1068,19 @@ class World:
         self.twin = False
         self.twin_lag = 2
         self.twin_seen: Dict[int, int] = {}
+        self.lights: Dict[str, List[bool]] = {}           # the mock's writes of the light once that version runs ('Feeding')
+        self.requested: Dict[str, List[bool]] = {}        # the app's decisions (IsHazardRequested) once that version runs
+        self.mock_extra: Dict[str, List[str]] = {}        # further lines the mock logs once that version runs
+        self.heartbeat_image: Optional[str] = None        # the image_id the app's heartbeats name (default: the one started)
+        self.logs_rc = 0                                  # docker logs' exit status
+        self.stamps = 0
+        self.mock_lines: List[str] = []                   # the mock provider's `docker logs -t` lines (its stderr)
+        self.mock_line("INFO:mock_service:Feeding 'Vehicle.Body.Lights.Hazard.IsSignaling' with value False")   # its start
+        self.app_log = ""                                 # `docker logs sdv-ota-app`: the running app container's records
+        self.queued: List[Tuple[int, List[str], str]] = []    # per app start: (players started before it, mock lines, app log)
+        self.mock_reads = 0                               # `docker logs -t` reads of the mock so far
+        self.mock_late: Dict[int, List[str]] = {}         # lines the mock writes just before its k-th read (1-based)
+        self.mock_read_rc: Dict[int, int] = {}            # the k-th read's exit status, where it is not logs_rc
         self.marker = tmp_path / "twin-control"
         monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(self.marker))
         monkeypatch.delenv("REPO_COMMIT", raising=False)
@@ -865,6 +1127,13 @@ class World:
                 return Done(0, "".join(n + "\n" for n in self.stack_names) if self.stack_up and mine else "", "")
             if any(a.startswith("name=") for a in cmd):
                 return Done(0, "sdv-ota-app\n" if self.ota_app else "", "")
+        if cmd == ["docker", "logs", "-t", "sdv-stack-mock-provider"]:
+            self.mock_reads += 1
+            for body in self.mock_late.get(self.mock_reads, []):
+                self.mock_line(body)
+            return Done(self.mock_read_rc.get(self.mock_reads, self.logs_rc), "", "".join(line + "\n" for line in self.mock_lines))
+        if cmd == ["docker", "logs", "sdv-ota-app"]:
+            return Done(self.logs_rc, self.app_log, "")
         if cmd[:3] == [self.ota_py, "-B", str(OTA_LITE)]:
             sub = cmd[3:]
             if sub[:2] == ["unit", "start"]:
@@ -881,6 +1150,47 @@ class World:
                 return Done(0, "ota-lite teardown: 0 container(s) labelled sdv.ota.app removed, 0 left\n", "")
         self.unexpected.append(cmd)
         return Done(127, "", "not a call this stand-in knows")
+
+    def mock_line(self, body: str) -> None:
+        """One line of the mock's log as `docker logs -t` gives it: dockerd's stamp (trailing zeros cut, as docker cuts
+        them) and the body."""
+        k = self.stamps
+        self.stamps += 1
+        self.mock_lines.append("2099-01-01T%02d:%02d:%02d.%sZ %s" % (k // 3600, k // 60 % 60, k % 60, ("5", "25", "125")[k % 3], body))
+
+    def app_started(self, img: str, version: str) -> None:
+        """The updater started `version` (image `img`): the app container's log is the new container's first heartbeat.
+        What that version does under the replay (the mock's writes of its lights and its further lines, and the app's
+        decisions, each followed by a heartbeat that publishes it) is queued, and reaches the two logs only when a play
+        that started after this start ends with exit 0 (play_ended): the replay's braking comes within a whole play."""
+        bodies = ["INFO:mock_service:Feeding 'Vehicle.Body.Lights.Hazard.IsSignaling' with value %s" % value
+                  for value in self.lights.get(version, [])] + list(self.mock_extra.get(version, []))
+        named = self.heartbeat_image or img
+
+        def beat(seq: int, requested: bool) -> Dict[str, Any]:
+            return {"event": "heartbeat", "record": {"schema_version": 1, "app": APP, "app_version": version, "image_id": named,
+                                                     "seq": seq, "state": "ok", "hazard_requested": requested, "actuate_result": "none"},
+                    "inputs_received": {}, "t": float(seq), "t_wall": 4070908800.0 + seq}
+        recs = [{"event": "subscribed", "t": 0.0}, beat(1, False)]
+        for i, value in enumerate(self.requested.get(version, [])):
+            recs.append({"event": "decision", "hazard": value, "v": 10.0, "a": -3.6, "decel": 3.6, "trigger": "a", "t": 1.5 + i})
+            recs.append({"event": "actuate", "value": value, "result": "ok", "t": 1.6 + i})
+            recs.append(beat(2 + i, value))
+        self.app_log = "".join(json.dumps(r, sort_keys=True) + "\n" for r in recs[:2])
+        self.queued.append((len(self.procs), bodies, "".join(json.dumps(r, sort_keys=True) + "\n" for r in recs)))
+
+    def play_ended(self, k: int) -> None:
+        """The k-th start of the player ended with exit 0: every queued start before it reaches the mock's log, and the
+        latest one (the running container) its app log too."""
+        due = [q for q in self.queued if q[0] <= k]
+        if not due:
+            return
+        self.queued = [q for q in self.queued if q[0] > k]
+        for _after, bodies, _log in due:
+            for body in bodies:
+                self.mock_line(body)
+        if not self.queued:
+            self.app_log = due[-1][2]
 
     def popen(self, cmd: Sequence[str]) -> FakeProc:
         self.calls.append(("popen", list(cmd)))
@@ -1010,6 +1320,75 @@ def test_the_six_steps_records_in_order(dr: Any, world: World, tmp_path: Path, m
     if via == "twin":
         nxt = json.loads((world.record / "next-step.json").read_text(encoding="utf-8"))
         assert nxt["n"] == 6 and nxt["record"] == {"image_id": None, "scenario": SCENARIO}
+
+
+def write_manifest4(dr: Any, tmp_path: Path, host_role: str, arch: str) -> Tuple[Path, Path]:
+    """The manifest `drill.py manifest` writes once 2.0.0 is pinned (arm64) or among the store IDs (amd64)."""
+    sr = stack_run(tmp_path, host_role)
+    argv, out = manifest_argv(tmp_path, host_role, arch, "local-build", sr, drill_set4() if arch == "arm64" else None)
+    if arch == "amd64":
+        argv[argv.index("--store-ids") + 1] = str(store_ids_with_release(tmp_path))
+    assert dr.main(argv) == 0
+    return out, sr
+
+
+@pytest.mark.parametrize("host_role, arch", [("a1-metal", "arm64"), ("pc", "amd64")])
+def test_the_six_steps_run_unchanged_on_a_manifest_that_holds_the_release(dr: Any, world: World, tmp_path: Path,
+                                                                          host_role: str, arch: str) -> None:
+    """With 2.0.0 pinned beside the three, the manifest has four app entries and the six steps still run on
+    it as they did on three: the same table, every record one of the three versions' or the bridge's, never 2.0.0's."""
+    manifest, sr = write_manifest4(dr, tmp_path, host_role, arch)
+    m = json.loads(manifest.read_text(encoding="utf-8"))
+    by_version = {c["app_version"]: c["image_id"] for c in m["components"] if c["class"] == "app"}
+    assert sorted(by_version) == list(VERSIONS) + [RELEASE]
+    assert drill_run(dr, world, run_argv(world, manifest, sr)) == 0
+    res = result(world)
+    assert rows(res) == TABLE
+    assert res["verdict"] == "ok" and res["problems"] == []
+    assert by_version[RELEASE] not in [s["image_id"] for s in res["steps"]]
+    assert_the_end_ran(world)
+    assert world.unexpected == []
+    ids = dr.drill_ids(m)
+    assert sorted(ids) == sorted(list(VERSIONS) + ["bridge", "scenario", "transport"])
+    assert [ids[v] for v in VERSIONS] == [by_version[v] for v in VERSIONS]
+
+
+@pytest.mark.parametrize("case", ["fourth-is-another-version", "release-twice", "release-holds-the-unknown-id",
+                                  "release-not-a-digest", "release-of-another-app", "release-without-a-v3",
+                                  "release-names-v2s-id", "release-names-the-bridges-id", "release-other-transport"])
+def test_run_refuses_a_fourth_app_entry_that_is_not_the_release(dr: Any, world: World, tmp_path: Path, case: str) -> None:
+    """Only the three, or the three and 2.0.0, are a drill's app entries: any other fourth (or fifth) entry is refused
+    before anything starts, and so is a 2.0.0 entry whose image ID is not a config digest, is the drill's unknown one,
+    or is another entry's."""
+    manifest, sr = write_manifest4(dr, tmp_path, "a1-metal", "arm64")
+    m = json.loads(manifest.read_text(encoding="utf-8"))
+    rel = next(c for c in m["components"] if c.get("app_version") == RELEASE)
+    if case == "fourth-is-another-version":
+        rel["app_version"] = "1.3.0"
+    elif case == "release-twice":
+        m["components"].append(dict(rel, image_id="sha256:" + "2c" * 32))
+    elif case == "release-holds-the-unknown-id":
+        rel["image_id"] = dr.UNKNOWN_IMAGE_ID
+    elif case == "release-not-a-digest":
+        rel["image_id"] = "not-a-digest"
+    elif case == "release-of-another-app":
+        rel["name"] = "another-app"
+    elif case == "release-names-v2s-id":           # a status naming that ID could not tell 1.1.0 from 2.0.0
+        rel["image_id"] = next(c["image_id"] for c in m["components"] if c.get("app_version") == "1.1.0")
+    elif case == "release-names-the-bridges-id":   # a status naming it could not tell 2.0.0 from the bridge
+        rel["image_id"] = next(c["image_id"] for c in m["components"] if c.get("class") == "platform")
+    elif case == "release-other-transport":        # the four app entries share one transport
+        rel["pull"] = {"via": "ecr", "ref": "<registry>/sdv-twin/hard-brake-hazard@" + rel["pull"]["store_id"],
+                       "manifest_digest": rel["pull"]["store_id"]}
+    else:
+        m["components"] = [c for c in m["components"] if c.get("app_version") != "1.2.0"]
+    manifest.write_text(json.dumps(m), encoding="utf-8")
+    with pytest.raises(dr.DrillError):
+        dr.drill_ids(m)
+    assert drill_run(dr, world, run_argv(world, manifest, sr)) == 2
+    names = world.named()
+    assert "unit start" not in names and "popen" not in names and "teardown" not in names
+    assert not world.record.exists()
 
 
 def test_each_spool_record_is_the_connectors_form(dr: Any, world: World, tmp_path: Path, spool: Any) -> None:
@@ -1544,7 +1923,7 @@ def test_compare_is_never_equal_without_six_answered_steps(dr: Any, tmp_path: Pa
 
 
 @pytest.mark.parametrize("case", ["role-mismatch", "missing-result", "same-role-twice", "no-equals", "compare-exists", "unknown-role",
-                                  "steps-out-of-order", "seven-steps", "a-step-not-an-object", "out-is-a-file", "format-2"])
+                                  "steps-out-of-order", "nine-steps", "a-step-not-an-object", "out-is-a-file", "format-2"])
 def test_compare_refusals(dr: Any, tmp_path: Path, case: str) -> None:
     pc, metal = host_result(tmp_path, "pc", "amd64"), host_result(tmp_path, "a1-metal", "arm64")
     out = tmp_path / "cmp"
@@ -1553,12 +1932,12 @@ def test_compare_refusals(dr: Any, tmp_path: Path, case: str) -> None:
         hosts[1] = "orin=%s" % metal
     elif case == "unknown-role":
         hosts[1] = "laptop=%s" % host_result(tmp_path, "laptop", "arm64")     # its own role's record: only HOST_ROLES refuses it
-    elif case in ("steps-out-of-order", "seven-steps", "a-step-not-an-object"):
+    elif case in ("steps-out-of-order", "nine-steps", "a-step-not-an-object"):
         doc = json.loads((metal / "drill-result.json").read_text(encoding="utf-8"))
         if case == "steps-out-of-order":
             doc["steps"][2], doc["steps"][3] = doc["steps"][3], doc["steps"][2]
-        elif case == "seven-steps":
-            doc["steps"].append(dict(doc["steps"][-1], n=7))
+        elif case == "nine-steps":              # steps 7 and 8 are the hazard check's; a ninth is no drill's
+            doc["steps"] += [dict(doc["steps"][-1], n=n) for n in (7, 8, 9)]
         else:
             doc["steps"][2] = "step 3"
         (metal / "drill-result.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -1586,6 +1965,603 @@ def test_compare_refusals(dr: Any, tmp_path: Path, case: str) -> None:
     if case != "compare-exists":
         assert not (out / "compare.json").exists()
 
+
+# --- run --hazard-check: steps 7 and 8, and the gate record ---------------------------------------------
+
+GATE_RECORD = "20990101T-ota-s1-gate"   # documentation values in the gate record's name form
+GATE_RUN = "ota-s1-r1"
+FEEDING = "INFO:mock_service:Feeding 'Vehicle.Body.Lights.Hazard.IsSignaling' with value %s"
+HAZARD_ROWS = [(7, "image v1 (hazard check)", "1.0.0", None, "applied", None, False),
+               (8, "image 2.0.0 (hazard check)", RELEASE, None, "applied", None, False)]
+TODAYS_KEYS = ["format", "host_role", "arch", "transport", "via", "repo_commit", "manifest_sha256", "steps", "player", "end",
+               "verdict", "problems"]
+
+
+@pytest.fixture(scope="module")
+def rel() -> Any:
+    """sdv/ota/release.py, read where it is kept (never edited): the gate record's format."""
+    return _import(OTA_DIR, "release")
+
+
+@pytest.fixture(scope="module")
+def signer() -> Any:
+    """sdv/ota/sign_release.py, read where it is kept (never edited): the signer the gate record is for."""
+    return _import(OTA_DIR, "sign_release")
+
+
+def _ed25519_missing() -> str:
+    """Why openssl cannot sign with Ed25519 and -rawin here, or '' when it can (the signing test reads it the same way)."""
+    exe = shutil.which("openssl")
+    if exe is None:
+        return "openssl is not on PATH"
+    ver = subprocess.run([exe, "version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60).stdout
+    m = re.match(rb"OpenSSL (\d+)\.", ver)
+    if m is None or int(m.group(1)) < 3:
+        return "this openssl is not OpenSSL 3.0 or later (Ed25519 with -rawin needs OpenSSL >= 3.0)"
+    out = subprocess.run([exe, "list", "-public-key-algorithms"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if out.returncode != 0 or b"ED25519" not in out.stdout.upper():
+        return "this openssl lacks Ed25519 (needs OpenSSL >= 3.0)"
+    return ""
+
+
+ED25519_MISSING = _ed25519_missing()
+needs_openssl = pytest.mark.skipif(bool(ED25519_MISSING), reason="openssl Ed25519: " + (ED25519_MISSING or "present"))
+
+
+def make_test_key(d: Path) -> Path:
+    """A test key, made only in pytest's tmp dir (0600), as the signing tests make theirs."""
+    d.mkdir(parents=True, exist_ok=True)
+    key = d / "k.pem"
+    done = subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)], capture_output=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    os.chmod(str(key), 0o600)
+    return key
+
+
+def hazard_world(w: World) -> None:
+    """The world the hazard check expects: v1 writes no light, 2.0.0 switches it on and off, the player ends and starts
+    again (so the replay plays through in full)."""
+    w.lights = {RELEASE: [True, False]}
+    w.requested = {RELEASE: [True, False]}
+    w.player_exit_after = 3
+
+
+def gate_argv(res: Path, out: Path, image_id: str, record: str = GATE_RECORD, run_id: str = GATE_RUN) -> List[str]:
+    return ["gate", "--result", str(res), "--record", record, "--run-id", run_id, "--image-id", image_id, "--out", str(out)]
+
+
+def release_id(imgs: Optional[Dict[str, Img]] = None) -> str:
+    return (imgs or drill_set4())[RELEASE].config_digest
+
+
+def hazard_run(dr: Any, w: World, tmp_path: Path, arch: str = "arm64") -> Tuple[int, Path]:
+    manifest, sr = write_manifest4(dr, tmp_path, "a1-metal" if arch == "arm64" else "pc", arch)
+    return drill_run(dr, w, run_argv(w, manifest, sr, extra=["--hazard-check"])), manifest
+
+
+@pytest.mark.parametrize("arch", ["arm64", "amd64"])
+def test_the_hazard_check_adds_steps_7_and_8_and_records_hazard_ok(dr: Any, world: World, tmp_path: Path, arch: str) -> None:
+    hazard_world(world)
+    rc, manifest = hazard_run(dr, world, tmp_path, arch)
+    res = result(world)
+    assert rc == 0, res["problems"]
+    assert rows(res) == TABLE + HAZARD_ROWS
+    assert res["verdict"] == "ok" and res["problems"] == []
+    by_version = {c["app_version"]: c["image_id"] for c in json.loads(manifest.read_text(encoding="utf-8"))["components"]
+                  if c["class"] == "app"}
+    assert [s["image_id"] for s in res["steps"][6:]] == [by_version["1.0.0"], by_version[RELEASE]]
+    h = res["hazard"]
+    assert list(h) == ["v1", "v2", "verdict", "why"]
+    assert (h["verdict"], h["why"]) == ("ok", [])
+    assert (h["v1"]["n"], h["v1"]["image_id"], h["v1"]["lights"], h["v1"]["requested"]) == (7, by_version["1.0.0"], [], [False])
+    assert (h["v2"]["n"], h["v2"]["image_id"], h["v2"]["lights"], h["v2"]["requested"]) == (8, by_version[RELEASE], [True, False],
+                                                                                           [False, True, False])
+    for key in ("v1", "v2"):
+        assert h[key]["applied"] is True and h[key]["played_through"] is True and h[key]["logs_read"] is True
+        assert h[key]["mock_offending"] == 0 and h[key]["app_log_other_image"] is False
+    assert [json.loads((world.record / ("status-%d.json" % n)).read_bytes())["image_id"] for n in (7, 8)] == [
+        by_version["1.0.0"], by_version[RELEASE]]
+    assert_the_end_ran(world)
+    assert world.unexpected == []
+
+
+def test_the_hazard_check_runs_on_a_stack_staged_from_a_marked_recording(dr: Any, world: World, tmp_path: Path) -> None:
+    """The gate's replay is the moderate stop, a sigsim recording whose manifest line carries the hazard-window marker
+    (source.params.hazard_window "none"): `manifest --recording` takes its directory, the marker survives into the
+    manifest's scenario from the stack's ownership.json, and the hazard check runs on that manifest."""
+    hazard_world(world)
+    sr = stack_run(tmp_path, "a1-metal")
+    own = json.loads((sr / "ownership.json").read_text(encoding="utf-8"))
+    own["source"]["params"]["hazard_window"] = "none"
+    (sr / "ownership.json").write_text(json.dumps(own, indent=1), encoding="utf-8")
+    rec = tmp_path / "recording"
+    rec.mkdir()
+    data = (sr / "in" / "sigsim.log").read_bytes()
+    (rec / "sigsim.log").write_bytes(data)
+    (rec / "manifest-line.json").write_text(json.dumps({"name": SCENARIO, "recording": {"sha256": _sha(data)},
+                                                        "source": own["source"]}), encoding="utf-8")
+    argv, manifest = manifest_argv(tmp_path, "a1-metal", "arm64", "local-build", sr, drill_set4())
+    assert dr.main(argv + ["--recording", str(rec)]) == 0
+    assert json.loads(manifest.read_text(encoding="utf-8"))["scenarios"][0]["source"]["params"]["hazard_window"] == "none"
+    assert drill_run(dr, world, run_argv(world, manifest, sr, extra=["--hazard-check"])) == 0
+    assert result(world)["hazard"]["verdict"] == "ok"
+
+
+def test_without_the_hazard_check_the_run_is_as_before(dr: Any, world: World, tmp_path: Path) -> None:
+    """No flag: the six steps alone, today's record keys and no read of a container's log, on a manifest that holds 2.0.0
+    and with the mock and the app writing lights the check would read."""
+    hazard_world(world)
+    manifest, sr = write_manifest4(dr, tmp_path, "a1-metal", "arm64")
+    assert drill_run(dr, world, run_argv(world, manifest, sr)) == 0
+    res = result(world)
+    assert list(res) == TODAYS_KEYS and rows(res) == TABLE
+    assert not any(c[0] == "run" and c[1][:2] == ["docker", "logs"] for c in world.calls)
+    assert world.unexpected == []
+
+
+def test_earlier_steps_lights_do_not_count_toward_step_7(dr: Any, world: World, tmp_path: Path) -> None:
+    """The light is read from the mock's lines since the step began: 1.1.0 switching it on and off at step 2 is not v1's."""
+    hazard_world(world)
+    world.lights["1.1.0"] = [True, False]
+    rc, _m = hazard_run(dr, world, tmp_path)
+    h = result(world)["hazard"]
+    assert rc == 0 and h["verdict"] == "ok" and h["v1"]["lights"] == []
+    assert sum(1 for line in world.mock_lines if line.endswith(FEEDING % "True")) == 2      # 1.1.0's and 2.0.0's
+
+
+def test_a_v1_write_between_steps_7_and_8_counts_for_v1(dr: Any, world: World, tmp_path: Path) -> None:
+    """A True the mock writes after step 7's logs were read and before step 8 began is still v1's: step 8's first read
+    of the mock's log closes step 7's window, so the two windows join."""
+    hazard_world(world)
+    world.mock_late = {3: [FEEDING % "True", "ERROR:a.b:refused"]}            # the reads: step 7's mark, step 7's logs, step 8's mark
+    rc, _m = hazard_run(dr, world, tmp_path)
+    h = result(world)["hazard"]
+    assert rc == 1 and h["verdict"] == "not ok"
+    assert h["v1"]["lights"] == [True] and h["v2"]["lights"] == [True, False]
+    assert "v1: the mock provider wrote the light True" in h["why"]
+    assert h["v1"]["mock_offending"] == 1
+
+
+def test_a_failed_first_read_of_the_mocks_log_at_step_8_leaves_its_logs_unread_and_no_run_problem(
+        dr: Any, world: World, tmp_path: Path) -> None:
+    """Step 8's first read of the mock's log (its mark) exits non-zero and no other read does: step 8 still runs and
+    applies, its logs count as not read, and nothing of it enters the run's problems or verdict."""
+    step_8_read_fails(dr, world, tmp_path, 3)       # the reads: step 7's mark, step 7's logs, step 8's mark
+
+
+def test_a_failed_second_read_of_the_mocks_log_at_step_8_leaves_its_logs_unread_and_no_run_problem(
+        dr: Any, world: World, tmp_path: Path) -> None:
+    """Step 8's second read of the mock's log (its lines after the mark) alone exits non-zero: the same as the first."""
+    step_8_read_fails(dr, world, tmp_path, 4)
+
+
+def step_8_read_fails(dr: Any, world: World, tmp_path: Path, k: int) -> None:
+    hazard_world(world)
+    world.mock_read_rc = {k: 1}
+    rc, _m = hazard_run(dr, world, tmp_path)
+    res = result(world)
+    h = res["hazard"]
+    assert rc == 1 and h["verdict"] == "not ok" and h["v2"]["applied"] is True and h["v2"]["logs_read"] is False
+    assert "v2: the containers' logs could not be read" in h["why"], h["why"]
+    assert not [p for p in res["problems"] if p.startswith("step 8")] and res["verdict"] == "ok", res["problems"]
+    assert_the_end_ran(world)
+    assert world.unexpected == []
+
+
+def test_a_failed_start_under_the_hazard_check_says_the_hazard_steps_did_not_run(dr: Any, world: World, tmp_path: Path) -> None:
+    hazard_world(world)
+    manifest, sr = write_manifest4(dr, tmp_path, "a1-metal", "arm64")
+    world.unit_start_rc = 1
+    assert drill_run(dr, world, run_argv(world, manifest, sr, extra=["--hazard-check"])) == 2
+    h = result(world)["hazard"]
+    assert (h["v1"], h["v2"], h["verdict"]) == (None, None, "not ok")
+    assert h["why"] == ["v1: the step did not run", "v2: the step did not run"]
+
+
+def test_the_hold_waits_for_a_play_started_after_it_and_at_most_its_bound(dr: Any) -> None:
+    """Run.hold on its own: the play in flight when it began ending with exit 0 does not end it; with no later play it
+    gives up at hold_s (within one poll), and a later play that ends 0 ends it."""
+    t = [0.0]
+    procs: List[Any] = []
+
+    class P:
+        def __init__(self) -> None:
+            self.rc: Optional[int] = None
+
+        def poll(self) -> Optional[int]:
+            return self.rc
+
+    def popen(_cmd: Sequence[str]) -> P:
+        procs.append(P())
+        return procs[-1]
+
+    def sleep(s: float) -> None:
+        t[0] += s
+
+    player = dr.Player(["play"], popen, lambda: t[0])
+    player.start()
+    held = types.SimpleNamespace(player=player, hold_s=10.0, clock=lambda: t[0], tick=player.tick, sleep=sleep)
+    procs[0].rc = 0                                 # the play in flight ends whole at once
+    t0 = t[0]
+    assert dr.Run.hold(held) is False
+    assert held.hold_s <= t[0] - t0 < held.hold_s + dr.POLL_S
+    t0 = t[0]
+
+    def sleep_then_end(s: float) -> None:
+        t[0] += s
+        if t[0] - t0 >= 3.0:
+            procs[-1].rc = 0
+    held.sleep = sleep_then_end
+    assert dr.Run.hold(held) is True
+    assert t[0] - t0 < held.hold_s
+
+
+@pytest.mark.parametrize("case, why", [
+    ("true-under-v1", "v1: the mock provider wrote the light True"),
+    ("app-requests-under-v1", "v1: the app requested the hazard lights"),
+    ("no-true-under-2.0.0", "v2: the mock provider did not write the light True then False"),
+    ("true-without-false-under-2.0.0", "v2: the mock provider did not write the light True then False"),
+    ("false-then-true-under-2.0.0", "v2: the mock provider did not write the light True then False"),
+    ("app-never-requests-under-2.0.0", "v2: the app did not request the hazard lights and then release them"),
+    ("mock-log-not-clean", "v2: the mock provider's log holds 1 line(s) that are not INFO records"),
+    ("heartbeat-of-another-image", "v2: the app's log holds a heartbeat of another image"),
+    ("logs-unreadable", "v1: the containers' logs could not be read"),
+    ("never-plays-through", "v1: the replay did not play through in full within"),
+    ("step-8-not-applied", "v2: the step did not apply its image"),
+])
+def test_the_hazard_verdict_is_not_ok_and_the_gate_writes_fail(dr: Any, world: World, tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch, case: str, why: str) -> None:
+    hazard_world(world)
+    if case == "true-under-v1":
+        world.lights["1.0.0"] = [True, False]
+    elif case == "app-requests-under-v1":
+        world.requested["1.0.0"] = [True, False]
+    elif case == "no-true-under-2.0.0":
+        world.lights[RELEASE] = []
+    elif case == "true-without-false-under-2.0.0":
+        world.lights[RELEASE] = [True]
+    elif case == "false-then-true-under-2.0.0":
+        world.lights[RELEASE] = [False, True]
+    elif case == "app-never-requests-under-2.0.0":
+        world.requested[RELEASE] = []
+    elif case == "mock-log-not-clean":
+        world.mock_extra[RELEASE] = ["ERROR:mock_service:the write was refused"]
+    elif case == "heartbeat-of-another-image":
+        world.heartbeat_image = "sha256:" + "5e" * 32
+    elif case == "logs-unreadable":
+        world.logs_rc = 1
+    elif case == "never-plays-through":
+        world.player_exit_after = None
+    elif case == "step-8-not-applied":
+        world.ignore = (release_id(),)
+    rc, _m = hazard_run(dr, world, tmp_path)
+    res = result(world)
+    assert rc == 1
+    assert res["hazard"]["verdict"] == "not ok"
+    assert any(w.startswith(why) for w in res["hazard"]["why"]), res["hazard"]["why"]
+    if case == "heartbeat-of-another-image":
+        assert any(w.startswith("v1: the app's log holds a heartbeat of another image") for w in res["hazard"]["why"])
+    assert res["verdict"] == ("not ok" if case == "step-8-not-applied" else "ok")
+    monkeypatch.setattr(dr, "PINS_FILE", tmp_path / "pins.json")
+    out = tmp_path / "gate.json"
+    assert dr.main(gate_argv(world.record, out, release_id())) == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == "FAIL"
+    assert_the_end_ran(world)
+
+
+@pytest.mark.parametrize("n, change, problem", [
+    (7, "rolled-back", "step 7 (image v1 (hazard check)): result is 'rolled-back', the table's is 'applied'"),
+    (8, "rolled-back", "step 8 (image 2.0.0 (hazard check)): result is 'rolled-back', the table's is 'applied'"),
+    (8, "image-1.1.0", "step 8 (image 2.0.0 (hazard check)): app_version is '1.1.0', the table's is '2.0.0'"),
+    (7, "image-1.1.0", "step 7 (image v1 (hazard check)): app_version is '1.1.0', the table's is '1.0.0'"),
+])
+def test_a_hazard_step_answered_off_its_row_is_a_problem_and_reads_no_logs_after(
+        dr: Any, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, n: int, change: str, problem: str) -> None:
+    """Steps 7 and 8 are judged as the six are: an answer (not a timeout) with another result or another app's image goes
+    into the run's problems and verdict, and a step that did not apply its own image holds no logs read after it."""
+    hazard_world(world)
+    acts = [0]
+    original = FakeUpdater.act
+
+    def act(self: Any, rec: Dict[str, Any]) -> None:
+        acts[0] += 1
+        original(self, rec)
+        if acts[0] == n:                                   # the n-th record the updater acts on is step n's
+            doc = json.loads((self.w.status / "status.json").read_text(encoding="utf-8"))
+            image = doc["image_id"]
+            if change == "image-1.1.0":
+                image = next(i for i, e in self.entries.items() if e["class"] == "app" and e["app_version"] == "1.1.0")
+            self.w.ota[0].write_status(self.w.status, image, doc["scenario"], "rolled-back" if change == "rolled-back" else doc["result"])
+
+    monkeypatch.setattr(FakeUpdater, "act", act)
+    rc, _m = hazard_run(dr, world, tmp_path)
+    res = result(world)
+    assert rc == 1 and res["verdict"] == "not ok"
+    assert [p for p in res["problems"] if p.startswith("step %d " % n)] == [problem]
+    h = res["hazard"]["v1" if n == 7 else "v2"]
+    assert h["applied"] is False and h["logs_read"] is False and h["lights"] == [] and h["requested"] == []
+    assert res["hazard"]["verdict"] == "not ok"
+
+
+@pytest.mark.parametrize("case", ["no-release-in-the-manifest", "mock-provider-not-running", "staged-log-has-no-stamps"])
+def test_the_hazard_check_refuses_before_anything_starts(dr: Any, world: World, tmp_path: Path, case: str) -> None:
+    hazard_world(world)
+    if case == "no-release-in-the-manifest":
+        manifest, sr = write_manifest(dr, tmp_path, "a1-metal", "arm64")
+    else:
+        manifest, sr = write_manifest4(dr, tmp_path, "a1-metal", "arm64")
+    if case == "mock-provider-not-running":
+        world.stack_names.remove("sdv-stack-mock-provider")
+    elif case == "staged-log-has-no-stamps":
+        (sr / "in" / "sigsim.log").write_text("not a candump log\n", encoding="utf-8")
+    assert drill_run(dr, world, run_argv(world, manifest, sr, extra=["--hazard-check"])) == 2
+    names = world.named()
+    assert "unit start" not in names and "popen" not in names and "teardown" not in names
+    assert not world.record.exists()
+
+
+def test_the_hold_is_bound_by_two_plays_of_the_staged_log(dr: Any, tmp_path: Path) -> None:
+    sr = stack_run(tmp_path)
+    assert dr.log_span_s(sr / "in" / "sigsim.log") == pytest.approx(0.04)
+    assert dr.hold_bound_s(sr / "in" / "sigsim.log") == pytest.approx(2 * 0.04 + dr.PLAYER_RESTART_S + dr.HOLD_MARGIN_S)
+    assert dr.HOLD_MARGIN_S == 30.0
+    late = tmp_path / "late.log"
+    late.write_text("(1000000000.000000) can0 123#00\n(1000000000.500000) can0 123#00\n", encoding="utf-8")
+    assert dr.log_span_s(late) == pytest.approx(0.5)
+
+
+def test_a_full_play_must_start_after_the_hold_began(dr: Any) -> None:
+    """A play that was already running when the hold began does not count: only one started after it and ended 0."""
+    t = [0.0]
+    procs: List[Any] = []
+
+    class P:
+        def __init__(self) -> None:
+            self.rc: Optional[int] = None
+
+        def poll(self) -> Optional[int]:
+            return self.rc
+
+    def popen(_cmd: Sequence[str]) -> P:
+        procs.append(P())
+        return procs[-1]
+    player = dr.Player(["play"], popen, lambda: t[0])
+    player.start()
+    s0 = player.starts
+    procs[0].rc = 0
+    t[0] += 2.0
+    player.tick()                                   # the play in flight when the hold began ended: not a full play
+    assert not player.played_since(s0)
+    procs[1].rc = 0
+    t[0] += 2.0
+    player.tick()
+    assert player.played_since(s0)
+    procs[2].rc = 1
+    t[0] += 2.0
+    player.tick()
+    assert not player.played_since(player.starts - 1)
+    assert not player.played_since(2)
+
+
+def test_the_mock_log_is_read_as_the_stack_reads_it(dr: Any) -> None:
+    """The drill's 'Feeding' pattern is the one stack.py reads the light by, and its INFO and stamp patterns are
+    replaycheck's."""
+    stack_src = STACK_FILE.read_text(encoding="utf-8")
+    assert 'r"%s"' % dr.FEEDING.pattern in stack_src
+    rc_src = (REPO / "sdv" / "stack" / "replaycheck.py").read_text(encoding="utf-8")
+    assert 'INFO_RECORD = re.compile(r"%s")' % dr.INFO_RECORD.pattern in rc_src
+    text = ("2099-01-01T00:00:01.5Z " + FEEDING % "False" + "\n"
+            "2099-01-01T00:00:01.50001Z " + FEEDING % "True" + "\n"         # later than 01.5, though it sorts before as text
+            "2099-01-01T00:00:02Z " + FEEDING % "False" + "\n")
+    mark = dr.mock_mark("2099-01-01T00:00:01.5Z " + FEEDING % "False" + "\n")
+    assert dr.mock_writes_since(text, mark) == ([True, False], 0)
+    assert dr.mock_writes_since(text + "no stamp\n", mark) == ([True, False], 1)
+    assert dr.mock_writes_since(text, dr.mock_mark("")) == ([False, True, False], 0)
+    # an empty line inside the text has no stamp and counts as replaycheck counts it; the text's last newline ends a line
+    assert dr.mock_writes_since(text + "\n" + "2099-01-01T00:00:03Z " + FEEDING % "True" + "\n", mark) == ([True, False, True], 1)
+    assert dr.mock_mark(text + "\n") == (("2099-01-01T00:00:02", 0), 1)
+    # the stamp's fraction is read as a number (padded on the right) and the lines are ordered by it: a mark at .25, lines
+    # as stdout then stderr give them (out of stamp order); .2 is before the mark, .3 and .75 are after it
+    mixed = ("2099-01-01T00:00:01.75Z " + FEEDING % "False" + "\n"
+             "2099-01-01T00:00:01.2Z " + FEEDING % "True" + "\n"
+             "2099-01-01T00:00:01.3Z " + FEEDING % "True" + "\n")
+    quarter = dr.mock_mark("2099-01-01T00:00:01.25Z " + FEEDING % "False" + "\n")
+    assert dr.mock_writes_since(mixed, quarter) == ([True, False], 0)
+    # a line with no stamp from before the mark is not counted again after it
+    before = "2099-01-01T00:00:01Z " + FEEDING % "False" + "\nno stamp\n"
+    assert dr.mock_writes_since(before + "2099-01-01T00:00:02Z " + FEEDING % "True" + "\n", dr.mock_mark(before)) == ([True], 0)
+
+
+def test_the_apps_requests_are_its_decisions_and_heartbeats(dr: Any) -> None:
+    img = "sha256:" + "6f" * 32
+    lines = [{"event": "heartbeat", "record": {"image_id": img, "hazard_requested": False}},
+             {"event": "decision", "hazard": True}, {"event": "decision", "hazard": False},     # between two heartbeats
+             {"event": "heartbeat", "record": {"image_id": img, "hazard_requested": False}}]
+    text = "".join(json.dumps(x) + "\n" for x in lines) + "a line that is not JSON\n"
+    assert dr.app_requested(text, img) == ([False, True, False], False)
+    assert dr.app_requested(text, "sha256:" + "70" * 32) == ([True, False], True)
+
+
+# --- gate ------------------------------------------------------------------------------------------------------------
+
+def gate_result(tmp_path: Path, image_id: str, change: Optional[str] = None) -> Path:
+    """A drill-result.json as `run --hazard-check` writes it for a good run, changed as `change` says."""
+    steps = [{"n": n, "asks": asks, "image_id": "sha256:" + "4" * 64, "app_version": ver, "scenario": scn, "result": res,
+              "refused_step": refused, "rollback": rb, "waited_s": 1.0, "timed_out": False}
+             for n, asks, ver, scn, res, refused, rb in TABLE + HAZARD_ROWS]
+    steps[-1]["image_id"] = image_id
+    doc: Dict[str, Any] = {"format": 1, "host_role": "a1-metal", "arch": "arm64", "transport": "tar", "via": "spool",
+                           "repo_commit": None, "manifest_sha256": "sha256:" + "8" * 64, "steps": steps, "player": {}, "end": {},
+                           "verdict": "ok", "problems": [], "hazard": {"v1": {}, "v2": {"image_id": image_id}, "verdict": "ok",
+                                                                    "why": []}}
+    if change == "drill-verdict-not-ok":
+        doc.update(verdict="not ok", problems=["step 3 (image v3): result is 'applied', the table's is 'rolled-back'"])
+    elif change == "hazard-not-ok":
+        doc["hazard"]["verdict"] = "not ok"
+    elif change == "no-hazard-check":
+        del doc["hazard"]
+        doc["steps"] = doc["steps"][:6]
+    elif change == "step-8-not-applied":
+        steps[-1].update(result="refused", refused_step="4")
+    elif change == "step-8-another-image":
+        steps[-1]["image_id"] = "sha256:" + "9" * 64
+    elif change == "no-step-8":
+        doc["steps"] = doc["steps"][:7]
+    elif change == "step-8-twice":
+        doc["steps"].append(dict(steps[-1]))
+    elif change == "hazard-v2-another-image":
+        doc["hazard"]["v2"]["image_id"] = "sha256:" + "9" * 64
+    d = tmp_path / "record"
+    d.mkdir()
+    (d / "drill-result.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    return d
+
+
+def test_gate_writes_a_pass_record_in_its_format(dr: Any, rel: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    imgs = drill_set4()
+    monkeypatch.setattr(dr, "PINS_FILE", write_pins(tmp_path / "pins.json", imgs))
+    rec = gate_result(tmp_path, release_id(imgs))
+    out = tmp_path / "gate.json"
+    assert dr.main(gate_argv(rec / "drill-result.json", out, release_id(imgs))) == 0
+    raw = out.read_bytes()
+    doc = json.loads(raw)
+    assert list(doc) == ["gate", "record", "run_id", "image_id", "verdict"]
+    assert doc == {"gate": "sdv-ota-gate/1", "record": GATE_RECORD, "run_id": GATE_RUN, "image_id": release_id(imgs), "verdict": "PASS"}
+    assert rel.gate_record_problems(doc) == [] and rel.load_gate(out) == doc
+    assert raw.endswith(b"\n") and b"\r" not in raw
+    out2 = tmp_path / "gate2.json"
+    assert dr.main(gate_argv(rec, out2, release_id(imgs))) == 0          # the record directory names its drill-result.json
+    assert out2.read_bytes() == raw
+
+
+@pytest.mark.parametrize("change", ["drill-verdict-not-ok", "hazard-not-ok", "no-hazard-check", "step-8-not-applied",
+                                    "step-8-another-image", "no-step-8", "step-8-twice", "hazard-v2-another-image",
+                                    "image-id-not-the-pins-release", "pins-without-release"])
+def test_gate_writes_fail_unless_everything_holds(dr: Any, rel: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  change: str) -> None:
+    imgs = drill_set4()
+    pins = write_pins(tmp_path / "pins.json", imgs if change != "pins-without-release" else drill_set())
+    monkeypatch.setattr(dr, "PINS_FILE", pins)
+    image = release_id(imgs)
+    if change == "image-id-not-the-pins-release":
+        image = imgs["1.1.0"].config_digest            # step 8 applied it too: only the pins can tell it is not 2.0.0
+    rec = gate_result(tmp_path, image, change)
+    out = tmp_path / "gate.json"
+    assert dr.main(gate_argv(rec, out, image)) == 1
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["verdict"] == "FAIL" and doc["image_id"] == image and rel.gate_record_problems(doc) == []
+
+
+@pytest.mark.parametrize("case", ["out-exists", "out-dir-missing", "no-result", "not-a-drill-result", "image-id-not-a-digest",
+                                  "record-name-outside-the-format", "run-id-outside-the-format", "pins-unreadable",
+                                  "out-inside-the-repo", "release-not-importable", "release-schema-unreadable", "write-fails"])
+def test_gate_refusals_write_nothing(dr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    imgs = drill_set4()
+    monkeypatch.setattr(dr, "PINS_FILE", write_pins(tmp_path / "pins.json", imgs))
+    rec = gate_result(tmp_path, release_id(imgs))
+    out = tmp_path / "gate.json"
+    argv = gate_argv(rec, out, release_id(imgs))
+    if case == "out-exists":
+        out.write_text("an earlier gate record", encoding="utf-8")
+    elif case == "out-dir-missing":
+        out = tmp_path / "missing" / "gate.json"
+        argv = gate_argv(rec, out, release_id(imgs))
+    elif case == "no-result":
+        (rec / "drill-result.json").unlink()
+    elif case == "not-a-drill-result":
+        (rec / "drill-result.json").write_text(json.dumps({"format": 2, "steps": []}), encoding="utf-8")
+    elif case == "image-id-not-a-digest":
+        argv = gate_argv(rec, out, "2.0.0")
+    elif case == "record-name-outside-the-format":
+        argv = gate_argv(rec, out, release_id(imgs), record="a record name/with a slash")
+    elif case == "run-id-outside-the-format":
+        argv = gate_argv(rec, out, release_id(imgs), run_id="ota-s1 r1")             # a space: outside the name form
+    elif case == "pins-unreadable":
+        monkeypatch.setattr(dr, "PINS_FILE", tmp_path / "no-pins.json")
+    elif case == "out-inside-the-repo":
+        monkeypatch.setattr(dr, "REPO", tmp_path)                   # --out stands inside it, as gate.json in a work tree would
+    elif case == "release-not-importable":                         # the upload lacks sdv/ota/release.py, or it does not parse
+        def broken() -> Any:
+            raise SyntaxError("invalid syntax")
+        monkeypatch.setattr(dr, "release_module", broken)
+    elif case == "release-schema-unreadable":                      # release.py is there, release.schema.json is not
+        def no_schema(_record: Any) -> List[str]:
+            raise FileNotFoundError(2, "No such file or directory")
+        monkeypatch.setattr(dr, "release_module", lambda: types.SimpleNamespace(GATE_ID="sdv-ota-gate/1", PASS="PASS",
+                                                                                gate_record_problems=no_schema))
+    elif case == "write-fails":                                    # created new, then the write fails (a full disk)
+        def full(fd: int, *_a: Any, **_k: Any) -> Any:
+            os.close(fd)
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(dr.os, "fdopen", full)
+    assert dr.main(argv) == 2
+    if case == "out-exists":
+        assert out.read_text(encoding="utf-8") == "an earlier gate record"
+    else:
+        assert not out.exists()
+
+
+def test_release_module_imports_without_writing_bytecode(dr: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """gate imports release.py (and through it ota_manifest.py) with bytecode writing off, so no __pycache__ lands in
+    sdv/ota; the setting is restored after."""
+    seen: List[bool] = []
+
+    def spy(name: str) -> Any:
+        seen.append(sys.dont_write_bytecode)
+        return types.SimpleNamespace(name=name)
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.setattr(dr.importlib, "import_module", spy)
+    assert dr.release_module().name == "release"
+    assert seen == [True] and sys.dont_write_bytecode is False
+
+
+@needs_openssl
+def test_a_hazard_ok_run_gives_a_pass_that_sign_release_accepts(dr: Any, world: World, signer: Any, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end on stand-ins: v1 silent and 2.0.0 True then False, the gate's PASS for 2.0.0's config digest, and the
+    signer signing v2's release statement on it (the statement fixture with 2.0.0's image_id, the gate's record and
+    run id, sequence 1; a key made here; the temp rule lifted as the signing tests lift it)."""
+    hazard_world(world)
+    rc, _m = hazard_run(dr, world, tmp_path)
+    assert rc == 0
+    monkeypatch.setattr(dr, "PINS_FILE", tmp_path / "pins.json")         # manifest_argv's pins of drill_set4
+    gate = tmp_path / "gate.json"
+    assert dr.main(gate_argv(world.record, gate, release_id())) == 0
+    st = json.loads((HERE / "fixtures" / "ota" / "release" / "statement.json").read_text(encoding="utf-8"))
+    st.update(image_id=release_id(), cloud_gate={"record": GATE_RECORD, "run_id": GATE_RUN}, sequence=1,
+              allowed_scenarios=[SCENARIO])
+    stp = tmp_path / "statement-in.json"
+    stp.write_text(json.dumps(st), encoding="utf-8")
+    key = make_test_key(tmp_path / "keys")
+    monkeypatch.setattr(signer.release, "temp_roots", lambda: [])
+    signed = tmp_path / "signed"
+    signed.mkdir()
+    now = datetime.datetime(2099, 1, 2, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    st_path, sig_path = signer.sign(stp, gate, key, tmp_path / "ledger.jsonl", signed, now=now)
+    assert json.loads(st_path.read_bytes())["image_id"] == release_id() and sig_path.stat().st_size == 64
+    gate.write_text(json.dumps(dict(json.loads(gate.read_text(encoding="utf-8")), verdict="FAIL")), encoding="utf-8")
+    st["sequence"] = 2
+    stp.write_text(json.dumps(st), encoding="utf-8")
+    signed2 = tmp_path / "signed2"
+    signed2.mkdir()
+    with pytest.raises(signer.release.ReleaseRefused):
+        signer.sign(stp, gate, key, tmp_path / "ledger.jsonl", signed2, now=now)       # a FAIL is never signed
+
+
+def test_compare_compares_steps_1_to_6_only(dr: Any, tmp_path: Path) -> None:
+    """A hazard-check run (eight steps) and a plain run (six) compare equal, and compare.json's sequence holds six steps."""
+    pc, metal = host_result(tmp_path, "pc", "amd64"), host_result(tmp_path, "a1-metal", "arm64")
+    doc = json.loads((metal / "drill-result.json").read_text(encoding="utf-8"))
+    doc["steps"] += [dict(doc["steps"][0], n=7, asks="image v1 (hazard check)"),
+                     dict(doc["steps"][0], n=8, asks="image 2.0.0 (hazard check)", app_version=RELEASE, result=None)]
+    (metal / "drill-result.json").write_text(json.dumps(doc), encoding="utf-8")
+    out = tmp_path / "cmp"
+    assert dr.main(["compare", "--host", "a1-metal=%s" % metal, "--host", "pc=%s" % pc, "--out", str(out)]) == 0
+    cmp = json.loads((out / "compare.json").read_text(encoding="utf-8"))
+    assert cmp["equal"] is True and [s["asks"] for s in cmp["sequence"]] == [r[1] for r in TABLE]
+
+
+# --- build_drill.py: its refusals -------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("case", ["amd64-write-pins", "arm64-store-ids", "amd64-no-store-ids", "save-out-exists", "save-bad-commit"])
 def test_build_drill_refusals(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
@@ -1634,8 +2610,19 @@ def test_v2s_edit_changes_exactly_the_two_constants(bd: Any, tmp_path: Path) -> 
     assert mod.decide(True, 2.6) is True and mod.decide(True, 2.4) is False     # the behaviour the change shows
 
 
-@pytest.mark.parametrize("case", ["version-missing", "decel-missing", "version-doubled", "decel-doubled", "applied-twice"])
+def test_v2s_edit_counts_whole_lines_with_their_indentation(bd: Any) -> None:
+    """An indented copy of an old line is not that line: it is neither counted nor edited, as hazard_v2 counts."""
+    src = HAZARD_FILE.read_text(encoding="utf-8")
+    block = '\nif True:\n    APP_VERSION = "1.0.0"\n    DECEL_OFF_MPS2 = 3.0\n'
+    assert bd.edit_v2(src + block) == bd.edit_v2(src) + block
+
+
+@pytest.mark.parametrize("case", ["version-missing", "decel-missing", "version-doubled", "decel-doubled", "applied-twice",
+                                  "version-doubled-adjacent", "decel-doubled-adjacent", "version-also-the-first-line",
+                                  "decel-also-the-last-line-without-its-end"])
 def test_v2s_edit_refuses_a_source_whose_old_text_is_missing_or_doubled(bd: Any, case: str) -> None:
+    """Each old line is counted line by line, as hazard_v2 counts its own: two adjacent copies count as two, and so do a
+    copy on the first line and one on a last line with no line end (a count of the line between two line ends saw one)."""
     src = HAZARD_FILE.read_text(encoding="utf-8")
     if case == "version-missing":
         src = src.replace('\nAPP_VERSION = "1.0.0"\n', '\nAPP_VERSION = "1.0.1"\n')
@@ -1645,15 +2632,30 @@ def test_v2s_edit_refuses_a_source_whose_old_text_is_missing_or_doubled(bd: Any,
         src = src + '\nAPP_VERSION = "1.0.0"\n'
     elif case == "decel-doubled":
         src = src + "\nDECEL_OFF_MPS2 = 3.0\n"
+    elif case == "version-doubled-adjacent":
+        src = src.replace('\nAPP_VERSION = "1.0.0"\n', '\nAPP_VERSION = "1.0.0"\nAPP_VERSION = "1.0.0"\n')
+    elif case == "decel-doubled-adjacent":
+        src = src.replace("\nDECEL_OFF_MPS2 = 3.0\n", "\nDECEL_OFF_MPS2 = 3.0\nDECEL_OFF_MPS2 = 3.0\n")
+    elif case == "version-also-the-first-line":
+        src = 'APP_VERSION = "1.0.0"\n' + src
+    elif case == "decel-also-the-last-line-without-its-end":
+        src = src + "DECEL_OFF_MPS2 = 3.0"
     else:
         src = bd.edit_v2(src)
     with pytest.raises(bd.BuildError):
         bd.edit_v2(src)
 
 
-def test_the_apps_source_holds_each_old_text_once(bd: Any) -> None:
+def test_v2s_edit_keeps_every_other_byte(bd: Any) -> None:
+    """Line ends included: a CRLF source keeps its CRLF on the edited lines, and nothing but the two lines changes."""
     src = HAZARD_FILE.read_text(encoding="utf-8")
-    assert [src.count(old) for old, _new in bd.EDITS] == [1, 1]
+    crlf = src.replace("\n", "\r\n")
+    assert bd.edit_v2(crlf) == bd.edit_v2(src).replace("\n", "\r\n")
+
+
+def test_the_apps_source_holds_each_old_text_once(bd: Any) -> None:
+    lines = HAZARD_FILE.read_text(encoding="utf-8").splitlines()
+    assert [lines.count(old) for old, _new in bd.EDITS] == [1, 1]
     assert [old.strip() for old, _new in bd.EDITS] == ['APP_VERSION = "1.0.0"', "DECEL_OFF_MPS2 = 3.0"]
 
 
@@ -1670,6 +2672,171 @@ def test_v2s_staged_context_is_the_edited_copy_and_its_dockerfile(bd: Any, tmp_p
     assert HAZARD_FILE.read_text(encoding="utf-8").count('APP_VERSION = "1.0.0"') == 1      # the repo's copy is untouched
     with pytest.raises(bd.BuildError):
         bd.stage_v2(DRILL_DIR, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+
+
+class StageSpy:
+    """hazard_v2 as build_drill.py loads it, with each stage() call's directory recorded before it is passed on."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.dirs: List[Path] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real, name)
+
+    def stage(self, directory: Path, path: Path = HAZARD_FILE) -> Path:
+        self.dirs.append(Path(directory))
+        return self.real.stage(directory, path)
+
+
+def spy_on_stage(bd: Any, monkeypatch: pytest.MonkeyPatch) -> StageSpy:
+    spy = StageSpy(bd.hazard_v2())
+    monkeypatch.setattr(bd, "hazard_v2", lambda: spy)
+    return spy
+
+
+def test_the_releases_staged_context_is_hazard_v2s_copy_and_its_dockerfile(bd: Any, hv2: Any, tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """2.0.0's context: hazard_v2's own edited copy of the app's hazard.py, byte for byte (the builder holds no edit of
+    its own), and release.Dockerfile.in with v1's tag after FROM and the label 2.0.0. stage() is called once, outside the
+    repo; a staging directory inside the repo is refused before it is called."""
+    seen = sys.modules.get("hazard_v2")             # test_sdv_hazard_v2.py's own import, when it ran first in this process
+    assert bd.hazard_v2() is not seen and sys.modules.get("hazard_v2") is seen      # loaded under no name in sys.modules
+    spy = spy_on_stage(bd, monkeypatch)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    rec = bd.stage_release(ctx, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    assert sys.modules.get("hazard_v2") is seen
+    assert sorted(p.name for p in ctx.iterdir()) == ["Dockerfile", "hazard.py"]
+    v1 = HAZARD_FILE.read_bytes()
+    assert (ctx / "hazard.py").read_bytes() == hv2.edited_source(v1.decode("utf-8")).encode("utf-8") != v1
+    assert spy.dirs == [ctx] and REPO.resolve() not in ctx.resolve().parents
+    lines = [ln for ln in (ctx / "Dockerfile").read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+    assert lines == ["FROM sdv-local/hard-brake-hazard:1.0.0-arm64", 'LABEL org.opencontainers.image.version="2.0.0"',
+                     "COPY hazard.py /app/hazard.py"]
+    assert rec == {n: "sha256:" + _sha((ctx / n).read_bytes()) for n in ("hazard.py", "Dockerfile")}
+    assert HAZARD_FILE.read_bytes() == v1                                             # the repo's copy is untouched
+    with pytest.raises(bd.BuildError):
+        bd.stage_release(DRILL_DIR, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    with pytest.raises(bd.BuildError):
+        bd.stage_release(tmp_path / "another", "not a reference")
+    assert spy.dirs == [ctx]
+    assert not (DRILL_DIR / "hazard.py").exists() and not (DRILL_DIR / "Dockerfile").exists()
+
+
+def test_a_hazard_v2_of_another_version_is_refused_before_it_stages(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spy = spy_on_stage(bd, monkeypatch)
+    spy.V2_VERSION = "2.0.1"                     # type: ignore[attr-defined]
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    with pytest.raises(bd.BuildError, match="2.0.1"):
+        bd.stage_release(ctx, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    assert spy.dirs == [] and list(ctx.iterdir()) == []
+
+
+@pytest.mark.parametrize("which", ["release", "v2"])
+@pytest.mark.parametrize("base_lines", [0, 2])
+def test_a_template_that_does_not_name_its_base_once_is_refused_before_anything_is_staged(
+        bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str, base_lines: int) -> None:
+    """release.Dockerfile.in (and v2.Dockerfile.in) must name {base} exactly once: none or two is a BuildError, and
+    nothing is staged (hazard_v2's stage() is never called for the release)."""
+    spy = spy_on_stage(bd, monkeypatch)
+    attr = "RELEASE_TEMPLATE" if which == "release" else "V2_TEMPLATE"
+    text = getattr(bd, attr).read_text(encoding="utf-8")
+    assert text.count("{base}") == 1
+    t = tmp_path / ("%s.Dockerfile.in" % which)
+    t.write_text(text.replace("FROM {base}", "FROM {base}\nFROM {base}") if base_lines == 2 else text.replace("{base}", "scratch"),
+                 encoding="utf-8")
+    monkeypatch.setattr(bd, attr, t)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    stage = bd.stage_release if which == "release" else bd.stage_v2
+    name = "release.Dockerfile.in" if which == "release" else "v2.Dockerfile.in"
+    with pytest.raises(bd.BuildError, match="%s does not name its base once" % re.escape(name)):
+        stage(ctx, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    assert spy.dirs == [] and list(ctx.iterdir()) == []
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("decel-on-doubled", "2.0.0's edit"),
+    ("version-2.0.1", "hazard_v2.py makes 2.0.1"),
+    ("template-two-bases", "release.Dockerfile.in does not name its base once"),
+    ("template-no-base", "release.Dockerfile.in does not name its base once"),
+    ("template-missing", "release.Dockerfile.in cannot be read"),
+])
+@pytest.mark.parametrize("arch", ["arm64", "amd64"])
+def test_build_refuses_a_release_its_docker_free_checks_catch_before_any_docker_call(
+        bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str, reason: str,
+        arch: str) -> None:
+    """What the release's own files decide (hazard_v2's version and edits on the app's hazard.py, release.Dockerfile.in's
+    base) is refused before the first docker call: exit 2, no tag moved, no pins and no store IDs written."""
+    store = FakeStore(tmp_path)
+    v1 = drill_set()["1.0.0"]
+    store.add(v1, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    monkeypatch.setattr(bd, "IMAGES_FILE", images_json_with(tmp_path, v1))
+    pins = tmp_path / "drill-images.json"
+    monkeypatch.setattr(bd, "PINS_FILE", pins)
+    monkeypatch.setattr(bd, "WORK_ROOT", tmp_path / "work")
+    if case == "decel-on-doubled":
+        src = HAZARD_FILE.read_text(encoding="utf-8").replace("\nDECEL_ON_MPS2 = 4.0\n", "\nDECEL_ON_MPS2 = 4.0\nDECEL_ON_MPS2 = 4.0\n")
+        fake = tmp_path / "src" / "hazard.py"
+        fake.parent.mkdir()
+        fake.write_text(src, encoding="utf-8")
+        monkeypatch.setattr(bd, "HAZARD", fake)
+    elif case == "version-2.0.1":
+        spy = spy_on_stage(bd, monkeypatch)
+        spy.V2_VERSION = "2.0.1"                 # type: ignore[attr-defined]
+    elif case.startswith("template"):
+        t = tmp_path / "release.Dockerfile.in"
+        text = bd.RELEASE_TEMPLATE.read_text(encoding="utf-8")
+        if case == "template-two-bases":
+            t.write_text(text.replace("FROM {base}", "FROM {base}\nFROM {base}"), encoding="utf-8")
+        elif case == "template-no-base":
+            t.write_text(text.replace("{base}", "scratch"), encoding="utf-8")
+        monkeypatch.setattr(bd, "RELEASE_TEMPLATE", t)
+    argv = ["build", "--arch", arch] + (["--write-pins"] if arch == "arm64" else ["--store-ids", str(tmp_path / "ids.json")])
+    capsys.readouterr()
+    rc = bd.main(argv, docker=store, scan=lambda *a: [])
+    err = capsys.readouterr().err
+    assert rc == 2, err
+    assert reason in err
+    assert store.calls == []
+    assert not pins.exists() and not (tmp_path / "ids.json").exists() and not (tmp_path / "work").exists()
+
+
+def test_the_release_and_v2_are_their_own_versions(bd: Any, dr: Any, hv2: Any) -> None:
+    """2.0.0 is hazard_v2's version, the drill's three stay the three, and v2's template is the one it was."""
+    assert dr.RELEASE == bd.RELEASE == hv2.V2_VERSION == RELEASE
+    assert tuple(dr.VERSIONS) == VERSIONS and RELEASE not in dr.VERSIONS
+    assert bd.TAG % (RELEASE + "-arm64") == "sdv-drill/hard-brake-hazard:2.0.0-arm64"
+    v2 = (DRILL_DIR / "v2.Dockerfile.in").read_text(encoding="utf-8")
+    assert [ln for ln in v2.splitlines() if not ln.startswith("#")] == [
+        "FROM {base}", 'LABEL org.opencontainers.image.version="1.1.0"', "COPY hazard.py /app/hazard.py"]
+
+
+@pytest.mark.parametrize("case", ["decel-on-missing", "decel-on-doubled", "version-missing", "version-doubled-adjacent"])
+def test_the_releases_edit_refuses_a_source_whose_line_is_missing_or_doubled(bd: Any, tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """hazard_v2's own refusal, as the build's: a BuildError, and nothing staged."""
+    src = HAZARD_FILE.read_text(encoding="utf-8")
+    if case == "decel-on-missing":
+        src = src.replace("\nDECEL_ON_MPS2 = 4.0\n", "\nDECEL_ON_MPS2 = 4.5\n")
+    elif case == "decel-on-doubled":
+        src = src.replace("\nDECEL_ON_MPS2 = 4.0\n", "\nDECEL_ON_MPS2 = 4.0\nDECEL_ON_MPS2 = 4.0\n")
+    elif case == "version-missing":
+        src = src.replace('\nAPP_VERSION = "1.0.0"\n', '\nAPP_VERSION = "1.0.9"\n')
+    else:
+        src = src.replace('\nAPP_VERSION = "1.0.0"\n', '\nAPP_VERSION = "1.0.0"\nAPP_VERSION = "1.0.0"\n')
+    assert src != HAZARD_FILE.read_text(encoding="utf-8")
+    fake = tmp_path / "src" / "hazard.py"
+    fake.parent.mkdir()
+    fake.write_text(src, encoding="utf-8")
+    monkeypatch.setattr(bd, "HAZARD", fake)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    with pytest.raises(bd.BuildError, match="2.0.0"):
+        bd.stage_release(ctx, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    assert list(ctx.iterdir()) == []
 
 
 def _paths(a: Any, b: Any, at: str = "") -> List[str]:
@@ -1763,16 +2930,21 @@ def test_an_index_is_refused_where_an_image_is_proved(dr: Any) -> None:
 # --- the pins ------------------------------------------------------------------------------------------------------------
 
 def test_drill_images_pins_v1_as_images_json_does_and_v2_v3_on_their_bases() -> None:
+    """The committed pins: the three, and 2.0.0 once it is pinned (committed as build --write-pins wrote it), on v1."""
     pins = json.loads((DRILL_DIR / "drill-images.json").read_text(encoding="utf-8"))
     pin = json.loads(IMAGES_FILE.read_text(encoding="utf-8"))["local"][APP]["arm64"]
     a = pins["arm64"]
-    assert sorted(a) == list(VERSIONS)
+    versions = list(VERSIONS) + ([RELEASE] if RELEASE in a else [])
+    assert list(a) == versions
     assert {k: a["1.0.0"][k] for k in ("id", "config_digest", "tag")} == {k: pin[k] for k in ("id", "config_digest", "tag")}
     assert a["1.1.0"]["base"] == {"id": a["1.0.0"]["id"], "config_digest": a["1.0.0"]["config_digest"]}
     assert a["1.2.0"]["base"] == {"id": a["1.1.0"]["id"], "config_digest": a["1.1.0"]["config_digest"]}
     assert (a["1.1.0"]["tag"], a["1.2.0"]["tag"]) == ("sdv-drill/hard-brake-hazard:1.1.0-arm64", "sdv-drill/hard-brake-hazard:1.2.0-arm64")
-    ids = [a[v][k] for v in VERSIONS for k in ("id", "config_digest")]
-    assert len(set(ids)) == 6 and all(len(i) == 71 and i.startswith("sha256:") for i in ids)
+    if RELEASE in a:
+        assert a[RELEASE]["base"] == {"id": a["1.0.0"]["id"], "config_digest": a["1.0.0"]["config_digest"]}
+        assert a[RELEASE]["tag"] == "sdv-drill/hard-brake-hazard:2.0.0-arm64"
+    ids = [a[v][k] for v in versions for k in ("id", "config_digest")]
+    assert len(set(ids)) == 2 * len(versions) and all(len(i) == 71 and i.startswith("sha256:") for i in ids)
 
 
 # --- build_drill.py against a stand-in image store ------------------------------------------------------------------
@@ -1830,7 +3002,9 @@ class FakeStore:
             layer = b"layer holding /app/hazard.py: " + (ctx / "hazard.py").read_bytes()
             cfg["rootfs"]["diff_ids"].append("sha256:" + _sha(layer))
             if not self.keep_base_label:
-                cfg["config"]["Labels"]["org.opencontainers.image.version"] = "1.1.0"
+                # the Dockerfile's own LABEL line sets the version label, as a build does
+                label = next(ln for ln in dockerfile.splitlines() if ln.startswith("LABEL org.opencontainers.image.version="))
+                cfg["config"]["Labels"]["org.opencontainers.image.version"] = label.split("=", 1)[1].strip('"')
             cfg["history"].append({"created": "2099-01-02T00:00:00Z", "created_by": "COPY hazard.py /app/hazard.py"})
             img = image_of(cfg, list(base.layers) + [layer])
             self.add(img, tag)
@@ -1863,7 +3037,12 @@ def images_json_with(tmp_path: Path, v1_arm64: Img) -> Path:
     return p
 
 
-def test_build_arm64_builds_v2_and_v3_on_the_pinned_v1(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_arm64_builds_v2_v3_and_the_release_on_the_pinned_v1(bd: Any, hv2: Any, tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """v2 and v3 as before, then 2.0.0: built on v1's tag from hazard_v2's staged copy, proved from a save of its ID,
+    scanned, label 2.0.0, v1 plus one layer that holds hazard_v2's copy byte for byte, pinned with base v1's pair. The
+    pins file is the committed one's shape with the one entry added: its other keys and the three entries' keys are
+    as they were."""
     store = FakeStore(tmp_path)
     v1 = drill_set()["1.0.0"]
     store.add(v1, "sdv-local/hard-brake-hazard:1.0.0-arm64")
@@ -1871,6 +3050,7 @@ def test_build_arm64_builds_v2_and_v3_on_the_pinned_v1(bd: Any, tmp_path: Path, 
     pins = tmp_path / "drill-images.json"
     monkeypatch.setattr(bd, "PINS_FILE", pins)
     monkeypatch.setattr(bd, "WORK_ROOT", tmp_path / "work")
+    spy = spy_on_stage(bd, monkeypatch)
     scanned: List[Tuple[str, str]] = []
 
     def scan(path: str, image_id: str, config_digest: str) -> List[str]:
@@ -1878,25 +3058,102 @@ def test_build_arm64_builds_v2_and_v3_on_the_pinned_v1(bd: Any, tmp_path: Path, 
         return []
     out = tmp_path / "build.json"
     assert bd.main(["build", "--arch", "arm64", "--write-pins", "--out", str(out)], docker=store, scan=scan) == 0
-    doc = json.loads(pins.read_text(encoding="utf-8"))["arm64"]
-    v2, v3 = store.resolve(doc["1.1.0"]["id"]), store.resolve(doc["1.2.0"]["id"])
-    assert v2 is not None and v3 is not None
+    written = json.loads(pins.read_text(encoding="utf-8"))
+    doc = written["arm64"]
+    assert list(doc) == list(VERSIONS) + [RELEASE]
+    v2, v3, rel = store.resolve(doc["1.1.0"]["id"]), store.resolve(doc["1.2.0"]["id"]), store.resolve(doc[RELEASE]["id"])
+    assert v2 is not None and v3 is not None and rel is not None
     assert (doc["1.0.0"]["id"], doc["1.0.0"]["config_digest"]) == (v1.id, v1.config_digest)
     assert doc["1.1.0"]["config_digest"] == v2.config_digest and doc["1.2.0"]["config_digest"] == v3.config_digest
     assert store.tags["sdv-drill/hard-brake-hazard:1.1.0-arm64"] == v2.id and store.tags["sdv-drill/hard-brake-hazard:1.2.0-arm64"] == v3.id
     assert _paths(json.loads(v2.config), json.loads(v3.config)) == ["config.Entrypoint"]
     assert bd.layer_problems(json.loads(v1.config), json.loads(v2.config)) == []
-    assert sorted(scanned) == sorted([(v1.id, v1.config_digest), (v2.id, v2.config_digest), (v3.id, v3.config_digest)])
+    # 2.0.0
+    assert doc[RELEASE] == {"id": rel.id, "config_digest": rel.config_digest, "tag": "sdv-drill/hard-brake-hazard:2.0.0-arm64",
+                            "base": {"id": v1.id, "config_digest": v1.config_digest}}
+    assert store.tags["sdv-drill/hard-brake-hazard:2.0.0-arm64"] == rel.id
+    rcfg = json.loads(rel.config)
+    assert rcfg["config"]["Labels"]["org.opencontainers.image.version"] == RELEASE
+    assert bd.layer_problems(json.loads(v1.config), rcfg) == [] and rel.layers[:-1] == v1.layers
+    staged = hv2.edited_source(HAZARD_FILE.read_text(encoding="utf-8")).encode("utf-8")
+    assert rel.layers[-1] == b"layer holding /app/hazard.py: " + staged                # hazard_v2's copy, byte for byte
+    assert len(spy.dirs) == 1 and REPO.resolve() not in spy.dirs[0].resolve().parents
+    assert sorted(scanned) == sorted([(i.id, i.config_digest) for i in (v1, v2, v3, rel)])
     builds = [c for c in store.calls if c[:2] == ["buildx", "build"]]
-    assert len(builds) == 1
-    b = builds[0]
-    assert b[b.index("--platform") + 1] == "linux/arm64" and "--provenance=false" in b and "--sbom=false" in b and "--load" in b
-    assert b[b.index("-t") + 1] == "sdv-drill/hard-brake-hazard:1.1.0-arm64"
-    assert REPO.resolve() not in Path(b[-1]).resolve().parents
+    assert [b[b.index("-t") + 1] for b in builds] == ["sdv-drill/hard-brake-hazard:1.1.0-arm64", "sdv-drill/hard-brake-hazard:2.0.0-arm64"]
+    for b in builds:
+        assert b[b.index("--platform") + 1] == "linux/arm64" and "--provenance=false" in b and "--sbom=false" in b and "--load" in b
+        assert REPO.resolve() not in Path(b[-1]).resolve().parents
+    # the release's save is asked for by its store ID, and only once the release is built
+    assert ["save", "-o"] == next(c[:2] for c in store.calls if c[:1] == ["save"] and c[-1] == rel.id)
     verbs = {c[0] if c[0] != "image" else "image " + c[1] for c in store.calls}
     assert verbs <= {"image inspect", "save", "buildx", "load"}
     assert not (tmp_path / "work").exists() or not any((tmp_path / "work").iterdir())
-    assert json.loads(out.read_text(encoding="utf-8"))["pins"]["1.2.0"]["id"] == v3.id
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    assert rec["pins"]["1.2.0"]["id"] == v3.id and rec["pins"][RELEASE]["id"] == rel.id and rec["scans"][RELEASE] == "clean"
+    assert rec["release_edits"] == [list(e) for e in hv2.EDITS]
+    # the pin is committed as written: beside the one new entry, it is the committed file's shape and text
+    committed = json.loads((DRILL_DIR / "drill-images.json").read_text(encoding="utf-8"))
+    assert list(written) == list(committed)
+    assert {k: written[k] for k in written if k != "arm64"} == {k: committed[k] for k in committed if k != "arm64"}
+    assert {v: sorted(doc[v]) for v in VERSIONS} == {v: sorted(committed["arm64"][v]) for v in VERSIONS}
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("release-label-left-at-1.1.0", "2.0.0's version label is not 2.0.0"),
+    ("release-scan-flags-a-word", "the scan of"),
+    ("release-not-v1-plus-one-layer", "2.0.0 is not v1 plus one layer"),
+    ("release-build-fails", "2.0.0's build"),
+])
+def test_build_refuses_a_release_its_checks_catch(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  capsys: pytest.CaptureFixture[str], case: str, reason: str) -> None:
+    """Each refusal is the release's own check, after v2 and v3 passed theirs: exit 1, no pins written."""
+    store = FakeStore(tmp_path)
+    v1 = drill_set()["1.0.0"]
+    store.add(v1, "sdv-local/hard-brake-hazard:1.0.0-arm64")
+    pins = tmp_path / "drill-images.json"
+    monkeypatch.setattr(bd, "IMAGES_FILE", images_json_with(tmp_path, v1))
+    monkeypatch.setattr(bd, "PINS_FILE", pins)
+    monkeypatch.setattr(bd, "WORK_ROOT", tmp_path / "work")
+    flagged: List[str] = []
+
+    def scan(path: str, image_id: str, config_digest: str) -> List[str]:
+        if case == "release-scan-flags-a-word" and image_id == store.tags.get("sdv-drill/hard-brake-hazard:2.0.0-arm64"):
+            flagged.append(image_id)
+            return ["1 unguarded word(s)"]
+        return []
+    if case == "release-label-left-at-1.1.0":
+        t = tmp_path / "release.Dockerfile.in"
+        t.write_text(bd.RELEASE_TEMPLATE.read_text(encoding="utf-8").replace('version="2.0.0"', 'version="1.1.0"'), encoding="utf-8")
+        monkeypatch.setattr(bd, "RELEASE_TEMPLATE", t)
+    elif case == "release-not-v1-plus-one-layer":
+        t = tmp_path / "release.Dockerfile.in"
+        t.write_text(bd.RELEASE_TEMPLATE.read_text(encoding="utf-8").replace("{base}", "{base}-v2-instead"), encoding="utf-8")
+        monkeypatch.setattr(bd, "RELEASE_TEMPLATE", t)
+        store.tags["sdv-local/hard-brake-hazard:1.0.0-arm64-v2-instead"] = ""      # resolved once v2 is built (below)
+        real_run = store.run
+
+        def run(args: Sequence[str], timeout: Optional[float] = None) -> Done:
+            store.tags["sdv-local/hard-brake-hazard:1.0.0-arm64-v2-instead"] = store.tags.get("sdv-drill/hard-brake-hazard:1.1.0-arm64", "")
+            return real_run(args, timeout)
+        monkeypatch.setattr(store, "run", run)
+    elif case == "release-build-fails":
+        real = store.run
+
+        def failing(args: Sequence[str], timeout: Optional[float] = None) -> Done:
+            if "sdv-drill/hard-brake-hazard:2.0.0-arm64" in args and args[:1] == ["buildx"]:
+                return Done(1, "", "a build that failed")
+            return real(args, timeout)
+        monkeypatch.setattr(store, "run", failing)
+    capsys.readouterr()
+    rc = bd.main(["build", "--arch", "arm64", "--write-pins"], docker=store, scan=scan)
+    err = capsys.readouterr().err
+    assert rc == 1, err
+    assert not pins.exists()
+    assert reason in err
+    assert store.tags.get("sdv-drill/hard-brake-hazard:1.2.0-arm64")              # v2 and v3 were made before the release
+    if case == "release-scan-flags-a-word":
+        assert flagged
 
 
 def test_build_refuses_a_v1_tag_that_is_not_the_pin(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1991,7 +3248,7 @@ def test_build_refuses_what_its_post_build_checks_catch(bd: Any, tmp_path: Path,
         assert not [c for c in store.calls if c[:1] in (["buildx"], ["load"])]
 
 
-def test_build_amd64_writes_the_store_ids_outside_the_repo(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_amd64_writes_the_store_ids_outside_the_repo(bd: Any, dr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = FakeStore(tmp_path)
     s = drill_set("amd64")
     bridge = synth("amd64", [b"bridge layer"], "0.1.0")
@@ -2002,13 +3259,20 @@ def test_build_amd64_writes_the_store_ids_outside_the_repo(bd: Any, tmp_path: Pa
     out = tmp_path / "store-ids-amd64.json"
     assert bd.main(["build", "--arch", "amd64", "--store-ids", str(out)], docker=store, scan=lambda *a: ["never asked"]) == 0
     doc = json.loads(out.read_text(encoding="utf-8"))
-    assert doc["arch"] == "amd64" and sorted(doc["images"]) == list(VERSIONS)
+    assert doc["arch"] == "amd64" and list(doc["images"]) == list(VERSIONS) + [RELEASE]
     assert doc["images"]["1.0.0"] == {"store_id": s["1.0.0"].id, "config_digest": s["1.0.0"].config_digest}
     assert doc["bridge"] == {"store_id": bridge.id, "config_digest": bridge.config_digest}
     v2, v3 = store.resolve(doc["images"]["1.1.0"]["store_id"]), store.resolve(doc["images"]["1.2.0"]["store_id"])
     assert v2 is not None and v3 is not None and _paths(json.loads(v2.config), json.loads(v3.config)) == ["config.Entrypoint"]
-    b = next(c for c in store.calls if c[:1] == ["build"])
-    assert b[:4] == ["build", "-q", "--provenance=false", "--sbom=false"] and b[b.index("-t") + 1] == "sdv-drill/hard-brake-hazard:1.1.0"
+    rel = store.resolve(doc["images"][RELEASE]["store_id"])
+    assert rel is not None and rel.config_digest == doc["images"][RELEASE]["config_digest"]
+    assert store.tags["sdv-drill/hard-brake-hazard:2.0.0"] == rel.id and rel.layers[:-1] == s["1.0.0"].layers
+    assert json.loads(rel.config)["config"]["Labels"]["org.opencontainers.image.version"] == RELEASE
+    builds = [c for c in store.calls if c[:1] == ["build"]]
+    assert [b[:4] for b in builds] == [["build", "-q", "--provenance=false", "--sbom=false"]] * 2
+    assert [b[b.index("-t") + 1] for b in builds] == ["sdv-drill/hard-brake-hazard:1.1.0", "sdv-drill/hard-brake-hazard:2.0.0"]
+    assert list(dr.read_store_ids(out)[0]) == list(VERSIONS) + [RELEASE]
+    assert list(dr.read_store_ids(STORE_IDS)[0]) == list(VERSIONS)                     # an earlier file of three is still read
     assert bd.main(["build", "--arch", "amd64", "--store-ids", str(DRILL_DIR / "store-ids.json")], docker=store) == 2
     assert not (DRILL_DIR / "store-ids.json").exists()
 
@@ -2032,6 +3296,44 @@ def test_save_writes_the_three_arm64_pins_and_its_sum_file(bd: Any, tmp_path: Pa
     with tarfile.open(str(tar)) as tf:
         idx = json.loads(tf.extractfile("index.json").read())          # type: ignore[union-attr]
     assert sorted(d["digest"] for d in idx["manifests"]) == sorted(i.id for i in s.values())
+
+
+def test_save_writes_the_four_ids_when_2_0_0_is_pinned(bd: Any, dr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With 2.0.0 among the pins the save is of the four IDs, the three first in their order, checked by check_save
+    against the four, and its sum file is in the same two-line form."""
+    store = FakeStore(tmp_path)
+    s = drill_set4()
+    for img in s.values():
+        store.add(img)
+    pins = write_pins(tmp_path / "drill-images.json", s)
+    monkeypatch.setattr(bd, "PINS_FILE", pins)
+    monkeypatch.setenv("REPO_COMMIT", COMMIT)
+    tar = tmp_path / "out" / "sdv-drill.tar"
+    tar.parent.mkdir()
+    assert bd.main(["save", "--out", str(tar)], docker=store) == 0
+    assert store.calls[-1] == ["save", "-o", str(tar)] + [s[v].id for v in list(VERSIONS) + [RELEASE]]
+    digest = (tar.parent / "sdv-drill.tar.sha256").read_text(encoding="utf-8")
+    assert digest == "%s  sdv-drill.tar\ncommit %s\n" % (_sha(tar.read_bytes()), COMMIT)
+    with dr.OciTar(tar) as t:
+        assert sorted(dr.check_save(t, dr.read_pins(pins), "arm64")) == sorted(list(VERSIONS) + [RELEASE])
+
+
+def test_save_refuses_a_save_that_lacks_the_pinned_release(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A store whose save leaves 2.0.0 out (the pins hold four): refused, and no tar or sum file is left."""
+    store = FakeStore(tmp_path)
+    s = drill_set4()
+    for img in s.values():
+        store.add(img)
+    real = store.run
+
+    def drop_release(args: Sequence[str], timeout: Optional[float] = None) -> Done:
+        return real([a for a in args if a != s[RELEASE].id], timeout)
+    monkeypatch.setattr(store, "run", drop_release)
+    monkeypatch.setattr(bd, "PINS_FILE", write_pins(tmp_path / "drill-images.json", s))
+    monkeypatch.setenv("REPO_COMMIT", COMMIT)
+    tar = tmp_path / "sdv-drill.tar"
+    assert bd.main(["save", "--out", str(tar)], docker=store) == 1
+    assert not tar.exists() and not (tmp_path / "sdv-drill.tar.sha256").exists()
 
 
 def test_save_refuses_a_tar_that_is_not_the_pins(bd: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

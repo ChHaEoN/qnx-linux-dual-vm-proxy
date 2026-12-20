@@ -1,0 +1,31 @@
+// The Pi 5's OTA trust anchor on the vendor image (sdv/ota/pi5).
+// Copied into the AOSP tree beside device/brcm/rpi5/car/ on the Linux build day, with vhal-persist's script, and built
+// there, as part of the vendor image (android-17.0.0_r1).
+//
+// The verifier links BoringSSL's shared libcrypto, not libcrypto_static. As read in android-17.0.0_r1's
+// external/boringssl/Android.bp: libcrypto_static is a cc_library_static whose visibility list leaves out
+// //device/brcm/rpi5 (it names //vendor:__subpackages__), so a cc_binary here cannot depend on it; libcrypto is a
+// cc_library with public visibility and vendor_available: true, and its target.android static variant is disabled, so
+// only the shared vendor variant exists. In that tree boringssl_self_test_vendor, a vendor binary, already links the
+// shared libcrypto. The vendor variant of libcrypto is on the read-only vendor partition of the built image
+// (/vendor/lib64/libcrypto.so), so the trust anchor (this binary, its library and the keys) stays on vendor.
+//
+// The two public keys are not in the repo: on the build day the test and release public keys are written as
+// the 44-byte SubjectPublicKeyInfo DER (`openssl pkey -pubin -in KEY.pub.pem -outform DER`) and installed by a
+// prebuilt_etc each, vendor: true, sub_dir "sdv-ota", as /vendor/etc/sdv-ota/test-ed25519.der and
+// release-ed25519.der.
+
+cc_binary {
+    name: "sdv-ota-verify",
+    vendor: true,
+    srcs: ["sdv_ota_verify.c"],
+    shared_libs: ["libcrypto"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+    init_rc: ["init.sdv_ota_launch.rc"],
+}
+
+sh_binary {
+    name: "sdv-ota-launch.sh",
+    vendor: true,
+    src: "sdv-ota-launch.sh",
+}

@@ -1,0 +1,70 @@
+# Dockerfile.build -- the toolchain build image of the C++ base, sdv-cppbuild (sdv/cpp; the cpp-rewrite plan's CPP-0)
+#
+# Local branch only. Built by sdv/cpp/build_image.py build-image --arch A --debs DIR, never from the repo root: it stages a
+# context outside the repo (~/sdv-cache) holding this file as Dockerfile and debs/ with the arch's fifteen .debs and their
+# SHA256SUMS, each checked against the pinned SHA256SUMS before the build, and builds with --provenance=false --sbom=false
+# --pull=false --network=none --platform linux/A. The image is never pushed and runs by ID, never by tag.
+#
+# The base is Autoware's Jazzy 2.1.0 image by the arch's manifest digest (images.json's autoware2.amd64 and .arm64
+# manifest digests), kept in the image store and never pulled: one stage per arch, the image's stage FROM the one of its
+# TARGETARCH, so that each build reads only its own member. It brings g++ 13, CMake, OpenSSL's and zlib's static archives;
+# the .debs, all from one Ubuntu snapshot (build_image.py's SNAPSHOT), add gRPC 1.51.1, Protocol Buffers 3.21.12 with
+# protoc and grpc_cpp_plugin, Abseil, RE2 and c-ares (its static archive is libcares_static.a). They are installed with
+# dpkg from the checked context, bound into the one RUN read-only and never copied into a layer: nothing is fetched, and
+# apt's lists are not read. The build checks g++'s, CMake's, OpenSSL's, protoc's and gRPC's versions against the labels it
+# is given (grpc_cpp_plugin is protobuf-compiler-grpc's, at gRPC's version).
+#
+# The image holds no project source: build_image.py build mounts the staged sources read-only at /src in a container of
+# this image, by its ID, with no network, and the binaries come out through /out. The entrypoint is /bin/bash; the user is
+# the one build_image.py names (the caller's uid and gid), so nothing in /out belongs to root.
+#
+# Labels (from build arguments, so the image ID names them): the base's manifest digest, the sha256 of the pinned
+# SHA256SUMS, the snapshot, g++'s first --version line, CMake's and OpenSSL's versions (the base's own, read by
+# build_image.py's probe before the build and checked again here), protoc's and gRPC's versions, and the arch.
+FROM ghcr.io/autowarefoundation/autoware@sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2 AS base-amd64
+FROM ghcr.io/autowarefoundation/autoware@sha256:119d5b1a08269b323753ea80a1a845f2b93fb047581365548fdf53148de6aa24 AS base-arm64
+FROM base-${TARGETARCH}
+
+ARG TARGETARCH
+ARG SDV_BASE_DIGEST=unset
+ARG SDV_DEBS_SHA256=unset
+ARG SDV_SNAPSHOT=unset
+ARG SDV_PROTOC=unset
+ARG SDV_GRPC=unset
+ARG SDV_GXX=unset
+ARG SDV_CMAKE=unset
+ARG SDV_OPENSSL=unset
+
+LABEL sdv.stack="1" \
+      org.opencontainers.image.title="sdv-cppbuild" \
+      org.opencontainers.image.version="0.1.0" \
+      sdv.cppbuild.base_digest="${SDV_BASE_DIGEST}" \
+      sdv.cppbuild.debs_sha256="${SDV_DEBS_SHA256}" \
+      sdv.cppbuild.snapshot="${SDV_SNAPSHOT}" \
+      sdv.cppbuild.protoc="${SDV_PROTOC}" \
+      sdv.cppbuild.grpc="${SDV_GRPC}" \
+      sdv.cppbuild.gxx="${SDV_GXX}" \
+      sdv.cppbuild.cmake="${SDV_CMAKE}" \
+      sdv.cppbuild.openssl="${SDV_OPENSSL}" \
+      sdv.cppbuild.arch="${TARGETARCH}"
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+USER root
+
+RUN --mount=type=bind,source=debs,target=/tmp/sdv-debs \
+    cd /tmp/sdv-debs \
+ && echo "${SDV_DEBS_SHA256}  SHA256SUMS" | sha256sum --strict -c - \
+ && sha256sum --strict -c SHA256SUMS \
+ && [ "$(ls -1 ./*.deb | wc -l)" = 15 ] \
+ && dpkg -i ./*.deb \
+ && cd / \
+ && [ "$(g++ --version | head -1)" = "${SDV_GXX}" ] \
+ && [ "$(cmake --version | head -1)" = "cmake version ${SDV_CMAKE}" ] \
+ && case "$(openssl version)" in "OpenSSL ${SDV_OPENSSL} "*) ;; *) exit 1 ;; esac \
+ && [ "$(protoc --version)" = "libprotoc ${SDV_PROTOC}" ] \
+ && case "$(dpkg-query -W -f '${Version}' libgrpc++-dev)" in "${SDV_GRPC}"-*) ;; *) exit 1 ;; esac \
+ && command -v grpc_cpp_plugin \
+ && test -f /usr/lib/"$(gcc -print-multiarch)"/libcares_static.a
+
+WORKDIR /tmp
+ENTRYPOINT ["/bin/bash"]

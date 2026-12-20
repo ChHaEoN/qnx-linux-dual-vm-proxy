@@ -10,8 +10,8 @@
    "base": "images.json local.hard-brake-hazard.arm64"
   },
   "1.1.0": {
-   "id": "sha256:0183bb25e45e23913063db7f141ba587bde92dc4ebcfe9b2187cfc9568ce6f6f",
-   "config_digest": "sha256:c82d2a33a666a73b213b668852c7faade2ea1984ba0af80a125e0cdc15e7dcfe",
+   "id": "sha256:be614e094ca320735e9ec9bdf91dadcab9e42bb2d985c63d2adaaed93b223088",
+   "config_digest": "sha256:f74dc06fa0030d543bcc77a5d09285571290bec96227e89dd16d87df21d7b4ba",
    "tag": "sdv-drill/hard-brake-hazard:1.1.0-arm64",
    "base": {
     "id": "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
@@ -19,12 +19,21 @@
    }
   },
   "1.2.0": {
-   "id": "sha256:b793eeaacaa7375acc0d720c103743748c4c5e4abf60685ce7d524ef3fb6b546",
-   "config_digest": "sha256:39b1d5fbbdf29b1ea39c15a50d8532dae5b2a44b03c75ec85bfb321e1ed168d1",
+   "id": "sha256:559b034b01f140415f2218f00cebfc6053d8524eed14270035ae2aa51ae9dc69",
+   "config_digest": "sha256:f5424da4185cd603488fc83e84081e1a7ae969ef43f5a0b1e02446f69767df4e",
    "tag": "sdv-drill/hard-brake-hazard:1.2.0-arm64",
    "base": {
-    "id": "sha256:0183bb25e45e23913063db7f141ba587bde92dc4ebcfe9b2187cfc9568ce6f6f",
-    "config_digest": "sha256:c82d2a33a666a73b213b668852c7faade2ea1984ba0af80a125e0cdc15e7dcfe"
+    "id": "sha256:be614e094ca320735e9ec9bdf91dadcab9e42bb2d985c63d2adaaed93b223088",
+    "config_digest": "sha256:f74dc06fa0030d543bcc77a5d09285571290bec96227e89dd16d87df21d7b4ba"
+   }
+  },
+  "2.0.0": {
+   "id": "sha256:81a9fd6db9eb25aadf3294d178e04790be6c647282889bee17207f12e1ba675f",
+   "config_digest": "sha256:a3e7a79e7a894366c83335bdd9aa65e3794e4a3336c56d4a8e8d72e75fe80272",
+   "tag": "sdv-drill/hard-brake-hazard:2.0.0-arm64",
+   "base": {
+    "id": "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
+    "config_digest": "sha256:90f06851a5230e031635f811d1a4bf0abf3e9976ceadcfd16705ce1328235c9c"
    }
   }
  },

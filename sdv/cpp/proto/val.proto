@@ -1,0 +1,187 @@
+// val.proto -- Eclipse KUKSA's kuksa.val.v2 API, as the kuksa-client 0.6.0 wheel carries it (sdv/cpp/proto; CPP-0).
+//
+// Copyright (c) Contributors to the Eclipse Foundation (Eclipse KUKSA). Licensed under the Apache License, Version 2.0;
+// SPDX-License-Identifier: Apache-2.0 (sdv/licences.md, its kuksa.val.v2 row). Not project-written: this file is the
+// definition the pinned kuksa-client 0.6.0 wheel (sdv/bridge/requirements.lock, by its sha256) ships compiled into its
+// _pb2 modules, written back from their serialized descriptors (the wheel holds no .proto file and nothing was
+// fetched). Every package, message, field number, type, label, oneof, enum value, map entry and method is the
+// descriptor's; upstream's comments are not carried. A build compiles it with the build image's protoc.
+
+syntax = "proto3";
+
+import "kuksa/val/v2/types.proto";
+
+package kuksa.val.v2;
+
+option go_package = "kuksa/val/v2";
+
+message GetValueRequest {
+  SignalID signal_id = 1;
+}
+
+message GetValueResponse {
+  Datapoint data_point = 1;
+}
+
+message GetValuesRequest {
+  repeated SignalID signal_ids = 1;
+}
+
+message GetValuesResponse {
+  repeated Datapoint data_points = 1;
+}
+
+message SubscribeRequest {
+  repeated string signal_paths = 1;
+  uint32 buffer_size = 2;
+  Filter filter = 3;
+}
+
+message SubscribeResponse {
+  map<string, Datapoint> entries = 1;
+}
+
+message SubscribeByIdRequest {
+  repeated int32 signal_ids = 1;
+  uint32 buffer_size = 2;
+  Filter filter = 3;
+}
+
+message SubscribeByIdResponse {
+  map<int32, Datapoint> entries = 1;
+}
+
+message ActuateRequest {
+  SignalID signal_id = 1;
+  Value value = 2;
+}
+
+message ActuateResponse {
+}
+
+message BatchActuateRequest {
+  repeated ActuateRequest actuate_requests = 1;
+}
+
+message BatchActuateResponse {
+}
+
+message ListMetadataRequest {
+  string root = 1;
+  string filter = 2;
+}
+
+message ListMetadataResponse {
+  repeated Metadata metadata = 1;
+}
+
+message PublishValueRequest {
+  SignalID signal_id = 1;
+  Datapoint data_point = 2;
+}
+
+message PublishValueResponse {
+}
+
+message PublishValuesRequest {
+  uint32 request_id = 1;
+  map<int32, Datapoint> data_points = 2;
+}
+
+message PublishValuesResponse {
+  uint32 request_id = 1;
+  map<int32, Error> status = 2;
+}
+
+message ProvideActuationRequest {
+  repeated SignalID actuator_identifiers = 1;
+}
+
+message ProvideActuationResponse {
+}
+
+message ProvideSignalRequest {
+  map<int32, SampleInterval> signals_sample_intervals = 1;
+}
+
+message ProvideSignalResponse {
+}
+
+message BatchActuateStreamRequest {
+  repeated ActuateRequest actuate_requests = 1;
+}
+
+message BatchActuateStreamResponse {
+  SignalID signal_id = 1;
+  Error error = 2;
+}
+
+message UpdateFilterRequest {
+  uint32 request_id = 1;
+  map<int32, Filter> filters_update = 2;
+}
+
+message UpdateFilterResponse {
+  uint32 request_id = 1;
+  FilterError filter_error = 2;
+}
+
+message ProviderErrorIndication {
+  ProviderError provider_error = 1;
+}
+
+message GetProviderValueRequest {
+  uint32 request_id = 1;
+  repeated int32 signal_ids = 2;
+}
+
+message GetProviderValueResponse {
+  uint32 request_id = 1;
+  map<int32, Datapoint> entries = 2;
+}
+
+message OpenProviderStreamRequest {
+  oneof action {
+    ProvideActuationRequest provide_actuation_request = 1;
+    PublishValuesRequest publish_values_request = 2;
+    BatchActuateStreamResponse batch_actuate_stream_response = 3;
+    ProvideSignalRequest provide_signal_request = 4;
+    UpdateFilterResponse update_filter_response = 5;
+    GetProviderValueResponse get_provider_value_response = 6;
+    ProviderErrorIndication provider_error_indication = 7;
+  }
+}
+
+message OpenProviderStreamResponse {
+  oneof action {
+    ProvideActuationResponse provide_actuation_response = 1;
+    PublishValuesResponse publish_values_response = 2;
+    BatchActuateStreamRequest batch_actuate_stream_request = 3;
+    ProvideSignalResponse provide_signal_response = 4;
+    UpdateFilterRequest update_filter_request = 5;
+    GetProviderValueRequest get_provider_value_request = 6;
+  }
+}
+
+message GetServerInfoRequest {
+}
+
+message GetServerInfoResponse {
+  string name = 1;
+  string version = 2;
+  string commit_hash = 3;
+}
+
+service VAL {
+  rpc GetValue(GetValueRequest) returns (GetValueResponse);
+  rpc GetValues(GetValuesRequest) returns (GetValuesResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+  rpc SubscribeById(SubscribeByIdRequest) returns (stream SubscribeByIdResponse);
+  rpc Actuate(ActuateRequest) returns (ActuateResponse);
+  rpc ActuateStream(stream ActuateRequest) returns (ActuateResponse);
+  rpc BatchActuate(BatchActuateRequest) returns (BatchActuateResponse);
+  rpc ListMetadata(ListMetadataRequest) returns (ListMetadataResponse);
+  rpc PublishValue(PublishValueRequest) returns (PublishValueResponse);
+  rpc OpenProviderStream(stream OpenProviderStreamRequest) returns (stream OpenProviderStreamResponse);
+  rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+}

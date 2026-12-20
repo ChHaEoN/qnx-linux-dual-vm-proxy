@@ -1,0 +1,45 @@
+{
+ "state": {
+  "desired": {
+   "rate_hz": 10,
+   "paths": ["Vehicle.Speed", "Vehicle.Chassis.Wheelbase"],
+   "image_id": "sha256:1a2b3c4d5e6f70811a2b3c4d5e6f70811a2b3c4d5e6f70811a2b3c4d5e6f7081",
+   "scenario": "planted-desired-scenario",
+   "0x1140050e": 48,
+   "0x11400600": 153,
+   "0x15600503:0x1": 21.5,
+   "0x15600503:0x4": 21.25
+  },
+  "reported": {
+   "rate_hz": 1,
+   "paths": ["Vehicle.Speed", "Vehicle.Chassis.Wheelbase"],
+   "image_id": "sha256:9e8d7c6b5a4f30219e8d7c6b5a4f30219e8d7c6b5a4f30219e8d7c6b5a4f3021",
+   "scenario": "urban-loop-2",
+   "result": "applied",
+   "0x1140050e": 49,
+   "0x11400600": 35,
+   "0x11400601": 66,
+   "0x11400602": 113,
+   "0x11400603": 100,
+   "0x11200604": true,
+   "0x11400605": 145,
+   "0x15600503:0x1": 22.0,
+   "0x15600503:0x4": 22.5,
+   "0x15600503:0x10": 20.0,
+   "0x15600503:0x40": 20.5,
+   "0x15600503:0x20": 19.5,
+   "cockpit_link": "up",
+   "cockpit_last": {"0x11400600": "not_allowed"},
+   "endpoint": "aexample000000-ats.iot.us-east-1.amazonaws.com",
+   "role": "arn:aws:iam::123456789012:role/example-planted-role",
+   "owner": "123456789012",
+   "note": "<script>planted()</script>"
+  }
+ },
+ "metadata": {
+  "desired": {"rate_hz": {"timestamp": 1767225603}},
+  "reported": {"image_id": {"timestamp": 1767225604}}
+ },
+ "version": 424243,
+ "timestamp": 1767225700
+}

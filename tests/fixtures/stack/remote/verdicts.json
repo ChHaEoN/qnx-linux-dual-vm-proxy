@@ -1,0 +1,21 @@
+{
+ "_doc": "The remote_verdicts cases (tests/test_sdv_stack.py T7, T7b): the bridge's reply log as [reason, src_now_ns] pairs (reason 0 an ACCEPT; the player ends at player_end_ns, so a reply after it is not while playing), the recording (honest: no rewrite_of in its manifest line; injected: rewrite_of set), its events.json (absent; good: one that passes step3.py's check_events, its events' intended reasons as given; bad: one that fails it), and the gate's result with the words its problems hold. Synthetic values only.",
+ "player_end_ns": 1000,
+ "cases": [
+  {"name": "both-while-playing", "replies": [[0, 100], [22, 200]], "recording": "honest", "events": "absent", "ok": true},
+  {"name": "accept-only", "replies": [[0, 100], [0, 200]], "recording": "honest", "events": "absent", "ok": false, "why": "no REJECT"},
+  {"name": "reject-only", "replies": [[22, 100], [21, 200]], "recording": "honest", "events": "absent", "ok": false, "why": "no ACCEPT"},
+  {"name": "reject-after-the-end", "replies": [[0, 100], [22, 2000]], "recording": "honest", "events": "absent", "ok": false, "why": "no REJECT"},
+  {"name": "accept-after-the-end", "replies": [[22, 100], [0, 2000]], "recording": "honest", "events": "absent", "ok": false, "why": "no ACCEPT"},
+  {"name": "unknown-reason", "replies": [[0, 100], [22, 200], [99, 300]], "recording": "honest", "events": "absent", "ok": false, "why": "not one of rules.REASON_NAMES"},
+  {"name": "unknown-reason-after-the-end", "replies": [[0, 100], [22, 200], [99, 2000]], "recording": "honest", "events": "absent", "ok": false, "why": "not one of rules.REASON_NAMES"},
+  {"name": "reject-at-the-players-end", "replies": [[0, 100], [22, 1000]], "recording": "honest", "events": "absent", "ok": true},
+  {"name": "no-reply", "replies": [], "recording": "honest", "events": "absent", "ok": false, "why": "no ACCEPT"},
+  {"name": "honest-needs-no-injected-reason", "replies": [[0, 100], [9, 200]], "recording": "honest", "events": "absent", "ok": true},
+  {"name": "injected-every-reason", "replies": [[0, 100], [23, 110], [24, 120], [25, 130], [26, 140], [27, 150]], "recording": "injected", "events": "good", "reasons": [23, 24, 25, 26, 27], "ok": true},
+  {"name": "injected-reason-absent", "replies": [[0, 100], [23, 110], [24, 120], [25, 130], [26, 140]], "recording": "injected", "events": "good", "reasons": [23, 24, 25, 26, 27], "ok": false, "why": "27"},
+  {"name": "injected-reason-only-after-the-end", "replies": [[0, 100], [23, 110], [24, 120], [25, 130], [26, 140], [27, 2000]], "recording": "injected", "events": "good", "reasons": [23, 24, 25, 26, 27], "ok": false, "why": "27"},
+  {"name": "injected-no-events", "replies": [[0, 100], [23, 110], [24, 120], [25, 130], [26, 140], [27, 150]], "recording": "injected", "events": "absent", "ok": false, "why": "no events.json"},
+  {"name": "injected-bad-events", "replies": [[0, 100], [23, 110], [24, 120], [25, 130], [26, 140], [27, 150]], "recording": "injected", "events": "bad", "reasons": [23, 24, 25, 26, 27], "ok": false, "why": "check_events"}
+ ]
+}

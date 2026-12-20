@@ -1,7 +1,6 @@
 """vhal_launch.py -- the AAOS emulator bridge's launcher, form A: the tap in the recorder image piped into the sink (sdv/aaos).
 
-Standard library only; run in WSL with its own python3 (the bridge specification, the project's local design notes,
-sections 6.2 and 10; not in this tree):
+Standard library only; run in WSL with its own python3 (the bridge specification is in the project's design notes):
 
     python3 sdv/aaos/vhal_launch.py --beside demo|lab [--form F] [--serial S] [--adb PATH] [--meta FILE] [--instance K]
                                     [--per-tick-shell] [--print]
@@ -26,10 +25,10 @@ of this launcher, never through PowerShell. --print prints the pipe as one bash 
 the line is not for running by hand, since run so it orders nothing (the tap starts before the sink's checks), stops
 no container that a sink which has ended leaves subscribed, and checks no rule at the time it is run.
 
-THE RULE (D21 included). The bridge never runs beside an exit test, a step-3 run, a record run or a latency run, only beside
-a demo or a lab replay, and never while a CARLA 0.10.0 server runs on Windows. The launcher checks it for the live mode
-it starts, once, at its start; the sink's file mode and a sink run by hand check nothing of it: there the rule, D21
-included, is the operator's. Refused, each before anything starts, in this order:
+THE RULE (the CARLA check included). The bridge never runs beside an exit test, a step-3 run, a record run or a latency
+run, only beside a demo or a lab replay, and never while a CARLA 0.10.0 server runs on Windows. The launcher checks it
+for the live mode it starts, once, at its start; the sink's file mode and a sink run by hand check nothing of it: there
+the rule, the CARLA check included, is the operator's. Refused, each before anything starts, in this order:
   - not Linux (the launcher runs in WSL, so that no pipe goes through PowerShell);
   - --beside anything but demo or lab (the operator names what the bridge runs beside; nothing else can tell a replay
     meant for a record from a demo replay);
@@ -202,18 +201,20 @@ def _tasklist_names(text: str) -> List[str]:
 
 
 def check_windows(run: Runner, tasklist: str) -> None:
-    """D21: no CARLA server on Windows. A read that fails, or lists no process, refuses: the rule cannot be checked."""
+    """The CARLA check: no CARLA server on Windows. A read that fails, or lists no process, refuses."""
     try:
         rc, text = run([tasklist, "/FO", "CSV", "/NH"], QUERY_S)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise LaunchRefused("tasklist.exe failed (%s): D21 cannot be checked" % exc.__class__.__name__) from None
+        raise LaunchRefused("tasklist.exe failed (%s): the CARLA check cannot be made"
+                            % exc.__class__.__name__) from None
     if rc != 0:
-        raise LaunchRefused("tasklist.exe exited %d (%s): D21 cannot be checked" % (rc, _printable(" ".join(text.split()))))
+        raise LaunchRefused("tasklist.exe exited %d (%s): the CARLA check cannot be made"
+                            % (rc, _printable(" ".join(text.split()))))
     if not _tasklist_names(text):
-        raise LaunchRefused("tasklist.exe listed no process: D21 cannot be checked")
+        raise LaunchRefused("tasklist.exe listed no process: the CARLA check cannot be made")
     found = carla_processes(text)
     if found:
-        raise LaunchRefused("a CARLA server process runs on Windows (%s): never beside it (D21)"
+        raise LaunchRefused("a CARLA server process runs on Windows (%s): never beside it"
                             % ", ".join(_printable(n) for n in found))
 
 
@@ -427,7 +428,7 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[Runner] = None, pop
             raise LaunchRefused("docker not found on PATH")
         tasklist = which("tasklist.exe")
         if tasklist is None:
-            raise LaunchRefused("tasklist.exe not found on PATH (WSL interop): D21 cannot be checked")
+            raise LaunchRefused("tasklist.exe not found on PATH (WSL interop): the CARLA check cannot be made")
         check_windows(run, tasklist)
         check_processes(proc_root)
         if tap_containers(run, docker):

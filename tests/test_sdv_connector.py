@@ -1,7 +1,7 @@
 """The twin connector's packaging, the twin tests' gate, the connector's logic, its SDK uplink on a stand-in and its
-image's build (sdv/connector, sdv/cloud, tests/twin_gate.py): SDV Phase 4 WP0, WP2 and WP3.
+image's build (sdv/connector, sdv/cloud, tests/twin_gate.py).
 
-NO TEST IN THIS FILE MAY SKIP. The Phase 4 CI recipe fails the run when a test of this file, of
+NO TEST IN THIS FILE MAY SKIP. The CI recipe fails the run when a test of this file, of
 tests/test_twin_allowlist.py or the Monitor guard of tests/test_sdv_vss.py was skipped or did not run
 (tests/twin_gate.py's skip check, read from pytest's junit report). An opt-in test (Docker, a pull, a network
 read) therefore lives in tests/test_sdv_connector_probe.py, never here; a test here that needs the generated
@@ -38,25 +38,24 @@ Pure tests (standard library and pytest; no Docker, no network, no AWS call, no 
     published port and removes both; "whatever happens" includes a log that cannot be read and a removal that
     itself raises.
 
-WP2, the connector's logic (the second half of this file). Fakes only: a fake signal source in place of the
+The connector's logic (the second half of this file). Fakes only: a fake signal source in place of the
 databroker, a fake uplink in place of the SDK, a fake shadow written from our reading of the service's
-documentation, a clock the test moves. No SDK is imported, nothing connects to anything. The ids are the design's
-(twin-allowlist.md section 7) and the connector contract's list:
+documentation, a clock the test moves. No SDK is imported, nothing connects to anything. What is held:
   * limits.py holds every design value, and the limiter's worst case is the one the plan states;
   * the plan's four: the allowlist the connector runs on excludes the whole excluded branch; AppState goes out
-    only as a valid record; the spool record has two fields (the fourth, no docker.sock, is WP3's);
-  * A4: a desired path list narrows by exact, case-sensitive membership and nothing else, at the function and at
+    only as a valid record; the spool record has two fields (the fourth, no docker.sock, is the stack's);
+  * the narrowing: a desired path list narrows by exact, case-sensitive membership and nothing else, at the function and at
     the connector; config reported echoes no rejected string; a narrowing that lower-cases or strips fails;
-  * A5: the subscribe call names exactly the effective set, each an exact leaf, at the connector and in the
+  * the subscribe call: it names exactly the effective set, each an exact leaf, at the connector and in the
     request the databroker would be sent; a connector that subscribes to the project branch fails;
-  * A6, at the egress, on the fake source (prep's marked departure from the design, which runs it on the pinned
-    databroker: that form is WP3's opt-in canary run): a distinctive canary in every leaf of the excluded branch,
+  * the exclusion proof, at the egress, on the fake source (on the pinned databroker it is the opt-in canary
+    run): a distinctive canary in every leaf of the excluded branch,
     enumerated from the generated catalogue, and in a fake console log, record directory and lock file; every
     publish captured at the fake uplink; no topic or payload names the excluded branch or carries a canary, the
     keys are the allowlist's, the AppState fields and the envelope's fixed fields, the source handed the connector
     nothing outside the allowlist, and the connector opened no file but its spool. Each publish is also held to
     the effective set in force when it was made (a batch's columns, a record's leaves, a document's values, a
-    report's paths). Seeded: the A5 variant, and a frozen module with one excluded leaf forced in (every one of
+    report's paths). Seeded: the branch subscriber, and a frozen module with one excluded leaf forced in (every one of
     them in turn), each fail it. And the second layer alone: a source that hands over everything it holds,
     asked for or not, puts nothing more on the wire;
   * AppState: all eight leaves or none; an invalid record is dropped and counted, its value never logged; seq
@@ -102,8 +101,8 @@ documentation, a clock the test moves. No SDK is imported, nothing connects to a
     start stamp, and no third file; a write that failed is not remembered as written (the directory away, then
     back, the same request again), and is tried once a second at the most;
   * topics: the exact strings for example-thing and example_rule; the client id is the thing name;
-  * the import graph: no module of sdv/connector but uplink_aws.py (WP3's) imports the SDK, none imports a burst
-    tool, and each WP2 module imports the standard library and its siblings only;
+  * the import graph: no module of sdv/connector but uplink_aws.py imports the SDK, none imports a burst
+    tool, and each module of the logic imports the standard library and its siblings only;
   * the log: JSON lines that never hold the thing name, a topic, the endpoint or a certificate path;
   * no traceback, on either stream: whatever is raised while the connector is put together (the frozen module,
     the schema, the uplink's or the source's factory), while the connection is opened (connect, a subscription,
@@ -112,13 +111,13 @@ documentation, a clock the test moves. No SDK is imported, nothing connects to a
     stand-in for uplink_aws.py. A class that is no Exception at all (SystemExit, a KeyboardInterrupt raised with
     a text) ends the same way at each of those places; only a KeyboardInterrupt with no argument, the
     interpreter's own, is passed on;
-  * sizes: the largest batch at each rate and the largest shadow documents, computed and printed for WP5.
+  * sizes: the largest batch at each rate and the largest shadow documents, computed and printed for the breaker's thresholds.
 
-WP3, the SDK uplink and the image (the last part of this file). Still no SDK import, no Docker, no network: a stand-in
+The SDK uplink and the image (the last part of this file). Still no SDK import, no Docker, no network: a stand-in
 for the SDK's two modules that behaves as the pinned SDK was seen to behave at a local broker, and a replaced docker.
 The real SDK at a real broker, the built image and the stack's full slice are tests/test_sdv_connector_broker.py
 (opt-in); the stack's own hookup is tests/test_sdv_stack.py.
-  * the uplink's design values are in limits.py; uplink_aws.py gives the SDK every setting itself (prep gap k: port
+  * the uplink's design values are in limits.py; uplink_aws.py gives the SDK every setting itself (port
     8883, a clean session, the keep-alive, the operation time-out, the SDK's own reconnect timer, ca_filepath, SDK
     metrics off) on one connection built with mtls_from_path, and the CONNECT the far end sees is clean and carries no
     user name; an uplink that leaves one setting to the SDK shows in that CONNECT;
@@ -126,13 +125,13 @@ The real SDK at a real broker, the built image and the stack's full slice are te
     one function of one module, and its own logging is switched on nowhere;
   * a publish is one acknowledged packet of the exact bytes; a message reaches its callback as bytes; whatever the
     SDK raises leaves the uplink as an UplinkError without the SDK's text; an error that is no Exception is passed on;
-  * the binding hand-off of WP2: a publish the uplink reported as failed is never sent later. With the connection
+  * the binding hand-off: a publish the uplink reported as failed is never sent later. With the connection
     lost the SDK is asked nothing; a publish that slipped in between the loss and the SDK's callback, one in flight
     at the loss, and one the SDK says nothing about each stay off the wire when the far end is back and the SDK is
     left to do what it would. An uplink that kept the SDK's connection puts each of them on the wire;
   * the SDK's own reconnect timer is held at SDK_RECONNECT_HOLD_S at both ends, not at the uplink's back-off: the
     SDK writes its queue when its own reconnect is answered and calls on_connection_resumed only then, so a give-up
-    from that callback comes too late (the hard review's wire run; the stand-in models the order). With the hold the
+    from that callback comes too late (seen on the wire; the stand-in models the order). With the hold the
     SDK tries nothing while the uplink waits for a publish it handed to a connection the SDK knew was lost; with the
     SDK's default timer that publish, reported as failed, is on the wire;
   * nothing is handed to a connection that has shown no life for LINK_LIFE_MAX_S (THE CHOICE, g): with the uplink
@@ -164,7 +163,7 @@ The real SDK at a real broker, the built image and the stack's full slice are te
   * images.json's connector entry: both architectures' pins in the bridge entry's shape and the labels of this
     generation; in no other entry, and read by nothing that bundles or deploys.
 
-SDV Phase 6 WP2, the updater's status record (status.py) and what `config` reported makes of it, on the same fakes:
+The updater's status record (status.py) and what `config` reported makes of it, on the same fakes:
   * status.py takes every record of the form (the three keys, any order and layout, 256 bytes at the most) and returns
     it whole; it refuses a 257-byte file, one that is not UTF-8 or not one JSON object, a duplicate key, another key
     set and each value outside the record's rules, each by a reason that holds no value; a missing file is `missing`,
@@ -177,20 +176,20 @@ SDV Phase 6 WP2, the updater's status record (status.py) and what `config` repor
     left in the shadow, which the next process learns from its get's answer (one too old to apply included); a status
     no report of which went out is never cleared; a refused status is counted and logged by its reason, and none of its
     values reaches a publish or the log; with no status record and none in the shadow the report is the rate and the
-    path set as before; the entry point reads SDV_TWIN_STATUS, by default the directory the stack mounts;
+    path set alone; the entry point reads SDV_TWIN_STATUS, by default the directory the stack mounts;
   * status.py is one of the modules the image stages (build_image.MODULES).
 
 Every value here is a pin, a design value or a synthetic fixture; none is a measurement. The identifiers are
 placeholders (example-thing, example_rule, broker.example.invalid).
 
-Does not demonstrate (WP2): the shadow service's real replies (the fake shadow is our reading of the
+Does not demonstrate: the shadow service's real replies (the fake shadow is our reading of the
 documentation), the SDK, the databroker (the kuksa source is driven by a fake stream here), a start on another
-spool directory (the stack's rule, WP3), or any timing. Two tests promise less than their names where they run
+spool directory (the stack's rule), or any timing. Two tests promise less than their names where they run
 on fakes alone: under Windows the real-signal test runs in this process with the handler called by hand (no
 signal, no system clock), so only the POSIX run, which is CI's, covers a real SIGTERM; and the fake source's own
 test can fail only on the fake.
 
-Does not demonstrate (WP3): the SDK. The stand-in is our model of it, written after its source was read and its
+Does not demonstrate: the SDK. The stand-in is our model of it, written after its source was read and its
 behaviour seen at a local broker; a test here can fail only on that model. Nor that an image was built, that it
 runs, or anything about a far end. Two things the stand-in models were seen at the real SDK only in the opt-in file:
 the disconnect it refuses while connecting with the connection it reports afterwards, and the race of a publish
@@ -224,7 +223,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 CONNECTOR_DIR = REPO / "sdv" / "connector"
 CLOUD_DIR = REPO / "sdv" / "cloud"
-BURST_DIR = CLOUD_DIR / "burst"          # the breaker's burst tool (prep gap y): another program, in another image
+BURST_DIR = CLOUD_DIR / "burst"          # the breaker's burst tool: another program, in another image
 PROBES_DIR = CONNECTOR_DIR / "probes"
 STACK_DIR = REPO / "sdv" / "stack"
 APP_DIR = REPO / "sdv" / "apps" / "hard-brake-hazard"
@@ -244,7 +243,7 @@ IMAGES = json.loads((STACK_DIR / "images.json").read_text(encoding="utf-8"))
 SHA = re.compile(r"sha256:[0-9a-f]{64}")
 PIN = re.compile(r"^([a-z0-9-]+)==(\S+) \\\n\s+--hash=sha256:([0-9a-f]{64})\n\s+# (\S+\.whl)$", re.M)
 LOCKS = ("requirements.lock", "requirements.aarch64.lock")
-SDK_PAIR = {"awsiotsdk": "1.31.0", "awscrt": "0.36.1"}          # prep WP0: the pair the SDK declares
+SDK_PAIR = {"awsiotsdk": "1.31.0", "awscrt": "0.36.1"}          # the pair the SDK declares
 NATIVE = {"awscrt", "grpcio", "grpcio-tools", "protobuf", "wcwidth", "websockets"}
 GUARD = "test_the_monitor_branch_is_generated_and_is_in_no_allowlist_file"      # tests/test_sdv_vss.py's
 
@@ -290,7 +289,7 @@ def subprobe() -> Any:
 def test_each_new_directory_carries_a_readme_that_says_what_it_is_and_what_it_is_not(directory, side):
     text = (directory / "README.md").read_text(encoding="utf-8")
     flat = " ".join(text.split())
-    assert text.startswith("# sdv/%s: " % directory.name) and "SDV Phase 4" in flat
+    assert text.startswith("# sdv/%s: " % directory.name) and "minimal cloud twin" in flat
     assert side in flat
     is_at, not_at = text.index("\n## What it is\n"), text.index("\n## What it is not\n")
     assert is_at < not_at and len(text[not_at:].strip().splitlines()) > 3          # the second section says something
@@ -298,7 +297,7 @@ def test_each_new_directory_carries_a_readme_that_says_what_it_is_and_what_it_is
 
 
 def test_the_readme_says_what_a_rerun_of_the_slice_with_the_claim_bridge_needs():
-    """wp8-review-fix-exact (WP8 item 2, finding 2): the three things a re-run of the opt-in slice with the claim bridge needs and the
+    """The three things a re-run of the opt-in slice with the claim bridge needs and the
     runbook left out, in the README's account of the opt-in tests (white space and code marks aside)."""
     flat = " ".join((CONNECTOR_DIR / "README.md").read_text(encoding="utf-8").replace("`", "").split())
     for said in ("The test is skipped unless SDV_BRIDGE_IMAGE is set, for instance to the ID of sdv-local/vss-claim-bridge:0.1.0 in the "
@@ -317,7 +316,7 @@ def test_the_readme_says_what_a_rerun_of_the_slice_with_the_claim_bridge_needs()
 
 
 def test_no_file_of_the_two_directories_spells_a_path_of_the_excluded_branch():
-    """Prep gap d: a new file takes the excluded prefix from attribution.MONITOR_PREFIX and never writes it out."""
+    """A new file takes the excluded prefix from attribution.MONITOR_PREFIX and never writes it out."""
     prefix = attr.MONITOR_PREFIX.rstrip(".").lower()
     files = [p for d in (CONNECTOR_DIR, CLOUD_DIR) for p in sorted(d.rglob("*")) if p.is_file() and "__pycache__" not in p.parts]
     files += [HERE / "twin_gate.py", HERE / "test_sdv_connector.py", HERE / "test_sdv_connector_probe.py", HERE / "test_sdv_connector_broker.py"]
@@ -561,7 +560,7 @@ def test_the_probe_names_the_test_broker_by_its_pinned_index_digest(probe):
 # ============================================================ the root CA's pin
 
 def test_the_root_ca_is_pinned_by_its_url_and_sha256_and_its_file_is_not_here():
-    """the root CA reference (WP3's bullet, carried over to A3): AmazonRootCA1.pem, a public file fetched once on the PC over
+    """The root CA reference: AmazonRootCA1.pem, a public file fetched once on the PC over
     HTTPS, pinned in ca.json by its URL and its sha256 and nothing else. The file itself is the device directory's
     ca.pem: no certificate file is under sdv/connector, and the image's staged list, held exactly below, has no
     ca.json and no CA."""
@@ -764,7 +763,7 @@ def test_the_skip_check_passes_a_run_in_which_the_twin_tests_and_the_guard_ran(g
     assert gate.skip_problems(xml, tree) == []
     assert gate.TWIN_TEST_FILES == ("tests/test_twin_allowlist.py", "tests/test_sdv_connector.py")
     assert gate.MONITOR_GUARD == ("tests/test_sdv_vss.py", GUARD)
-    # tests/test_twin_allowlist.py arrives with WP1: a tree without the file owes no test of it
+    # tests/test_twin_allowlist.py: a tree without the file owes no test of it
     tree2 = _seed(tmp_path / "b", {k: v for k, v in CLEAN.items() if k != "tests/test_twin_allowlist.py"})
     assert gate.skip_problems(_report(tree2), tree2) == []
 
@@ -1095,7 +1094,7 @@ def test_the_verdict_wants_the_control_and_both_exact_aws_topics(probe):
 
 
 # ====================================================================================================================
-# WP2: the connector's logic. Fakes only: no SDK, no broker, no databroker, no network, no AWS call.
+# the connector's logic. Fakes only: no SDK, no broker, no databroker, no network, no AWS call.
 # ====================================================================================================================
 
 TWIN_FROZEN = REPO / "sdv-out" / "twin" / "twin_allowlist.py"
@@ -1106,7 +1105,7 @@ THING, RULE = "example-thing", "example_rule"          # placeholders: no identi
 EXCLUDED = attr.MONITOR_PREFIX[:-1]                    # the node the excluded prefix names
 PROJECT = EXCLUDED.rsplit(".", 1)[0]                   # the project branch, its parent
 WP2_MODULES = ("limits", "pathset", "source", "envelope", "shadowdoc", "limiter", "config", "spool", "startstamp", "topics", "uplink",
-               "connector", "status")
+               "connector", "status", "cockpit")
 T0_MS = 1_790_000_000_000                              # where the manual clock's wall time starts: a fixture, not a date read
 IMAGE_ID = "sha256:" + "1" * 64
 SCENARIO = "20990101-sigsim-43-brake"
@@ -1119,7 +1118,7 @@ CONFIG_UPDATE = SHADOW_PREFIX + "config/update"
 CONFIG_GET = SHADOW_PREFIX + "config/get"
 CONFIG_DELTA = SHADOW_PREFIX + "config/update/delta"
 LOG_EVENTS = {"start", "start-refused", "config-get", "config", "spool", "batch", "shadow", "appstate", "publish-failed",
-              "connect-failed", "error", "stop", "status"}
+              "connect-failed", "error", "stop", "status", "cockpit", "desired"}
 STAMP = "started.json"                                 # the connector's other file, beside the spool record
 
 
@@ -1158,7 +1157,7 @@ def frozen(gate) -> Any:
 @pytest.fixture(scope="module")
 def excluded_nodes(gate) -> Dict[str, Dict[str, Any]]:
     """Every leaf of the excluded branch, {path: its node with its staticUID}, enumerated from the generated catalogue
-    (prep gap d: no path of that branch is written in this file)."""
+    (no path of that branch is written in this file)."""
     gen = gate.catalogue("vss-databroker.json", "vss-ids.vspec")
     leaves = attr.leaf_nodes(json.loads((gen / "vss-databroker.json").read_text(encoding="utf-8")))
     ids = (gen / "vss-ids.vspec").read_text(encoding="utf-8")
@@ -1180,7 +1179,7 @@ def excluded_leaves(excluded_nodes) -> List[str]:
 
 def canaries_for(leaves: Sequence[str]) -> Dict[str, int]:
     """One distinctive number per leaf of the excluded branch. The fake source is untyped, so every leaf holds one
-    (on the pinned databroker only the counters could: WP3's canary run)."""
+    (on the pinned databroker only the counters could: the opt-in canary run)."""
     return {leaf: 3_141_592_000 + 7 * i for i, leaf in enumerate(leaves)}
 
 
@@ -1207,17 +1206,29 @@ def strings_of(obj: Any) -> List[str]:
 
 
 class FakeShadow:
-    """The named-shadow service as we read its documentation (aws-map A3 and the shadow MQTT topics page), for one
+    """The named-shadow service as we read its documentation (the shadow MQTT topics page among it), for one
     thing: an update merges (null removes a key, an array is replaced whole), bumps the version, is answered on
     update/accepted and, WHENEVER desired still differs from reported, on update/delta with every desired attribute
     that differs, after every accepted update, the device's own reported updates included; a get is answered on
     get/accepted, or on get/rejected (404) when the shadow does not exist. A reply reaches the device only on a topic
-    it subscribed to. This is our reading, not the service: it compares top-level attributes only."""
+    it subscribed to. This is our reading, not the service: it compares top-level attributes only.
+
+    THE METADATA (the cockpit part): every attribute an update writes is stamped with the service's own time, here
+    a fake clock of whole seconds (`now_s`, which moves one second at every update, and as far as a test moves it); null
+    removes the attribute's stamp with it. A get's answer carries `metadata.desired.<key>.timestamp` and
+    `metadata.reported.<key>.timestamp` and its own top-level `timestamp`; a delta carries the stamps of its keys flat,
+    as `metadata.<key>.timestamp`, and its own `timestamp`. Our reading of the shadow documentation, from memory: the
+    account has not shown it.
+
+    AN OBJECT ATTRIBUTE (the cockpit's `cockpit_last`) merges one level: each member an update names is set, a
+    member it gives as null is removed, the others stay; the last member removed leaves an empty object (the account
+    may remove the attribute instead). Our reading of the documentation too, not shown on the account."""
 
     def __init__(self, uplink: Any) -> None:
         self.uplink = uplink
         self.docs: Dict[str, Dict[str, Any]] = {}
         self.sent: List[Tuple[str, Dict[str, Any]]] = []
+        self.now_s = 1_790_000_000                          # the service's clock in whole seconds: a fixture, not a date read
         uplink.on_publish = self.on_publish
 
     def on_publish(self, topic: str, payload: bytes) -> None:
@@ -1250,7 +1261,9 @@ class FakeShadow:
         state = {"desired": doc["desired"], "reported": doc["reported"]}
         if self._delta(doc):
             state["delta"] = self._delta(doc)
-        self._emit(name, "get/accepted", {"state": state, "metadata": {}, "version": doc["version"], "timestamp": 1})
+        stamps = doc.setdefault("stamps", {"desired": {}, "reported": {}})
+        metadata = {section: {k: {"timestamp": t} for k, t in stamps[section].items()} for section in ("desired", "reported")}
+        self._emit(name, "get/accepted", {"state": state, "metadata": metadata, "version": doc["version"], "timestamp": self.now_s})
 
     def _update(self, name: str, payload: bytes) -> None:
         try:
@@ -1263,16 +1276,31 @@ class FakeShadow:
             self._emit(name, "update/rejected", {"code": 413, "message": "The payload exceeds the maximum size allowed"})
             return
         doc = self.docs.setdefault(name, {"desired": {}, "reported": {}, "version": 0})
+        stamps = doc.setdefault("stamps", {"desired": {}, "reported": {}})
+        self.now_s += 1
         for section, values in state.items():
             for k, v in values.items():
                 if v is None:
                     doc[section].pop(k, None)
+                    stamps[section].pop(k, None)
+                elif isinstance(v, dict) and isinstance(doc[section].get(k), dict):
+                    merged = dict(doc[section][k])          # an object attribute merges one level: null removes a member
+                    for member, value in v.items():
+                        if value is None:
+                            merged.pop(member, None)
+                        else:
+                            merged[member] = value
+                    doc[section][k] = merged                # the last member gone leaves an empty object (our reading of the documentation)
+                    stamps[section][k] = self.now_s
                 else:
-                    doc[section][k] = v
+                    doc[section][k] = {m: x for m, x in v.items() if x is not None} if isinstance(v, dict) else v
+                    stamps[section][k] = self.now_s
         doc["version"] += 1
-        self._emit(name, "update/accepted", {"state": state, "version": doc["version"], "timestamp": 1})
-        if self._delta(doc):
-            self._emit(name, "update/delta", {"state": self._delta(doc), "metadata": {}, "version": doc["version"], "timestamp": 1})
+        self._emit(name, "update/accepted", {"state": state, "version": doc["version"], "timestamp": self.now_s})
+        delta = self._delta(doc)
+        if delta:
+            self._emit(name, "update/delta", {"state": delta, "metadata": {k: {"timestamp": stamps["desired"][k]} for k in delta},
+                                              "version": doc["version"], "timestamp": self.now_s})
 
     def cloud(self, name: str, desired: Dict[str, Any]) -> None:
         """The cloud side writes desired state."""
@@ -1287,7 +1315,7 @@ class Rig:
     behind it, a fake source, a log in memory and a spool directory under the test's own."""
 
     def __init__(self, twin: Any, allow: Any, tmp_path: Path, values: Optional[Dict[str, Any]] = None, shadow: bool = True,
-                 cls: Any = None, source: Any = None) -> None:
+                 cls: Any = None, source: Any = None, cockpit_report: Optional[Path] = None, cockpit_desired: Optional[Path] = None) -> None:
         self.twin, self.allow = twin, allow
         self.clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
         self.t0 = self.clock.monotonic()
@@ -1304,7 +1332,8 @@ class Rig:
         self.status_dir.mkdir(parents=True)
         if cls is None:
             self.conn = twin.connector.build(self.fake, self.src, self.clock, self.topics, allow, SCHEMA, self.spool, self.out,
-                                             status_dir=self.status_dir)
+                                             status_dir=self.status_dir, cockpit_report_dir=cockpit_report,
+                                             cockpit_desired_dir=cockpit_desired)
         else:          # a seeded variant of the connector, built as the entry point builds the real one
             self.conn = cls(twin.limiter.Limiter(self.fake, self.topics, self.clock), self.src, self.clock, self.topics, allow,
                             SCHEMA, self.spool, self.out, status_dir=self.status_dir)
@@ -1437,20 +1466,44 @@ SECRET = "cannot read /run/sdv-local/device/device.key for broker.example.invali
 SECRET_WORDS = ("cannot read", "/run/sdv-local", "device.key", "broker.example.invalid", "client id", "example-thing", "Traceback")
 
 
+def test_the_fake_shadow_merges_an_object_attribute_key_by_key(twin):
+    """Our reading of the documentation (not shown on the account), which the cockpit's clear leans on."""
+    shadow = FakeShadow(twin.uplink.FakeUplink(clock=twin.connector.ManualClock()))
+
+    def update(reported: Dict[str, Any], desired: Optional[Dict[str, Any]] = None) -> None:
+        state: Dict[str, Any] = {"reported": reported}
+        if desired is not None:
+            state["desired"] = desired
+        shadow._update("config", json.dumps({"state": state}).encode("utf-8"))
+
+    update({"rate_hz": 1, "last": {"a": "x", "b": "y"}}, {"k": 3})
+    update({"last": {"b": None, "c": "z"}}, {"k": None})
+    doc = shadow.docs["config"]
+    assert doc["reported"] == {"rate_hz": 1, "last": {"a": "x", "c": "z"}} and doc["desired"] == {}
+    assert "k" not in doc["stamps"]["desired"] and doc["stamps"]["reported"]["last"] == shadow.now_s
+    update({"last": {"a": None, "c": None}})
+    assert doc["reported"]["last"] == {}                                     # the last member gone: an empty object stays
+    update({"last": None})
+    assert "last" not in doc["reported"] and doc["reported"] == {"rate_hz": 1}
+    update({"paths": ["a", "b"]})
+    update({"paths": ["c"]})
+    assert doc["reported"]["paths"] == ["c"]                                 # an array is replaced whole, as before
+
+
 # ============================================================ limits.py
 
 def test_wp2_every_design_value_is_in_limits_and_the_limiters_worst_case_is_the_plans(twin):
     L = twin.limits
-    assert L.RATES_HZ == (1, 10) and L.DEFAULT_RATE_HZ == 1                       # gap g: 1 Hz or 10 Hz and nothing else
+    assert L.RATES_HZ == (1, 10) and L.DEFAULT_RATE_HZ == 1                       # 1 Hz or 10 Hz and nothing else
     assert L.BATCH_INTERVAL_S == {1: 60, 10: 10} and [L.batch_ticks(r) for r in L.RATES_HZ] == [60, 100]
-    assert L.SHADOW_MIN_INTERVAL_S == 60 and L.FIRST_DOCUMENT_WAIT_S == 2.0       # gap h
+    assert L.SHADOW_MIN_INTERVAL_S == 60 and L.FIRST_DOCUMENT_WAIT_S == 2.0
     assert (L.LIMITER_WINDOW_S, L.TELEMETRY_MIN_GAP_S, L.TELEMETRY_MAX_PER_WINDOW, L.TELEMETRY_MAX_BYTES) == (300, 1.0, 60, 16384)
-    assert (L.SHADOW_MAX_PER_WINDOW, L.SHADOW_MAX_BYTES) == (10, 4096)             # gap s
-    assert (L.SHADOW_DOC_LIMIT_BYTES, L.SHADOW_DOC_MAX_DEPTH) == (8192, 8)         # the service's limits (aws-map A3.7)
+    assert (L.SHADOW_MAX_PER_WINDOW, L.SHADOW_MAX_BYTES) == (10, 4096)
+    assert (L.SHADOW_DOC_LIMIT_BYTES, L.SHADOW_DOC_MAX_DEPTH) == (8192, 8)         # the service's limits
     assert L.SPOOL_MAX_BYTES == 256 and L.START_SPACING_S == 120 and L.QOS == 1
-    # gap i: three starts in a closed 300 s (at 0, 120 and 240 s), each with a limiter of its own; a stamp is 28 bytes
+    # three starts in a closed 300 s (at 0, 120 and 240 s), each with a limiter of its own; a stamp is 28 bytes
     assert (L.starts_per_window(), L.START_STAMP_MAX_BYTES) == (3, 64) and L.LIMITER_WINDOW_S // L.START_SPACING_S == 2
-    # gap s: "Worst case in 5 minutes: 60 publishes and 983,040 bytes"
+    # the plan's "Worst case in 5 minutes: 60 publishes and 983,040 bytes"
     assert L.worst_case() == {"window_s": 300, "telemetry_publishes": 60, "telemetry_bytes": 983040,
                               "shadow_publishes": 10, "shadow_bytes": 40960}
     # above normal traffic: 30 batches in 300 s at 10 Hz, one shadow document a minute
@@ -1462,10 +1515,10 @@ def test_wp2_every_design_value_is_in_limits_and_the_limiters_worst_case_is_the_
     assert L.SHADOW_RETRY_S == L.SHADOW_MIN_INTERVAL_S == 60 and L.LIMITER_WINDOW_S // L.SHADOW_RETRY_S + 1 == 6 < L.SHADOW_MAX_PER_WINDOW
 
 
-# ============================================================ the plan's four (plan Phase 4 step 3)
+# ============================================================ the plan's four
 
 def test_plan_1_the_allowlist_the_connector_runs_on_excludes_the_whole_excluded_branch(twin, frozen, excluded_leaves):
-    """WP1 holds the list; here, the tuple the connector takes its effective set from, and what a desired list can
+    """tests/test_twin_allowlist.py holds the list; here, the tuple the connector takes its effective set from, and what a desired list can
     make of it."""
     assert set(frozen.PATHS) == attr.ALLOWLIST_V1 and frozen.VERSION == attr.ALLOWLIST_VERSION
     assert not any(p == EXCLUDED or p.startswith(attr.MONITOR_PREFIX) for p in frozen.PATHS)
@@ -1499,10 +1552,10 @@ def test_plan_3_the_spool_record_has_two_fields(twin):
         S.encode(dict(rec, force=True))
 
 
-# ============================================================ A4: narrowing
+# ============================================================ narrowing
 
 def hostile_entries(allow: Any, excluded: Sequence[str]) -> List[Any]:
-    """Desired path entries that are no exact member of the frozen tuple (design A4's list)."""
+    """Desired path entries that are no exact member of the frozen tuple."""
     some = allow.PATHS[1]
     out: List[Any] = list(excluded)                                                             # every leaf of the excluded branch
     out += [EXCLUDED, PROJECT, "Vehicle", attr.APPSTATE_PREFIX[:-1]] + list(allow.APPSTATE_BRANCHES)      # branches
@@ -1514,13 +1567,13 @@ def hostile_entries(allow: Any, excluded: Sequence[str]) -> List[Any]:
             " " + excluded[0] + " "]                                                            # surrounding whitespace
     out += [some.replace("V", "\uff36", 1), some.replace("e", "\u0435", 1), some.replace(".", "\uff0e"),
             excluded[0].replace("V", "\uff36", 1)]                                              # full-width and other look-alikes
-    out += [PROJECT + ".ControlCommand.Velocity", PROJECT + ".ControlCommand"]                  # Phase 8's branch
+    out += [PROJECT + ".ControlCommand.Velocity", PROJECT + ".ControlCommand"]                  # the closed-loop scenarios' branch
     out += [None, 7, True, 1.5, [some], {"path": some}]                                         # not strings at all
     return out
 
 
 def narrowing_findings(narrow: Callable[[Sequence[str], Any], Sequence[str]], allow: Any, hostile: Sequence[Any]) -> List[str]:
-    """Why `narrow` is not narrowing by exact membership: [] when it is (design A4)."""
+    """Why `narrow` is not narrowing by exact membership: [] when it is."""
     out: List[str] = []
     full = tuple(allow.PATHS)
     for entry in hostile:
@@ -1606,10 +1659,10 @@ def test_a4_at_the_connector_a_hostile_desired_list_narrows_to_its_exact_members
     assert all(set(s) <= set(frozen.PATHS) for s in rig.src.calls)
 
 
-# ============================================================ A5: the subscribe call
+# ============================================================ the subscribe call
 
 def subscribe_findings(calls: Sequence[Sequence[str]], effective_sets: Sequence[Sequence[str]], allow: Any) -> List[str]:
-    """Why these subscribe calls are not "exactly the effective set, each an exact leaf" (design A5): [] when they are."""
+    """Why these subscribe calls are not "exactly the effective set, each an exact leaf": [] when they are."""
     out: List[str] = []
     if [tuple(c) for c in calls] != [tuple(e) for e in effective_sets]:
         out.append("the subscribe calls are not the effective sets, one call per set")
@@ -1636,7 +1689,7 @@ def test_a5_the_subscribe_call_names_exactly_the_effective_set_each_an_exact_lea
 
 
 def branch_subscriber(twin: Any) -> Any:
-    """The seeded variant of designs A5 and A6: a connector that subscribes to the project branch."""
+    """The seeded variant of the subscribe call's and the exclusion proof's tests: a connector that subscribes to the project branch."""
 
     class ByBranch(twin.connector.Connector):
         def _subscription(self):
@@ -1784,7 +1837,8 @@ def test_the_kuksa_source_keeps_the_latest_value_of_each_subscribed_leaf_and_ret
 
 def test_the_fake_source_serves_a_branch_as_a_databroker_would_and_records_what_it_handed_over(twin):
     """A test of the tests' own fake: it can fail only on FakeSource, and shows nothing about a databroker. It is here
-    because A5 and A6 rest on what the fake hands over for a branch and on what it records as handed over."""
+    because the subscribe call's test and the exclusion proof rest on what the fake hands over for a branch and on what it
+    records as handed over."""
     src = twin.source.FakeSource({"Vehicle.A.X": 1, "Vehicle.A.Y": None, "Vehicle.B": 2, "Vehicle.AB": 3},
                                  script=lambda n: {"Vehicle.B": 10 + n})
     assert src.latest() == {} and src.handed == set()
@@ -1802,11 +1856,11 @@ def test_the_fake_source_serves_a_branch_as_a_databroker_would_and_records_what_
     assert src.closed == 1 and src.latest() == {}
 
 
-# ============================================================ A6: the exclusion proof, at the egress
+# ============================================================ the exclusion proof, at the egress
 
 def plant(tmp_path: Path) -> Dict[str, Path]:
     """Canary strings where the QNX monitor's output lives on a real host: a console log, a record directory, a lock
-    file. The connector has no path to any of them; A6 checks that it shows."""
+    file. The connector has no path to any of them; the exclusion proof checks that it shows."""
     files = {"CANARY-console-5d1f0c": tmp_path / "console" / "qnx-console.log",
              "CANARY-record-91be27": tmp_path / "records" / "20990101T-run" / "bridge.jsonl",
              "CANARY-lock-c40a66": tmp_path / "lock" / "scenario.lock"}
@@ -1849,8 +1903,8 @@ def egress_run(twin: Any, module: Any, allow: Any, excluded: Sequence[str], tmp_
 
 
 def egress_findings(rig: Any, canaries: Sequence[str]) -> List[str]:
-    """Why this run's egress is not clean (design A6): [] when it is. Every publish is held to two sets. The allowlist
-    is the design's set as the stack's attribution has it (WP1 holds the source list equal to it), not the frozen
+    """Why this run's egress is not clean: [] when it is. Every publish is held to two sets. The allowlist
+    is the design's set as the stack's attribution has it (tests/test_twin_allowlist.py holds the source list equal to it), not the frozen
     module the connector under test was given: that module is what a seeded case tampers with. The effective set is
     the one in force when the publish was made (Rig.effective_at): a batch's columns are the telemetry paths of the
     set it was sampled under, a record goes only when every AppState leaf is in that set, a vss document holds a
@@ -1976,7 +2030,7 @@ def forced_module(tmp: Path, leaf: str, node: Dict[str, Any], tag: str) -> Any:
 
 def test_a6_seeded_a_frozen_module_with_one_excluded_leaf_forced_in_fails_it_for_every_such_leaf(twin, frozen, excluded_nodes, tmp_path):
     """Past the generator, the connector has no second list: whatever the frozen module names goes out. That is why
-    the module is generated, checked against a fresh generation at the image build (WP3), and never mounted."""
+    the module is generated, checked against a fresh generation at the image build, and never mounted."""
     excluded = list(excluded_nodes)
     counters = 0
     for i, (leaf, node) in enumerate(excluded_nodes.items()):
@@ -2209,7 +2263,7 @@ def test_stop_flushes_one_batch_and_one_vss_document_then_closes(twin, frozen, t
 
 
 def test_a_stop_within_a_second_of_a_telemetry_publish_waits_out_the_gap_and_still_sends_the_open_batch(twin, frozen, tmp_path):
-    """The review's counterexample: a narrowing closes and sends the open batch at 30.1 s, the tick at 31.0 s opens the
+    """A narrowing closes and sends the open batch at 30.1 s, the tick at 31.0 s opens the
     next one, and the stop comes at 31.0 s. The limiter refuses the flush for its one-second gap; dropped there, the
     last rows were counted and never sent, and "the open batch closed and sent" was not true. The gap is under a
     second, so the stop waits it out, once, and sends. A refusal for the window is another matter: waiting would be
@@ -2432,12 +2486,12 @@ def test_the_limiter_holds_telemetry_to_one_publish_a_second_and_60_in_any_300_s
 def test_the_limiters_window_is_closed_from_any_instant_and_not_only_from_one_a_float_holds_exactly(twin):
     """A float can stand a little off the instant it means: 2222.3 - 1922.3 is 300.0000000000002. A window compared in
     floats alone would call a publish that is exactly 300 s old "more than 300 s old" and let a 61st telemetry publish
-    into [1922.3, 2222.3], an 11th shadow publish into [1900.3, 2200.3] (the review counted both). It happens where
+    into [1922.3, 2222.3], an 11th shadow publish into [1900.3, 2200.3]. It happens where
     the window crosses a power of two, because the floats are spaced twice as wide beyond it. Held here from those two
     starts, from 600 more whose window crosses 1024, 2048 or 4096 s, and from 200 whose window crosses none, and
     counted in whole milliseconds. The other end is held too: a millisecond later the oldest publish is out."""
     L = twin.limits
-    assert 2222.3 - 1922.3 > 300.0 and 2200.3 - 1900.3 > 300.0                     # the two the review found
+    assert 2222.3 - 1922.3 > 300.0 and 2200.3 - 1900.3 > 300.0                     # two such starts
     starts = [1922.3, 1900.3, 5000.0]
     for below in (1024, 2048, 4096):                                              # 200 starts in the 300 s below each
         starts += [below - 0.001 * (1 + (7919 * k) % 299_999) for k in range(200)]
@@ -2630,7 +2684,7 @@ def test_the_entry_point_builds_the_uplink_wrapped_and_the_connector_refuses_one
                                  status_dir=no_status)
 
 
-# ============================================================ the start spacing (gap i): what one process's limiter cannot hold
+# ============================================================ the start spacing: what one process's limiter cannot hold
 
 def one_process(twin: Any, allow: Any, spool: Path, clock: Any, shadow: Any, seconds: float,
                 src: Any = None) -> Tuple[int, Any, Any, List[Dict[str, Any]]]:
@@ -2673,7 +2727,7 @@ def shadow_times(runs: Sequence[Tuple[int, Any, Any, Any]]) -> List[float]:
 
 
 def test_twelve_starts_a_second_apart_on_one_spool_directory_are_one_start_and_eleven_refusals(twin, frozen, tmp_path, capsys):
-    """The review's counterexample. The limiter is new in every process, so its windows hold nothing across starts:
+    """The limiter is new in every process, so its windows hold nothing across starts:
     a start costs a get, a first vss document and a config report, and a stop a last document. Twelve processes a
     second apart, each well inside its own cap, were 48 shadow publishes in twelve seconds against 10 in any 300 s.
     Now a start within 120 s of the previous start on the same spool directory is refused before anything is opened."""
@@ -2731,7 +2785,7 @@ def test_twelve_starts_a_second_apart_on_one_spool_directory_are_one_start_and_e
 def test_a_restart_loop_is_held_to_one_start_every_120_s_and_three_starts_in_any_closed_300_s(twin, frozen, tmp_path):
     """What a restart policy or a crash loop can cause on one spool directory: a process begun again every second for
     ten minutes. One start in 120 is let in, so no closed 300 s holds more than three, each with its own limiter.
-    The count printed for WP5 is computed on fakes, a design value and no measurement."""
+    The count printed for the thresholds is computed on fakes, a design value and no measurement."""
     L = twin.limits
     assert (L.START_SPACING_S, L.starts_per_window()) == (120, 3)
     clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
@@ -3002,7 +3056,7 @@ def test_n_identical_deltas_give_zero_publishes(twin, frozen, tmp_path):
 
 
 def test_config_is_read_once_at_start_then_followed_by_its_delta_and_reported_once_per_connection(twin, frozen, tmp_path):
-    # a config written while the connector was down is seen through the get (aws-map A3.5)
+    # a config written while the connector was down is seen through the get
     rig = Rig(twin, frozen, tmp_path / "a", normal_values(frozen))
     rig.shadow.cloud("config", {"rate_hz": 10, "paths": [frozen.PATHS[0]]})
     rig.conn.start()
@@ -3041,7 +3095,7 @@ def test_config_is_read_once_at_start_then_followed_by_its_delta_and_reported_on
 
 
 def test_a_delta_that_overtakes_the_gets_answer_does_not_leave_the_get_unanswered(twin, frozen, tmp_path):
-    """The review's counterexample: the cloud writes `config` between the subscription and the get, and the delta
+    """The cloud writes `config` between the subscription and the get, and the delta
     (version 8) reaches the device before the get's answer (version 7). The answer is older than what was applied, so
     it is not applied; but it IS the answer to the get. Read as a mere stale message, it left the connector waiting
     its whole bound with nothing sampled or sent, though the service had answered, and the log said "timeout"."""
@@ -3280,7 +3334,7 @@ def _moving(rig: Rig) -> None:
 @pytest.mark.parametrize("before, after", [(1, 10), (10, 1)])
 def test_a_config_report_the_uplink_failed_is_tried_again_one_spacing_later_and_does_not_use_up_the_shadow_window(
         twin, frozen, tmp_path, before, after):
-    """The re-check's counterexample. The far end fails every publish from 65 to 75 s, and at 66 s the cloud changes
+    """The far end fails every publish from 65 to 75 s, and at 66 s the cloud changes
     the rate. The report of the new rate fails. Tried again at every step of the loop, as it was, it failed six times
     in half a second; with the four shadow publishes before it that was the limiter's ten (an attempt the uplink
     failed keeps its place in the window), and once the far end was back nothing went to a shadow topic until the
@@ -3425,7 +3479,7 @@ def test_one_kind_of_shadow_publish_that_alone_fails_every_time_ends_each_steps_
     is the get, the document, the report, and the first that fails ends that step's shadow publishes. So a far end
     that fails the get alone, every time, sees neither a document nor a report tried (but the stop's document); one
     that fails the document alone sees no report; one that fails the report alone keeps nothing back. An uplink
-    fails a connection, not one topic, as far as is known: whether a real one can do this is WP3's to look at."""
+    fails a connection, not one topic, as far as is known: whether a real one can do this is not known here."""
     L = twin.limits
 
     def only(rig: Rig, topic: str) -> List[float]:
@@ -3566,7 +3620,7 @@ def test_the_connector_writes_an_image_id_or_a_scenario_into_the_spool_and_nowhe
 
 
 def test_a_spool_write_that_failed_is_not_remembered_as_written(twin, frozen, tmp_path):
-    """The re-check's probe: the spool directory is away when a request arrives and is back later. The service repeats
+    """The spool directory is away when a request arrives and is back later. The service repeats
     the same request in every delta; remembered as written, as it was, that request was never written, and only a
     different one got through. Now a failed write is forgotten: the same request, when it comes again, is written, a
     second after the failed try at the earliest. Nothing is tried again by itself."""
@@ -3599,8 +3653,8 @@ def test_a_spool_write_that_failed_is_not_remembered_as_written(twin, frozen, tm
     assert SCENARIO not in rig.out.getvalue() and str(tmp_path) not in rig.out.getvalue() and "away" not in rig.out.getvalue()
 
 
-# ============================================================ the status record (SDV Phase 6 WP2; spec 2.4, section 4 items 1-3)
-# The updater writes status.json (spec 2.4); status.py reads it; `config` reported carries it. Synthetic values: the image
+# ============================================================ the status record
+# The updater writes status.json; status.py reads it; `config` reported carries it. Synthetic values: the image
 # IDs are config digests made of one repeated digit, the scenario a name no recording has.
 
 STATUS_IMAGE = "sha256:" + "2" * 64
@@ -3610,7 +3664,7 @@ NULLS = {"image_id": None, "scenario": None, "result": None}
 
 
 def status_bytes(image_id: Optional[str] = STATUS_IMAGE, scenario: Optional[str] = None, result: Any = "applied") -> bytes:
-    """The record as the updater writes it (spec 2.4): compact, ASCII, the three keys in order."""
+    """The record as the updater writes it: compact, ASCII, the three keys in order."""
     return json.dumps({"image_id": image_id, "scenario": scenario, "result": result}, separators=(",", ":")).encode("ascii")
 
 
@@ -3635,7 +3689,7 @@ def test_status_read_takes_every_record_of_the_form_and_returns_it_whole(twin, t
     assert got.why is None and got.record == {"image_id": image_id, "scenario": scenario, "result": result}
     assert list(got.record) == list(S.KEYS) == ["image_id", "scenario", "result"]
     # another key order, spaces and a trailing newline are the same one JSON object of the three keys: taken. The reader
-    # holds the record's content (spec 2.4's list of refusals); the compact form is the writer's
+    # holds the record's content (the record's list of refusals); the compact form is the writer's
     loose = '{ "result": %s,\n  "scenario": %s, "image_id": %s }\n' % (json.dumps(result), json.dumps(scenario), json.dumps(image_id))
     put_status(tmp_path, loose.encode("ascii"))
     assert S.read(tmp_path) == got
@@ -3736,7 +3790,7 @@ def test_config_reported_carries_the_updaters_status_beside_the_rate_and_the_pat
     assert FakeShadow._delta(rig.shadow.docs["config"]) == {}, "desired equals reported: the service's delta holds neither any more"
     assert _no_t(rig.log("config")) == [{"event": "config", "rate_hz": 1, "paths": len(frozen.PATHS), "status": "reported"}]
     assert STATUS_IMAGE not in rig.out.getvalue() and STATUS_SCENARIO not in rig.out.getvalue()          # the log names no value
-    # with no status record the report is the rate and the path set, as it was before Phase 6
+    # with no status record the report is the rate and the path set alone
     plain = Rig(twin, frozen, tmp_path / "b", normal_values(frozen)).start().run(3)
     assert plain.reports() == [{"rate_hz": 1, "paths": list(frozen.PATHS)}]
     assert _no_t(plain.log("config")) == [{"event": "config", "rate_hz": 1, "paths": len(frozen.PATHS)}] and plain.log("status") == []
@@ -3870,7 +3924,7 @@ def _next_process(twin: Any, frozen: Any, rig: Rig, spool: Path, status_dir: Pat
 
 @pytest.mark.parametrize("how", ["restart", "another-host", "refused"])
 def test_a_status_an_earlier_process_left_in_the_shadow_is_cleared_by_the_next_processs_first_report(twin, frozen, tmp_path, how):
-    """Spec section 4 item 2: a status reported and then missing or refused is cleared, so the shadow never shows a stale
+    """A status reported and then missing or refused is cleared, so the shadow never shows a stale
     image. The shadow keeps what a process reported after the process is gone: a host's restart clears /run, so the next
     process finds no record (and the updater writes none for a request it already processed: its mark is in its state);
     another host's connector on the thing reads its own empty status directory; or the record is refused. The next process
@@ -3900,7 +3954,7 @@ def test_a_status_an_earlier_process_left_in_the_shadow_is_cleared_by_the_next_p
 
 
 def test_a_gets_answer_tells_whether_the_shadow_holds_a_status_and_one_too_old_to_apply_tells_it_too(twin, frozen, tmp_path):
-    # a shadow that holds the rate and the paths only: the report is the rate and the path set, as before Phase 6
+    # a shadow that holds the rate and the paths only: the report is the rate and the path set alone
     plain = Rig(twin, frozen, tmp_path / "a", normal_values(frozen))
     plain.shadow.docs["config"] = {"desired": {}, "reported": {"rate_hz": 1, "paths": list(frozen.PATHS)}, "version": 4}
     plain.start().run(3)
@@ -3962,7 +4016,7 @@ def test_status_py_is_one_of_the_modules_the_image_stages(build_image):
 
 
 def test_the_readme_and_the_docstring_say_what_the_status_record_does(twin):
-    """SDV Phase 6 WP2: the connector's README names the module, the variable, the clearing by three nulls, the counter and the
+    """The connector's README names the module, the variable, the clearing by three nulls, the counter and the
     image's module count, and says it does not judge what runs; the two modules' docstrings say the same, and both say that
     a get's answer showing a status in the shadow is what lets a later process clear it."""
     flat = " ".join((CONNECTOR_DIR / "README.md").read_text(encoding="utf-8").split())
@@ -3989,7 +4043,7 @@ def test_the_topic_strings_are_exact_and_the_client_id_is_the_thing_name(twin):
     assert t.vss_update == "$aws/things/example-thing/shadow/name/vss/update"
     assert t.config_update == "$aws/things/example-thing/shadow/name/config/update"
     assert t.config_get == "$aws/things/example-thing/shadow/name/config/get"
-    # gap j's lists, in its order: four to publish to, five to subscribe to, and nothing else
+    # the topic lists, in their order: four to publish to, five to subscribe to, and nothing else
     assert t.publish == (t.telemetry, t.vss_update, t.config_update, t.config_get)
     assert t.subscribe == ("$aws/things/example-thing/shadow/name/config/get/accepted",
                            "$aws/things/example-thing/shadow/name/config/get/rejected",
@@ -4039,9 +4093,9 @@ def test_only_uplink_aws_imports_the_sdk_and_no_connector_module_imports_a_burst
     assert {p.name for p in files} >= {m + ".py" for m in WP2_MODULES} | {"appstate.py", "gen_allowlist.py", "lockcheck.py"}
     for path in files:
         names = _imports(path)
-        if path.name != "uplink_aws.py":                                          # WP3's file, the one place the SDK is imported
+        if path.name != "uplink_aws.py":                                          # the one place the SDK is imported
             assert not names & sdk, path
-        assert not any(n.startswith("burst") for n in names), path                # gap y: the bursts are another program
+        assert not any(n.startswith("burst") for n in names), path                # the bursts are another program
         # ... which exists now (sdv/cloud/burst). No file of this directory names it anywhere but in the words of its own
         # docstring (the envelope's says who sends `v: 0`): no name, no string, no path in its code. The one exception
         # is the script that builds the tool's image, and that one loads nothing of it: it copies files
@@ -4195,7 +4249,7 @@ def test_an_error_before_the_loop_ends_as_a_status_and_one_fixed_line_and_never_
         return rc, [json.loads(line) for line in out.getvalue().splitlines()], captured.err
 
     U, R = twin.uplink.UplinkError, twin.connector.REFUSALS
-    assert set(R) == {"argument", "names", "allowlist", "schema", "sdk", "uplink", "databroker"}
+    assert set(R) == {"argument", "names", "allowlist", "schema", "sdk", "uplink", "databroker", "cockpit"}          # cockpit: its switch
     assert "uplink_aws.py" in R["sdk"] and "SDV_TWIN_SCHEMA" in R["schema"] and "twin_allowlist.py" in R["allowlist"] and "grpc" in R["databroker"]
     # a setting, or a part of the build, that is missing or wrong: status 2 and its one sentence on stderr, nothing in the log
     for case, kwargs, why in (
@@ -4537,7 +4591,7 @@ def test_a_real_sigterm_ends_the_real_loop_with_one_last_flush(twin, frozen, tmp
     assert set(stamp) == {"started_ms"} and abs(stamp["started_ms"] - time.time() * 1000) < 120_000          # the system's wall clock
 
 
-# ============================================================ sizes, for WP5
+# ============================================================ sizes, for the breaker's thresholds
 
 def test_the_largest_batch_at_each_rate_and_the_largest_shadow_documents_are_under_the_bounds(twin, frozen):
     """Computed, not measured: every value at its longest JSON text, every row and key present."""
@@ -4576,22 +4630,22 @@ def test_the_largest_batch_at_each_rate_and_the_largest_shadow_documents_are_und
     vss_null = len(S.reported(S.vss_state(frozen, (), {}, {})))
     config = len(S.reported(S.config_state(10, frozen.PATHS)))
     assert vss_null < vss <= L.SHADOW_MAX_BYTES and config <= L.SHADOW_MAX_BYTES
-    # Held, because WP5 derives from them: a change of the envelope's or the document's shape must show here. 1032 is
-    # WP1's A11 bound of 1034 less two characters (A11 put schema_version at its datatype's bound, the schema fixes it at 1).
+    # Held, because the thresholds are derived from them: a change of the envelope's or the document's shape must show here. 1032 is
+    # the allowlist's own bound of 1034 less two characters (that bound puts schema_version at its datatype's bound, the schema fixes it at 1).
     assert (sizes[1], sizes[10], row_bytes, overhead, vss, vss_null, config) == (9467, 15387, 148, 588, 1032, 803, 746)
-    print("WP2 sizes (computed from the envelope and the shadow document, not measured; bytes):")
-    print("WP2 sizes: largest batch at 1 Hz (60 rows) %d, at 10 Hz (100 rows) %d; bound %d; a row at most %d, the rest %d"
+    print("connector sizes (computed from the envelope and the shadow document, not measured; bytes):")
+    print("connector sizes: largest batch at 1 Hz (60 rows) %d, at 10 Hz (100 rows) %d; bound %d; a row at most %d, the rest %d"
           % (sizes[1], sizes[10], L.TELEMETRY_MAX_BYTES, row_bytes, overhead))
-    print("WP2 sizes: a representative batch (synthetic float32 values) at 1 Hz %d, at 10 Hz %d; about %d a row"
+    print("connector sizes: a representative batch (synthetic float32 values) at 1 Hz %d, at 10 Hz %d; about %d a row"
           % (typical[1], typical[10], round((typical[10] - typical[1]) / 40.0)))
-    print("WP2 sizes: largest vss document %d (every key null: %d), largest config report %d; bound %d"
+    print("connector sizes: largest vss document %d (every key null: %d), largest config report %d; bound %d"
           % (vss, vss_null, config, L.SHADOW_MAX_BYTES))
-    print("WP2 sizes: limiter worst case in %(window_s)d s: %(telemetry_publishes)d telemetry publishes, %(telemetry_bytes)d bytes; "
+    print("connector sizes: limiter worst case in %(window_s)d s: %(telemetry_publishes)d telemetry publishes, %(telemetry_bytes)d bytes; "
           "%(shadow_publishes)d shadow publishes, %(shadow_bytes)d bytes" % L.worst_case())
 
 
 # ====================================================================================================================
-# WP3: the SDK uplink (uplink_aws.py) on a stand-in for the SDK, and the image's build (Dockerfile, build_image.py)
+# the SDK uplink (uplink_aws.py) on a stand-in for the SDK, and the image's build (Dockerfile, build_image.py)
 # against a replaced docker. No SDK is imported, nothing is built and nothing connects here. The real SDK at a local
 # broker, the built image and the stack's full slice are tests/test_sdv_connector_broker.py (opt-in).
 # ====================================================================================================================
@@ -4848,8 +4902,8 @@ class FakeSdk:
             conn._connected(resumed=True)
 
     def elapse(self) -> int:
-        """The SDK's own reconnect timer, as the pinned SDK was seen to run it at the local broker (the hard review's
-        wire run; the opt-in broker tests repeat it): a lost connection its user has not disconnected is tried again
+        """The SDK's own reconnect timer, as the pinned SDK was seen to run it at the local broker (the
+        opt-in broker tests repeat it): a lost connection its user has not disconnected is tried again
         reconnect_min_timeout_secs after the loss (5 s when its user gave none; the far end is taken to be back). When
         that reconnect is answered the SDK WRITES ITS QUEUE FIRST and calls on_connection_resumed only then: a user
         that disconnects from that callback is too late for the queue, and what was written and not yet acknowledged
@@ -4934,7 +4988,7 @@ def aws_uplink(twin: Any, aws: Any, sdk: FakeSdk, tmp_path: Path, clock: Any = N
 
 def test_wp3_the_uplinks_design_values_are_in_limits(twin):
     L = twin.limits
-    assert (L.QOS, L.MQTT_PORT, L.KEEP_ALIVE_S, L.RECONNECT_MIN_S, L.RECONNECT_MAX_S) == (1, 8883, 60, 5, 60)          # gap k
+    assert (L.QOS, L.MQTT_PORT, L.KEEP_ALIVE_S, L.RECONNECT_MIN_S, L.RECONNECT_MAX_S) == (1, 8883, 60, 5, 60)
     assert (L.OPERATION_TIMEOUT_S, L.UPLINK_WAIT_MARGIN_S, L.PING_TIMEOUT_S, L.TCP_CONNECT_TIMEOUT_S) == (5, 2.0, 3, 5)
     assert (L.CONNECT_WAIT_S, L.CLOSE_WAIT_S, L.SDK_TLS_NEGOTIATION_S) == (10.0, 2.0, 10)
     assert L.KEEP_ALIVE_S * 1000 > L.PING_TIMEOUT_S * 1000          # the SDK refuses a ping time-out at or above the keep-alive
@@ -4965,10 +5019,10 @@ def test_wp3_the_uplinks_design_values_are_in_limits(twin):
 
 
 def test_the_uplink_gives_the_sdk_every_setting_itself_and_its_connect_is_clean_and_carries_no_sdk_metrics(twin, aws, tmp_path):
-    """Prep gap k: one MQTT 3.1.1 connection built with mtls_from_path, every setting given, none left to the SDK:
+    """One MQTT 3.1.1 connection built with mtls_from_path, every setting given, none left to the SDK:
     port 8883, clean_session, keep-alive, the operation time-out, the SDK's own reconnect timer, ca_filepath, SDK
     metrics off. The reconnect timer is the hold, at both ends, and not the uplink's own back-off: the uplink never
-    uses a connection the SDK brings back, and the SDK's default (5 s to 60 s) raced the give-up (the hard review).
+    uses a connection the SDK brings back, and the SDK's default (5 s to 60 s) raced the give-up.
     The CONNECT the far end then sees is a clean session with a 60 s keep-alive and no user name at all (the SDK puts
     its name, version and features into the user name unless it is told not to)."""
     sdk, env, L = FakeSdk(), device_env(aws, tmp_path), twin.limits
@@ -5160,7 +5214,7 @@ def test_whatever_the_sdk_raises_leaves_the_uplink_as_an_uplink_error_without_it
 
 
 def test_a_publish_the_uplink_reported_as_failed_is_never_sent_later(twin, aws, quick, tmp_path):
-    """The binding hand-off of WP2. The SDK queues a publish it is handed while its connection is down and sends it
+    """The binding hand-off. The SDK queues a publish it is handed while its connection is down and sends it
     when it has reconnected by itself (seen at the local broker, whatever clean_session says), and without a clean
     session it sends an unacknowledged one again with DUP. So: (a) with the connection lost, the SDK is not asked at
     all; (b) a publish that slipped in between the loss and the SDK's callback stays in a connection that never
@@ -5230,7 +5284,7 @@ def test_a_publish_the_uplink_reported_as_failed_is_never_sent_later(twin, aws, 
 
 
 def test_the_sdks_own_reconnect_does_not_come_while_the_uplink_waits_for_a_publish_it_handed_to_a_lost_connection(twin, aws, tmp_path, monkeypatch):
-    """The hard review's wire run (2026-10-08), on the stand-in. The connection is lost and the SDK knows it; its
+    """A run seen on the wire, on the stand-in. The connection is lost and the SDK knows it; its
     interrupted callback has not reached the uplink. A publish is made: the uplink believes the connection up and
     hands it over, and the SDK queues it. The uplink then waits OPERATION_TIMEOUT_S + UPLINK_WAIT_MARGIN_S for an
     answer (7 s as shipped) before it gives the connection up by itself.
@@ -5561,7 +5615,7 @@ def test_a_lost_connection_is_given_up_and_the_next_is_a_new_sdk_connection_with
 
 
 def test_the_uplink_opens_the_next_connection_no_sooner_than_a_back_off_that_doubles_to_its_cap(twin, aws, quick, tmp_path):
-    """Prep gaps k and af: what a client that is refused again and again can cause is a known rate. One attempt, on the
+    """What a client that is refused again and again can cause is a known rate. One attempt, on the
     caller's thread, at the first publish that comes when the wait is over; the wait is 5 s after a loss and doubles to
     60 s while attempts fail or connections live less than 60 s; after a connection that lived 60 s it is 5 s again."""
     U = twin.uplink.UplinkError
@@ -5828,7 +5882,7 @@ def _entry_on_the_sdk_uplink(twin: Any, aws: Any, allow: Any, tmp_path: Path, sr
 
 
 def test_the_real_entry_point_puts_the_limiter_in_front_of_the_sdk_uplink(twin, aws, frozen, tmp_path, monkeypatch):
-    """WP2 held the caps at a fake uplink handed to the entry point. Here the entry point makes its own: uplink_aws,
+    """The logic's tests hold the caps at a fake uplink handed to the entry point. Here the entry point makes its own: uplink_aws,
     imported by name, on a stand-in for the SDK, under the source that changes at every tick and the config that flaps.
     What is counted is what the SDK was handed: every cap holds there, so nothing reaches the SDK past the limiter."""
     L = twin.limits
@@ -5881,9 +5935,9 @@ def test_the_real_entry_point_puts_the_limiter_in_front_of_the_sdk_uplink(twin, 
 
 def test_the_stop_line_carries_the_uplinks_own_counters_so_a_run_in_which_the_sdk_came_back_by_itself_is_marked(
         twin, aws, frozen, tmp_path, monkeypatch):
-    """WP3-verify-2's NIT 3 and the hard review's fix c. The uplink's counters were in no log line: a connector whose
+    """With the uplink's counters in no log line, a connector whose
     SDK never answered a connect, or whose SDK reconnected by itself (a connection under the thing's client id that
-    nobody uses), ran on with nothing in its record to show it. The stop line now has them, read through the
+    nobody uses), would run on with nothing in its record to show it. The stop line has them, read through the
     limiter: counts under plain names and nothing else, so the log's rule (no name, no topic, no value) holds whatever
     an uplink keeps in its counters."""
     clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
@@ -6028,7 +6082,7 @@ def test_the_connector_dockerfile_pins_its_base_checks_the_lock_and_runs_as_no_r
 
 
 def test_build_image_stages_exactly_the_modules_the_entry_point_imports_the_schema_and_the_frozen_allowlist(build_image, frozen):
-    """Prep WP3 and gap y: the staged context is the connector's own modules, appstate.schema.json and the frozen
+    """The staged context is the connector's own modules, appstate.schema.json and the frozen
     allowlist, and nothing else: no burst tool, no probe, no generator, no lock checker, no source list, no test."""
     staged = build_image.staged(TWIN_FROZEN)
     assert sorted(staged) == sorted([m + ".py" for m in STAGED_MODULES] + ["twin_allowlist.py", "appstate.schema.json"])
@@ -6212,19 +6266,37 @@ def test_the_connector_images_are_pinned_in_the_bridge_entrys_shape_with_the_lab
         assert not [n for n in IMAGES[group] if "connector" in n]
     rest = json.dumps({k: v for k, v in IMAGES.items() if k not in ("connector", "about")})
     assert "twin-connector" not in rest and not any(entry[a]["id"] in rest for a in ("amd64", "arm64"))
-    # nothing that loads, bundles or scans the slice's deploy set reads the entry: the connector joins no deploy set yet
-    for f in (STACK_DIR / "bundle.py", STACK_DIR / "step3.py", REPO / "sdv" / "arm64" / "arm64.py", REPO / "sdv" / "bridge" / "build_image.py",
+    # the Orin's deploy set carries the arm64 image: bundle.py reads the entry's arm64 pin and labels only, under
+    # build --connector; nothing else that loads, bundles or scans the slice's deploy set reads it
+    bundle_src = (STACK_DIR / "bundle.py").read_text(encoding="utf-8")
+    assert "def connector_pin(" in bundle_src and '"--connector"' in bundle_src and '["amd64"]' not in bundle_src
+    for f in (STACK_DIR / "step3.py", REPO / "sdv" / "arm64" / "arm64.py", REPO / "sdv" / "bridge" / "build_image.py",
               REPO / "orin-native" / "gpu-concurrency" / "vss_setup.py", REPO / "orin-native" / "gpu-concurrency" / "run-vss-setup.sh"):
         assert "twin-connector" not in f.read_text(encoding="utf-8"), f
 
 
-# ============================================================ the burst tool's own image (prep gap y): build --burst
+def test_the_connector_entrys_about_is_what_write_pins_writes_and_names_the_orins_deploy_set(build_image):
+    """build_image.py --write-pins writes the entry's about from ENTRY_ABOUT, so the two are one text; it no
+    longer says the arm64 image runs nowhere or is in no deploy set: the Orin's deploy set carries it (bundle.py build
+    --connector) and the stack starts it on SDV_HOST_ROLE=orin with --images loaded. The top-level about says the same."""
+    mod = build_image
+    about = IMAGES["connector"]["about"]
+    assert about == mod.ENTRY_ABOUT
+    for stale in ("runs nowhere", "no bundle and no deploy set", "before Phase 5"):
+        assert stale not in about, stale
+        assert stale not in (mod.__doc__ or ""), stale
+    for fact in ("never pushed", "bundle.py build --connector", "SDV_HOST_ROLE=orin", "--images loaded", "sha256"):
+        assert fact in about, fact
+    assert "no bundle or deploy set holds either" not in IMAGES["about"] and "build --connector" in IMAGES["about"]
+
+
+# ============================================================ the burst tool's own image: build --burst
 
 BURST_STAGED = ("burst.py", "burst_link.py", "limits.py", "topics.py", "uplink.py", "uplink_aws.py")
 
 
 def test_the_burst_tools_image_is_its_own_from_the_connectors_base_and_lock_and_is_never_pinned(build_image, tmp_path, monkeypatch, capsys):
-    """Prep gap y, WP3's bullet on `--burst`: a test-only image of its own from the same base and lock; never pinned in
+    """`--burst`: a test-only image of its own from the same base and lock; never pinned in
     images.json, never part of a deploy set; the connector's staged context holds no file of it. The build is run here
     against a replaced docker: what it stages, what it asks buildx for, and what it refuses."""
     B = build_image
@@ -6310,7 +6382,7 @@ def test_the_burst_tools_image_is_its_own_from_the_connectors_base_and_lock_and_
     labels = {"allowlist_version": "1", "allowlist_digest": "0x0", "catalogue_sha256": "0"}
     assert "burst" not in json.dumps(B.with_pins(IMAGES, pins, labels)).lower()
     # nothing that loads, bundles, scans or starts the slice names the tool, its directory or its image
-    # (burst-verify-r1, problem 8, its mutants D1 and D2: the suite's script and its plan read images.json and start the slice on an
+    # (the suite's script and its plan read images.json and start the slice on an
     # instance, so they are no less of what loads and starts it; nor is any script of scripts/aws, which starts a bare-metal session)
     aws_scripts = sorted((REPO / "scripts" / "aws").glob("*.sh"))
     assert aws_scripts
@@ -6341,7 +6413,7 @@ class BurstBuildDocker(BuildDocker):
 
 def test_the_burst_tools_image_build_removes_the_image_it_replaced_stays_outside_the_repo_and_runs_its_smoke_without_a_network(
         build_image, tmp_path, monkeypatch, capsys):
-    """burst-verify-r2, problem 12 (its mutants G04, G05, G06 and G07): four things `build --burst` does that the test above does not
+    """Four things `build --burst` does that the test above does not
     hold. The image a rebuild replaced is removed when the build left it untagged, and not when it is tagged still; the build record
     may not be written inside the repo; nor may the context be staged inside it (both refused before docker is asked for anything);
     and the smoke run has no network, a read-only root, no capability and no new privileges."""

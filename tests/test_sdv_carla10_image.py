@@ -305,10 +305,10 @@ def test_the_autoware2_entry_pins_2_1_0_by_its_index_and_amd64_digests_the_index
     assert e["index_digest"] == AW2["index_digest"]
     assert e["amd64"] == {"manifest_digest": AW2["amd64"], "image_id": AW2["index_digest"], "store": "containerd",
                           "pulled": AW2["pulled"]}, e["amd64"]
-    assert e["arm64"] == {"manifest_digest": AW2["arm64"], "pulled": None}, e["arm64"]
+    assert e["arm64"] == {"manifest_digest": AW2["arm64"], "pulled": "2026-12-12"}, e["arm64"]   # the C++ base's build image
     assert e["entrypoint"] == old["entrypoint"] == "never run (2.12)"
     for words in ("release 2.1.0", "by its index digest", "the image ID is the index digest", "no revision label",
-                  "/opt/autoware-venv", "carla10client", "the autoware entry"):
+                  "/opt/autoware-venv", "carla10client", "the autoware entry", "named and not pulled"):
         assert words in e["about"], words
 
 
@@ -1114,10 +1114,26 @@ def test_the_proofs_judge_passes_carla_1_0_from_the_venv_beside_rclpy_in_one_pro
     ({"venv_command": ["/usr/bin/python3 -m venv " + VENV]}, "made by"),
     ({"venv_command": []}, "made by"),
     ({"venv_command": "error: FileNotFoundError: pyvenv.cfg"}, "made by"),
-    ({"base_prefix": "/usr/local"}, "base")])
+    ({"base_prefix": "/usr/local"}, "base"),
+    # two command lines, the right one twice: the judge wants exactly one
+    ({"venv_command": ["/usr/bin/python3 -m venv --system-site-packages " + VENV] * 2}, "made by")])
 def test_the_proofs_judge_names_each_way_the_image_would_not_be_the_venvs_carla_and_the_entrypoint_only(over, why):
     problems = bi().proof_problems(_proof_doc(**over))
     assert problems and any(why in p for p in problems), problems
+
+
+@pytest.mark.parametrize("stderr, stdout, want", [("the error text", "the output text", "the error text"),
+                                                  ("", "the output text", "the output text")])
+def test_a_failing_docker_call_names_its_stderr_and_its_stdout_only_when_stderr_is_empty(monkeypatch, stderr, stdout, want):
+    b = bi()
+
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 1, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(b.subprocess, "run", run)
+    with pytest.raises(b.BuildError) as e:
+        b.docker("rm", "-f", "x")
+    assert str(e.value) == "docker rm -f: exit 1: " + want
 
 
 def test_the_launch_environment_puts_the_venv_first():
@@ -1408,6 +1424,21 @@ def test_the_readme_names_each_file_of_the_directory_and_the_never_compared_rule
     for words in ("build_image.py wheel --out DIR", "build_image.py build --wheels DIR", "build_image.py proof", "carla10client",
                   "carla10", "--pull never", "LAUNCH_ENV"):
         assert words in text, words
+
+
+@pytest.mark.parametrize("words", [
+    "the run's Autoware image (`images.json`'s `autoware` entry on 1.9.0, and on 2.1.0 its `autoware2` entry, the client "
+    "image's base)",
+    "On Autoware 1.9.0 (`images.json`'s `autoware` entry), Autoware runs by `sdv/carlaif/launch/sdv_autoware.launch.xml`",
+    "On Autoware 2.1.0 (`images.json`'s `autoware2` entry, the client image's base), Autoware runs by "
+    "`sdv/carlaif/launch/sdv_autoware2.launch.xml` instead",
+    "the graph `sdv/carlaif/config/autoware-main-sdv2.yaml`, autoware_launch 0.53.0's graph with the same changes as the 1.9.0 graph",
+    "The 1.9.0 launch and graph stay as they were",
+    "For Autoware 2.1.0, the tests read its launch and graph as text: that its aggregator checks only what they mirror, or "
+    "which nodes of a running graph take the launch's three parameters, is not shown.",
+])
+def test_the_readme_names_the_autoware_version_each_run_takes_and_what_is_not_shown_for_2_1_0(words):
+    assert words in " ".join(README.read_text(encoding="utf-8").split()), words
 
 
 def test_the_readme_holds_no_figure_the_results_guard_would_question():

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""twinctl.py -- the twin's create and teardown driver, with a dry run (SDV Phase 4 WP6).
+"""twinctl.py -- the twin's create and teardown driver, with a dry run (the minimal cloud twin).
 
 WHAT IT IS
   Standard-library Python over the AWS CLI. Every call is an argv list handed to subprocess with no shell: Git
@@ -77,7 +77,7 @@ THE COMMANDS
                       no other render moves; `plan` then covers the update's calls. Changing the role in the account is
                       the owner's, by hand (IAM).
   update-config function
-                      VIDEO 3'S FLEET (fleet P2): replace the function's time-out and environment in place with its
+                      THE FLEET: replace the function's time-out and environment in place with its
                       render for the breaker's set, the sibling of update-code: printed, and run by its own approval
                       (--approve function-config:HASH). Its calls: `lambda update-function-configuration` with the set's
                       time-out and environment, the CLI's wait, the read-back. It refuses, each by its name and before
@@ -112,7 +112,7 @@ THE COMMANDS
                       asks for no approval, because stopping is the safe direction and is reversible. ITS FIRST ACT
                       is the file of the manual stop's four calls by hand, <state>/trip-by-hand.txt, written before
                       anything of the trip can be refused: for this twin, as far as the names file and the state
-                      give them. With a fleet car's certificate on record (fleet P2), the file also holds three
+                      give them. With a fleet car's certificate on record, the file also holds three
                       calls for each fleet car, after the four: its certificate INACTIVE, its connection deleted,
                       its own policy detached. A call whose every value is there is a line to run; a call that lacks one is a
                       comment with its slot left in, and each open slot is said by the key its value comes from.
@@ -125,7 +125,7 @@ THE COMMANDS
                       state's own values are taken), nor does a state that cannot be read (the invoke goes by the
                       names file, and the state is not written), nor an identity that cannot be read, nor another
                       operator role or profile than the state was made under: THE STOP IS HELD TO THE ACCOUNT ONLY.
-                      Nor another bucket suffix or notice's switch (the owner's A4 answers of 2026-10-16): no call
+                      Nor another bucket suffix or notice's switch: no call
                       of a stop is made of either.
                       A caller of ANOTHER account is refused: its function is not this twin's. NO ENDING OF A TRIP
                       IS ONLY A REFUSAL: one that ends before its invoke holds the file already, and after the
@@ -159,7 +159,7 @@ THE COMMANDS
                       function's own failure message is printed only when the error's type is the breaker's own
                       and every clause of the message is one of the function's own sentence forms (OWN_CLAUSES).
   restore             render the three reverse calls and their proofs for the owner to run. Refuses while a
-                      breaker alarm is missing, is in ALARM, or has its actions disabled (gap aa).
+                      breaker alarm is missing, is in ALARM, or has its actions disabled.
   teardown [STEP]     the table in reverse. Without STEP: the order. With it: that step's delete calls and their
                       hash, refused without --approve STEP:HASH, refused while a later step still stands, and
                       refused on its own precondition (a certificate INACTIVE and detached, a thing with no named
@@ -190,10 +190,12 @@ THE COMMANDS
                       token, a flag) is refused here as in every read: half a listing is not judged. A step that
                       has no read at all (no id in the state) is said so, never "not found", and is not settled
                       while the state records it as made.
-  branch-scan         gap ab: each literal of the state searched in the files git tracks or does not ignore, in
+  branch-scan         each literal of the state searched in the files git tracks or does not ignore, in
                       the history's patches and in its commit messages. The one command that runs git.
-  exit-checks         A5's read-only checks, each reduced to a count or a shape, redacted into a capture directory.
-  push                PHASE 6: an image into the twin's repository sdv-twin/<app> by digest (--app NAME --version X.Y.Z --arch
+  exit-checks         The read-only checks, each reduced to a count or a shape, redacted into a capture directory.
+                      S11's config_keys_outside_the_cockpit admits config reported `cockpit_last` (the connector's
+                      clear): an object of settable keys, each one of the six reasons; anything else in it counts.
+  push                an image into the twin's repository sdv-twin/<app> by digest (--app NAME --version X.Y.Z --arch
                       arm64 --store-id ID --config-digest CFG [--docker PREFIX] [--approve push:HASH]). It prints its render
                       (the repository, the tag <version>-<arch>, the store ID, the config digest, docker's prefix, the CLI's two
                       calls) and its hash, and is refused without the approval, or while the step ecr-repository is not
@@ -212,7 +214,24 @@ THE COMMANDS
                       words are never printed: they name the registry, which holds the account. The prefix is split as a POSIX
                       shell splits words; for WSL's docker (wsl.exe -d Ubuntu-24.04 -- docker) the temporary directory is
                       given as /mnt/<drive>/...
-  ecr-config --out F  PHASE 6: the pulling host's one root-only file (D7), for sdv/cloud/ecrlogin.py and the updater's
+                      push --statement FILE --store-id ID [--docker PREFIX] [--approve push:HASH] is a release
+                      statement's push into sdv-twin/releases, under the tag rel-NNNN (a test statement's test-NNNN), the
+                      statement's own sequence in at least four digits: read from FILE (as sign_release.py wrote it: canonical,
+                      of the format sdv-ota-release/1), never typed; the statement.sig beside FILE is read with it (64 bytes),
+                      never verified. It takes none of the app's four arguments (push-form). It is refused when the state records
+                      that tag pushed, or another statement, signature or image under it (statement-tag-used), and when the
+                      repository holds the tag (statement-tag-taken, one read after the approval, which it does not spend), and
+                      while ota-repositories is not recorded as made and proven; a push of the same statement and image that
+                      ended sending or unverified is taken up again by that read: sent when the tag is absent, recorded as pushed
+                      when the tag holds the store ID. The image is proved from its save stream before anything is tagged: one
+                      platform's manifest, linux/arm64, no Entrypoint and no Cmd, and its layers holding the statement file's bytes
+                      and the statement.sig beside it, and nothing else. Then as an app's push; the record adds both sha256s.
+                      Beside the push's record, under the same key, the state's `statements` holds the statement's
+                      image_id, kind, sequence and sha256, written once the image is proved, before the tag: what `select`
+                      reads (a push recorded without one is no statement select takes). The push's record keeps
+                      its own fields: a statement is pushed when pushes[key] is `pushed` and statements[key]'s statement_sha256
+                      is pushes[key]'s; its image_id, kind and sequence are read from statements, never from the push's record.
+  ecr-config --out F  the pulling host's one root-only file, for sdv/cloud/ecrlogin.py and the updater's
                       --registry-file: credential_endpoint (describe-endpoint for iot:CredentialProvider), role_alias, region
                       and registry, as JSON, outside every work tree, mode 0600; nothing of its content is printed. Refused
                       while the step role-alias is not recorded as made and proven.
@@ -227,8 +246,53 @@ THE COMMANDS
                       (budget-differs), an amount not in USD (spend-not-usd), an amount that is no decimal string
                       (spend-amount-malformed), a reply that says there is more (listing-incomplete). It never prints the
                       account, the budget's or the policy's name, the notice address, an ARN or any other value of the names file.
+  cockpit-desired     One cockpit key into the `config` shadow's desired state (--key KEY (--value V | --clear) [--car K]
+                      [--approve cockpit-desired:HASH]). Refused before anything is printed: a key not in the cockpit table
+                      (cockpit-key-unknown; sdv/aaos/cockpit_table.py, loaded by its file), one of config's four own keys
+                      (cockpit-key-is-config), a report-only key, the speed display units or a rear area
+                      (cockpit-not-settable), and a value not of the key's kind (cockpit-value-refused): an enum a decimal or
+                      0x code of its configArray, a bool `true` or `false`, a temperature a decimal on the grid, never
+                      rounded. Refused too, before anything is printed: under --rehearsal (cockpit-desired-rehearsal: the
+                      rehearsal's thing has no `config` shadow, and its teardown would leave one), and when the thing's step
+                      is not on record as made, `thing` for the twin, `fleet-thing-K` for car K (cockpit-needs-thing); go-live
+                      need not be, as a write while the car is away is one of its cases. Then printed like a push: the thing
+                      (the twin's, or fleet car K's), a line saying a first write makes the `config` shadow, the payload
+                      {"state": {"desired": {KEY: value or null}}}, one key and nothing else, the one call `iot-data
+                      update-thing-shadow --shadow-name config` with the payload's file under <state>/replies, and its
+                      render hash; written only with --approve cockpit-desired:HASH (one printing, one write) after the
+                      operator role's identity, on record in the state (`cockpit_desired`: key, value, car, time, status)
+                      before it is sent, its reply printed through the redactor. It never writes rate_hz, paths, image_id
+                      or scenario. The operator role's existing grant on the prefix's things covers the call: no IAM change.
+                      `cockpit_last` (the reasons the car's connector reports) is no key of the table: cockpit-key-unknown.
+  select --image-id ID the one image_id a car installs, into the `config` shadow's desired state ([--car K] [--approve
+                      select:HASH]); cockpit-desired's form. Refused before anything is read or printed: an ID not sha256: and
+                      64 lower-case hex digits (select-id-form), and under --rehearsal (select-rehearsal). Refused before
+                      anything is printed: a car the names file gives no thing (select-car-unknown), the thing's step not on
+                      record as made, `thing` or `fleet-thing-K` (select-needs-thing), and an ID that no statement push the
+                      state records `pushed` in sdv-twin/releases names by the image_id its `statements` note holds, the note
+                      of that very statement (select-unsigned: the board would refuse it at the statement, and a selection of
+                      an unpushed image is an operator's slip). A push on record as sending or unverified, one
+                      recorded without its `statements` note, and the statement image's own digests never match. Then printed like
+                      cockpit-desired: the thing, the statement record(s) naming the ID (key, kind, sequence), the payload
+                      {"state": {"desired": {"image_id": ID}}}, image_id and no other key of config, the one call `iot-data
+                      update-thing-shadow --shadow-name config` and its render hash, which covers the ID, the car and the
+                      statement records it stands on; written only with --approve select:HASH (one printing, one write) after
+                      the operator role's identity and the breaker read as armed, every breaker alarm there, not in ALARM and
+                      with its actions enabled (select-breaker-not-armed, which spends no approval), on record in the state
+                      (`select`: image_id, car, time, status) before it is sent, its reply printed through the redactor; a
+                      write the service refused is recorded `failed` (select-failed). There is no --clear: a release is
+                      withdrawn by a newer statement. A pushed statement of the same kind with a higher sequence naming another
+                      image is said in the printing: a board past this statement's sequence takes the image only by a newer
+                      statement naming it. select stands on the state's record of the push, not on the registry: a statement
+                      the lifecycle rule expired, or a repository torn down since, still reads as pushed.
 
-WHERE THINGS LIVE (gap b). NOTHING OF THIS IS IN A WORK TREE, and a path inside one is refused: found by walking
+THE DEVICE POLICY'S SIZE. Every render of a device policy, the twin's and each fleet car's, is held to AWS's IoT
+policy quota: its length without white space at most IOT_POLICY_MAX_CHARS, 2048 characters (the IoT Core quota page,
+"Maximum policy document size", white space not counted, not adjustable), else document-refused:<id>. So the real
+names are checked where they are read. The count is the compact JSON's: no white space outside the strings, and any
+inside a string counted (the device policy holds none).
+
+WHERE THINGS LIVE. NOTHING OF THIS IS IN A WORK TREE, and a path inside one is refused: found by walking
 up for .git, never by running git.
   <state>/names.env        the chosen names, the account, the profile, the thresholds file's path (.env.example
                            is the tracked template). A TWIN_* variable of the environment wins over the file;
@@ -240,11 +304,11 @@ up for .git, never by running git.
   <state>/trip-by-hand.txt the manual stop's four calls with this twin's own values, UNREDACTED: a trip's first act
   <state>/literals.json    what the redactor takes out (sdv/cloud/redact.py)
   <state>/state.json       what each step did, the facts a reply gave (the certificate's id), and, as salted
-                           fingerprints, the names it was made under (BOUND_NAMES); since Phase 6 also the pull
+                           fingerprints, the names it was made under (BOUND_NAMES); also the pull
                            certificate's id, the pull role's fingerprint once a pull step is recorded and the pull
                            thing's once pull-thing is (LATE_BOUND), and `pushes` (each tag's latest push: its store
                            ID, config digest and status, and its manifest digest once `pushed`)
-  <state>/baseline.json, approvals.jsonl, salt, replies/ (every raw reply), rehearsal/ (A2's own state)
+  <state>/baseline.json, approvals.jsonl, salt, replies/ (every raw reply), rehearsal/ (the rehearsal's own state)
   <render>                 the rendered documents and plan.json; <state>/render unless --render names another
 
 THE CALLER
@@ -261,12 +325,11 @@ THE NAMES A STATE WAS MADE UNDER
   holds the account, the region, the prefix, the thing and the bucket's suffix it was made under, and with them
   the operator role, the profile and the notice's switch (BOUND_NAMES), and under any other value every command is
   refused by the key's name (names-changed), never by a value: the same redacted render would otherwise go to a
-  resource this state never made, or under a role no approval named. ONE EXCEPTION, the owner's decision of
-  2026-10-12: `trip` is not held to the role or to the profile. Under another of either it goes on, under the profile
-  the names file gives now, and says so; a profile renamed while the twin is live does not cost the one-command stop.
-  Since the owner's A4 answers of 2026-10-16 the same holds for the bucket's suffix and the notice's switch, of which
-  no call of a stop is made. Under another account, region, prefix or thing a trip is refused like every command,
-  with its file of the four calls written first. When nothing is recorded as standing,
+  resource this state never made, or under a role no approval named. ONE EXCEPTION: `trip` is not held
+  to the role or to the profile. Under another of either it goes on, under the profile the names file gives now, and says
+  so; a profile renamed while the twin is live does not cost the one-command stop. The same holds for the bucket's
+  suffix and the notice's switch, of which no call of a stop is made. Under another account, region, prefix or thing a
+  trip is refused like every command, with its file of the four calls written first. When nothing is recorded as standing,
   `literals` and then `baseline --again` take new names, with a baseline of their own and no step recorded; an
   approval printed under the old role or profile is none under the new (both are in the render's hash).
   Row 19's three keys are not bound (they are given while the twin stands): once its alarm is recorded as made, its
@@ -277,15 +340,15 @@ THE NAMES A STATE WAS MADE UNDER
   (and of rehearsal/state.json), after which the next write records the present names under a new salt and every
   render is printed again.
 
-PHASE 6: THE IMAGE TRANSPORT (the image-transport contract)
+THE IMAGE TRANSPORT
   NOTHING OF IT IS THERE UNTIL ITS KEY IS: with TWIN_ECR unset or 0 and no TWIN_PULL_ROLE, every render, hash, `status` and
   `exit-checks` is the one the twin stands on (tests/test_sdv_cloud.py holds each step's render
-  to the baseline recorded before Phase 6 WP4).
+  to the baseline recorded without it).
   TWIN_ECR=1 adds two steps after every step of the twin's, so that a teardown removes them first: `ecr-repository` (row B2;
   one repository per app, sdv-twin/<app>, tags IMMUTABLE, AES256 given explicitly, the twin's tag, no scanning configuration,
   never a repository policy; one that is there and not ours is refused) and `ecr-lifecycle` (one rule, priority 1, any tag
   status, the newest LIFECYCLE_KEEP images kept). A repository is deleted only once it holds no image (no --force): emptying it
-  is by hand. TWIN_PULL_ROLE adds the Orin's pull identity (D2 (a)): `pull-role` (row B1, the owner's kind: trusted by the
+  is by hand. TWIN_PULL_ROLE adds the Orin's pull identity: `pull-role` (row B1, the owner's kind: trusted by the
   credential provider alone, for this account and the role alias; GetAuthorizationToken on * and BatchGetImage and
   GetDownloadUrlForLayer on the twin's repositories, nothing else), `role-alias` (sdv-twin-ecr-pull, the pull role, 3600 s),
   `pull-policy` (<prefix>-ecr-pull: iot:AssumeRoleWithCertificate on that alias, nothing else), `pull-thing` (only with
@@ -293,13 +356,13 @@ PHASE 6: THE IMAGE TRANSPORT (the image-transport contract)
   and the actions `pull-active` and `pull-inactive`, each run by its own printed hash. A state that records one of these steps
   keeps it in its table whatever the names file says, as row 19's. TWIN_ECR follows that table: TWIN_ECR=0 takes effect only once
   no ECR step stands; while one does, the operator policy keeps its ECR grants, `plan` push's calls and `exit-checks` its ECR
-  rows. The pull role is BOUND ONCE RECORDED (LATE_BOUND), not with a state's first write: a state made before Phase 6 records no
-  fingerprint of it. It is then held while any pull step is on record, the owner's read of the role and a record taken back as
+  rows. The pull role is BOUND ONCE RECORDED (LATE_BOUND), not with a state's first write: a state made without the image transport
+  records no fingerprint of it. It is then held while any pull step is on record, the owner's read of the role and a record taken back as
   stale among them: twinctl never deletes the owner's pull role, so once `apply pull-role` has read it the binding stays for good,
   as TWIN_OPERATOR_ROLE's does, and the way out is the twin's own (`literals` and `baseline --again` once nothing stands).
   TWIN_PULL_THING is BOUND ONCE `pull-thing` IS RECORDED, and held while that step is on record: the attachment's detach and the
   certificate's teardown read the thing by that name. `trip` is held to neither.
-  The operator role's policy gains Phase 6's grants only with their keys (D8: templates/operator-role-policy-ecr.json and
+  The operator role's policy gains the image transport's grants only with their keys (templates/operator-role-policy-ecr.json and
   -pull.json, merged into the one document the owner makes the role from); with TWIN_ECR=1 its Deny names ECR Public's writes in
   place of ecr-public:*, so that the exit can read that ECR Public holds nothing. The wildcard exceptions gain the twin's
   repositories and the pull role's token on *, and nothing else.
@@ -313,13 +376,23 @@ PHASE 6: THE IMAGE TRANSPORT (the image-transport contract)
   provider gives credentials to a certificate attached to no thing; that ECR answers a listing of every
   repository to a principal allowed DescribeRepositories on * (a listing names no repository, so no repository's ARN can hold
   it); which service name CreateRoleAlias passes the pull role to (the statement names the one role and no service); that a
-  push from Docker's containerd store keeps the manifest's bytes (the read-back settles it: D4); or that `aws ecr
+  push from Docker's containerd store keeps the manifest's bytes (the read-back settles it); or that `aws ecr
   get-login-password` knows no skeleton (plan takes it so, from memory of the CLI's customizations).
+  THE RELEASE REPOSITORIES: TWIN_ECR=1 adds two more steps right after ecr-lifecycle, and before the pull
+  steps: `ota-repositories` (sdv-twin/releases, for the release statements, and sdv-twin/pi5-payload, for the Pi 5's payload; each
+  as ecr-repository makes the app's: IMMUTABLE, AES256 given explicitly, the twin's tag, no repository policy, refused when there
+  and not ours, its teardown refused while one holds an image) and `ota-lifecycle` (the same one rule, the newest LIFECYCLE_KEEP
+  kept). Steps of their own, so that ecr-repository and ecr-lifecycle keep the renders they were made from; TWIN_ECR follows them
+  as it follows those. The operator role's policy does not move (its statement is on repository/sdv-twin/*), and neither does the
+  pull role's. `exit-checks` expects the app's repositories and these two. The key alone does not add them while only the app's ECR
+  steps stand: with TWIN_ECR=0 (the app's standing steps keep TWIN_ECR) they join the table, plan's reads and the exit's set
+  only once one of them stands, so such a state's outputs are the ones without these steps. Does not demonstrate: that the board
+  finds a statement under its tag (ota-lite looks it up by the image's digest), or what the lifecycle rule does in the account.
 
-VIDEO 3'S FLEET (fleet P2): cars B (2) and C (3) beside the twin's own (car A)
+THE FLEET: cars B (2) and C (3) beside the twin's own (car A)
   NOTHING OF IT IS THERE UNTIL ITS KEY IS: with neither TWIN_FLEET_THING_2 nor TWIN_FLEET_THING_3 every render and output is the
   twin's own, as before (the function's pins move with the breaker's source alone). A car's key adds its seven steps after every
-  step, Phase 6's included, car 2's before car 3's: fleet-thing-k, fleet-shadows-k (no create; approved with fleet-active-k, deleted
+  step, the image transport's included, car 2's before car 3's: fleet-thing-k, fleet-shadows-k (no create; approved with fleet-active-k, deleted
   before the thing by `teardown fleet-shadows-k`), fleet-certificate-k (from TWIN_FLEET_CSR_k, INACTIVE, its PEM to
   TWIN_FLEET_CERTIFICATE_OUT_k, held to the certificates' listing before its create, recoverable), fleet-policy-k (<prefix>-device-<k>,
   the device policy with car k's thing, held to topics.py's topics for it), fleet-attachments-k (the policy to the certificate, the
@@ -410,7 +483,7 @@ WHAT IS PRINTED
   `twinctl literals` keeps a kind that is not its own, every command then prints `<region>`, and a stop whose literals
   file is behind (another role or profile) still takes the kinds the file holds (stop_literals()).
 
-ENCODED REPLY FIELDS (the hard review of 2026-10-08)
+ENCODED REPLY FIELDS
   No call ever asks a function's invoke for its log tail: FORBIDDEN_OPTIONS is checked on every argv before it
   runs. ENCODED_REPLY_FIELDS is the one list of reply fields that carry encoded text; a reply that holds one is
   refused before anything of it is copied into a capture, and only the replies of COPIED_REPLIES are ever copied.
@@ -426,7 +499,7 @@ and nothing was done (no approval was given).
 Does not demonstrate: that a call is authorised, that a name is free, that IAM accepts a role at once, or what a
 call costs. Every reply shape this file reads, every error code it takes for "not found", every IAM action and
 ARN form in the templates is written from memory of the documentation and is held by the tests to a stub only;
-what the service accepts is seen in the account, not here. The breaker function is sdv/cloud/breaker/breaker.py (WP7): its handler
+what the service accepts is seen in the account, not here. The breaker function is sdv/cloud/breaker/breaker.py: its handler
 (breaker.handler) and the four variables of its environment are the ones this file renders and holds, and the
 stand-in the tests drive runs that file's handler out of the zip. What the real function does in the account, and
 what its runtime's SDK holds, is first seen at the function status and dry-trip checks.
@@ -441,6 +514,7 @@ import decimal
 import fnmatch
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -481,31 +555,46 @@ def _by_file(name: str, path: Path) -> Any:
 
 REDACT = _by_file("_sdv_cloud_redact", HERE / "redact.py")
 TOPICS = _by_file("_sdv_connector_topics", REPO / "sdv" / "connector" / "topics.py")
+COCKPIT = _by_file("_sdv_aaos_cockpit_table", REPO / "sdv" / "aaos" / "cockpit_table.py")
 
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_SHOWN = 0, 1, 2, 3
 
 REGION_DEFAULT = "eu-central-1"
 # THE ONE REGION THE TWIN IS NOT WRITTEN FOR, refused where the names are read (names-region-not-taken). The bucket's
 # create passes a LocationConstraint of the twin's region, which the service refuses for this one, whose buckets take
-# none (the S3 CreateBucket example page, as the re-check of 2026-10-12 read it: T11, row L22). And the account's
-# Block Public Access is read a second time THROUGH this region (_b_other(), exit_checks()), a read written for a twin
-# that lives in another one.
+# none (the S3 CreateBucket example page). And the account's Block Public Access is read a second time THROUGH this
+# region (_b_other(), exit_checks()), a read written for a twin that lives in another one.
 GLOBAL_REGION = "us-east-1"
 TAG_KEY = "dualvm-twin"
 IOT_LOG_GROUP = "AWSIotLogsV2"                 # the service's own name for its log group
 SHADOWS: Tuple[str, ...] = tuple(TOPICS.SHADOWS)
 REHEARSAL_SHADOW = "rehearsal"
+# AWS's IoT policy quota (the IoT Core quota page: "Maximum policy document size", 2048 characters, white space not
+# counted, not adjustable), and the `config` shadow's keys: its four desired settings, the status record's own reported
+# key, and the cockpit keys beside them (the twelve of sdv/aaos/cockpit_table.py and cockpit_link)
+IOT_POLICY_MAX_CHARS = 2048
+CONFIG_DESIRED_KEYS = ("rate_hz", "paths", "image_id", "scenario")
+CONFIG_REPORTED_KEYS = CONFIG_DESIRED_KEYS + ("result",)
+COCKPIT_KEYS: Tuple[str, ...] = tuple(e.key for e in COCKPIT.ENTRIES)
+COCKPIT_LINK = "cockpit_link"
+# The connector's clear writes config reported `cockpit_last` {settable key: reason}; the six reasons are a literal
+# here (twinctl loads cockpit_table.py by file but cannot load cockpit_rule.py so), held to cockpit_rule.OUTCOMES by a test
+COCKPIT_LAST = "cockpit_last"
+COCKPIT_SETTABLE = frozenset(e.key for e in COCKPIT.ENTRIES if e.settable)
+COCKPIT_REASONS = ("superseded_local", "not_allowed", "out_of_range", "expired", "apply_failed", "busy_scenario")
+COCKPIT_STEP = "cockpit-desired"
+SELECT_STEP = "select"                         # the config shadow's desired image_id
 PROVISIONAL_CERT_ID = "0" * 64                 # stands in a render until the certificate exists; such a render is never applied
 MIN_LITERAL = 8                                # a shorter literal cuts into records that only happen to hold it
 OFFLINE_ENDPOINT = "http://127.0.0.1:9"        # the discard port: nothing listens there
 ALARMS_PRINCIPAL = "lambda.alarms.cloudwatch.amazonaws.com"
 BREAKER_ALARMS: Tuple[str, ...] = ("bytes", "records", "shadow", "publish", "failure")
 RETENTION_DAYS = 30
-HANDLER = "breaker.handler"                    # confirmed by WP7: the zip's one entry is breaker.py, its function `handler`
+HANDLER = "breaker.handler"                    # the zip's one entry is breaker.py, its function `handler`
 BREAKER_SOURCE = HERE / "breaker" / "breaker.py"
 ZIP_ENTRY = HANDLER.split(".")[0] + ".py"       # the entry's name and the handler agree, or the function fails at its first invoke
 
-# PHASE 6 WP4: THE ACCOUNT SIDE OF THE IMAGE TRANSPORT (the image-transport contract). Every name a pulling host sees is a
+# THE ACCOUNT SIDE OF THE IMAGE TRANSPORT. Every name a pulling host sees is a
 # fixed design value, with no value of the names file in it: the repositories' namespace and the role alias.
 ECR_NAMESPACE = "sdv-twin"
 ECR_APPS: Tuple[str, ...] = ("hard-brake-hazard",)  # one repository per app: sdv-twin/<the manifest's name>
@@ -513,10 +602,15 @@ ROLE_ALIAS = "sdv-twin-ecr-pull"
 ROLE_ALIAS_SECONDS = 3600                       # the provider's default and the role's least maximum session
 LIFECYCLE_KEEP = 10                             # a design value: v1-v3 of a few apps fit, and the rule expires the oldest beyond it
 ECR_STEPS = ("ecr-repository", "ecr-lifecycle")
+# The release statements' repository and the Pi 5 payload's, beside the apps'. They are no apps: `push --app` takes neither;
+# a statement goes into sdv-twin/releases by `push --statement`, and the payload has no push
+ECR_OTA: Tuple[str, ...] = ("releases", "pi5-payload")
+RELEASES_REPOSITORY = ECR_NAMESPACE + "/releases"
+OTA_STEPS = ("ota-repositories", "ota-lifecycle")
 PULL_STEPS = ("pull-role", "role-alias", "pull-policy", "pull-certificate", "pull-thing", "pull-attachment", "pull-active", "pull-inactive")
 PULL_UNCONFIRMED = "pull_certificate_id_unconfirmed"
-# VIDEO 3'S FLEET (fleet P2): cars B and C beside the twin's own thing, certificate and policy (car A), numbered as fleet P1's
-# instances. Each car's seven steps, by its number; its policy is <prefix>-device-<k>, made as <prefix>-device is.
+# THE FLEET: cars B and C beside the twin's own thing, certificate and policy (car A), numbered as
+# sdv/stack/fleet.py's instances. Each car's seven steps, by its number; its policy is <prefix>-device-<k>, made as <prefix>-device is.
 FLEET_CARS: Tuple[int, ...] = (2, 3)
 FLEET_STEP_FORMS = ("fleet-thing-%d", "fleet-shadows-%d", "fleet-certificate-%d", "fleet-policy-%d", "fleet-attachments-%d",
                     "fleet-active-%d", "fleet-inactive-%d")
@@ -573,7 +667,7 @@ def breaker_counted_s(certificates: int, client_ids: int, policies: int) -> int:
     return (3 * certificates + client_ids + policies + 2) * BREAKER_CALL_S + BREAKER_RESERVE_S
 # ECR Public's actions of the access levels Write, Permissions management and Tagging, as the Service Authorization Reference's
 # page for ECR Public lists them (the AWS Service Authorization Reference): with TWIN_ECR=1 the operator role's Deny names these in
-# place of ecr-public:*, so that its one read (DescribeRepositories, in us-east-1) can say that nothing is there (D8).
+# place of ecr-public:*, so that its one read (DescribeRepositories, in us-east-1) can say that nothing is there.
 ECR_PUBLIC_WRITES: Tuple[str, ...] = (
     "ecr-public:BatchDeleteImage", "ecr-public:CompleteLayerUpload", "ecr-public:CreateRepository", "ecr-public:DeleteRepository",
     "ecr-public:DeleteRepositoryPolicy", "ecr-public:InitiateLayerUpload", "ecr-public:PutImage", "ecr-public:PutRegistryCatalogData",
@@ -589,13 +683,13 @@ FORBIDDEN_OPTIONS: Tuple[str, ...] = ("--log-type",)
 # The only replies that are ever copied into a capture (redacted): each holds states and counts, no name.
 COPIED_REPLIES: Tuple[Tuple[str, str], ...] = (("lambda", "invoke"), ("lambda", "invoke-payload"))
 
-# What a read answers when the thing is not there. From memory of each service's API pages: A2 records what the
+# What a read answers when the thing is not there. From memory of each service's API pages: the rehearsal records what the
 # account really answers.
 NOT_FOUND = frozenset((
     "ResourceNotFoundException", "ResourceNotFound", "NotFoundException", "NotFound", "404", "NoSuchBucket", "NoSuchEntity",
     "EntityNotFoundException", "NoSuchBucketPolicy", "NoSuchLifecycleConfiguration", "NoSuchPublicAccessBlockConfiguration",
     "ServerSideEncryptionConfigurationNotFoundError", "OwnershipControlsNotFoundError", "NoSuchTagSet", "NotConfiguredException",
-    # ECR's (Phase 6), from the API reference's error lists as remembered: no existing call answers with one of these
+    # ECR's (the image transport), from the API reference's error lists as remembered: no existing call answers with one of these
     "RepositoryNotFoundException", "RepositoryPolicyNotFoundException", "LifecyclePolicyNotFoundException", "RegistryPolicyNotFoundException",
     "ImageNotFoundException"))
 # A code that means "not there" only with these words in the message (the code alone is the service's word for any
@@ -618,12 +712,12 @@ MORE_TOKENS: Tuple[str, ...] = ("NextToken", "nextToken", "NextMarker", "nextMar
                                "PaginationToken", "position")
 MORE_FLAGS: Tuple[str, ...] = ("HasMoreDeliveryStreams", "IsTruncated")
 ERROR_CODE = re.compile(r"An error occurred \(([A-Za-z0-9.]+)\) when calling the ([A-Za-z0-9]+) operation")
-# WHAT THE CLI'S SKELETON CANNOT DO (seen on CLI 2.35.1, offline, 2026-10-10; the offline validation limits below apply).
+# WHAT THE CLI'S SKELETON CANNOT DO (seen on CLI 2.35.1, offline; the offline validation limits below apply).
 # The commands that take an output file know no --generate-cli-skeleton at all ("Unknown options"): their arguments
 # are read by nothing before the account does.
 SKELETON_UNSUPPORTED: Tuple[Tuple[str, str], ...] = (("lambda", "invoke"), ("iot-data", "update-thing-shadow"),
                                                      ("iot-data", "delete-thing-shadow"), ("iot-data", "get-thing-shadow"),
-                                                     # Phase 6's push: a customization of the CLI, no operation of a service model, takes
+                                                     # push's login: a customization of the CLI, no operation of a service model, takes
                                                      # no skeleton either (from memory of the CLI's customizations; not seen offline)
                                                      ("ecr", "get-login-password"))
 # And for many calls the CLI builds a sample reply that fails its OWN validation (a size of 0 where the model wants 1
@@ -637,8 +731,9 @@ SKELETON_UNSUPPORTED: Tuple[Tuple[str, str], ...] = (("lambda", "invoke"), ("iot
 # first member is an option of the call). The member is read by its WHOLE path: the sample reply of `athena
 # get-work-group` has a member WorkGroup.Configuration.ExecutionRole whose made-up value has 13 characters, `WorkGroup`
 # is also how the option --work-group reads, and a workgroup's name under a prefix of 8 characters has 13
-# (WP6-verify-2: `plan` could never be clean under such a prefix). A path that goes on into a member (`.Name`) cannot be
-# about an option that was given plain words, which have no member.
+# (`plan` could never be clean under such a prefix). A path that goes on into a member (`.Name`) cannot be
+# about an option that was given plain words, which have no member. A text given by file has one more case (_made_up_text()):
+# `ecr put-lifecycle-policy`'s sample reply holds the member's own name as its text, shorter than the model's least length.
 SAMPLE_LINE = re.compile(r"^Invalid (value|length|type) for parameter ([A-Za-z0-9_]+)([^,]*), value: ([^,]*)")
 SAMPLE_INDEX = re.compile(r"^(?:\[[0-9]+\])*")
 # the first member of the path a Missing/Unknown line names: up to a `.`, a `[` or the `:`
@@ -649,6 +744,19 @@ SAMPLE_HEAD = "Parameter validation failed:"
 def _plain(value: str) -> bool:
     """Whether an option's value is plain words: no file, no JSON, no shorthand of a structure or a map."""
     return not value.startswith(("file://", "fileb://", "{", "[")) and "=" not in value
+
+
+def _made_up_text(member: str, value: str, given: List[str]) -> bool:
+    """Whether a length line is about the sample's made-up text and not about the one file the call gave for that option:
+    the CLI makes up a text member as the member's own name, so its length is that of the name, and the file's text has
+    another. A file that cannot be read, or whose text has that very length, stays the call's own."""
+    if len(given) != 1 or not given[0].startswith("file://") or value != str(len(member)):
+        return False
+    try:
+        text = Path(given[0][len("file://"):]).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return len(text) != len(member)
 
 
 def sample_only(call: "Call", said: str) -> bool:
@@ -676,6 +784,8 @@ def sample_only(call: "Call", said: str) -> bool:
                 continue
             values = given[member]
             if not values or any(v.startswith(("file://", "fileb://")) for v in values):
+                if kind == "length" and not m.group(3).strip() and _made_up_text(member, value, values):
+                    continue
                 return False
             if SAMPLE_INDEX.sub("", m.group(3), count=1).strip():
                 # the path goes on past the option's own name, and past any index of a list, into a member: the reply's when
@@ -833,7 +943,7 @@ NAME_KEYS: Dict[str, Tuple[bool, str]] = {
     "TWIN_RULE_COUNT_METRIC": (False, r"[A-Za-z0-9.]{1,128}"),
     "TWIN_RULE_COUNT_DIMENSIONS": (False, r"[A-Za-z0-9]{1,64}=[A-Za-z0-9_.:-]{1,128}(?:,[A-Za-z0-9]{1,64}=[A-Za-z0-9_.:-]{1,128})*"),
     "TWIN_RULE_COUNT_READING": (False, r"per_execution|per_5kb_unit"),
-    # Phase 6: 1 adds the ECR steps; the pull role, given, adds the pull steps; the pull thing only if B3 finds that a
+    # The image transport: 1 adds the ECR steps; the pull role, given, adds the pull steps; the pull thing only if it is found that a
     # certificate with no thing gets no credentials
     "TWIN_ECR": (False, r"[01]"),
     "TWIN_PULL_ROLE": (False, r"[A-Za-z0-9_.-]{8,64}"),
@@ -841,10 +951,10 @@ NAME_KEYS: Dict[str, Tuple[bool, str]] = {
     # the twin-only budget: 1 adds the steps operator-budget-policy and budget, and the command spend (the owner adds it by hand)
     "TWIN_BUDGET": (False, r"[01]"),
 }
-# fleet P2: car k's thing and MQTT client id, in TWIN_THING's form; its signing request and its PEM are PATH_KEYS
+# car k's thing and MQTT client id, in TWIN_THING's form; its signing request and its PEM are PATH_KEYS
 NAME_KEYS.update({"TWIN_FLEET_THING_%d" % k: (False, r"[A-Za-z0-9_-]{8,128}") for k in FLEET_CARS})
 NAME_KEYS.update({k: (False, r"[^\x00-\x1f]{1,1024}") for k in PATH_KEYS})
-# The six fleet keys. No call of a stop is made of any of them, and a stop is not refused by a fault in one (names_given(), stop; fable#4)
+# The six fleet keys. No call of a stop is made of any of them, and a stop is not refused by a fault in one (names_given(), stop)
 FLEET_KEYS = tuple(key % k for k in FLEET_CARS for key in ("TWIN_FLEET_THING_%d", "TWIN_FLEET_CSR_%d", "TWIN_FLEET_CERTIFICATE_OUT_%d"))
 CONTROL_KEYS = ("TWIN_STATE", "TWIN_RENDER", "TWIN_AWS", "TWIN_NO_NAMES_FILE")
 ROW_19_KEYS = ("TWIN_RULE_COUNT_METRIC", "TWIN_RULE_COUNT_DIMENSIONS", "TWIN_RULE_COUNT_READING")
@@ -853,13 +963,12 @@ NAMES_FILE = "names.env"
 # that decides whether the table has the notice's steps. A state records them with its first write, as salted
 # fingerprints, and no command runs under other values than the ones its records were made under (hold_names()).
 # The role and the profile are in no call's own arguments and so in no printed render: without them here an approval
-# printed under one role was one `literals` away from running under another (the hard review, SHOULD 3). Row 19's
+# printed under one role was one `literals` away from running under another. Row 19's
 # three keys are NOT bound, since they are given while the twin stands: table() keeps their steps while the state
 # records the alarm as made.
 BOUND_NAMES = ("TWIN_ACCOUNT", "TWIN_REGION", "TWIN_PREFIX", "TWIN_THING", "TWIN_BUCKET_SUFFIX", "TWIN_OPERATOR_ROLE", "TWIN_PROFILE",
                "TWIN_NOTICE")
-# The four of them that do not hold the one-command stop (hold_names()): `trip` is held to the account only. The role and
-# the profile since 2026-10-12, the bucket's suffix and the notice's switch since 2026-10-16 (the owner's A4 answers): no
+# The four of them that do not hold the one-command stop (hold_names()): `trip` is held to the account only. No
 # call of a stop, its invoke or its four calls by hand, is made of any of the four.
 STOP_NOT_HELD = ("TWIN_OPERATOR_ROLE", "TWIN_PROFILE", "TWIN_BUCKET_SUFFIX", "TWIN_NOTICE")
 # The four of them that the manual stop's four calls by hand are made of. The certificate's id is a fact of the state: it is
@@ -870,19 +979,19 @@ STOP_NAMES = ("TWIN_ACCOUNT", "TWIN_REGION", "TWIN_PREFIX", "TWIN_THING")
 # not take (a role renamed or deleted, and the line edited after it), does not cost the one-command stop: the lack is said
 # and the trip goes on (names_given(), stop). The profile is NOT such a key: every call is sent under it.
 STOP_NEEDS_NOT = ("TWIN_OPERATOR_ROLE",)
-# BOUND ONCE RECORDED (Phase 6). Not among BOUND_NAMES, which every state binds with its first write: a state made
-# before Phase 6 records no fingerprint of them, and would be refused (names-changed) for a key it never stood on. Each key with
+# BOUND ONCE RECORDED (the image transport). Not among BOUND_NAMES, which every state binds with its first write: a state made
+# without the image transport records no fingerprint of them, and would be refused (names-changed) for a key it never stood on. Each key with
 # the steps whose record binds it: a state records the key's fingerprint when one of its steps is recorded (Twin.bind_late()), and
 # while one of its steps is ON RECORD in any form but `absent` and `deleted` (an owner's `verified`, an action's `done`, a record
 # taken back as `stale` among them) every command but `trip` is refused under another value, or none. The pull role by every pull
 # step: twinctl never deletes the owner's pull role, so once `apply pull-role` has read it the binding stays for good, as
 # TWIN_OPERATOR_ROLE's does, and the way out is the twin's own (`literals` and `baseline --again` once nothing stands). The pull
-# thing by its own step (fable#3): pull-attachment's detach and the certificate's teardown read it by that name, and under another
+# thing by its own step: pull-attachment's detach and the certificate's teardown read it by that name, and under another
 # one they would record "deleted" while the old thing kept the certificate. Nothing of a stop is made of either.
 LATE_BOUND: Dict[str, Tuple[str, ...]] = {"TWIN_PULL_ROLE": PULL_STEPS, "TWIN_PULL_THING": ("pull-thing",)}
-# fleet P2: car k's thing is bound once recorded as LATE_BOUND's keys are, by EVERY step of car k, from the first
+# car k's thing is bound once recorded as LATE_BOUND's keys are, by EVERY step of car k, from the first
 # one recorded (fleet-policy-k's render is made of the thing's name and may be applied before fleet-thing-k), and held while any of
-# them is on record. A table of its own beside Phase 6's, which a test holds as it is; ALL_LATE_BOUND is what the binding reads
+# them is on record. A table of its own beside the image transport's, which a test holds as it is; ALL_LATE_BOUND is what the binding reads
 FLEET_BOUND: Dict[str, Tuple[str, ...]] = {"TWIN_FLEET_THING_%d" % k: fleet_steps(k) for k in FLEET_CARS}
 ALL_LATE_BOUND: Dict[str, Tuple[str, ...]] = dict(LATE_BOUND, **FLEET_BOUND)
 # The twin-only budget: TWIN_BUDGET is bound once one of its two steps is recorded, as LATE_BOUND's keys are, and never with a
@@ -939,7 +1048,7 @@ def names_given(state_dir: Path, lenient: bool = False, stop: bool = False) -> T
             values[key] = value.strip()
             if WINDOWS and key in PATH_KEYS and re.match(r"^/[A-Za-z]/", values[key]):
                 # Git Bash turns /e/... into E:/... on a command line and in the environment; nothing does in a file's text,
-                # and Windows Python then looks for \e\... on the current drive (the hard review's NIT 5: input-missing)
+                # and Windows Python then looks for \e\... on the current drive (input-missing)
                 if stop and key in FLEET_KEYS:
                     unfit[key] = "is given in Git Bash's form (/x/...), which Windows Python reads as no path"
                     continue
@@ -961,7 +1070,7 @@ def names_given(state_dir: Path, lenient: bool = False, stop: bool = False) -> T
             unfit[key] = "is not set" if values.get(key, "") == "" else "is not given in the form twinctl takes for it"
             continue
         if stop and key in FLEET_KEYS and values.get(key, "") != "" and not re.fullmatch(pattern, values[key]):
-            # fleet P2 (fable#4): nor a fleet key's value that has not its form, as a fault between the fleet keys does not (Names)
+            # nor a fleet key's value that has not its form, as a fault between the fleet keys does not (Names)
             unfit[key] = "is not given in the form twinctl takes for it"
             continue
         if key not in values or values[key] == "":
@@ -1007,7 +1116,7 @@ def arn_of(service: str, region: str, account: str, resource: str) -> str:
 
 
 class Names:
-    """Every name the twin's resources carry, derived from the names file. With `rehearsal`, A2's set: the same
+    """Every name the twin's resources carry, derived from the names file. With `rehearsal`, the rehearsal's set: the same
     kinds under the prefix and two more letters, in a state of their own."""
 
     def __init__(self, values: Dict[str, str], rehearsal: bool = False, stop: bool = False) -> None:
@@ -1042,7 +1151,7 @@ class Names:
         self.iot_logging_role = p + "-iot-logging-role"
         self.breaker_role = p + "-breaker-role"
         self.alarm = {k: "%s-%s" % (p, k) for k in BREAKER_ALARMS + ("errors", "rule-count")}
-        # Phase 6: the image transport's names. The repositories and the role alias are fixed design values; the pull policy is
+        # The image transport's names. The repositories and the role alias are fixed design values; the pull policy is
         # the prefix's like every IoT policy of the twin (the operator role's Policies statement); the pull role is the owner's. `ecr`
         # is the key's here; a Twin whose state records an ECR step as standing sets it whatever the key says (Twin.__init__)
         self.ecr = values.get("TWIN_ECR", "0") == "1"
@@ -1053,6 +1162,10 @@ class Names:
         self.pull_policy = self.prefix + "-ecr-pull"
         self.update_code = False                    # the code update's grant in the operator policy: Twin sets it (update_grant())
         self.repositories = ["%s/%s" % (ECR_NAMESPACE, app) for app in ECR_APPS]
+        self.ota_repositories = ["%s/%s" % (ECR_NAMESPACE, name) for name in ECR_OTA]   # the release repositories, in steps of their own
+        # The key's, as `ecr` is; a Twin whose state records an OTA step as standing sets it. Not set by the app's ECR
+        # steps standing, so that TWIN_ECR=0 with only those keeps every output as it is without these steps
+        self.ota = self.ecr
         self.registry = "%s.dkr.ecr.%s.amazonaws.com" % (self.account, self.region)
         self._thresholds: Optional[Dict[str, int]] = None
         try:
@@ -1060,7 +1173,7 @@ class Names:
         except ValueError:
             refuse("names-invalid", "the thing's or the rule's name cannot go into a topic (sdv/connector/topics.py); the value is not "
                    "printed")
-        # VIDEO 3'S FLEET (fleet P2): car k's thing, by its key TWIN_FLEET_THING_k. A fault is refused by the key, never by
+        # THE FLEET: car k's thing, by its key TWIN_FLEET_THING_k. A fault is refused by the key, never by
         # the value; in a stop it is said (`fleet_unfit`) and the fleet's things are left out: the stop is held to the account only
         self.update_config = False                  # the configuration update's grant in the operator policy: Twin sets it (config_grant())
         self.fleet: Dict[int, str] = {k: values["TWIN_FLEET_THING_%d" % k] for k in FLEET_CARS if values.get("TWIN_FLEET_THING_%d" % k)}
@@ -1191,7 +1304,7 @@ class Names:
             "FAILURE_ACTION_TYPE": self.v.get("TWIN_FAILURE_ACTION_TYPE", "Firehose"),
             "BREAKER_ACTIONS": [self.function_arn] + ([self.topic_arn] if self.notice else []),
             "NOTICE_ACTIONS": [self.topic_arn],
-            # Phase 6: only the new templates use these
+            # only the image transport's templates use these
             "ECR_REPOSITORIES_ARN": self.arn("ecr", "repository/%s/*" % ECR_NAMESPACE), "ROLE_ALIAS_ARN": self.arn("iot", "rolealias/" + ROLE_ALIAS),
             "PULL_ROLE_ARN": self.role_arn(self.pull_role), "LIFECYCLE_KEEP": LIFECYCLE_KEEP,
             # only the budget's three templates use these (the notice address is looked up, and refused by its key when it is not given)
@@ -1211,17 +1324,17 @@ class Names:
 THRESHOLD_KEYS = {"bytes": "Firehose.IncomingBytes", "records": "Firehose.IncomingRecords", "shadow": "IoT.UpdateThingShadow.Accepted",
                   "publish": "IoT.PublishIn.Success", "failure": "IoT.RuleAction.Failure", "errors": "Lambda.Errors"}
 RULE_COUNT_KEYS = {"per_execution": "IoT.RulesExecuted.per_execution", "per_5kb_unit": "IoT.RulesExecuted.per_5kb_unit"}
-DECIDED_CAP_USD = 10.0                          # S10 (owner, 2026-10-04)
-MODEL_MONTH_DAYS = 730.0 / 24.0                 # the model's month (gap r): the N a file is held to unless TWIN_N_DAYS names the owner's
-DECIDED_THINGS = 1                              # gap ah
-DECIDED_CONFIG_CHANGE_S = 60                    # gap i
+DECIDED_CAP_USD = 10.0                          # the cap, a design value
+MODEL_MONTH_DAYS = 730.0 / 24.0                 # the model's month: the N a file is held to unless TWIN_N_DAYS names the owner's
+DECIDED_THINGS = 1
+DECIDED_CONFIG_CHANGE_S = 60
 
 
 def load_thresholds(n: Names) -> Dict[str, int]:
     """The thresholds of the file the names file points at: {alarm key: count}. Refused by name when the file is not
     there, when derive.py's own check does not pass it, or when a design field is not the decided value."""
     if "TWIN_THRESHOLDS" not in n.v:
-        refuse("thresholds-unset", "TWIN_THRESHOLDS is not set: the alarms are rendered from the thresholds file derive.py wrote (WP5)")
+        refuse("thresholds-unset", "TWIN_THRESHOLDS is not set: the alarms are rendered from the thresholds file derive.py wrote")
     path = Path(os.path.expanduser(n.v["TWIN_THRESHOLDS"]))
     if REDACT.in_a_work_tree(path):
         refuse("thresholds-inside-a-work-tree", "the thresholds file stays outside every work tree")
@@ -1290,7 +1403,7 @@ def load_thresholds(n: Names) -> Dict[str, int]:
         out[key] = value
     for key in ("failure", "errors"):
         if out.get(key, 1) != 1:
-            refuse("thresholds-value:" + THRESHOLD_KEYS[key], "the threshold of %s is not 1 (gaps q and t)" % THRESHOLD_KEYS[key])
+            refuse("thresholds-value:" + THRESHOLD_KEYS[key], "the threshold of %s is not 1" % THRESHOLD_KEYS[key])
     return out
 
 
@@ -1441,7 +1554,7 @@ class Render:
             path = n.path(key, what)
             try:
                 # THE CONTENT, not the path, is what an approval covers: the hash goes into the render's hash, into what is
-                # printed and into the state (WP6's critic, problem 5: a zip replaced after the printing was uploaded)
+                # printed and into the state (a zip replaced after the printing was uploaded)
                 self.inputs[key] = hashlib.sha256(path.read_bytes()).hexdigest()
             except OSError:
                 refuse("input-unreadable", "the file %s names is there and cannot be read: %s" % (key, what))
@@ -1458,14 +1571,14 @@ class Render:
                 self.provisional.add("certificate")
                 cert = PROVISIONAL_CERT_ID
             return cert if name == "CERT_ID" else n.arn("iot", "cert/" + cert)
-        if name in ("PULL_CERT_ID", "PULL_CERT_ARN"):                # Phase 6: the pull certificate's, by the same rule
+        if name in ("PULL_CERT_ID", "PULL_CERT_ARN"):                # the pull certificate's, by the same rule
             cert = self.twin.state.fact("pull_certificate_id")
             if cert is None:
                 self.provisional.add("pull-certificate")
                 cert = PROVISIONAL_CERT_ID
             return cert if name == "PULL_CERT_ID" else n.arn("iot", "cert/" + cert)
         fleet = re.fullmatch(r"FLEET_CERT_(ID|ARN)_([0-9])", name)
-        if fleet and int(fleet.group(2)) in FLEET_CARS:             # fleet P2: car k's certificate, by the same rule
+        if fleet and int(fleet.group(2)) in FLEET_CARS:             # car k's certificate, by the same rule
             k = int(fleet.group(2))
             cert = self.twin.state.fact("fleet_certificate_id_%d" % k)
             if cert is None:
@@ -1483,13 +1596,13 @@ class Render:
             thresholds = n.thresholds()
             if key not in thresholds:
                 refuse("input-unset", "the reading of the rule-side count is not in the names file (TWIN_RULE_COUNT_READING): row 19 "
-                       "waits for A4's readings")
+                       "waits for the account's first readings")
             return thresholds[key]
         if name in ("RULE_COUNT_METRIC", "RULE_COUNT_DIMENSIONS"):
             for key in ROW_19_KEYS:
                 if key not in n.v:
-                    refuse("input-unset", "%s is not set: row 19 waits for A4's readings (and an alarm that was made from them is read "
-                           "and deleted under them)" % key)
+                    refuse("input-unset", "%s is not set: row 19 waits for the account's first readings (and an alarm that was made from them is "
+                           "read and deleted under them)" % key)
             if name == "RULE_COUNT_METRIC":
                 return n.v["TWIN_RULE_COUNT_METRIC"]
             return [{"Name": pair.split("=", 1)[0], "Value": pair.split("=", 1)[1]} for pair in n.v["TWIN_RULE_COUNT_DIMENSIONS"].split(",")]
@@ -1534,7 +1647,7 @@ class Render:
 
     def fragment(self, template: str) -> Any:
         """templates/<template>.json filled, and NOT kept as a document of the render: a part another document is made of (the
-        operator policy's Phase 6 statements), checked as the document it goes into."""
+        operator policy's image transport statements), checked as the document it goes into."""
         try:
             raw = json.loads((TEMPLATES / (template + ".json")).read_text(encoding="ascii"))
         except (OSError, ValueError):
@@ -1604,7 +1717,7 @@ OPERATOR_ALLOW = (
     "iam:PassRole", "iam:GetRole", "iam:GetRolePolicy", "apigateway:GET",
 )
 # The Deny of Cognito's identity pools names the three actions that make a pool or give it roles, not the service: an
-# explicit Deny wins over the Allow of the same document, and the exit's own check reads the pools (A5). No call of the
+# explicit Deny wins over the Allow of the same document, and the exit's own check reads the pools. No call of the
 # driver reads the user pools or ECR Public, so those two stay whole.
 OPERATOR_DENY = (
     "lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig", "iot:CreateAuthorizer", "iot:UpdateAuthorizer",
@@ -1614,8 +1727,8 @@ OPERATOR_DENY = (
     "cognito-identity:SetIdentityPoolRoles", "cognito-idp:*", "ecr-public:*", "s3:PutAccountPublicAccessBlock", "s3:PutBucketAcl",
     "s3:PutObjectAcl", "s3:PutObjectVersionAcl", "sns:Subscribe", "lambda:AddPermission",
 )
-# PHASE 6 (D8): what the operator role's policy allows in addition, each list rendered only with its key (TWIN_ECR,
-# TWIN_PULL_ROLE), so that with neither the render is the one A1 row 3 made the role from. Each action on the narrowest resource
+# THE IMAGE TRANSPORT: what the operator role's policy allows in addition, each list rendered only with its key (TWIN_ECR,
+# TWIN_PULL_ROLE), so that with neither the render is the one the owner made the role from. Each action on the narrowest resource
 # the Service Authorization Reference gives it (the AWS Service Authorization Reference): the ones with no resource type, and the
 # account's repository listing (a listing names no repository, so no repository's ARN can hold it), on `*` in NoResourceType;
 # the repository actions on the twin's repositories (EcrRepositories); the alias's on that one alias (PullRoleAlias); the pull
@@ -1647,7 +1760,7 @@ ALLOWS: Dict[str, Tuple[str, ...]] = {
     "topic-policy": ("sns:Publish",),
     "function-policy": ("lambda:InvokeFunction",),
     "function-policy-rule-count": ("lambda:InvokeFunction",),
-    # Phase 6: the pull role pulls and does nothing else (no BatchImportUpstreamImage, which AWS's pull-only managed policy holds
+    # The image transport: the pull role pulls and does nothing else (no BatchImportUpstreamImage, which AWS's pull-only managed policy holds
     # for a pull-through cache); the pull certificate's IoT policy takes the role alias's credentials and nothing else
     "pull-role-policy": ("ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"),
     "pull-policy": ("iot:AssumeRoleWithCertificate",),
@@ -1704,8 +1817,8 @@ def wildcard_exceptions(n: Names) -> Dict[Tuple[str, str], Tuple[str, ...]]:
         (op, "LogGroups"): (logs + p + "*", logs + "/aws/lambda/" + p + "*", logs + IOT_LOG_GROUP + "*"),
         (op, "Stream"): ("arn:aws:firehose:%s:%s:deliverystream/%s*" % (reg, a, p),),
         # the third: the delete of a database is authorised on every table AND every user-defined function in it (the
-        # service authorization reference lists that resource type as required for glue:DeleteDatabase, read 2026-10-12:
-        # codex-review T12). The twin makes no function; without the resource the teardown's delete could be refused.
+        # service authorization reference lists that resource type as required for glue:DeleteDatabase).
+        # The twin makes no function; without the resource the teardown's delete could be refused.
         (op, "Glue"): ("arn:aws:glue:%s:%s:database/%s*" % (reg, a, p), "arn:aws:glue:%s:%s:table/%s*/*" % (reg, a, p),
                        "arn:aws:glue:%s:%s:userDefinedFunction/%s*/*" % (reg, a, p)),
         (op, "Workgroup"): ("arn:aws:athena:%s:%s:workgroup/%s*" % (reg, a, p),),
@@ -1718,7 +1831,7 @@ def wildcard_exceptions(n: Names) -> Dict[Tuple[str, str], Tuple[str, ...]]:
         ("iot-logging-role-policy", "Logs"): (n.log_group_arn(n.iot_log_group) + ":log-stream:*",),
         ("breaker-role-policy", "Logs"): (n.log_group_arn(n.breaker_log_group) + ":log-stream:*",),
     }
-    # Phase 6, each only with its key: the twin's repositories, for the operator's ECR actions and the pull role's
+    # The image transport, each only with its key: the twin's repositories, for the operator's ECR actions and the pull role's
     # two, and nothing else; and the pull role's GetAuthorizationToken, an action with no resource type, on *
     repositories = n.arn("ecr", "repository/%s/*" % ECR_NAMESPACE)
     if n.ecr:
@@ -1882,7 +1995,7 @@ def _check_alarms(doc_id: str, obj: Any, n: Names) -> None:
         else:
             ok = got == dims[key]
         if not ok or len(got) != len(a.get("Dimensions", [])):
-            bad("the alarm %s does not have its dimension set (gap q)" % key)
+            bad("the alarm %s does not have its dimension set" % key)
         actions = a.get("AlarmActions")
         expected = [] if n.rehearsal else ([n.topic_arn] if key == "errors" else [n.function_arn] + ([n.topic_arn] if n.notice else []))
         if actions != expected:
@@ -1949,7 +2062,7 @@ def _check_topic_policy(doc_id: str, obj: Any, n: Names) -> None:
 
 
 def _check_device_policy(doc_id: str, obj: Any, n: Names, topics: Any = None) -> None:
-    """The device policy held to topics.py's topics for the twin's thing, or (fleet P2) for car k's: `topics`."""
+    """The device policy held to topics.py's topics for the twin's thing, or for car k's: `topics`."""
     check_policy("device-policy", obj, n)
     t = n.topics if topics is None else topics
     iot = "arn:aws:iot:%s:%s:" % (n.region, n.account)
@@ -1961,6 +2074,16 @@ def _check_device_policy(doc_id: str, obj: Any, n: Names, topics: Any = None) ->
     connect = [st for st in obj["Statement"] if st.get("Action") == "iot:Connect"][0]
     if connect.get("Condition") != {"Bool": {"iot:Connection.Thing.IsAttached": "true"}}:
         refuse("document-refused:" + doc_id, "the connection is not held to an attached thing")
+    if policy_chars(obj) > IOT_POLICY_MAX_CHARS:
+        refuse("document-refused:" + doc_id, "its length without white space is over the IoT policy quota (IOT_POLICY_MAX_CHARS); "
+               "no value is printed")
+
+
+def policy_chars(obj: Any) -> int:
+    """A policy document's length as the IoT quota counts it: its compact JSON, with no white space outside the strings by
+    construction. White space inside a string is counted: whether the quota leaves it out is not known here, and the
+    device policy holds none."""
+    return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=False))
 
 
 CHECKS: Dict[str, Callable[[str, Any, Names], None]] = {
@@ -2020,7 +2143,7 @@ CHECKS.update({"bucket-lifecycle": _check_lifecycle, "stream-destination": _chec
                "function-environment": _check_environment})
 
 
-# --- Phase 6's documents: each held to the one design value it has
+# --- the image transport's documents: each held to the one design value it has
 
 def _check_pull_trust(doc_id: str, obj: Any, n: Names) -> None:
     """The credential provider alone may assume the pull role, for this account and the twin's role alias only: the IoT
@@ -2059,7 +2182,7 @@ CHECKS.update({
 
 
 def _check_fleet_device_policy(k: int) -> Callable[[str, Any, Names], None]:
-    """fleet P2: car k's device policy, held by _check_device_policy to topics.py's topics for car k's thing."""
+    """Car k's device policy, held by _check_device_policy to topics.py's topics for car k's thing."""
     def check(doc_id: str, obj: Any, n: Names) -> None:
         try:
             topics = TOPICS.Topics(n.fleet_thing(k), n.rule)
@@ -2114,7 +2237,7 @@ def check_document(check: str, obj: Any, n: Names) -> None:
 # --------------------------------------------------------------------------------------------------- what a call needs under the operator role
 
 # The IAM action of a call, where it is not the operation's own name in camel case under the CLI's word for the service.
-# From memory of the service authorization reference, as the templates' own action names are: A2 is the first contact.
+# From memory of the service authorization reference, as the templates' own action names are: the rehearsal is the first contact.
 IAM_SERVICE = {"s3api": "s3", "s3control": "s3", "iot-data": "iot", "resourcegroupstaggingapi": "tag", "apigatewayv2": "apigateway"}
 IAM_ACTION = {
     ("s3api", "list-buckets"): "s3:ListAllMyBuckets", ("s3api", "list-objects-v2"): "s3:ListBucket", ("s3api", "delete-objects"): "s3:DeleteObject",
@@ -2124,7 +2247,7 @@ IAM_ACTION = {
     ("s3api", "get-bucket-lifecycle-configuration"): "s3:GetLifecycleConfiguration",
     ("s3control", "get-public-access-block"): "s3:GetAccountPublicAccessBlock", ("lambda", "invoke"): "lambda:InvokeFunction",
     ("apigateway", "get-rest-apis"): "apigateway:GET", ("apigatewayv2", "get-apis"): "apigateway:GET",
-    ("ecr", "get-login-password"): "ecr:GetAuthorizationToken",      # Phase 6's push: the CLI's customization over that operation
+    ("ecr", "get-login-password"): "ecr:GetAuthorizationToken",      # push's login: the CLI's customization over that operation
     ("lambda", "wait"): "lambda:GetFunction",                       # the code update's wait (function-updated-v2) polls get-function
     # Budgets' three reads are authorised by one action; by their names alone they would be budgets:DescribeBudget and two more,
     # which are no IAM actions (from memory of the Service Authorization Reference: not read here)
@@ -2137,7 +2260,7 @@ IAM_TAGS = {"firehose": "firehose:TagDeliveryStream"}           # a create with 
 PASSES_ROLE: Dict[Tuple[str, str], Tuple[str, Optional[str]]] = {
     ("iot", "create-topic-rule"): ("iot.amazonaws.com", None), ("iot", "set-v2-logging-options"): ("iot.amazonaws.com", "--role-arn"),
     ("firehose", "create-delivery-stream"): ("firehose.amazonaws.com", None), ("lambda", "create-function"): ("lambda.amazonaws.com", "--role"),
-    # Phase 6: the role alias hands the pull role to the credential provider (iam:PassRole on the role). Which
+    # The image transport: the role alias hands the pull role to the credential provider (iam:PassRole on the role). Which
     # service name the call passes it to is not read anywhere: the statement that allows it names the one role and no service
     ("iot", "create-role-alias"): ("credentials.iot.amazonaws.com", "--role-arn")}
 
@@ -2169,7 +2292,7 @@ def _option(call: "Call", name: str) -> Optional[str]:
 
 def operator_gaps(policy: Any, calls: Sequence["Call"]) -> List[str]:
     """What the operator role's policy does not let through of `calls`: one line per action and call, with no value in
-    it. The owner makes the role by hand from the render (A1 row 3), so a call of the driver the role refuses costs a
+    it. The owner makes the role by hand from the render, so a call of the driver the role refuses costs a
     second pass through the console; the first render allowed the exit's Cognito read and denied every Cognito
     action, and had no action for one read of the function.
 
@@ -2425,7 +2548,7 @@ class Step:
         self.pre = pre                  # apply's precondition
         self.after = after              # what a create call's reply teaches the state (an action's call's too)
         self.base = base                # an `appears` step's teardown base: the step whose resource it is on (the twin's: "thing")
-        self.changes_set = changes_set  # fleet P2: its make and its teardown change the breaker's set (take_back_set())
+        self.changes_set = changes_set  # its make and its teardown change the breaker's set (take_back_set())
 
 
 def _policy_of(reply: Any, *path: str) -> Any:
@@ -2701,7 +2824,7 @@ def _shadow_names(t: "Twin") -> Tuple[str, ...]:
 def _b_shadows(t: "Twin", r: Render) -> Built:
     n = t.n
     creates = []
-    if n.rehearsal:                                # A2: a named shadow the operator writes on the rehearsal's thing
+    if n.rehearsal:                                # a named shadow the operator writes on the rehearsal's thing
         r.doc("shadow-rehearsal")
         creates.append(W("iot-data", "update-thing-shadow", "--thing-name", n.thing, "--shadow-name", REHEARSAL_SHADOW,
                          "--cli-binary-format", "raw-in-base64-out", "--payload", r.url("shadow-rehearsal"),
@@ -2774,7 +2897,7 @@ def _after_cert(fact: str, unconfirmed: str, step_id: str) -> Callable[["Twin", 
             kept = ""
             if known:
                 # the create went through and something stands in the account: its id is kept, unconfirmed, for this step's own
-                # read and teardown, or no command could delete what only the raw reply names (the hard review, c05)
+                # read and teardown, or no command could delete what only the raw reply names
                 t.state.learn(**{unconfirmed: str(cert)})
                 t.refresh_literals()
                 kept = "; the id it gives is kept, unconfirmed, so that `twinctl teardown %s` reads and deletes what was made" % step_id
@@ -2978,14 +3101,14 @@ def _b_function(t: "Twin", r: Render) -> Built:
     artefact = r.input("TWIN_BREAKER_ZIP", "the breaker function's zip, which `twinctl build-breaker` makes; the function's step is refused "
                                            "until it exists")
     if r.strict and r.inputs["TWIN_BREAKER_ZIP"] != source_build():
-        # THE ZIP IS HELD TO THE SOURCE (the owner's call of 2026-10-12, left to the orchestrator and decided so). An approval
+        # THE ZIP IS HELD TO THE SOURCE. An approval
         # covers the zip's content, and nothing said whose content it is: after a fix to breaker.py and no rebuild the
         # account ran the old code with no word anywhere. The comparison is of BUILT BYTES, the hash of what lies at the
         # path against the hash of what `build-breaker` would write now: no path, no time. The render is still printed
         # (it says which it is); it is never applied, and `plan` refuses the step by the same name
         r.unfit = ("zip-not-the-source", NOT_THE_BUILD + ": the function would run code that is not the source's. `twinctl "
                    "build-breaker` builds it again; nothing was sent")
-    cars = fleet_set(t)                                             # fleet P2: the breaker's set takes the environment and the time-out
+    cars = fleet_set(t)                                             # the breaker's set takes the environment and the time-out
     r.doc("function-environment", edit=lambda obj: _environment_for(t, r, obj, cars))
     r.doc("function-tags")
     return Built(
@@ -3008,7 +3131,7 @@ def _j_function(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[s
     if not subset(want, c):
         diffs.append("its configuration is not the render (runtime, architecture, handler, role, memory, time-out)")
     # held to the hash the state RECORDED when the function was made, which is the one the approved render printed: never to
-    # whatever lies at the path when the read is made (WP6's critic, problem 5)
+    # whatever lies at the path when the read is made
     recorded = recorded_input(t, "function", "TWIN_BREAKER_ZIP")
     if recorded is None:
         diffs.append("its code cannot be compared: the state records no hash of the zip it was made from")
@@ -3033,7 +3156,7 @@ def input_diffs(t: "Twin", rd: "Rendered") -> List[str]:
     """What a step that STANDS is not, of the render as it is printed now. A file a create uploads is in the render by its
     content, and the step was made from the content the state recorded: another file at the path is another render, and
     its approval is not answered "already made, as rendered" of a function, or a certificate, that was made from the
-    first one (WP7-verify-r1's SHOULD 1: after a rebuilt zip the owner read "as rendered" under the new hash and went on
+    first one (after a rebuilt zip the owner read "as rendered" under the new hash and went on
     to the dry trip with the old code). A state that records no hash for the step cannot say which file it was made
     from, and that is said too."""
     out = []
@@ -3078,7 +3201,7 @@ def zip_note(t: "Twin") -> str:
 # --- the function's code replaced in place (`update-code function`): its render, and the operator policy's grant for it
 
 UPDATE_ACTION = "lambda:UpdateFunctionCode"
-CONFIG_ACTION = "lambda:UpdateFunctionConfiguration"            # fleet P2: `update-config function`'s, beside the code's
+CONFIG_ACTION = "lambda:UpdateFunctionConfiguration"            # `update-config function`'s, beside the code's
 RUN_AGAIN = ("function-status", "dry-trip")     # what ran on the code that was there (README: after a rebuilt zip they run again)
 
 
@@ -3086,7 +3209,7 @@ def update_grant(state: State) -> bool:
     """WHETHER THE OPERATOR POLICY HOLDS THE CODE UPDATE'S ACTION: while an update is due, that is while the function stands on
     another zip than the one `build-breaker` would write from the source as it stands, and for good once a code update is on
     record (the role the owner changed keeps it). Not otherwise: every render is then the one the owner made the role from, as
-    Phase 6's grants are there only with their keys. A source that cannot be built makes no update due."""
+    The image transport's grants are there only with their keys. A source that cannot be built makes no update due."""
     entry = state.data["steps"].get("function", {})
     if entry.get("code_updates"):
         return True
@@ -3094,7 +3217,7 @@ def update_grant(state: State) -> bool:
 
 
 def config_grant(t: "Twin") -> bool:
-    """WHETHER THE OPERATOR POLICY HOLDS THE CONFIGURATION UPDATE'S ACTION (fleet P2): while a fleet car's steps are in the
+    """WHETHER THE OPERATOR POLICY HOLDS THE CONFIGURATION UPDATE'S ACTION: while a fleet car's steps are in the
     table, or a configuration update is on record (settled, or `updating`), as update_grant() decides for the code's. Not
     otherwise: with no fleet key every render is the one the owner made the role from."""
     entry = t.state.data["steps"].get("function", {})
@@ -3134,7 +3257,7 @@ FUNCTION_CODE = Step("function-code", "13", "the function's code replaced in pla
 
 
 def _b_function_config(t: "Twin", r: Render) -> Built:
-    """`update-config function` (fleet P2): the function's time-out and environment replaced in place by the function's
+    """`update-config function`: the function's time-out and environment replaced in place by the function's
     render for the breaker's set (no code, name, role, memory, concurrency, policy or alarm is in the call), the CLI's wait until
     the update is complete, and the read-back."""
     n = t.n
@@ -3250,7 +3373,7 @@ def breaker_alarm_keys(t: "Twin") -> List[str]:
 
 
 def alarms_block(t: "Twin") -> Optional[str]:
-    """Why the breaker is not armed: a breaker alarm that is missing, in ALARM, or has its actions disabled (gap aa)."""
+    """Why the breaker is not armed: a breaker alarm that is missing, in ALARM, or has its actions disabled."""
     states = _alarm_states(t, breaker_alarm_keys(t))
     missing = sum(1 for a in states.values() if a is None)
     alarm = sum(1 for a in states.values() if a is not None and a.get("StateValue") == "ALARM")
@@ -3262,7 +3385,7 @@ def alarms_block(t: "Twin") -> Optional[str]:
 
 
 # The two steps that are made by go-live and unmade by a trip: a rule that is disabled and a certificate that is INACTIVE
-# are THERE, and "not found" was the word of a read that found them (the rehearsal of WP8, item 5).
+# are THERE, and "not found" was the word of a read that found them.
 GO_LIVE = ("go-live-rule", "go-live-certificate")
 NOT_LIVE = "not live (tripped, or not made live)"
 AFTER_A_TRIP = ("After a trip of a twin that was live this is what the breaker left: `twinctl restore` (sdv/cloud/README.md) gives the three "
@@ -3278,12 +3401,12 @@ def _pre_go_live(t: "Twin", r: Render) -> Optional[str]:
         tripped = any(t.state.status(step) in OURS for step in GO_LIVE)         # recorded as made live: the cut is then a trip's
         return ("the policy or the certificate is not attached as rendered (after an alarm's test the policy is attached again first)"
                 + (". " + after_a_trip(t) if tripped else ""))
-    named_gone(t)                                                   # fleet P2: no twin goes live on a breaker that names what is gone
+    named_gone(t)                                                   # no twin goes live on a breaker that names what is gone
     return None
 
 
 def after_a_trip(t: "Twin") -> str:
-    """AFTER_A_TRIP, and (fleet P2) its second sentence when a fleet certificate is on record: restore attaches each set car's policy too."""
+    """AFTER_A_TRIP, and its second sentence when a fleet certificate is on record: restore attaches each set car's policy too."""
     on_record = any(t.state.status("fleet-certificate-%d" % k) in OURS for k in FLEET_CARS)
     return AFTER_A_TRIP + ("; and one call for each fleet car of the set" if on_record else "")
 
@@ -3320,22 +3443,22 @@ def _b_alarm_test(key: str) -> Callable[["Twin", Render], Built]:
 
 
 def _b_reattach(t: "Twin", r: Render) -> Built:
-    """The twin's policy attached again after the alarm tests, then (fleet P2) each set car's own policy to its certificate."""
+    """The twin's policy attached again after the alarm tests, then each set car's own policy to its certificate."""
     fleet = [W("iot", "attach-policy", "--policy-name", t.n.fleet_policy(k), "--target", str(r.lookup("FLEET_CERT_ARN_%d" % k, "reattach-policy")))
              for k in fleet_set(t)]
     return Built([W("iot", "attach-policy", "--policy-name", t.n.policy, "--target", r.lookup("CERT_ARN", "reattach-policy"))] + fleet)
 
 
-# --- Phase 6 WP4: the ECR repositories (row B2) and the Orin's pull identity (rows B1 and B3)
+# --- The image transport: the ECR repositories (row B2) and the Orin's pull identity (rows B1 and B3)
 
 def _operator_policy(t: "Twin", r: Render, obj: Any) -> Any:
-    """THE OPERATOR ROLE'S POLICY WITH PHASE 6'S GRANTS (D8), each part only with its key: templates/operator-role-policy-ecr.json
+    """THE OPERATOR ROLE'S POLICY WITH THE IMAGE TRANSPORT'S GRANTS, each part only with its key: templates/operator-role-policy-ecr.json
     with TWIN_ECR=1 (the reads with no resource type added to NoResourceType, ECR Public's writes named in DenyPublicPaths in
     place of ecr-public:*, the statement on the twin's repositories), templates/operator-role-policy-pull.json with TWIN_PULL_ROLE
     (the alias's listing added to NoResourceType, the statements on the alias and on the pull role). The new statements stand
-    before the first Deny. With neither key the document is the template as it is, the one A1 row 3 made the role from.
+    before the first Deny. With neither key the document is the template as it is, the one the owner made the role from.
     THE CODE UPDATE'S ACTION, lambda:UpdateFunctionCode, stands in the statement Function only while update_grant() says so, and the
-    configuration update's, lambda:UpdateFunctionConfiguration, only while config_grant() does (fleet P2)."""
+    configuration update's, lambda:UpdateFunctionConfiguration, only while config_grant() does."""
     n = t.n
     if n.update_code:
         obj = _grant_update(obj)
@@ -3357,7 +3480,7 @@ def _operator_policy(t: "Twin", r: Render, obj: Any) -> Any:
                 by_sid["DenyPublicPaths"]["Action"] = deny[:at] + list(part["DenyPublicPaths"]) + deny[at + 1:]
             added += list(part["Statement"])
     except (KeyError, IndexError, ValueError, TypeError):
-        refuse("template-invalid", "the operator policy's template, or one of its Phase 6 parts, is not in the form they are merged in")
+        refuse("template-invalid", "the operator policy's template, or one of the image transport's parts, is not in the form they are merged in")
     obj["Statement"] = statements[:first_deny] + added + statements[first_deny:]
     return obj
 
@@ -3380,74 +3503,111 @@ def c_credential_endpoint() -> Call:
     return R("iot", "describe-endpoint", "--endpoint-type", "iot:CredentialProvider")
 
 
-def _b_ecr_repository(t: "Twin", r: Render) -> Built:
-    """One repository per app, IMMUTABLE, encryption AES256 given explicitly, the twin's tag; no scanning configuration (it is the
-    registry's) and NO REPOSITORY POLICY, ever (R2: with none, only this account's principals reach it, through IAM)."""
-    r.doc("repository-encryption")
-    r.doc("repository-tags")
-    creates, reads, deletes = [], [], []
-    for repo in t.n.repositories:
-        creates.append(W("ecr", "create-repository", "--repository-name", repo, "--image-tag-mutability", "IMMUTABLE", "--encryption-configuration",
-                         r.url("repository-encryption"), "--tags", r.url("repository-tags")))
-        reads += [("repository:" + repo, R("ecr", "describe-repositories", "--repository-names", repo)),
-                  ("policy:" + repo, R("ecr", "get-repository-policy", "--repository-name", repo))]
-        deletes.append(W("ecr", "delete-repository", "--repository-name", repo))
-    return Built(creates, reads, deletes)
+def ecr_repositories(n: "Names") -> List[str]:
+    """Every repository of the twin's under its names: the app's, and the two release repositories while Names.ota holds."""
+    return n.repositories + (n.ota_repositories if n.ota else [])
 
 
-def _j_ecr_repository(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
-    found, diffs = [], []
-    for repo in t.n.repositories:
-        listed = [x for x in (got["repository:" + repo] or {}).get("repositories", []) or []
-                  if isinstance(x, dict) and x.get("repositoryName") == repo]
-        if not listed:
-            continue
-        found.append(repo)
-        if listed[0].get("imageTagMutability") != "IMMUTABLE":
-            diffs.append("%s: its tags are not IMMUTABLE" % repo)
-        if _policy_of(listed[0], "encryptionConfiguration", "encryptionType") != "AES256":
-            diffs.append("%s: its encryption is not AES256" % repo)
-        if got["policy:" + repo] is not None:
-            diffs.append("%s has a repository policy" % repo)
-    if not found:
-        return False, []
-    return True, diffs + ["the repository %s is not there" % repo for repo in t.n.repositories if repo not in found]
+# The repositories of a step, by the names: the app's (ecr-repository, ecr-lifecycle) or the two release repositories
+# (ota-repositories, ota-lifecycle).
+# Each step's builders and judges are the same code over its own list, so the app's renders are as they are without the release repositories
+Repos = Callable[[Names], List[str]]
 
 
-def _ready_ecr_repository(t: "Twin", r: Render) -> Optional[str]:
-    for repo in t.n.repositories:
-        images = (t.aws.read(c_images(repo)) or {}).get("imageIds", []) or []
-        if images:
-            return ("the repository %s holds %d image(s): they are deleted first, by hand (sdv/cloud/README.md, the ECR steps, says how); "
-                    "the repository's delete takes no --force" % (repo, len(images)))
-    return None
+def _app_repositories(n: "Names") -> List[str]:
+    return n.repositories
 
 
-def _b_ecr_lifecycle(t: "Twin", r: Render) -> Built:
-    r.doc("repository-lifecycle")
-    repos = t.n.repositories
-    return Built([W("ecr", "put-lifecycle-policy", "--repository-name", repo, "--lifecycle-policy-text", r.url("repository-lifecycle"))
-                  for repo in repos],
-                 [("lifecycle:" + repo, R("ecr", "get-lifecycle-policy", "--repository-name", repo)) for repo in repos],
-                 [W("ecr", "delete-lifecycle-policy", "--repository-name", repo) for repo in repos])
+def _ota_repositories(n: "Names") -> List[str]:
+    return n.ota_repositories
 
 
-def _j_ecr_lifecycle(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
-    present, diffs = False, []
-    for repo in t.n.repositories:
-        reply = got["lifecycle:" + repo]
-        if reply is None:
-            continue
-        present = True
-        try:
-            text = json.loads(str(reply.get("lifecyclePolicyText")))
-        except ValueError:
-            text = None
-        if not isinstance(text, dict) or not subset(r.obj("repository-lifecycle"), text):
-            diffs.append("%s: its lifecycle policy is not the render" % repo)
-    if present:
-        diffs += ["%s has no lifecycle policy" % repo for repo in t.n.repositories if got["lifecycle:" + repo] is None]
-    return present, diffs
+def _b_repositories(of: Repos) -> Callable[["Twin", Render], Built]:
+    def build(t: "Twin", r: Render) -> Built:
+        """One repository per name, IMMUTABLE, encryption AES256 given explicitly, the twin's tag; no scanning configuration (it is the
+        registry's) and NO REPOSITORY POLICY, ever (with none, only this account's principals reach it, through IAM)."""
+        r.doc("repository-encryption")
+        r.doc("repository-tags")
+        creates, reads, deletes = [], [], []
+        for repo in of(t.n):
+            creates.append(W("ecr", "create-repository", "--repository-name", repo, "--image-tag-mutability", "IMMUTABLE",
+                             "--encryption-configuration", r.url("repository-encryption"), "--tags", r.url("repository-tags")))
+            reads += [("repository:" + repo, R("ecr", "describe-repositories", "--repository-names", repo)),
+                      ("policy:" + repo, R("ecr", "get-repository-policy", "--repository-name", repo))]
+            deletes.append(W("ecr", "delete-repository", "--repository-name", repo))
+        return Built(creates, reads, deletes)
+    return build
+
+
+def _j_repositories(of: Repos) -> Callable[["Twin", Render, Dict[str, Any]], Tuple[bool, List[str]]]:
+    def judge(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
+        found, diffs = [], []
+        for repo in of(t.n):
+            listed = [x for x in (got["repository:" + repo] or {}).get("repositories", []) or []
+                      if isinstance(x, dict) and x.get("repositoryName") == repo]
+            if not listed:
+                continue
+            found.append(repo)
+            if listed[0].get("imageTagMutability") != "IMMUTABLE":
+                diffs.append("%s: its tags are not IMMUTABLE" % repo)
+            if _policy_of(listed[0], "encryptionConfiguration", "encryptionType") != "AES256":
+                diffs.append("%s: its encryption is not AES256" % repo)
+            if got["policy:" + repo] is not None:
+                diffs.append("%s has a repository policy" % repo)
+        if not found:
+            return False, []
+        return True, diffs + ["the repository %s is not there" % repo for repo in of(t.n) if repo not in found]
+    return judge
+
+
+def _ready_repositories(of: Repos) -> Callable[["Twin", Render], Optional[str]]:
+    def ready(t: "Twin", r: Render) -> Optional[str]:
+        for repo in of(t.n):
+            images = (t.aws.read(c_images(repo)) or {}).get("imageIds", []) or []
+            if images:
+                return ("the repository %s holds %d image(s): they are deleted first, by hand (sdv/cloud/README.md, the ECR steps, says "
+                        "how); the repository's delete takes no --force" % (repo, len(images)))
+        return None
+    return ready
+
+
+def _b_lifecycle(of: Repos) -> Callable[["Twin", Render], Built]:
+    def build(t: "Twin", r: Render) -> Built:
+        r.doc("repository-lifecycle")
+        repos = of(t.n)
+        return Built([W("ecr", "put-lifecycle-policy", "--repository-name", repo, "--lifecycle-policy-text", r.url("repository-lifecycle"))
+                      for repo in repos],
+                     [("lifecycle:" + repo, R("ecr", "get-lifecycle-policy", "--repository-name", repo)) for repo in repos],
+                     [W("ecr", "delete-lifecycle-policy", "--repository-name", repo) for repo in repos])
+    return build
+
+
+def _j_lifecycle(of: Repos) -> Callable[["Twin", Render, Dict[str, Any]], Tuple[bool, List[str]]]:
+    def judge(t: "Twin", r: Render, got: Dict[str, Any]) -> Tuple[bool, List[str]]:
+        present, diffs = False, []
+        for repo in of(t.n):
+            reply = got["lifecycle:" + repo]
+            if reply is None:
+                continue
+            present = True
+            try:
+                text = json.loads(str(reply.get("lifecyclePolicyText")))
+            except ValueError:
+                text = None
+            if not isinstance(text, dict) or not subset(r.obj("repository-lifecycle"), text):
+                diffs.append("%s: its lifecycle policy is not the render" % repo)
+        if present:
+            diffs += ["%s has no lifecycle policy" % repo for repo in of(t.n) if got["lifecycle:" + repo] is None]
+        return present, diffs
+    return judge
+
+
+_b_ecr_repository, _j_ecr_repository, _ready_ecr_repository = (_b_repositories(_app_repositories), _j_repositories(_app_repositories),
+                                                                _ready_repositories(_app_repositories))
+_b_ecr_lifecycle, _j_ecr_lifecycle = _b_lifecycle(_app_repositories), _j_lifecycle(_app_repositories)
+_b_ota_repositories, _j_ota_repositories, _ready_ota_repositories = (_b_repositories(_ota_repositories), _j_repositories(_ota_repositories),
+                                                                     _ready_repositories(_ota_repositories))
+_b_ota_lifecycle, _j_ota_lifecycle = _b_lifecycle(_ota_repositories), _j_lifecycle(_ota_repositories)
 
 
 def _pull_role_given(t: "Twin") -> str:
@@ -3507,7 +3667,7 @@ def _own_pull_cert(t: "Twin") -> Tuple[Optional[str], Optional[str]]:
 
 
 def _b_pull_certificate(t: "Twin", r: Render) -> Built:
-    """The Orin's certificate for the credential provider, from the signing request made on the board (D2 (a): its key never
+    """The Orin's certificate for the credential provider, from the signing request made on the board (its key never
     leaves the board), created INACTIVE; `pull-active` and `pull-inactive` set it for a board day and after it."""
     n = t.n
     csr = r.input("TWIN_ORIN_CSR", "the Orin's signing request, made on the board where its key is made")
@@ -3603,7 +3763,7 @@ def pull_certificates(t: "Twin") -> List[str]:
     return [cert] if cert and t.state.status("pull-certificate") in OURS else []
 
 
-# --- VIDEO 3'S FLEET (fleet P2): cars B and C, each made as the twin's own thing, certificate, policy and
+# --- THE FLEET: cars B and C, each made as the twin's own thing, certificate, policy and
 # attachments are, by its number k, and THE BREAKER'S SET: car A and every car whose attachments stand
 
 FLEET_UNCONFIRMED = "fleet_certificate_id_%d_unconfirmed"
@@ -3692,7 +3852,8 @@ def _b_fleet_shadows(k: int) -> Callable[["Twin", Render], Built]:
 
 
 def _b_fleet_certificate(k: int) -> Callable[["Twin", Render], Built]:
-    """Car k's certificate, from its signing request (made in WSL, where its key is made), INACTIVE: as the twin's own."""
+    """Car k's certificate, from its signing request (made where its key is made: in WSL for a PC car, on the board for a
+    board's), INACTIVE: as the twin's own."""
     def build(t: "Twin", r: Render) -> Built:
         n = t.n
         csr = r.input("TWIN_FLEET_CSR_%d" % k, "car %d's signing request, made where its key is made" % k)
@@ -3920,7 +4081,7 @@ def set_change(t: "Twin", k: int, join: bool) -> None:
     while a fleet certificate the state records as made reads ACTIVE (fleet-active-standing: the certificate would stay ACTIVE on a
     breaker configuration no dry trip cut; `fleet-inactive-j` is the way out); while a code update is due (code-first), except THE
     CHANGE BACK, after which the set's environment render is the function's environment as read, except A LEAVE TOWARD IT, after
-    which the function's environment as read is the render for a part of the set (fable#2), and except a teardown on a twin read as
+    which the function's environment as read is the render for a part of the set, and except a teardown on a twin read as
     cut; while the function's update is unsettled (still-updating)."""
     active = active_fleet_certificates(t)
     if active:
@@ -4036,7 +4197,7 @@ def _pre_fleet_active(k: int) -> Callable[["Twin", Render], Optional[str]]:
             refuse("breaker-role-not-rendered", "the breaker role as read is not its render for the set: the owner makes it from its render, "
                    "then `twinctl apply breaker-role`")
         if t.state.status("function-status") != "done":
-            # verify#14: `status`'s proof holds it, and a set change or an update takes it back with the dry trip
+            # `status`'s proof holds it, and a set change or an update takes it back with the dry trip
             refuse("function-status-not-done", "function-status's last run is not `done` (a set change or an update of the function took it "
                    "back): `twinctl apply function-status` reads the function again first")
         size = 1 + len(fleet_set(t))
@@ -4049,7 +4210,7 @@ def _pre_fleet_active(k: int) -> Callable[["Twin", Render], Optional[str]]:
 
 def dry_trip_covers(payload: Path, size: int) -> bool:
     """Whether the dry trip's record, read in its form only (as trip_facts() reads it), shows the cut of a set of `size` cars:
-    `cut` true and counts.certificates, counts.client_ids and counts.policies each `size` (review S9: the one-name form reads a
+    `cut` true and counts.certificates, counts.client_ids and counts.policies each `size` (the one-name form reads a
     fleet as cut while each car's own policy stays attached, and its record has no counts.policies)."""
     try:
         record = json.loads(payload.read_text(encoding="utf-8"))
@@ -4305,8 +4466,8 @@ LISTINGS: Dict[str, Tuple[Call, Callable[[Any], List[str]]]] = {
     "topics": (R("sns", "list-topics"), lambda o: [str(x.get("TopicArn")) for x in o.get("Topics", []) or []]),
     "alarms": (R("cloudwatch", "describe-alarms"), lambda o: [str(a.get("AlarmName")) for a in o.get("MetricAlarms", []) or []]),
 }
-# Phase 6's two listings, in a table only when a step of theirs is (listings_of()): a baseline taken before Phase 6 holds neither,
-# so each holds the twin's own namespace only, which nothing made before Phase 6 is in (a name in it the baseline lacks is a
+# The image transport's two listings, in a table only when a step of theirs is (listings_of()): a baseline taken without the image
+# transport holds neither, so each holds the twin's own namespace only, which nothing else made is in (a name in it the baseline lacks is a
 # leftover of the twin's, or a name taken by someone else, which `apply` refuses as not ours by the step's own read).
 LISTINGS_PHASE6: Dict[str, Tuple[Call, Callable[[Any], List[str]]]] = {
     "repositories": (R("ecr", "describe-repositories"),
@@ -4321,7 +4482,7 @@ def listing_of(key: str) -> Tuple[Call, Callable[[Any], List[str]]]:
 
 
 def listings_of(t: "Twin") -> Dict[str, Tuple[Call, Callable[[Any], List[str]]]]:
-    """LISTINGS, and Phase 6's of the steps the table holds: with no new key it is LISTINGS, as it was."""
+    """LISTINGS, and the image transport's of the steps the table holds: with no new key it is LISTINGS, as it was."""
     out = dict(LISTINGS)
     out.update({s.listing: LISTINGS_PHASE6[s.listing] for s in t.steps if s.listing in LISTINGS_PHASE6})
     return out
@@ -4358,7 +4519,7 @@ def c_account_block(t: "Twin", region: Optional[str] = None) -> Call:
 
 
 def c_shadow_read(t: "Twin", shadow: str, car: int = 0) -> Call:
-    """A named shadow's read: the twin's thing's, or (fleet P2) car `car`'s, each into a reply file of its own."""
+    """A named shadow's read: the twin's thing's, or car `car`'s, each into a reply file of its own."""
     thing, label = (t.n.thing, "") if not car else (t.n.fleet_thing(car), "car%d-" % car)
     return R("iot-data", "get-thing-shadow", "--thing-name", thing, "--shadow-name", shadow,
              (t.state_dir / "replies" / ("shadow-read-%s%s.json" % (label, shadow))).as_posix())
@@ -4382,7 +4543,7 @@ def stop_calls(rule: str, thing: str, policy: str, cert: str, arn: str) -> List[
 
 
 def fleet_stop_calls(thing: str, policy: str, cert: str, arn: str) -> List[Call]:
-    """fleet P2: the manual stop's three calls for a fleet car, after the twin's four: its certificate INACTIVE, its
+    """The manual stop's three calls for a fleet car, after the twin's four: its certificate INACTIVE, its
     connection deleted, its own policy detached. The rule is the twin's, disabled by the first of the four."""
     return [W("iot", "update-certificate", "--certificate-id", cert, "--new-status", "INACTIVE"),
             W("iot-data", "delete-connection", "--client-id", thing),
@@ -4409,7 +4570,7 @@ def _b_other(t: "Twin", r: Render) -> Built:
     restore, proofs = restore_calls(n, cert, arn)
     # The certificate's own delete and the read of the thing's principals stand in the table only once the state holds the
     # certificate's id; here they stand with the placeholder, so that `plan` gives them to the CLI and holds the operator
-    # role's policy to them also from the state the owner makes that role from (wp8-item1, finding 3).
+    # role's policy to them also from the state the owner makes that role from.
     writes = ([_invoke(t, r, "invoke-trip", "trip"), c_delete_objects(t, r.url("delete-objects"))]
               + stop_calls(n.rule, n.thing, n.policy, cert, arn) + restore + [W("iot", "delete-certificate", "--certificate-id", cert)])
     # the account's Block Public Access is read twice, the second time through GLOBAL_REGION: never the twin's own region
@@ -4419,15 +4580,18 @@ def _b_other(t: "Twin", r: Render) -> Built:
     reads += [C_SECURITY_GROUPS, C_AUTHORIZERS, C_DOMAINS, C_POOLS, C_REST_APIS, C_HTTP_APIS] + [c_shadow_read(t, s) for s in SHADOWS]
     reads += [R("iot", "list-thing-principals-v2", "--thing-name", n.thing)]
     if n.ecr:
-        # Phase 6: `push`'s login and its read-back (with a sample tag), the repositories' image listings a teardown reads first,
+        # The image transport: `push`'s login and its read-back (with a sample tag), the repositories' image listings a teardown reads first,
         # and exit-checks' registry reads, ECR Public's through us-east-1
-        reads += [c_login_password(), c_image_by_tag(n.repositories[0], "0.0.0-arm64")] + [c_images(repo) for repo in n.repositories]
+        reads += [c_login_password(), c_image_by_tag(n.repositories[0], "0.0.0-arm64")]
+        if n.ota:
+            reads += [c_image_by_tag(RELEASES_REPOSITORY, STATEMENT_TAGS["release"] % 1)]        # a statement's, with a sample tag
+        reads += [c_images(repo) for repo in ecr_repositories(n)]
         reads += [R("ecr", "get-registry-policy"), R("ecr", "describe-registry"), R("ecr", "describe-pull-through-cache-rules"),
                   R("ecr", "get-registry-scanning-configuration"), R("ecr-public", "describe-repositories", "--region", GLOBAL_REGION)]
     if n.pull_role:
         reads += [c_credential_endpoint()]                         # `ecr-config`'s one read
     for k in [j for j in t.fleet_cars if j in n.fleet]:
-        # fleet P2: the stop's three calls of each car, restore's attach and its proof, and the car's shadow reads (exit-checks)
+        # the stop's three calls of each car, restore's attach and its proof, and the car's shadow reads (exit-checks)
         car_cert, car_arn = str(r.lookup("FLEET_CERT_ID_%d" % k, "other")), str(r.lookup("FLEET_CERT_ARN_%d" % k, "other"))
         writes += fleet_stop_calls(n.fleet_thing(k), n.fleet_policy(k), car_cert, car_arn)
         writes += [W("iot", "attach-policy", "--policy-name", n.fleet_policy(k), "--target", car_arn)]
@@ -4493,7 +4657,7 @@ def table(t: "Twin") -> List[Step]:
     if n.notice:
         steps.append(_alarm_step("alarm-notice", "16", "the notice alarm on the function's Errors", "alarm-notice", ["function"] + notice))
     # IoT's log group has the service's own fixed name, and the service makes it itself once logging was ever on in the
-    # region: then it is there before the twin, and `apply` refuses it as not ours (the hard review's NIT 6). The owner's
+    # region: then it is there before the twin, and `apply` refuses it as not ours. The owner's
     # choice: delete it by hand first (its events go with it), or keep it and set TWIN_IOT_LOG_GROUP_ADOPT=1. Adopted, it is
     # a step of the owner's kind: read and held to the render (the owner sets its retention), never created and never
     # deleted here. The switch does not reach a group the state records as MADE here: that one stays the driver's to delete.
@@ -4518,9 +4682,9 @@ def table(t: "Twin") -> List[Step]:
         Step("go-live-certificate", "18", "go-live: the certificate ACTIVE", _b_live_certificate, _j_live_certificate,
              needs=("go-live-rule",), pre=_pre_go_live),
     ]
-    # Row 19 waits for A4's readings: until then it is no step. Once its alarm is recorded as made it stays one whatever the
+    # Row 19 waits for the account's first readings: until then it is no step. Once its alarm is recorded as made it stays one whatever the
     # names file says: with the three keys taken out again, `teardown`, `status` and `verify-gone` would otherwise not know
-    # the step (the hard review's NIT 1). Its render then refuses by the missing key's name until the keys are back.
+    # the step. Its render then refuses by the missing key's name until the keys are back.
     if any(k in n.v for k in ROW_19_KEYS) or (not n.rehearsal and t.state.status("rule-count-alarm") in OURS):
         steps += [
             _alarm_step("rule-count-alarm", "19", "the rule-side count's alarm, with its statement in the function's policy",
@@ -4528,7 +4692,7 @@ def table(t: "Twin") -> List[Step]:
             Step("alarm-test-rule-count", "19", "the rule-side alarm set to ALARM once", _b_alarm_test("rule-count"), None, kind="action",
                  needs=("rule-count-alarm",)),
         ]
-    # PHASE 6: after every step of the twin's, so that a teardown removes them first. In the table with their key,
+    # THE IMAGE TRANSPORT: after every step of the twin's, so that a teardown removes them first. In the table with their key,
     # and, as row 19's, whatever the names file says once the state records one of them as made (a pull step as made or read).
     if not n.rehearsal and (n.ecr or any(t.state.status(s) in OURS for s in ECR_STEPS)):
         steps += [
@@ -4536,6 +4700,16 @@ def table(t: "Twin") -> List[Step]:
                  _b_ecr_repository, _j_ecr_repository, listing="repositories", ready=_ready_ecr_repository),
             Step("ecr-lifecycle", "B2", "each repository's lifecycle: one rule, the newest %d images kept" % LIFECYCLE_KEEP, _b_ecr_lifecycle,
                  _j_ecr_lifecycle, needs=("ecr-repository",)),
+        ]
+    if not n.rehearsal and n.ota:
+        steps += [
+            # Steps of their own, so that the app's repository and its lifecycle keep the renders they were made from; after
+            # them, so that a teardown removes these first. With their key or while one stands (Names.ota)
+            Step("ota-repositories", "-", "the OTA repositories sdv-twin/releases and sdv-twin/pi5-payload: tags IMMUTABLE, AES256, "
+                 "the twin's tag, no repository policy", _b_ota_repositories, _j_ota_repositories, listing="repositories",
+                 ready=_ready_ota_repositories),
+            Step("ota-lifecycle", "-", "each OTA repository's lifecycle: one rule, the newest %d images kept" % LIFECYCLE_KEEP,
+                 _b_ota_lifecycle, _j_ota_lifecycle, needs=("ota-repositories",)),
         ]
     if not n.rehearsal and (n.pull_role or any(t.state.status(s) in OURS + ("verified",) for s in PULL_STEPS)):
         thing = bool(n.pull_thing) or t.state.status("pull-thing") in OURS
@@ -4561,7 +4735,7 @@ def table(t: "Twin") -> List[Step]:
             Step("pull-inactive", "B3", "the pull certificate INACTIVE, after the board day", _b_pull_status("INACTIVE"), None, kind="action",
                  needs=("pull-certificate",)),
         ]
-    # VIDEO 3'S FLEET (fleet P2): after every step, Phase 6's included, so that a teardown removes them first; car 2's before
+    # THE FLEET: after every step, the image transport's included, so that a teardown removes them first; car 2's before
     # car 3's. In the table while its key is given, and whatever the names file says once the state records a step of the car
     if not n.rehearsal:
         for k in t.fleet_cars:
@@ -4613,18 +4787,20 @@ class Twin:
             self.top_state = State(state_dir, blank=True)
             self.state = State(self.state_dir, blank=True) if rehearsal else self.top_state
         self.aws = Aws(self.n, self.state_dir)
-        if not rehearsal and any(self.state.status(s) in OURS for s in ECR_STEPS):
-            # TWIN_ECR FOLLOWS THE TABLE (fable#2): table() keeps an ECR step that stands whatever the names file says, as row 19's, and
+        if not rehearsal and any(self.state.status(s) in OURS for s in ECR_STEPS + OTA_STEPS):
+            # TWIN_ECR FOLLOWS THE TABLE: table() keeps an ECR step that stands whatever the names file says, as row 19's, and
             # with it go the operator policy's ECR grants, the calls of push and of the exit that plan lists, and the exit's ECR rows.
             # Read from the key alone, TWIN_ECR=0 rendered the policy without the grants the steps that stand need. The key takes
             # effect once no ECR step stands
             self.n.ecr = True
+        if not rehearsal and any(self.state.status(s) in OURS for s in OTA_STEPS):
+            self.n.ota = True                                       # the release steps follow the table as the app's do
         if not rehearsal and any(self.state.status(s) not in ("absent", "deleted") for s in E3_STEPS):
             self.n.budget = True                                    # the budget's switch follows the table, as TWIN_ECR does
         # THE CODE UPDATE'S GRANT FOLLOWS ITS NEED (update_grant()): the operator policy's lambda:UpdateFunctionCode, and `plan`'s
         # walk of the update's calls. The rehearsal's set has no function
         self.n.update_code = not rehearsal and update_grant(self.state)
-        # FLEET P2: the cars in the table, each while its key is given or the state records one of its steps (as Phase 6's), and the
+        # THE FLEET: the cars in the table, each while its key is given or the state records one of its steps (as the image transport's), and the
         # configuration update's grant, which follows them (config_grant())
         self.fleet_cars: List[int] = [] if rehearsal else [
             k for k in FLEET_CARS if k in self.n.fleet or any(self.state.status(s) not in ("absent", "deleted") for s in fleet_steps(k))]
@@ -4715,7 +4891,7 @@ class Twin:
         """The steps either state records as made here and not yet deleted."""
         return [s for state in (self.state, self.other_state()) for s, e in state.data["steps"].items() if e.get("status") in OURS]
 
-    # --- the literals (gap b): written by this file, read by the redactor and the scanner
+    # --- the literals: written by this file, read by the redactor and the scanner
     def own_literals(self) -> Dict[str, List[str]]:
         n, v = self.n, self.n.v
         kinds: Dict[str, List[str]] = {"prefix": [n.prefix], "thing": [v["TWIN_THING"]], "bucket-suffix": [v["TWIN_BUCKET_SUFFIX"]],
@@ -4724,11 +4900,11 @@ class Twin:
             del kinds["operator-role"]
         if "TWIN_NOTICE_ADDRESS" in v:
             kinds["notice-address"] = [v["TWIN_NOTICE_ADDRESS"]]
-        if n.pull_role:                                             # Phase 6: the owner's name for the pull role, and the pull thing's
+        if n.pull_role:                                             # the owner's name for the pull role, and the pull thing's
             kinds["pull-role"] = [n.pull_role]
         if n.pull_thing:
             kinds["pull-thing"] = [n.pull_thing]
-        if n.fleet:                                                 # fleet P2: each car's thing given, and below each car's certificate
+        if n.fleet:                                                 # each car's thing given, and below each car's certificate
             kinds["fleet-thing"] = [n.fleet[k] for k in sorted(n.fleet)]
         other = self.other_state()
         facts = [f for fact, unconfirmed in CERT_FACTS.values() for f in (fact, unconfirmed)]
@@ -4910,16 +5086,16 @@ def hold_names(t: Twin, command: str, again: bool) -> None:
     the owner approves would show that the name is another (a bucket of another suffix, deleted on the word of a state
     that never made it). The way out when nothing stands: `literals`, then `baseline --again`, which takes the names.
 
-    THE STOP IS NOT HELD TO THE ROLE OR TO THE PROFILE (the owner's decision of 2026-10-12: `trip` is held to the account
+    THE STOP IS NOT HELD TO THE ROLE OR TO THE PROFILE (`trip` is held to the account
     only). Those two are bound so that no approval printed under one role or profile runs under another; a trip takes no
     approval, sends one invoke and reads, and a profile renamed in the CLI's own configuration while the twin is live
     must not cost the one-command stop. Under another role or profile than the state's the trip goes on, under the
-    profile the names file gives now, and says so. The bucket's suffix and the notice's switch do not hold it either
-    (the owner's A4 answers of 2026-10-16): no call of a stop is made of them. Every other name still holds it: the
+    profile the names file gives now, and says so. The bucket's suffix and the notice's switch do not hold it either:
+    no call of a stop is made of them. Every other name still holds it: the
     account, the region, the prefix and the thing are what its invoke and its four calls by hand are made of."""
     changed = t.names_changed()
     if command == "trip":
-        # nor to Phase 6's pull role and pull thing (LATE_BOUND), nor to the fleet's things (FLEET_BOUND): no call of a stop is made of
+        # nor to the image transport's pull role and pull thing (LATE_BOUND), nor to the fleet's things (FLEET_BOUND): no call of a stop is made of
         # any of them
         not_held = STOP_NOT_HELD + tuple(LATE_KEYS)                # the budget's switch too: no call of a stop is made of it
         eased = [k for k in changed if k in not_held]
@@ -4947,7 +5123,7 @@ def require_caller(t: Twin) -> None:
     """Refuse unless the caller is an assumed session of the operator role of the names file, in its account. THE FIRST
     CALL OF EVERY COMMAND THAT SENDS ONE, the commands that only read among them: a profile is repointed in the
     CLI's own configuration without any approval, and a read that another account answers is a wrong verdict on this
-    one (`verify-gone` said gone on an empty account's listings while the twin stood: the hard review's SHOULD 1).
+    one (`verify-gone` said gone on an empty account's listings while the twin stood).
     The reads are held to the role as the writes are: these commands use the operator profile."""
     got = t.aws.read(c_identity())
     arn, account = str((got or {}).get("Arn", "")), str((got or {}).get("Account", ""))
@@ -5001,7 +5177,7 @@ def take_back(t: Twin, step_id: str, why: str) -> None:
     """A RECORD DOES NOT OUTLIVE WHAT IT STOOD ON. An action's `done` says that the breaker ran, an owner-made step's
     `verified` that a role was read as rendered: of the function, the certificate, the alarms as they were then. When
     one of those is deleted or made anew, the records that stand on it, directly or through other steps, become
-    `stale`, and a step that needs one of them is refused until it was applied again (WP6-verify-2's SHOULD 1: after
+    `stale`, and a step that needs one of them is refused until it was applied again (after
     the function was made again from another zip, go-live passed on a dry trip the new function never ran; after the
     certificate was made again, the function was created on a role whose policy named the old one)."""
     taken = [s.id for s in dependents(t, step_id) if t.state.status(s.id) in ("done", "verified")]
@@ -5051,7 +5227,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
     if step.kind == "owner":
         return apply_owner(t, rd)
     if step.kind == "appears" and not rd.built.creates:
-        # the twin's shadows are approved with go-live; a fleet car's (fleet P2) with its fleet-active-k, and torn down by their own step
+        # the twin's shadows are approved with go-live; a fleet car's with its fleet-active-k, and torn down by their own step
         car = re.fullmatch(r"fleet-shadows-([0-9])", step.id)
         approved_with = "go-live" if car is None else "`fleet-active-%s`" % car.group(1)
         say("%s has no create call: the two named shadows appear with the connector's first update and the first desired write, and "
@@ -5076,7 +5252,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
             refuse("step-needs", "the step %s is not recorded as made and proven, and this step stands on it" % need)
     if t.state.status("function") == "updating" and "function" in needs_closure(t, step.id):
         # what stands on the function through the dry trip (go-live-rule, the alarm tests, reattach-policy) is not applied while the
-        # update is unsettled: nothing is read or sent (critic2 r2c#1). The words name no kind: a code's or a configuration's (fleet P2)
+        # update is unsettled: nothing is read or sent. The words name no kind: a code's or a configuration's
         refuse("still-updating", "the function's update is on record and not settled, and this step stands on the function: "
                "`twinctl status`, `twinctl update-code function` or `twinctl update-config function` reads the function and settles the "
                "record first; nothing was sent")
@@ -5098,7 +5274,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
         refuse("half-made", "an earlier run stopped half-way in this step: `twinctl teardown %s` finishes it off, then apply again" % step.id)
     if status == "deleting":
         # found or not: a delete that was accepted may complete later, and one read that finds nothing is not yet the record
-        # that it is gone (the hard review's NIT 4: the step was made again at once, although its teardown had said this)
+        # that it is gone (the step was made again at once, although its teardown had said this)
         refuse("still-deleting", "this step is recorded as being deleted (something of it is %s): `twinctl verify-gone %s` records it "
                "as deleted once it is not found, or its teardown is run again; only then is it made again"
                % ("still read" if present else "not read any more", step.id))
@@ -5120,7 +5296,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
         # every other step is ("exists and is not ours"): its listing is the one read that sees what an earlier create of it
         # made and no state names. The teardown of a create whose outcome is not known takes the record back on ONE read of
         # that listing, and a listing may not show yet what was just made (not established for the real one): read again
-        # here, it refuses a second certificate on top of the first (WP7-verify-r2's NIT 4)
+        # here, it refuses a second certificate on top of the first
         stray = unknown_names(t, step)
         if stray:
             refuse("listed-not-ours", "the account lists %d name(s) of this step's kind that neither the baseline nor the state knows "
@@ -5132,7 +5308,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
     t.bind_late(step.id)                                            # a pull step: the pull role is bound from here on
     take_back(t, step.id, "apply")                                  # made anew: what stood on it stood on what it was before
     if step.changes_set:
-        take_back_set(t, step.id, "apply")                          # fleet P2: a car joins the breaker's set
+        take_back_set(t, step.id, "apply")                          # a car joins the breaker's set
     for i, call in enumerate(rd.built.creates):
         # ON RECORD BEFORE IT IS SENT, AND IT STAYS THERE HOWEVER IT ENDED. A create may go through and its reply be lost: a
         # reply that is no JSON, a CLI that does not come to its end, a run that ends there. `done` alone then said "no create
@@ -5142,7 +5318,7 @@ def cmd_apply(t: Twin, step_id: str, approve: Optional[str]) -> int:
         reply = t.aws.run(call, step.id)
         if reply.rc != 0:
             # NO ERROR CODE IS TAKEN FOR "NOTHING WAS MADE". An error the service answered was once taken off the record as a
-            # call that did not go through; a 5xx does not say that (WP7-verify-r1's SHOULD 2: the certificate was made, the
+            # call that did not go through; a 5xx does not say that (the certificate was made, the
             # answer was InternalFailure, the teardown took the record back unread and the next apply made a second one). Which
             # codes are certain refusals is from memory, so none is trusted: the call stays on record as sent, and the
             # teardown's one read of the listing says whether anything of it stands
@@ -5362,7 +5538,7 @@ OUTCOME_UNKNOWN: Tuple[str, ...] = ("cli-failed", "reply-unreadable")
 
 def run_failed(t: Twin, step_id: str) -> None:
     """AN ACTION'S `done` IS THE RECORD OF ITS LAST RUN, not of one run among several: the alarm tests and go-live stand on
-    "the dry trip ran to its end", and after a run that did not they stood on the earlier one (WP7-verify-r1's NIT 8).
+    "the dry trip ran to its end", and after a run that did not they stood on the earlier one.
     So a run that does not come to its end takes that record back to `stale`, and with it every record that stands on
     it (take_back()); applied again and run to its end, the action is `done` again, and what stood on it is applied
     again, each by itself. A first run that fails has no record to take back and leaves the step as it was."""
@@ -5394,10 +5570,10 @@ def run_again(t: Twin, by: Step = FUNCTION_CODE) -> List[str]:
     """What ran on the code that was there before, recorded as needing to run again: function-status and the dry trip, each
     whose last run is on record as `done`, become `stale` for the code update. A record that is stale already stays as it is.
     A RECORD DOES NOT OUTLIVE WHAT IT STOOD ON, and the alarm tests and reattach-policy stood on that code through the dry trip
-    (p4-bu-critic's SHOULD 1: go-live passed on a breaker the new code never ran): every other record that stands on the
+    (go-live passed on a breaker the new code never ran): every other record that stands on the
     function is taken back, as when the function is made anew (take_back()). That runs nothing; on a twin that is live the
     dry trip and each alarm test cut as a trip does when they run again. `by` is the update: the code's (FUNCTION_CODE), or the
-    time-out's and the environment's (FUNCTION_CONFIG, fleet P2), which takes back the same records."""
+    time-out's and the environment's (FUNCTION_CONFIG), which takes back the same records."""
     marked = [sid for sid in RUN_AGAIN if t.state.status(sid) == "done"]
     for sid in marked:
         t.state.record(sid, status=STALE, stale_for=by.id)
@@ -5523,7 +5699,7 @@ def cmd_update_code(t: Twin, approve: Optional[str]) -> int:
     return settle_update(t)
 
 
-# --- update-config: the function's time-out and environment replaced in place (fleet P2)
+# --- update-config: the function's time-out and environment replaced in place
 
 CONFIG_NOTE = ("  this replaces the function's time-out and environment alone, with its render for the breaker's set: its code, name, role, "
                "memory, concurrency, policy and alarms are in no call of it. Before it the function is read and held to its render in "
@@ -5551,7 +5727,7 @@ def settle_function(t: Twin) -> int:
 
 
 def settle_config(t: Twin) -> int:
-    """THE RECORD OF A CONFIGURATION UPDATE, SETTLED BY THE FUNCTION'S OWN FIELDS AS THEY ARE READ (review S7, S8). LastUpdateStatus
+    """THE RECORD OF A CONFIGURATION UPDATE, SETTLED BY THE FUNCTION'S OWN FIELDS AS THEY ARE READ. LastUpdateStatus
     InProgress is refused (`update-in-progress`), the record stays `updating` and nothing is sent. Otherwise the hash of Timeout and
     Environment.Variables as read decides, against the RECORDED hashes and never against the render as it is now: `to`, updated,
     recorded in config_updates, and run_again() runs; `from`, not updated, the record cleared; neither, unsettled
@@ -5675,10 +5851,10 @@ WRITES_LISTED = 16                              # more certificates or client id
 
 
 def trip_facts(payload: Path, what: str) -> str:
-    """A3 row 17a: what the function's own record of a trip says each of its WRITES was answered, from the payload's file.
+    """Row 17a: what the function's own record of a trip says each of its WRITES was answered, from the payload's file.
     The dry trip is where each API first shows what it answers when its work is already done, and the function counts a
     write the service ANSWERED WITH AN ERROR as done when its read-back shows the cut: such a write was `done` unseen,
-    its word standing in the state directory's replies only (WP7-verify-r1's NIT 5). Printed only in the form a write
+    its word standing in the state directory's replies only. Printed only in the form a write
     word has (ok | answered | answered:<a code in a code's form> | refused | failed | not-attempted | no-client-connected
     | unavailable), with counts: anything else in a word's place is said, and nothing of the record is printed."""
     unread = "%s: the record does not hold its write words in their form: it is read by hand, in the state directory's replies" % what
@@ -5706,7 +5882,7 @@ def trip_facts(payload: Path, what: str) -> str:
 
 
 def status_facts(payload: Path) -> str:
-    """A3 row 13: the two facts of the function's own status record, from the payload's file: the runtime's boto3 and
+    """Row 13: the two facts of the function's own status record, from the payload's file: the runtime's boto3 and
     whether its data-plane client has DeleteConnection. Printed only in the form they have (a version of digits and
     dots, a true or a false): anything else in their place is said, and nothing of it is printed."""
     try:
@@ -5729,7 +5905,7 @@ def invoke_verdict(reply: Any) -> Optional[str]:
 
 # What `apply function-status` adds for the function-status reading. The function counts its time for one address per endpoint
 # name, its connect time-out is per address, and how many addresses the two names resolve to is first seen where the
-# account is met (the hard review of WP7, SHOULD 1; breaker.py, THE TIME IT HAS). No name stands in the sentence.
+# account is met. No name stands in the sentence.
 ADDRESSES_NOTE = ("function-status: for the function-status reading: how many addresses the names of the function's two endpoints resolve to (the "
                   "control plane's and the data plane's, in this region; `getent ahosts` on this machine, which is not the runtime's "
                   "resolver). The function's connect time-out is per address, and its time is counted for the number its docstring "
@@ -5770,7 +5946,7 @@ OWN_CLAUSES: Tuple["re.Pattern[str]", ...] = tuple(_form(text) for text in (
     "certificate <n> of <n>: the policy is still attached",
     "the policy's targets could not be read",
     "client <n> of <n>: the call that deletes its connection <answered>",
-    # fleet P2: the breaker's pairs (breaker.py's TWIN_POLICY); with one policy every sentence is the one-car twin's
+    # the breaker's pairs (breaker.py's TWIN_POLICY); with one policy every sentence is the one-car twin's
     "an entry of TWIN_POLICY is empty",
     "TWIN_POLICY names <n> policies for <n> certificates",
     "TWIN_POLICY gives one certificate two policies",
@@ -5808,13 +5984,13 @@ def own_message(text: Any) -> Optional[str]:
 
 
 def error_said(payload: Path, what: str) -> str:
-    """What is printed of a FUNCTION ERROR's payload: the error's KIND, in the form a kind has and in no other, and the name
-    of the file its message is read in. The function's own error (BreakerError) says in its message what failed, as states
-    and counts; any other kind is the runtime's, or an error from before the handler's first line, and its message is
-    not the function's contract. THE FUNCTION'S OWN MESSAGE IS PRINTED (the owner's decision of 2026-10-12, on the hard
-    review of WP7, NIT 3), AND ONLY IT: when the error's type is exactly the breaker's own and own_message() takes the
-    message, every clause of it one of the function's own sentence forms. Any other type, and any message with one
-    clause outside the table, stays the sentence that says where it is read by hand."""
+    """What is printed of a FUNCTION ERROR's payload: the error's KIND, in the form a kind has and in no other, and the
+    name of the file its message is read in. The function's own error (BreakerError) says in its message what failed,
+    as states and counts; any other kind is the runtime's, or an error from before the handler's first line, and its
+    message is not the function's contract. THE FUNCTION'S OWN MESSAGE IS PRINTED, AND ONLY IT: when the error's type
+    is exactly the breaker's own and own_message() takes the message, every clause of it one of the function's own
+    sentence forms. Any other type, and any message with one clause outside the table, stays the sentence that says
+    where it is read by hand."""
     try:
         record = json.loads(payload.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -5835,7 +6011,7 @@ def error_said(payload: Path, what: str) -> str:
 def trip_failed(t: Twin) -> None:
     """A MANUAL TRIP IS A RUN OF THE SAME INVOKE AS THE DRY TRIP'S. The alarm tests and go-live stand on "the dry trip ran
     to its end"; a `trip` that ended in a FUNCTION ERROR showed that the function, as it is now, does not, and left that
-    record `done` (WP7-verify-r2's NIT 5: the case of run_failed(), reached through the other command that sends the
+    record `done` (the case of run_failed(), reached through the other command that sends the
     same invoke). So it takes the dry trip's `done` back, with every record that stands on it, as a failed run of the
     action does. Only a function error does: an invoke the service refused says nothing of the function, and a trip
     that ran clean puts no record back (`trip` is no action, and nobody approved it as one). A state that could not be
@@ -5877,7 +6053,7 @@ def cmd_teardown(t: Twin, step_id: Optional[str], approve: Optional[str]) -> int
     rd.render.write()
     if step.kind == "empty":
         return teardown_objects(t, rd, approve)
-    base = step.base or ("thing" if step.kind == "appears" else step.id)      # a fleet car's shadows stand on its own thing (fleet P2)
+    base = step.base or ("thing" if step.kind == "appears" else step.id)      # a fleet car's shadows stand on its own thing
     status = t.state.status(base)
     if status not in OURS + ("deleted",):                           # absent; or the record of a step that was only read (adopted)
         refuse("not-ours", "the state records nothing made for this step: nothing is deleted that was not made here")
@@ -5900,7 +6076,7 @@ def cmd_teardown(t: Twin, step_id: Optional[str], approve: Optional[str]) -> int
                % (len(standing), ", ".join(standing)))
     if rd.render.provisional:
         # Whatever the render holds: a delete call on the placeholder is printed with its target masked, is answered "not
-        # found", and was recorded as deleted while the real certificate kept its policy (the hard review's SHOULD 2)
+        # found", and was recorded as deleted while the real certificate kept its policy
         refuse("render-provisional", "this step's render stands on a value the state does not hold (%s): no delete call is printed or "
                "sent on a placeholder, and nothing is recorded as deleted. The state has lost what a reply gave it (a state.json "
                "put back from an older copy): `twinctl recover certificate` puts the id back from the reply in the state "
@@ -5950,7 +6126,7 @@ def cmd_teardown(t: Twin, step_id: Optional[str], approve: Optional[str]) -> int
         t.state.record(step.id, status="deleting")
         take_back(t, step.id, "teardown")                           # from the first delete call on, it is no longer what they stood on
         if step.changes_set:
-            take_back_set(t, step.id, "teardown")                   # fleet P2: a car leaves the breaker's set
+            take_back_set(t, step.id, "teardown")                   # a car leaves the breaker's set
     for i, call in enumerate(rd.built.deletes):
         reply = t.aws.run(call, step.id)
         if reply.rc != 0 and not t.aws.gone(call, reply, step.id):
@@ -6086,7 +6262,7 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
     operator: Any = None
     managed: Any = None                                             # the operator role's managed policy, with the budget's switch alone
     # the code update's calls while the operator policy holds its action (update_grant()), and the configuration update's while it holds
-    # its own (config_grant(), fleet P2): as a step's, before OTHER, which is last
+    # its own (config_grant()): as a step's, before OTHER, which is last
     update = ([FUNCTION_CODE] if t.n.update_code and "function" in t.by_id else []) + (
         [FUNCTION_CONFIG] if t.n.update_config and "function" in t.by_id else [])
     for step in t.steps + update + [OTHER]:                         # the table, then the calls a command sends outside it
@@ -6131,7 +6307,7 @@ def cmd_plan(t: Twin, no_cli: bool) -> int:
         record.append(entry)
     other = record.pop()                                            # OTHER's entry: no step of the table
     if operator is None and t.n.rehearsal:
-        # THE REHEARSAL'S CALLS ARE SENT UNDER THE OPERATOR ROLE TOO (A2), and its table holds no role: one call stands in its
+        # THE REHEARSAL'S CALLS ARE SENT UNDER THE OPERATOR ROLE TOO, and its table holds no role: one call stands in its
         # plan alone (the shadow's update) and was held to the policy by nothing. The twin's policy is rendered here from
         # the same names, written nowhere, and held to every call this plan lists. A policy that cannot be rendered holds
         # nothing: that is said and fails the plan.
@@ -6188,9 +6364,9 @@ def twin_certificates(t: Twin) -> List[str]:
 
 def cmd_status(t: Twin, after_trip: bool = False) -> int:
     """The proving reads of every step, as states. Never a value. `after_trip`: this is a trip's proof (trip_status()), and a set
-    car's certificate still ACTIVE in it is the cut that did not reach it (fleet P2, verify#15)."""
+    car's certificate still ACTIVE in it is the cut that did not reach it."""
     failed = 0
-    role_ok = False                                                 # fleet P2: whether the breaker role reads as rendered (a proof below)
+    role_ok = False                                                 # whether the breaker role reads as rendered (a proof below)
     say("status (%s):" % ("the rehearsal's set" if t.n.rehearsal else "the twin"))
     for step in t.steps:
         recorded = t.state.status(step.id)
@@ -6218,7 +6394,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
                 continue
             if not rd.built.reads:
                 # the certificate without its id, and the steps whose render stands on it: "not found" would be the word of no
-                # read at all (WP6's critic, problem 3)
+                # read at all
                 say("  %-22s row %-5s %-10s no read: the state holds no id to read it by%s"
                     % (step.id, step.row, recorded, " (`twinctl recover certificate` puts it back from a reply)" if recorded in OURS else ""))
                 continue
@@ -6239,7 +6415,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
         if step.id == "breaker-role":
             role_ok = present and not diffs and not rd.render.provisional
         say("  %-22s row %-5s %-10s %s" % (step.id, step.row, recorded, found))
-    # Phase 6: every push the state records that is not `pushed` (cmd_push records one before it is sent): said, never a failure
+    # The image transport: every push the state records that is not `pushed` (cmd_push records one before it is sent): said, never a failure
     for key, push in sorted((t.state.data.get("pushes") or {}).items()):
         status = str(push.get("status", "pushed")) if isinstance(push, dict) else "?"
         if status != "pushed":
@@ -6275,7 +6451,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
                ("attached (%s)" % ("exclusive" if kind == "EXCLUSIVE_THING" else "not exclusive")) if thing else "NOT attached"))
     cars = fleet_set(t)
     for k in [j for j in FLEET_CARS if t.state.status("fleet-certificate-%d" % j) in OURS and _fleet_cert(t, j)[0]]:
-        # fleet P2: each fleet certificate that is made, its state, its policy and its thing
+        # each fleet certificate that is made, its state, its policy and its thing
         def car_traffic(k: int = k) -> Any:
             return (_policy_of(t.aws.read(R("iot", "describe-certificate", "--certificate-id", str(_fleet_cert(t, k)[0]))), "certificateDescription"),
                     _fleet_attached(t, k))
@@ -6289,7 +6465,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
     breaker_keys = breaker_alarm_keys(t)
     keys = breaker_keys + (["errors"] if n.notice else [])
     states = tried("the alarms", lambda: _alarm_states(t, keys))
-    # fleet P2 (verify#15): whether every breaker alarm is armed, as fleet-active-k's pre read it (alarms_block()): a proof below
+    # whether every breaker alarm is armed, as fleet-active-k's pre read it (alarms_block()): a proof below
     armed = not isinstance(states, TwinError) and all(
         states.get(key) is not None and states[key].get("StateValue") != "ALARM" and states[key].get("ActionsEnabled") is True
         for key in breaker_keys)
@@ -6318,7 +6494,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
     else:
         if fn is None:
             say("the function is not there: its certificates cannot be compared")
-    lists_ok = False                                                # fleet P2: assertion 1 and the time-out assertion, both ok
+    lists_ok = False                                                # assertion 1 and the time-out assertion, both ok
     fleet_words = bool(t.fleet_cars or cars)                        # with no fleet key the new checks print only on a failure
     if fn is not None:
         conc = tried("the function's reserved concurrency",
@@ -6334,12 +6510,12 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
                 "certificate outside the function is outside the breaker" % (len(named), len(want)), err=True)
         else:
             say("ok: the function's environment names exactly the twin's %d certificate(s)" % len(want))
-        # ASSERTION 1, S10's (fleet P2): the client ids and the policies too, the policies in the set's form and paired with
+        # ASSERTION 1, S10's: the client ids and the policies too, the policies in the set's form and paired with
         # the certificates by position; and THE TIME-OUT ASSERTION: the function's time-out holds the count of its own lists
         try:
             rendered = set_environment(t, cars)
         except TwinError as e:
-            # one failure, said once (fable#5): nothing is compared with a render that could not be made
+            # one failure, said once: nothing is compared with a render that could not be made
             rendered = {}
             failed += 1
             say("FAIL: the set's environment could not be rendered (%s): the function's client ids and policies are not compared with it"
@@ -6376,11 +6552,11 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
         say("FAIL: the account's certificates could not be listed (%s: %s): whether an ACTIVE one is outside the twin's set is not "
             "known" % (e.name, e.detail), err=True)
         return EXIT_REFUSED
-    # TWO SETS since Phase 6: the twin's data certificate, which the function's environment names (above, unchanged),
+    # TWO SETS: the twin's data certificate, which the function's environment names (above, unchanged),
     # and the pull certificate, which holds no IoT data permission and is outside the breaker by design. An ACTIVE certificate
     # outside the union fails; the pull certificate ACTIVE is said, and is no failure.
     pull = pull_certificates(t)
-    fleet = {k: str(_fleet_cert(t, k)[0]) for k in cars}           # fleet P2: the set's own certificates, a third set beside the two
+    fleet = {k: str(_fleet_cert(t, k)[0]) for k in cars}           # the set's own certificates, a third set beside the two
     outside_set = [c for c in listed if c.get("status") == "ACTIVE" and c.get("certificateId") not in certs and c.get("certificateId") not in pull
                    and c.get("certificateId") not in fleet.values()]
     union = "the twin's set and the pull certificate" if pull else "the twin's set"
@@ -6398,7 +6574,7 @@ def cmd_status(t: Twin, after_trip: bool = False) -> int:
             "the pull certificate is INACTIVE" if state == ["INACTIVE"] else "the pull certificate is not listed in its one state")
     # A SET CAR'S CERTIFICATE ACTIVE IS NO FAILURE ONLY WHILE THE BREAKER'S PROOF FOR IT STANDS: its fleet-active-k
     # `done`; function-status, the dry trip, every alarm test and reattach-policy `done`, none stale; the breaker role read as rendered;
-    # assertion 1 and the time-out assertion ok; and (verify#15) every breaker alarm armed, as fleet-active-k's pre read it. What twinctl
+    # assertion 1 and the time-out assertion ok; and every breaker alarm armed, as fleet-active-k's pre read it. What twinctl
     # cannot refuse beforehand (an update-code, a role the owner remade, a trip that did not cut, an alarm's own run that did not) takes
     # one of them back, and the certificate then FAILs with the way out. In a TRIP'S OWN STATUS, its proof, a set car's certificate still
     # ACTIVE is the cut that did not reach it, whatever the records say: trip_failed() takes the dry trip back only after this
@@ -6449,7 +6625,7 @@ PROFILE_LEFT_OFF = (": --profile is left off the calls, which then run under the
 # to run among the four (they stay the manual stop's and nothing else).
 FIND_CERT = ("# TO FIND THE CERTIFICATE'S ID where the state does not give it, a read that changes nothing (each target it lists is a "
              "certificate's ARN, and the id is what follows `cert/`; with it the two calls above are whole):")
-# fleet P2 (fable#1): the same read for a fleet car whose certificate's id is not put in, by its own policy
+# the same read for a fleet car whose certificate's id is not put in, by its own policy
 FIND_FLEET_CERT = "# TO FIND CAR %d'S CERTIFICATE'S ID the same way, by its own policy (with it its two calls above are whole):"
 INVOKED = False                                 # whether this run's trip reached its invoke: main() sets it, cmd_trip raises it
 THROTTLED = "TooManyRequestsException"          # what the service answers an invoke it has no concurrency for (from memory)
@@ -6487,16 +6663,16 @@ def stop_certificate(state_dir: Path, rehearsal: bool, given: Dict[str, str]) ->
     return cert, ""
 
 
-# fleet P2: the head line the file of the calls by hand gains when a fleet car's certificate is on record, and the line said
+# the head line the file of the calls by hand gains when a fleet car's certificate is on record, and the line said
 FLEET_HEAD = "# and three calls for each fleet car whose certificate the state records, after the four: its INACTIVE, its connection, its policy."
 HAND_FLEET = False                              # whether this run's file holds a fleet car's calls: hand_first() sets it
 
 
 def stop_fleet(state_dir: Path, given: Dict[str, str]) -> List[Tuple[int, Optional[str], Optional[str], str, str]]:
-    """THE FLEET'S CALLS BY HAND (fleet P2): for each car whose certificate id the state records, (k, the id or None, its thing or
+    """THE FLEET'S CALLS BY HAND: for each car whose certificate id the state records, (k, the id or None, its thing or
     None, why the thing is not put in, why the id is not). The id is put in by stop_certificate()'s rule: only when the state is
     this twin's (the four names the state was made under are the names file's now). WHERE THE TWO CANNOT BE COMPARED (another value
-    of one of the four, the salt gone) the car is kept, with its id withheld and the twin's own reason (fable#1), and a state that
+    of one of the four, the salt gone) the car is kept, with its id withheld and the twin's own reason, and a state that
     cannot be read keeps each car the names file gives a thing for, its id withheld: today's rule, by which the twin's own id stays a
     slot. The thing is the names file's, read leniently, and where the state can be compared, only when it is the name the state's
     records were bound to (FLEET_BOUND): another one stays a commented slot, named by its key. Reads only; nothing is written."""
@@ -6580,9 +6756,9 @@ def hand_text(state_dir: Path, rehearsal: bool) -> Tuple[str, List[str]]:
         argv = call.argv() + ["--region", region or SLOT_REGION] + (["--profile", profile] if profile else [])
         left = [a for a in argv if a in reason]
         lines.append(("# NOT FILLED IN (%s): aws %s" % (", ".join(left), " ".join(argv))) if left else "aws " + shlex.join(argv))
-    # fleet P2: then, for each fleet car whose certificate id the state records, its three calls, by today's rule
+    # then, for each fleet car whose certificate id the state records, its three calls, by today's rule
     fleet = [] if rehearsal else stop_fleet(state_dir, given)
-    finds: List[str] = []                                           # fleet P2 (fable#1): the read that finds a withheld fleet id
+    finds: List[str] = []                                           # the read that finds a withheld fleet id
     for k, cert_k, thing_k, why_k, no_cert_k in fleet:
         policy_k = (prefix + "-device-%d" % k) if prefix is not None else None
         slots = {"<FLEET_THING_%d>" % k: thing_k, "<FLEET_POLICY_%d>" % k: policy_k, "<FLEET_CERT_ID_%d>" % k: cert_k,
@@ -6629,7 +6805,7 @@ def hand_text(state_dir: Path, rehearsal: bool) -> Tuple[str, List[str]]:
 
 
 def hand_first(state_value: str, rehearsal: bool) -> None:
-    """THE STOP'S FIRST ACT, BEFORE ANYTHING OF IT CAN BE REFUSED (the owner's decision of 2026-10-12): the file of the four
+    """THE STOP'S FIRST ACT, BEFORE ANYTHING OF IT CAN BE REFUSED: the file of the four
     calls by hand is written into the state directory and its place is said. Whatever ends the trip afterwards (a key
     nobody knows, a names file with a fault, other names than the state's, the salt gone, a caller of another account,
     a render that cannot be made, a reply that cannot be written), the owner already holds the calls, and the refusal
@@ -6687,7 +6863,7 @@ def hand_first(state_value: str, rehearsal: bool) -> None:
         say("trip: the four calls by hand (sdv/cloud/README.md), for when the function does not make the cut, are written out for %s "
             "before anything else: %s" % (HAND_FOR, HAND))
     HAND_FLEET = FLEET_HEAD in text
-    if HAND_FLEET:                                                  # fleet P2: the second line, only with a fleet certificate on record
+    if HAND_FLEET:                                                  # the second line, only with a fleet certificate on record
         say("trip: and three calls for each fleet car whose certificate the state records, in the same file")
     for lack in lacks:
         say("trip: by hand, NOT FILLED IN there: %s" % lack, err=True)
@@ -6770,7 +6946,7 @@ def trip_status(t: Twin) -> int:
     """`status` AS A TRIP'S PROOF, HELD TO THE ACCOUNT ONCE MORE. The caller is read again right before it. A profile
     repointed between two calls of one command (the CLI's own configuration, edited meanwhile; twinctl cannot cause it)
     would make the status ANOTHER account's: `not found` for every step and `ok: no ACTIVE certificate ...`, a wrong
-    all-clear where the manual stop reads its proof (the hard review of WP8's fixes, NIT 3). When the profile now answers
+    all-clear where the manual stop reads its proof. When the profile now answers
     for another account, no status is printed, that is said, and the trip ends as a refusal. An identity that cannot
     be read now keeps no status back, as it stops no trip: its lines then say what could not be read."""
     try:
@@ -6797,8 +6973,8 @@ def cmd_trip(t: Twin, capture: Optional[Path]) -> int:
     rd.render.write()
     # The caller. The stop is held to the ACCOUNT alone, not to the role (whoever may invoke the function may stop the
     # twin), and an identity that cannot be read does not stop it. An identity of ANOTHER account does: its function of the
-    # same name is not this twin's breaker, and the `status` that follows would be that account's (the hard review's
-    # SHOULD 1). main() then names the four calls by hand once more, after the refusal.
+    # same name is not this twin's breaker, and the `status` that follows would be that account's.
+    # main() then names the four calls by hand once more, after the refusal.
     try:
         got = t.aws.read(c_identity(), "trip")
         if not isinstance(got, dict) or not ACCOUNT_ID.fullmatch(str(got.get("Account", ""))):
@@ -6896,9 +7072,9 @@ def cmd_build_breaker(t: Twin) -> int:
 # --- recover: a fact a reply gave, put back into the state from the reply itself
 
 RECOVERABLE = {"certificate": ("iot", "create-certificate-from-csr"), "pull-certificate": ("iot", "create-certificate-from-csr")}
-RECOVERABLE.update({"fleet-certificate-%d" % k: ("iot", "create-certificate-from-csr") for k in FLEET_CARS})      # fleet P2: as the twin's
-# The fact each certificate's step records its id under, and the one it keeps an id under that a refused reply gave (Phase 6
-# adds the pull certificate beside the twin's data certificate, fleet P2 each car's).
+RECOVERABLE.update({"fleet-certificate-%d" % k: ("iot", "create-certificate-from-csr") for k in FLEET_CARS})      # as the twin's
+# The fact each certificate's step records its id under, and the one it keeps an id under that a refused reply gave (the image transport
+# adds the pull certificate beside the twin's data certificate, and the fleet each car's).
 CERT_FACTS = {"certificate": ("certificate_id", UNCONFIRMED), "pull-certificate": ("pull_certificate_id", PULL_UNCONFIRMED)}
 CERT_FACTS.update({"fleet-certificate-%d" % k: ("fleet_certificate_id_%d" % k, FLEET_UNCONFIRMED % k) for k in FLEET_CARS})
 
@@ -6952,11 +7128,11 @@ def cmd_recover(t: Twin, step_id: str, approve: Optional[str]) -> int:
                "lists what the account holds beyond the baseline; what a lost create made is deleted there by hand, and `twinctl "
                "teardown %s` then takes the record back" % (files, step_id))
     # the thing the certificate is held to: the twin's, once the attachments are recorded; the pull thing's, once the pull
-    # attachment is recorded and the names give one (Phase 6); none otherwise
+    # attachment is recorded and the names give one (the image transport); none otherwise
     car = re.fullmatch(r"fleet-certificate-([0-9])", step_id)
     if step_id == "certificate":
         thing, whose = (t.n.thing if t.state.status("attachments") in OURS else ""), "the twin's thing"
-    elif car is not None:                                           # fleet P2: car k's certificate, held to car k's thing
+    elif car is not None:                                           # car k's certificate, held to car k's thing
         k = int(car.group(1))
         thing, whose = (t.n.fleet_thing(k) if t.state.status("fleet-attachments-%d" % k) in OURS else ""), "car %d's thing" % k
     else:
@@ -7020,9 +7196,9 @@ def cmd_restore(t: Twin) -> int:
     cert, arn = _cert(t)
     if cert is None or arn is None:
         refuse("render-provisional", "the state holds no certificate: there is nothing to restore")
-    named_gone(t)                                                   # fleet P2: no restore on a breaker that names what is gone
+    named_gone(t)                                                   # no restore on a breaker that names what is gone
     calls, proofs = restore_calls(n, cert, arn)
-    # fleet P2: one attach for each set car, car k's policy to its certificate, and NEVER a fleet certificate
+    # one attach for each set car, car k's policy to its certificate, and NEVER a fleet certificate
     # made ACTIVE: after a restore each fleet-active-k runs again, by its own approval and its pre
     for k in fleet_set(t):
         _car_cert, car_arn = _fleet_cert(t, k)
@@ -7121,7 +7297,7 @@ def cmd_verify_gone(t: Twin, step_id: Optional[str]) -> int:
             rd = t.render(step, strict=False)
             if not rd.built.reads:
                 # No read at all: a certificate whose id the state does not hold, a render on a value the state lost. "Not
-                # found" would be the word of no read (the hard review's NIT 2); a step the state records as made is then
+                # found" would be the word of no read; a step the state records as made is then
                 # not settled, and nothing is recorded as deleted. The listings are what see such a resource.
                 unsettled = t.state.status(step.id) in OURS
                 say("  by name   %-22s no read: the state holds no id to read it by%s"
@@ -7227,7 +7403,7 @@ def utc_words(value: Any) -> str:
 def cmd_spend(t: Twin) -> int:
     """READ-ONLY: the caller, the budget, and Cost Explorer's month by service under the tag; nothing else. Every line through the
     printer: no account, no budget's or policy's name, no address, no ARN. The amounts are the account's spend, never a figure of
-    the system, and stay private."""
+    the system."""
     if "budget" not in t.by_id or t.state.status("budget") != "verified":
         refuse("budget-not-verified", "the step budget is not recorded as verified (TWIN_BUDGET=1, `twinctl apply budget` and its approval "
                "read it back): no spend is read of a budget that was not held to its render; nothing was sent")
@@ -7277,7 +7453,7 @@ def cmd_spend(t: Twin) -> int:
     return EXIT_OK
 
 
-# --- push (Phase 6): an image into the twin's repository by digest, its config digest proved first
+# --- push (the image transport): an image into the twin's repository by digest, its config digest proved first
 
 APP_VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -7285,9 +7461,22 @@ INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docke
 MANIFEST_TYPES = ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
 SAVED_BLOB_MAX = 4 << 20                        # a manifest or a config is a few kilobytes; a layer is never read (as sdv/arm64's reader)
 DOCKER_TIMEOUT = 1800
-# What `status` says of a push the state records that is not `pushed` (fable#4)
+# What `status` says of a push the state records that is not `pushed`
 PUSH_SAID = {"sending": "sending: it was sent, and how it ended is not known; the repository's image listing says whether it stands",
              "unverified": "unverified: its read-back did not give the store ID; the repository's image listing says what stands under the tag"}
+# A release statement's push (`push --statement`). Its tag is the statement's own sequence, in at least four digits, under the
+# prefix of its kind: sign_release.py keeps one ledger per key and kind, so a release's and a test statement's sequences may meet, and each
+# kind has its own prefix (each tag is used once and never moved; a rollback is a newer statement).
+# Both kinds lie in sdv-twin/releases under its one lifecycle rule, so they share its count of LIFECYCLE_KEEP:
+# the release statement the board takes next is pushed after a day's test statements, or checked with list-images before the day
+STATEMENT_TAGS = {"release": "rel-%04d", "test": "test-%04d"}
+STATEMENT_FORMAT = "sdv-ota-release/1"          # release.py's STATEMENT_ID
+STATEMENT_MAX_BYTES = 4096                      # release.py's MAX_BYTES
+SIGNATURE_BYTES = 64                            # an Ed25519 signature (release.py's SIG_BYTES)
+SEQUENCE_MAX = 2 ** 53 - 1                      # release.py's SEQUENCE_MAX
+STATEMENT_LAYERS_MAX = 4                        # ota_lite.py's: the board reads 1 to 4 layers
+STATEMENT_FILES = ("statement.json", "statement.sig")
+SIGNATURE_FILE = "statement.sig"                # sign_release.py's SIGNATURE_FILE, beside the statement in its --out directory
 
 
 def docker_path(prefix: Sequence[str], path: Path) -> str:
@@ -7329,10 +7518,11 @@ def other_names(prefix: List[str], store_id: str, ref: str) -> List[str]:
     return [str(x) for x in tags if str(x) != ref]
 
 
-def proved_config(prefix: List[str], store_id: str) -> Tuple[str, Dict[str, Any]]:
+def proved_config(prefix: List[str], store_id: str, keep: Optional[Dict[str, bytes]] = None) -> Tuple[str, Dict[str, Any]]:
     """The config digest and the config of the image the store ID names, from a `docker save` stream, as sdv/arm64's reader proves
     one: the blob of the store ID hashes to it and is ONE platform's manifest (an index is refused: the push would send it and
-    its attestations), and the config blob hashes to the digest the manifest names."""
+    its attestations), and the config blob hashes to the digest the manifest names. `keep`, given, receives every blob the save
+    stream held (a statement's push reads its layers from them)."""
     blobs: Dict[str, bytes] = {}
     try:
         p = subprocess.Popen(prefix + ["save", store_id], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -7354,6 +7544,8 @@ def proved_config(prefix: List[str], store_id: str) -> Tuple[str, Dict[str, Any]
         rc = p.wait(timeout=DOCKER_TIMEOUT)
     if rc != 0:
         refuse("docker-failed", "docker save of the store ID exited %d (nothing of its words is printed)" % rc)
+    if keep is not None:
+        keep.update(blobs)
 
     def blob(digest: Any) -> Any:
         raw = blobs.get(str(digest))
@@ -7402,11 +7594,20 @@ def docker_login(t: Twin, prefix: List[str], config_dir: Path) -> None:
         refuse("login-failed", "docker login exited %d (nothing of its words is printed)" % docker_rc)
 
 
-def cmd_push(t: Twin, app: str, version: str, arch: str, store_id: str, config_digest: str, docker: str, approve: Optional[str]) -> int:
+def cmd_push(t: Twin, app: Optional[str], version: Optional[str], arch: Optional[str], store_id: str, config_digest: Optional[str],
+             docker: str, approve: Optional[str], statement: Optional[str] = None) -> int:
     """An image into sdv-twin/<app> under the tag <version>-<arch>, printed and approved like a step. Then: the config digest proved
     from the save stream (an index refused), the store ID tagged, a login whose password goes by a pipe into a temporary docker
     directory, the push, the tag and the directory removed whatever happened, the registry's digest for the tag read back and held to
-    the store ID, and the push recorded (tag, manifest digest, config digest)."""
+    the store ID, and the push recorded (tag, manifest digest, config digest). With `statement`, a release statement's push
+    (cmd_push_statement), which takes none of the app's four arguments."""
+    if statement is not None:
+        if (app, version, arch, config_digest) != (None, None, None, None):
+            refuse("push-form", "--statement takes none of --app, --version, --arch and --config-digest: the statement names its app, and "
+                   "its tag is its own sequence")
+        return cmd_push_statement(t, statement, store_id, docker, approve)
+    if app is None or version is None or arch is None or config_digest is None:
+        refuse("push-form", "an app's push takes --app, --version, --arch and --config-digest, each; a statement's takes --statement")
     n = t.n
     if app not in ECR_APPS:
         refuse("push-app-unknown", "the app is not one of the twin's repositories (ECR_APPS)")
@@ -7450,13 +7651,19 @@ def cmd_push(t: Twin, app: str, version: str, arch: str, store_id: str, config_d
     if config.get("architecture") != arch or config.get("os") != "linux":
         refuse("image-not-the-arch", "the image the store ID names is not linux/%s: nothing was tagged or sent" % arch)
     if not other_names(prefix, store_id, ref):
-        # fable#8: the tag goes by `docker rmi <ref>` after the push, and in the `finally` after a login or a push that failed; an
+        # the tag goes by `docker rmi <ref>` after the push, and in the `finally` after a login or a push that failed; an
         # image whose only name that is goes with it (one loaded or built with no name), pushed or not
         refuse("push-image-unnamed", "the image the store ID names has no name of its own (docker image inspect gives it none but the "
                "registry's reference): the tag is removed after the push by `docker rmi`, which would remove the image with it. Give it "
                "a name first (docker tag <store ID> <a local name>); nothing was tagged or sent")
+    return pushed_by_tag(t, prefix, store_id, repo, tag, ref, digest, {"config_digest": proved})
+
+
+def pushed_by_tag(t: Twin, prefix: List[str], store_id: str, repo: str, tag: str, ref: str, digest: str, facts: Dict[str, Any]) -> int:
+    """The part of a push after its proofs, the app's and a statement's alike: the approval spent, the tag, the login, the push on
+    record before it is sent (with `facts`), the push, the tag and the directory removed, the read-back."""
     key = "%s:%s" % (repo, tag)
-    # the approval is spent here, by the first thing done under it, as cmd_apply spends after its reads (fable#5): a push refused by the
+    # the approval is spent here, by the first thing done under it, as cmd_apply spends after its reads: a push refused by the
     # save stream's proof or for the image's want of a name sent and tagged nothing, and its printing still stands
     spend(t, "push", "push", digest)
     tagged, config_dir = False, None
@@ -7467,9 +7674,9 @@ def cmd_push(t: Twin, app: str, version: str, arch: str, store_id: str, config_d
         if REDACT.in_a_work_tree(config_dir / "x"):
             refuse("inside-a-work-tree", "the temporary docker directory would lie inside a work tree (TMPDIR): nothing was sent")
         docker_login(t, prefix, config_dir)
-        # ON RECORD BEFORE IT IS SENT, AND IT STAYS THERE HOWEVER IT ENDED (cmd_apply's rule for a create; fable#4): a push that ended in
+        # ON RECORD BEFORE IT IS SENT, AND IT STAYS THERE HOWEVER IT ENDED (cmd_apply's rule for a create): a push that ended in
         # an error, or whose read-back failed or gave another digest, may have put the image, and the state then still knows of it
-        t.state.data.setdefault("pushes", {})[key] = {"tag": tag, "store_id": store_id, "config_digest": proved, "status": "sending", "at": now()}
+        t.state.data.setdefault("pushes", {})[key] = dict({"tag": tag, "store_id": store_id}, **facts, status="sending", at=now())
         t.state.save()
         try:
             docker_run(prefix + ["--config", docker_path(prefix, config_dir), "push", ref], "docker push")
@@ -7508,7 +7715,229 @@ def cmd_push(t: Twin, app: str, version: str, arch: str, store_id: str, config_d
     return EXIT_OK
 
 
-# --- ecr-config (Phase 6): the pulling host's one root-only file (D7)
+# --- push --statement: a release statement's image into sdv-twin/releases under its own sequence
+
+def read_statement(path: str) -> Tuple[bytes, Dict[str, Any]]:
+    """The statement file's bytes and its object, held to what the push stands on (the board verifies the rest): a regular file
+    of at most STATEMENT_MAX_BYTES, UTF-8 JSON, one object, in the canonical encoding release.py signs (which a key given twice
+    fails), of the format sdv-ota-release/1, its sequence an integer from 1 to 2^53-1 (never a bool or a float), `test` true or absent, the image_id
+    and the app in their forms (the app one of ECR_APPS), arch arm64. Nothing of its content is printed in a refusal."""
+    p = Path(path)
+    if not p.is_file():
+        refuse("statement-unreadable", "the statement file is not there, or no regular file")
+    try:
+        with open(str(p), "rb") as f:
+            data = f.read(STATEMENT_MAX_BYTES + 1)
+    except OSError as e:
+        refuse("statement-unreadable", "the statement file cannot be read (%s)" % (e.strerror or type(e).__name__))
+    if len(data) > STATEMENT_MAX_BYTES:
+        refuse("statement-invalid", "the statement is over %d bytes" % STATEMENT_MAX_BYTES)
+    try:
+        v = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        refuse("statement-invalid", "the statement is no UTF-8 JSON")
+    if not isinstance(v, dict):
+        refuse("statement-invalid", "the statement is not one JSON object")
+    if json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii") != data:
+        refuse("statement-invalid", "the statement is not in the canonical encoding that is signed (sorted keys, compact, ASCII, no "
+               "newline): the file sign_release.py wrote is pushed as it is")
+    if v.get("statement") != STATEMENT_FORMAT:
+        refuse("statement-invalid", "the statement is not of the format %s" % STATEMENT_FORMAT)
+    seq = v.get("sequence")
+    if type(seq) is not int or not 1 <= seq <= SEQUENCE_MAX:
+        refuse("statement-invalid", "the statement's sequence is no integer from 1 to 2^53-1")
+    if "test" in v and v["test"] is not True:
+        refuse("statement-invalid", "the statement's test is not true (a release carries none)")
+    if not isinstance(v.get("image_id"), str) or not DIGEST.fullmatch(v["image_id"]):
+        refuse("statement-invalid", "the statement's image_id is not sha256: and 64 lower-case hex digits")
+    if not isinstance(v.get("app"), str) or v["app"] not in ECR_APPS:
+        refuse("statement-invalid", "the statement's app is not a name in its form, or has no repository of the twin's (ECR_APPS): a tag "
+               "of releases would be used up for nothing")
+    if v.get("arch") != "arm64":
+        refuse("statement-invalid", "the statement's arch is not arm64")
+    return data, v
+
+
+def read_signature(path: str) -> bytes:
+    """The statement.sig beside the statement file (sign_release.py writes both into one directory): a regular file of
+    SIGNATURE_BYTES bytes. Held byte for byte to the image's signature, never verified: the board verifies."""
+    p = Path(path).parent / SIGNATURE_FILE
+    if not p.is_file():
+        refuse("statement-unreadable", "the statement's signature (%s beside the statement file, as sign_release.py writes it) is not "
+               "there, or no regular file" % SIGNATURE_FILE)
+    try:
+        with open(str(p), "rb") as f:
+            sig = f.read(SIGNATURE_BYTES + 1)
+    except OSError as e:
+        refuse("statement-unreadable", "the statement's signature cannot be read (%s)" % (e.strerror or type(e).__name__))
+    if len(sig) != SIGNATURE_BYTES:
+        refuse("statement-invalid", "the statement's signature beside it is not %d bytes" % SIGNATURE_BYTES)
+    return sig
+
+
+def statement_kind(st: Dict[str, Any]) -> str:
+    return "test" if st.get("test") is True else "release"
+
+
+def statement_tag(st: Dict[str, Any]) -> str:
+    """The statement's tag in sdv-twin/releases: its kind's prefix and its own sequence, in at least four digits (rel-0007,
+    test-0001)."""
+    return STATEMENT_TAGS[statement_kind(st)] % st["sequence"]
+
+
+def statement_in_save(blobs: Dict[str, bytes], store_id: str) -> Tuple[bytes, bytes]:
+    """(statement.json, statement.sig) from the statement image's layers in its save stream, as the board reads them
+    (ota_lite.statement_from_blobs): 1 to STATEMENT_LAYERS_MAX layers, each in the save and hashing to its digest, and across them
+    exactly one regular file of each name at a layer's root ('./' allowed) and NOTHING ELSE but the root's own directory entry
+    (a key, a ledger or a docker config beside them would go into ECR); the signature SIGNATURE_BYTES long."""
+    manifest = json.loads(blobs[store_id].decode("utf-8"))           # proved_config held it to one platform's manifest
+    layers = manifest.get("layers")
+    if not isinstance(layers, list) or not 1 <= len(layers) <= STATEMENT_LAYERS_MAX:
+        refuse("statement-image-unreadable", "the statement image has not 1 to %d layers: nothing was tagged or sent" % STATEMENT_LAYERS_MAX)
+    found: Dict[str, List[bytes]] = {name: [] for name in STATEMENT_FILES}
+    for layer in layers:
+        digest = layer.get("digest") if isinstance(layer, dict) else None
+        raw = blobs.get(str(digest))
+        if raw is None or "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
+            refuse("statement-image-unreadable", "a layer of the statement image is not in its save stream, or does not hash to its "
+                   "digest: nothing was tagged or sent")
+        members: List[Tuple[str, bool, bytes]] = []
+        try:
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as tf:
+                for m in tf:
+                    name = m.name[2:] if m.name.startswith("./") else m.name
+                    if name == "." and m.isdir():
+                        continue
+                    if name not in found:
+                        refuse("statement-image-unreadable", "the statement image holds something other than %s at a layer's root "
+                               "(its name is not printed): a statement image holds those two files and nothing else; nothing was "
+                               "tagged or sent" % " and ".join(STATEMENT_FILES))
+                    f = tf.extractfile(m) if m.isreg() else None
+                    members.append((name, m.isreg(), f.read() if f is not None else b""))
+        except (tarfile.TarError, EOFError, OSError, zlib.error):
+            refuse("statement-image-unreadable", "a layer of the statement image is not a tar: nothing was tagged or sent")
+        for name, regular, data in members:
+            if not regular:
+                refuse("statement-image-unreadable", "%s in the statement image is no regular file: nothing was tagged or sent" % name)
+            found[name].append(data)
+    for name, got in found.items():
+        if len(got) != 1:
+            refuse("statement-image-unreadable", "the statement image holds %d files %s, not one: nothing was tagged or sent" % (len(got), name))
+    if len(found["statement.sig"][0]) != SIGNATURE_BYTES:
+        refuse("statement-image-unreadable", "the statement image's signature is not %d bytes: nothing was tagged or sent" % SIGNATURE_BYTES)
+    return found["statement.json"][0], found["statement.sig"][0]
+
+
+def cmd_push_statement(t: Twin, path: str, store_id: str, docker: str, approve: Optional[str]) -> int:
+    """A release statement's image into sdv-twin/releases under the tag its own sequence gives (statement_tag()), printed and approved
+    like a step. Refused before anything is printed when the state records that tag `pushed`, or records under it another
+    statement, signature or store ID (statement-tag-used): a tag is used once and never moved. A push of the same statement,
+    signature and image on record as `sending` or `unverified` (its docker push or its read-back failed) is taken up again:
+    under the approval the registry's read decides. Then, under the approval: the tag read in the repository,
+    refused when it stands there (statement-tag-taken), unless a push taken up again finds the store ID itself under it, which is
+    recorded `pushed` with nothing sent; the image proved from its save stream: one platform's manifest, linux/<the statement's
+    arch>, no Entrypoint and no Cmd (statement-image-runnable), and its layers holding the statement file's bytes and the
+    statement.sig beside the file (statement-differs), and nothing else; and then as an app's push from the tag on, recorded with the
+    statement's sha256 and the signature's."""
+    n = t.n
+    if not DIGEST.fullmatch(store_id):
+        refuse("push-digest-invalid", "the store ID is sha256: and 64 lower-case hex digits")
+    data, st = read_statement(path)
+    sig = read_signature(path)
+    if t.state.status("ota-repositories") != "created":
+        refuse("push-needs-repository", "the step ota-repositories is not recorded as made and proven (TWIN_ECR=1, then apply "
+               "ota-repositories): there is no sdv-twin/releases to push to")
+    repo, tag, kind = RELEASES_REPOSITORY, statement_tag(st), statement_kind(st)
+    key = "%s:%s" % (repo, tag)
+    sha, sig_sha = hashlib.sha256(data).hexdigest(), hashlib.sha256(sig).hexdigest()
+    record = (t.state.data.get("pushes") or {}).get(key)
+    if key in (t.state.data.get("pushes") or {}):
+        same = (isinstance(record, dict) and record.get("status") != "pushed" and record.get("store_id") == store_id
+                and record.get("statement_sha256") == sha and record.get("signature_sha256") == sig_sha)
+        if not same:
+            refuse("statement-tag-used", "the state records %s as pushed already, or a push of another statement, signature or image "
+                   "under it: a tag is used once and never moved. A newer statement takes a higher sequence, and a rollback is such a "
+                   "statement naming the older image" % key)
+    again = str(record["status"]) if isinstance(record, dict) else None
+    try:
+        prefix = shlex.split(docker)
+    except ValueError:
+        prefix = []
+    if not prefix:
+        refuse("push-docker-invalid", "--docker names no command")
+    ref = "%s/%s:%s" % (n.registry, repo, tag)
+    calls = [c_login_password(), c_image_by_tag(repo, tag)]
+    rd = t.render(Step("push", "-", "a release statement into sdv-twin/releases", lambda t, r: Built(calls), None, kind="other"))
+    facts = {"repository": repo, "tag": tag, "store_id": store_id, "statement_sha256": sha, "signature_sha256": sig_sha, "docker": prefix}
+    digest = render_hash(t, rd, "push", calls, dict(facts, again=again) if again else facts)
+    if not approved(t, "push", "push", digest, approve):
+        say("push: %s:%s, the statement image by its store ID; the statement in it is proved against the file first"
+            % (repo, tag))
+        for what, value in (("repository", repo), ("tag", tag), ("kind", kind), ("sequence", str(st["sequence"])), ("app", st["app"]),
+                            ("image_id", st["image_id"]), ("statement sha256", sha), ("signature sha256", sig_sha), ("store ID", store_id),
+                            ("docker", shlex.join(prefix))):
+            say("  %s: %s" % (what, value))
+        if again:
+            say("  on record: a push of this statement and image that ended `%s`; the registry's read decides: the tag absent, it is "
+                "sent again; the store ID under it, it is recorded as pushed and nothing is sent; another image, it is refused" % again)
+        say("%d call(s) of the CLI (the password goes by a pipe into docker's stdin; docker's save, inspect, tag, login, push and rmi "
+            "are not the CLI's):" % len(calls))
+        show_calls(calls)
+        say("render sha256: %s" % digest)
+        say("to go on, once the owner said yes to this push: twinctl push --statement %s --store-id %s --docker %s --approve push:%s"
+            % (shlex.quote(path), store_id, shlex.quote(docker), digest))
+        note_approval(t, "push", "push", digest, "shown")
+        return EXIT_SHOWN
+    require_operator(t)
+    note_approval(t, "push", "push", digest, "used")
+    got = t.aws.read(c_image_by_tag(repo, tag), "push")
+    details = [d for d in (got or {}).get("imageDetails", []) or [] if isinstance(d, dict)]
+    if again and len(details) == 1 and details[0].get("imageDigest") == store_id:
+        # the push on record put the image after all (its read-back failed, or docker push ended in an error after the upload): the
+        # tag stands with this very image, so it is recorded, and nothing is sent
+        assert isinstance(record, dict)
+        note_statement(t, key, st, sha)
+        record.update(manifest_digest=store_id, status="pushed", at=now())
+        t.state.save()
+        say("push: %s:%s: the store ID stands under the tag already (the push on record as `%s` put it); recorded as pushed, nothing "
+            "sent." % (repo, tag, again))
+        return EXIT_OK
+    if details:
+        refuse("statement-tag-taken", "the repository holds the tag %s already: a tag is used once and never moved (the repository is "
+               "IMMUTABLE). Nothing was tagged or sent, and the approval is not spent" % tag)
+    blobs: Dict[str, bytes] = {}
+    proved, config = proved_config(prefix, store_id, blobs)
+    if config.get("architecture") != st["arch"] or config.get("os") != "linux":
+        refuse("image-not-the-arch", "the statement image is not linux/%s: nothing was tagged or sent" % st["arch"])
+    inner = config.get("config")
+    if isinstance(inner, dict) and (inner.get("Entrypoint") or inner.get("Cmd")):
+        refuse("statement-image-runnable", "the statement image's config names an Entrypoint or a Cmd: a statement travels as an image "
+               "that runs nothing (built FROM scratch with its two files); nothing was tagged or sent")
+    held, held_sig = statement_in_save(blobs, store_id)
+    if held != data:
+        refuse("statement-differs", "the statement in the image is not the statement file's bytes: nothing was tagged or sent")
+    if held_sig != sig:
+        refuse("statement-differs", "the signature in the image is not the %s beside the statement file (another statement's, or "
+               "another signing): nothing was tagged or sent" % SIGNATURE_FILE)
+    if not other_names(prefix, store_id, ref):
+        refuse("push-image-unnamed", "the image the store ID names has no name of its own (docker image inspect gives it none but the "
+               "registry's reference): the tag is removed after the push by `docker rmi`, which would remove the image with it. Give it "
+               "a name first (docker tag <store ID> <a local name>); nothing was tagged or sent")
+    note_statement(t, key, st, sha)
+    return pushed_by_tag(t, prefix, store_id, repo, tag, ref, digest, {"config_digest": proved, "statement_sha256": sha,
+                                                                         "signature_sha256": sig_sha})
+
+
+def note_statement(t: Twin, key: str, st: Dict[str, Any], sha: str) -> None:
+    """The statement's image_id, kind, sequence and sha256 in the state's `statements`, under its push's key, beside the push's
+    record (which keeps its own fields): what `select` reads. Written once the image is proved, before the tag; select
+    takes it only beside a push record `pushed` of the same statement sha256."""
+    t.state.data.setdefault("statements", {})[key] = {"image_id": st["image_id"], "kind": statement_kind(st), "sequence": st["sequence"],
+                                                      "statement_sha256": sha}
+    t.state.save()
+
+
+# --- ecr-config (the image transport): the pulling host's one root-only file
 
 CREDENTIAL_HOST = re.compile(r"[A-Za-z0-9-]{1,63}\.credentials\.iot\.[a-z0-9-]{1,32}\.amazonaws\.com")
 
@@ -7525,10 +7954,221 @@ def write_private(path: Path, data: bytes) -> None:
     os.replace(str(tmp), str(path))
 
 
+_DECIMAL = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+_CODE = re.compile(r"0x[0-9a-fA-F]+|[0-9]+")
+
+
+def cockpit_desired_payload(key: str, value: Optional[str], clear: bool) -> Dict[str, Any]:
+    """The `config` shadow's update for one cockpit key, {"state": {"desired": {KEY: value or null}}}, or a refusal by
+    its name, before anything is printed: a key not in the cockpit table, one of config's own, a report-only key, a value
+    not of the key's kind. An enum takes a decimal or 0x code of its configArray, a bool `true` or `false`, a temperature a
+    decimal on the grid: nothing is rounded. No value is printed in a refusal."""
+    if key in CONFIG_REPORTED_KEYS[:4]:
+        refuse("cockpit-key-is-config", "the key is one of config's own (rate_hz, paths, image_id, scenario): cockpit-desired never "
+               "writes them; nothing was printed or sent")
+    entry = {e.key: e for e in COCKPIT.ENTRIES}.get(key)
+    if entry is None:
+        refuse("cockpit-key-unknown", "the key is not one of the cockpit table's twelve (sdv/aaos/cockpit_table.py): nothing was "
+               "printed or sent")
+    if not entry.settable:
+        refuse("cockpit-not-settable", "the key is report only in the cockpit table (the speed display units, a rear area): nothing "
+               "was printed or sent")
+    if clear:
+        return {"state": {"desired": {key: None}}}
+    text = value or ""
+    got: Any = None
+    if entry.kind == "enum" and _CODE.fullmatch(text):
+        got = int(text, 16) if text.startswith("0x") else int(text, 10)
+    elif entry.kind == "bool" and text in ("true", "false"):
+        got = text == "true"
+    elif entry.kind == "temp" and _DECIMAL.fullmatch(text):
+        exact = decimal.Decimal(text) * 10
+        lo, hi, step = COCKPIT.TEMP_GRID
+        if exact == exact.to_integral_value() and lo <= exact <= hi and (int(exact) - lo) % step == 0:
+            got = int(exact) / 10.0
+    if got is None or not COCKPIT.allowed_value(entry, got):
+        refuse("cockpit-value-refused", "the value is not one the cockpit table lets the key hold (an enum: a decimal or 0x code of its "
+               "configArray; a bool: true or false; a temperature: a decimal on the grid, never rounded): nothing was printed or sent")
+    return {"state": {"desired": {key: got}}}
+
+
+def cmd_cockpit_desired(t: Twin, key: str, value: Optional[str], clear: bool, car: Optional[int], approve: Optional[str]) -> int:
+    """One cockpit key into the `config` shadow's desired state of the twin's thing or fleet car `car`'s, printed and
+    approved like a push; recorded in the state before it is sent; the reply printed through the redactor."""
+    payload = cockpit_desired_payload(key, value, clear)
+    if car is not None and car not in t.n.fleet:
+        refuse("cockpit-car-unknown", "the names file gives no thing for that car (TWIN_FLEET_THING_%d): nothing was printed or sent" % car)
+    made = "thing" if car is None else "fleet-thing-%d" % car
+    if t.state.status(made) != "created":
+        refuse("cockpit-needs-thing", "the step %s is not recorded as made and proven: there is no thing to write the config shadow "
+               "of; nothing was printed or sent" % made)
+    thing = t.n.thing if car is None else t.n.fleet_thing(car)
+    replies = t.state_dir / "replies"
+    body, reply = replies / "cockpit-desired.json", replies / "cockpit-desired-reply.json"
+    call = W("iot-data", "update-thing-shadow", "--thing-name", thing, "--shadow-name", "config", "--cli-binary-format", "raw-in-base64-out",
+             "--payload", "file://" + body.as_posix(), reply.as_posix())
+    rd = t.render(Step(COCKPIT_STEP, "-", "one cockpit key into config's desired state", lambda t, r: Built([call]), None, kind="other"))
+    digest = render_hash(t, rd, COCKPIT_STEP, [call], {"payload": payload, "car": car})
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    if not approved(t, COCKPIT_STEP, COCKPIT_STEP, digest, approve):
+        say("cockpit-desired: one cockpit key into the config shadow's desired state of %s" % ("the twin's thing" if car is None
+                                                                                                    else "fleet car %d's thing" % car))
+        say("  thing: %s" % thing)
+        say("  a first write makes the thing's `config` named shadow when it is not there yet; the teardown of the step %s "
+            "deletes it" % ("shadows" if car is None else "fleet-shadows-%d" % car))
+        say("  payload:")
+        say(text, as_json=True)
+        say("1 call of the CLI (the payload's file is written at the approval):")
+        show_calls([call])
+        say("render sha256: %s" % digest)
+        say("to go on, once the owner said yes to this write: twinctl cockpit-desired --key %s %s%s --approve %s:%s"
+            % (key, "--clear" if clear else "--value " + shlex.quote(value or ""), "" if car is None else " --car %d" % car, COCKPIT_STEP, digest))
+        note_approval(t, COCKPIT_STEP, COCKPIT_STEP, digest, "shown")
+        return EXIT_SHOWN
+    require_operator(t)
+    note_approval(t, COCKPIT_STEP, COCKPIT_STEP, digest, "used")
+    spend(t, COCKPIT_STEP, COCKPIT_STEP, digest)
+    write_atomic(body, (text + "\n").encode("ascii"))
+    record = {"key": key, "value": payload["state"]["desired"][key], "car": car, "status": "sending", "at": now()}
+    t.state.data.setdefault("cockpit_desired", []).append(record)
+    t.state.save()
+    got = t.aws.run(call)
+    if got.rc != 0:
+        record["status"] = "failed"
+        t.state.save()
+        refuse("cockpit-desired-failed", "the shadow's update ended in the service's error %s: the state records it failed" % got.code)
+    record["status"] = "written"
+    t.state.save()
+    say("cockpit-desired: written; the service's reply:")
+    try:
+        answer = reply.read_text(encoding="utf-8")
+    except OSError:
+        answer = "{}"
+    say(answer, as_json=True)
+    return EXIT_OK
+
+
+# --- select: the one image_id a car installs, into the config shadow's desired state
+
+def select_id(image_id: str) -> None:
+    """The ID's form, before anything is read or printed: sha256: and 64 lower-case hex digits (select-id-form). No value is printed."""
+    if not DIGEST.fullmatch(image_id):
+        refuse("select-id-form", "the image ID is not sha256: and 64 lower-case hex digits: nothing was printed or sent")
+
+
+def statements_naming(t: Twin, image_id: str) -> List[Tuple[str, Dict[str, Any]]]:
+    """The statement pushes that name `image_id`: (key, note) for each push into sdv-twin/releases the state records `pushed` whose
+    `statements` note (note_statement()) holds that image_id and the push record's own statement sha256. A push `sending` or
+    `unverified`, one recorded without its note, and the statement image's own digests (its config digest, its store ID) never
+    match: only the statement's image_id does."""
+    pushes = t.state.data.get("pushes") or {}
+    notes = t.state.data.get("statements") or {}
+    out = []
+    for key in sorted(pushes):
+        push, note = pushes[key], notes.get(key)
+        if not key.startswith(RELEASES_REPOSITORY + ":") or not isinstance(push, dict) or not isinstance(note, dict):
+            continue
+        if (push.get("status") == "pushed" and note.get("image_id") == image_id and isinstance(note.get("statement_sha256"), str)
+                and note.get("statement_sha256") == push.get("statement_sha256")):
+            out.append((key, note))
+    return out
+
+
+def newer_statements(t: Twin, image_id: str, named: List[Tuple[str, Dict[str, Any]]]) -> List[str]:
+    """For each kind of the statements naming `image_id`, the line saying a pushed statement of that kind with a higher sequence
+    names another image (statements_naming()'s rule, so a push not `pushed` never counts): ota-lite looks a statement up at its
+    kind's spent sequence + 1 only, so a board past this statement's sequence takes the image only by a newer statement naming it."""
+    notes = t.state.data.get("statements") or {}
+    others = sorted({n["image_id"] for n in notes.values() if isinstance(n, dict) and isinstance(n.get("image_id"), str)
+                     and n["image_id"] != image_id})
+    lines = []
+    for kind in sorted({str(note.get("kind")) for _key, note in named}):
+        mine = [note["sequence"] for _key, note in named if str(note.get("kind")) == kind and type(note.get("sequence")) is int]
+        newer = [note["sequence"] for other in others for _key, note in statements_naming(t, other)
+                 if str(note.get("kind")) == kind and type(note.get("sequence")) is int and mine and note["sequence"] > max(mine)]
+        if newer:
+            lines.append("  a newer %s statement is on record (sequence %d) naming another image: a board past sequence %d takes this "
+                         "image only by a newer statement naming it" % (kind, max(newer), max(mine)))
+    return lines
+
+
+def cmd_select(t: Twin, image_id: str, car: Optional[int], approve: Optional[str]) -> int:
+    """The config shadow's desired image_id of the twin's thing or fleet car `car`'s, cockpit-desired's form: refused unless a
+    pushed statement names the ID (by the state's record of the push, not the registry); printed and approved like a push; the
+    breaker read as armed under the approval; recorded in the state before it is sent; the reply printed through the redactor."""
+    select_id(image_id)
+    if car is not None and car not in t.n.fleet:
+        refuse("select-car-unknown", "the names file gives no thing for that car (TWIN_FLEET_THING_%d): nothing was printed or sent" % car)
+    made = "thing" if car is None else "fleet-thing-%d" % car
+    if t.state.status(made) != "created":
+        refuse("select-needs-thing", "the step %s is not recorded as made and proven: there is no thing to write the config shadow of; "
+               "nothing was printed or sent" % made)
+    named = statements_naming(t, image_id)
+    if not named:
+        refuse("select-unsigned", "no statement push the state records `pushed` in %s names that image ID (a push on record as sending or "
+               "unverified, or recorded without its note, names none): the board would refuse it at the statement. Sign a statement for it, "
+               "build its image (sign_release.py image) and push it (twinctl push --statement) first; nothing was printed or sent"
+               % RELEASES_REPOSITORY)
+    payload = {"state": {"desired": {"image_id": image_id}}}
+    thing = t.n.thing if car is None else t.n.fleet_thing(car)
+    replies = t.state_dir / "replies"
+    body, reply = replies / "select.json", replies / "select-reply.json"
+    call = W("iot-data", "update-thing-shadow", "--thing-name", thing, "--shadow-name", "config", "--cli-binary-format", "raw-in-base64-out",
+             "--payload", "file://" + body.as_posix(), reply.as_posix())
+    rd = t.render(Step(SELECT_STEP, "-", "the image_id a car installs into config's desired state", lambda t, r: Built([call]), None,
+                       kind="other"))
+    digest = render_hash(t, rd, SELECT_STEP, [call], {"payload": payload, "car": car, "statements": [dict(note, key=key) for key, note in named]})
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    if not approved(t, SELECT_STEP, SELECT_STEP, digest, approve):
+        say("select: the image_id the config shadow's desired state names, of %s" % ("the twin's thing" if car is None
+                                                                                          else "fleet car %d's thing" % car))
+        say("  thing: %s" % thing)
+        say("  image_id: %s" % image_id)
+        for key, note in named:
+            say("  statement: %s (%s, sequence %s)" % (key, note.get("kind"), note.get("sequence")))
+        for line in newer_statements(t, image_id, named):
+            say(line)
+        say("  a first write makes the thing's `config` named shadow when it is not there yet; the teardown of the step %s "
+            "deletes it" % ("shadows" if car is None else "fleet-shadows-%d" % car))
+        say("  payload:")
+        say(text, as_json=True)
+        say("1 call of the CLI (the payload's file is written at the approval):")
+        show_calls([call])
+        say("render sha256: %s" % digest)
+        say("to go on, once the owner said yes to this write: twinctl select --image-id %s%s --approve %s:%s"
+            % (image_id, "" if car is None else " --car %d" % car, SELECT_STEP, digest))
+        note_approval(t, SELECT_STEP, SELECT_STEP, digest, "shown")
+        return EXIT_SHOWN
+    require_operator(t)
+    note_approval(t, SELECT_STEP, SELECT_STEP, digest, "used")
+    block = alarms_block(t)
+    if block:
+        refuse("select-breaker-not-armed", block + ": nothing was written, and the approval is not spent")
+    spend(t, SELECT_STEP, SELECT_STEP, digest)
+    write_atomic(body, (text + "\n").encode("ascii"))
+    record = {"image_id": image_id, "car": car, "status": "sending", "at": now()}
+    t.state.data.setdefault("select", []).append(record)
+    t.state.save()
+    got = t.aws.run(call)
+    if got.rc != 0:
+        record["status"] = "failed"
+        t.state.save()
+        refuse("select-failed", "the shadow's update ended in the service's error %s: the state records it failed" % got.code)
+    record["status"] = "written"
+    t.state.save()
+    say("select: written; the service's reply:")
+    try:
+        answer = reply.read_text(encoding="utf-8")
+    except OSError:
+        answer = "{}"
+    say(answer, as_json=True)
+    return EXIT_OK
+
+
 def cmd_ecr_config(t: Twin, out_value: str) -> int:
     """The pulling host's file for sdv/cloud/ecrlogin.py and the updater's --registry-file: the credential endpoint, the role alias,
     the region and the registry host, as JSON, outside every work tree, mode 0600. Nothing of its content is printed: the endpoint's
-    prefix and the registry's account are identifiers (D7: the account id stands in this one file per pulling host)."""
+    prefix and the registry's account are identifiers (the account id stands in this one file per pulling host)."""
     n = t.n
     out = Path(os.path.abspath(os.path.expanduser(out_value)))
     why = REDACT.in_a_work_tree(out)
@@ -7549,7 +8189,7 @@ def cmd_ecr_config(t: Twin, out_value: str) -> int:
     return EXIT_OK
 
 
-# --- branch-scan (gap ab): the one command that runs git
+# --- branch-scan: the one command that runs git
 
 def _git(repo: Path, *args: str) -> bytes:
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
@@ -7604,7 +8244,7 @@ def cmd_branch_scan(state_dir: Path, repo: Path, base: str, rev: str, record: Op
     return EXIT_OK
 
 
-# --- exit-checks (A5)
+# --- exit-checks
 
 def _monitor_prefix() -> str:
     """The excluded branch's prefix, from the stack's own module: it is spelled in no file of this directory."""
@@ -7618,7 +8258,7 @@ def _allowlist() -> Tuple[Set[str], Set[str]]:
 
 
 def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> List[Tuple[str, str, Dict[str, Any]]]:
-    """A5's table: (check, pass | FAIL | not-run, the result as counts and shapes). Read-only."""
+    """The checks' table: (check, pass | FAIL | not-run, the result as counts and shapes). Read-only."""
     n, aws = t.n, t.aws
     out: List[Tuple[str, str, Dict[str, Any]]] = []
 
@@ -7649,7 +8289,7 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
     authorizers = (aws.read(C_AUTHORIZERS) or {}).get("authorizers", []) or []
     add("IoT authorizers", not authorizers, count=len(authorizers))
     domains = (aws.read(C_DOMAINS) or {}).get("domainConfigurations", []) or []
-    # The default endpoints have configurations of their own: A5 (2026-10-16) listed iot:Data-ATS and
+    # The default endpoints have configurations of their own: the listing holds iot:Data-ATS and
     # iot:CredentialProvider in an account with no custom domain. A name with a colon is one no customer can make:
     # CreateDomainConfiguration takes [\w.-]+, while a listing's names are [\w.:-]+ (the API reference). So a custom
     # domain is a listed configuration whose name has no colon; an entry without a name of its own counts as one.
@@ -7692,6 +8332,7 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
     paths, shadow_paths = _allowlist()
     excluded = _monitor_prefix()
     keys: Dict[str, List[str]] = {}
+    others = 0
     for shadow in SHADOWS:
         call = c_shadow_read(t, shadow)
         outfile = Path(call.args[-1])
@@ -7703,14 +8344,16 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
         except (OSError, ValueError, KeyError, TypeError):
             reported = {}
         keys[shadow] = sorted(str(k) for k in reported) if shadow == "vss" else sorted(str(p) for p in reported.get("paths", []) or [])
+        if shadow == "config":
+            others = config_outside(reported)
     everything = keys["vss"] + keys["config"]
     under = sum(1 for k in everything if k.startswith(excluded))
     s11 = (len(keys["vss"]) >= max(1, min_vss_keys) and set(keys["vss"]) <= shadow_paths and set(keys["config"]) <= paths
-           and not under)
+           and not under and not others)
     add("S11: the shadows' keys", s11, vss_keys=len(keys["vss"]), config_paths=len(keys["config"]), least_expected=max(1, min_vss_keys),
         outside_the_allowlist=len(set(keys["vss"]) - shadow_paths) + len(set(keys["config"]) - paths),
-        under_the_excluded_branch=under)
-    # fleet P2: the same row for each car whose fleet-thing-k is on record (a car that left the set keeps its
+        under_the_excluded_branch=under, config_keys_outside_the_cockpit=others)
+    # the same row for each car whose fleet-thing-k is on record (a car that left the set keeps its
     # shadows until their teardown). Its "at least one vss key" part applies once a run of its fleet-active-k is on record since its
     # thing was made; before that, a car with no shadow is no failure, and its allowlist part passes (nothing is there)
     for k in FLEET_CARS:
@@ -7720,7 +8363,7 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
             add("S11: the shadows' keys of fleet car %d" % k, None, why="TWIN_FLEET_THING_%d is not given" % k)
             continue
         car: Dict[str, List[str]] = {}
-        found = 0
+        found, car_others = 0, 0
         for shadow in SHADOWS:
             call = c_shadow_read(t, shadow, k)
             outfile = Path(call.args[-1])
@@ -7733,17 +8376,20 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
             except (OSError, ValueError, KeyError, TypeError):
                 reported = {}
             car[shadow] = sorted(str(x) for x in reported) if shadow == "vss" else sorted(str(p) for p in reported.get("paths", []) or [])
+            if shadow == "config":
+                car_others = config_outside(reported)
         entries = t.state.data["steps"]
         made = entries.get("fleet-thing-%d" % k, {}).get("made")
         ran = (t.state.status("fleet-active-%d" % k) in ("done", STALE) and isinstance(made, str)
                and entries.get("fleet-active-%d" % k, {}).get("ran_on") == made)
         everything = car["vss"] + car["config"]
         under = sum(1 for x in everything if x.startswith(excluded))
-        ok = (set(car["vss"]) <= shadow_paths and set(car["config"]) <= paths and not under
+        ok = (set(car["vss"]) <= shadow_paths and set(car["config"]) <= paths and not under and not car_others
               and (len(car["vss"]) >= max(1, min_vss_keys) or not ran))
         add("S11: the shadows' keys of fleet car %d" % k, ok, named_shadows=found, vss_keys=len(car["vss"]), config_paths=len(car["config"]),
             least_expected=max(1, min_vss_keys) if ran else 0,
-            outside_the_allowlist=len(set(car["vss"]) - shadow_paths) + len(set(car["config"]) - paths), under_the_excluded_branch=under)
+            outside_the_allowlist=len(set(car["vss"]) - shadow_paths) + len(set(car["config"]) - paths), under_the_excluded_branch=under,
+            config_keys_outside_the_cockpit=car_others)
     if athena_paths is None:
         add("S11: Athena's distinct paths", None, why="the session's query result was not given (--athena-paths)")
     else:
@@ -7761,8 +8407,25 @@ def exit_checks(t: Twin, min_vss_keys: int, athena_paths: Optional[Path]) -> Lis
     return out
 
 
+def config_outside(reported: Any) -> int:
+    """S11's cockpit part: how many keys of `config` reported are neither config's own (the rate, the paths, the status
+    record's three) nor one of the twelve cockpit keys or cockpit_link. `cockpit_last`, the connector's clear, is
+    admitted as an object (an empty one too) of settable keys, each one of the six reasons; each other entry counts one,
+    and a cockpit_last that is no object counts one. A count, never a key."""
+    if not isinstance(reported, dict):
+        return 0
+    allowed = set(CONFIG_REPORTED_KEYS) | set(COCKPIT_KEYS) | {COCKPIT_LINK}
+    out = sum(1 for k in reported if str(k) not in allowed and k != COCKPIT_LAST)
+    if COCKPIT_LAST in reported:
+        last = reported[COCKPIT_LAST]
+        if not isinstance(last, dict):
+            return out + 1
+        out += sum(1 for k, v in last.items() if k not in COCKPIT_SETTABLE or not isinstance(v, str) or v not in COCKPIT_REASONS)
+    return out
+
+
 def ecr_exit_checks(t: Twin) -> List[Tuple[str, str, Dict[str, Any]]]:
-    """Phase 6's ECR rows of the exit (ECR's repository policy gives no cross-account or anonymous
+    """The image transport's ECR rows of the exit (ECR's repository policy gives no cross-account or anonymous
     access, and ECR Public holds nothing): read-only, each a count or a shape."""
     n, aws = t.n, t.aws
     out: List[Tuple[str, str, Dict[str, Any]]] = []
@@ -7787,13 +8450,14 @@ def ecr_exit_checks(t: Twin) -> List[Tuple[str, str, Dict[str, Any]]]:
     immutable = sum(1 for x in ours if x.get("imageTagMutability") == "IMMUTABLE")
     aes = sum(1 for x in ours if _policy_of(x, "encryptionConfiguration", "encryptionType") == "AES256")
     add("ECR: the repositories are exactly the expected ones, IMMUTABLE, AES256",
-        names == sorted(n.repositories) and immutable == len(ours) and aes == len(ours), expected=len(n.repositories), listed=len(names),
+        names == sorted(ecr_repositories(n)) and immutable == len(ours) and aes == len(ours),
+        expected=len(ecr_repositories(n)), listed=len(names),
         immutable=immutable, aes256=aes)
     return out
 
 
 def pull_exit_checks(t: Twin) -> List[Tuple[str, str, Dict[str, Any]]]:
-    """Phase 6's pull-identity rows of the exit: the pull role's trust and policy, the alias, the pull policy, each
+    """The image transport's pull-identity rows of the exit: the pull role's trust and policy, the alias, the pull policy, each
     as rendered (their steps' own judges), and the pull certificate carrying the pull policy and no other."""
     n = t.n
     out: List[Tuple[str, str, Dict[str, Any]]] = []
@@ -7904,7 +8568,7 @@ def parser() -> argparse.ArgumentParser:
                                                 "and captures live outside every work tree.")
     ap.add_argument("--state", metavar="DIR", help="the state directory (default: TWIN_STATE)")
     ap.add_argument("--render", metavar="DIR", help="the render directory (default: TWIN_RENDER, else <state>/render)")
-    ap.add_argument("--rehearsal", action="store_true", help="A2's set: the kinds that need no service role, under rehearsal names")
+    ap.add_argument("--rehearsal", action="store_true", help="the rehearsal's set: the kinds that need no service role, under rehearsal names")
     sub = ap.add_subparsers(dest="command", required=True, parser_class=_Parser)
     sub.add_parser("literals")
     sub.add_parser("build-breaker")
@@ -7921,7 +8585,7 @@ def parser() -> argparse.ArgumentParser:
     uc = sub.add_parser("update-code", help="the function's code replaced in place by the zip at TWIN_BREAKER_ZIP")
     uc.add_argument("step", choices=["function"])
     uc.add_argument("--approve", metavar="function-code:HASH")
-    ucf = sub.add_parser("update-config", help="the function's time-out and environment replaced in place by the breaker's set (fleet P2)")
+    ucf = sub.add_parser("update-config", help="the function's time-out and environment replaced in place by the breaker's set")
     ucf.add_argument("step", choices=["function"])
     ucf.add_argument("--approve", metavar="function-config:HASH")
     sub.add_parser("status")
@@ -7942,17 +8606,29 @@ def parser() -> argparse.ArgumentParser:
     ec.add_argument("--capture", metavar="DIR", required=True)
     ec.add_argument("--min-vss-keys", type=int, default=1)
     ec.add_argument("--athena-paths", metavar="FILE")
-    pu = sub.add_parser("push", help="an image into the twin's repository by digest (Phase 6)")
-    pu.add_argument("--app", required=True, choices=list(ECR_APPS))
-    pu.add_argument("--version", required=True, metavar="X.Y.Z")
-    pu.add_argument("--arch", required=True, choices=["arm64"])
+    pu = sub.add_parser("push", help="an image into the twin's repository by digest")
+    pu.add_argument("--app", choices=list(ECR_APPS), help="an app's push: with --version, --arch and --config-digest")
+    pu.add_argument("--version", metavar="X.Y.Z")
+    pu.add_argument("--arch", choices=["arm64"])
     pu.add_argument("--store-id", required=True, metavar="ID")
-    pu.add_argument("--config-digest", required=True, metavar="CFG")
+    pu.add_argument("--config-digest", metavar="CFG")
+    pu.add_argument("--statement", metavar="FILE", help="a release statement's push: its file, as sign_release.py wrote it")
     pu.add_argument("--docker", default="docker", metavar="PREFIX", help="docker's argv prefix, split as a POSIX shell splits words")
     pu.add_argument("--approve", metavar="push:HASH")
-    ecf = sub.add_parser("ecr-config", help="the pulling host's file (Phase 6)")
+    ecf = sub.add_parser("ecr-config", help="the pulling host's file")
     ecf.add_argument("--out", metavar="FILE", required=True)
     sub.add_parser("spend", help="the twin-only budget's spend against the cap, read only")
+    cd = sub.add_parser("cockpit-desired", help="one cockpit key into the config shadow's desired state")
+    cd.add_argument("--key", required=True)
+    what = cd.add_mutually_exclusive_group(required=True)
+    what.add_argument("--value")
+    what.add_argument("--clear", action="store_true")
+    cd.add_argument("--car", type=int, choices=list(FLEET_CARS))
+    cd.add_argument("--approve", metavar="cockpit-desired:HASH")
+    se = sub.add_parser("select", help="the image_id a car installs, into the config shadow's desired state")
+    se.add_argument("--image-id", required=True, metavar="sha256:HEX")
+    se.add_argument("--car", type=int, choices=list(FLEET_CARS))
+    se.add_argument("--approve", metavar="select:HASH")
     return ap
 
 
@@ -7991,6 +8667,16 @@ def run(args: argparse.Namespace) -> int:
         # THE STOP'S FILE COMES FIRST: before the first line below that can refuse, so that no ending of a trip leaves the
         # owner with a refusal and no calls. It never refuses and never raises.
         hand_first(state_value, bool(args.rehearsal))
+    if args.command == "cockpit-desired":
+        cockpit_desired_payload(args.key, args.value, args.clear)          # refused before anything is read or printed
+        if args.rehearsal:
+            refuse("cockpit-desired-rehearsal", "the rehearsal's thing has no config shadow and its teardown deletes only its own: "
+                   "cockpit-desired writes the twin's thing or a fleet car's; nothing was printed or sent")
+    if args.command == "select":
+        select_id(args.image_id)                                            # refused before anything is read or printed
+        if args.rehearsal:
+            refuse("select-rehearsal", "the rehearsal's thing has no config shadow and its teardown deletes only its own: select writes "
+                   "the twin's thing or a fleet car's; nothing was printed or sent")
     if not state_value:
         refuse("state-unset", "no state directory: --state DIR or TWIN_STATE, a directory outside every work tree")
     state_dir = outside(state_value, "state directory")
@@ -8053,11 +8739,15 @@ def run(args: argparse.Namespace) -> int:
         assert capture is not None
         return cmd_exit_checks(t, capture, args.min_vss_keys, Path(args.athena_paths) if args.athena_paths else None)
     if args.command == "push":
-        return cmd_push(t, args.app, args.version, args.arch, args.store_id, args.config_digest, args.docker, args.approve)
+        return cmd_push(t, args.app, args.version, args.arch, args.store_id, args.config_digest, args.docker, args.approve, args.statement)
     if args.command == "ecr-config":
         return cmd_ecr_config(t, args.out)
     if args.command == "spend":
         return cmd_spend(t)
+    if args.command == "cockpit-desired":
+        return cmd_cockpit_desired(t, args.key, args.value, args.clear, args.car, args.approve)
+    if args.command == "select":
+        return cmd_select(t, args.image_id, args.car, args.approve)
     raise _Unreadable("no such command")
 
 
@@ -8071,7 +8761,7 @@ def stop_by_hand(command: str, refusal: str = "") -> None:
             "profile, with the twin's own names:", err=True)
         for line in STOP_BY_HAND:
             say("  " + line, err=True)
-        if HAND_FLEET:                                              # fleet P2: the second line, only with a fleet certificate on record
+        if HAND_FLEET:                                              # the second line, only with a fleet certificate on record
             say("and three calls for each fleet car whose certificate the state records, in the file below", err=True)
         if HAND is not None:
             say("With %s's own values, as far as the names file and the state give them, they are in %s (written before this "

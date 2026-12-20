@@ -1,0 +1,1 @@
+HalPropValue{Property ID: TIRE_PRESSURE_DISPLAY_UNITS(0x11400602), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, Status: AVAILABLE(0x0), Value: PSI(0x71)}

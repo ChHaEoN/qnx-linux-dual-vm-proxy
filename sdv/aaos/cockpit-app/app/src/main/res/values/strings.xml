@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Labels only: every value on the screen comes from the model (CockpitModel.kt). -->
+<resources>
+    <string name="app_name">SDV cockpit</string>
+    <string name="driving">Driving</string>
+    <string name="speed">Speed</string>
+    <string name="gear_selected">Gear selected</string>
+    <string name="gear_current">Current gear</string>
+    <string name="hazard">HAZARD</string>
+    <string name="hazard_no_data">HAZARD: NO DATA</string>
+    <string name="hazard_not_in_table">HAZARD: NOT IN TABLE</string>
+    <string name="settings">Cockpit settings</string>
+    <string name="settings_restored">Settings restored</string>
+    <string name="settings_not_restored">Settings not yet restored</string>
+    <string name="temperature_units">Temperature unit</string>
+    <string name="distance_units">Distance unit</string>
+    <string name="fuel_volume_units">Fuel volume unit</string>
+    <string name="tire_pressure_units">Tire pressure unit</string>
+    <string name="ev_battery_units">EV battery unit</string>
+    <string name="fuel_consumption_units">Fuel consumption</string>
+    <string name="speed_units">Speed unit</string>
+    <string name="temperature_row1_left">Row 1 left set point</string>
+    <string name="temperature_row1_right">Row 1 right set point</string>
+    <string name="open_settings">Change settings</string>
+    <string name="lower">Lower</string>
+    <string name="raise">Raise</string>
+    <string name="write_none">Tap a value to ask the car for it</string>
+    <string name="write_asked">Asked the car; each value shown is the one read back</string>
+    <string name="write_taken">The car took the request; each value shown is the one read back</string>
+    <string name="write_failed">Not written: the car refused the request or is not connected</string>
+    <string name="refused_forbidden">Refused: never written by this app</string>
+    <string name="refused_not_settable">Refused: not settable from this app</string>
+    <string name="refused_wrong_kind">Refused: a value of another kind</string>
+    <string name="refused_not_allowed">Refused: not a value this setting allows</string>
+    <string name="refused_not_finite">Refused: not a number</string>
+    <string name="refused_off_grid">Refused: off the set point grid</string>
+    <string name="refused_no_value">Refused: the set point has not been read yet</string>
+    <string name="refused_no_range">Refused: the car gave no set point range</string>
+    <string name="orin_status">From the Orin</string>
+    <string name="status_image">OTA image</string>
+    <string name="status_scenario">OTA scenario</string>
+    <string name="status_result">OTA result</string>
+    <string name="status_link">Cockpit link (last received)</string>
+    <string name="status_age">Status received</string>
+    <string name="status_age_this">in this session</string>
+    <string name="status_age_earlier">in an earlier session</string>
+    <string name="status_age_unknown">in a session not known</string>
+    <string name="status_age_none">no status received</string>
+</resources>

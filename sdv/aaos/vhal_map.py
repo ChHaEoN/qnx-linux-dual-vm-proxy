@@ -1,9 +1,9 @@
 """vhal_map.py -- the AAOS emulator bridge's map, conversions, command text and meta check (sdv/aaos).
 
 The bridge moves the AAOS emulator's vehicle state from the SDV stack's KUKSA databroker: it reads five VSS paths and
-writes six properties of the emulator's fake VHAL through the reference VHAL's debug `--set` (the bridge
-specification, the project's local design notes, sections 3, 5 and 9; not in this tree). This module is the pure
-half: no process, no clock, no socket. vhal_core.py drives a shell with it.
+writes six properties of the emulator's fake VHAL through the reference VHAL's debug `--set` (the bridge specification
+is in the project's design notes). This module is the pure half: no process, no clock, no socket. vhal_core.py drives a
+shell with it.
 
 THE MAP. Each row has one VSS source; the gear's source feeds two rows.
 
@@ -33,7 +33,7 @@ THE COMMAND TEXT. One shell line per tick:
 with ids in the `0x` form (numeric ids, never names), `-f` for a float and `-i` for an int. A float is written with
 the fewest significant digits that read back as the same binary32, in positional notation (no exponent, so no `+`).
 Every line is checked: no character outside [0-9a-zA-Z._ /;$-] reaches the shell, and the line's one LF ends it. The
-spec's tail marker is `echo __vhb_t <seq> $?`; `?` is outside that set, so the marker here carries no exit status (the
+design's tail marker is `echo __vhb_t <seq> $?`; `?` is outside that set, so the marker here carries no exit status (the
 sink judges each command by its output, not by a status). The bare `echo` before each marker is this code's addition to
 the shell line: it ends a command's output that lacks its last LF, so every marker stands on a line of its own and is
 never swallowed by the text before it (the empty line it leaves is skipped, as every empty line is).
@@ -286,7 +286,7 @@ def tick_marker(seq: int) -> str:
 
 
 def check_shell_text(text: str) -> str:
-    """text, or ValueError when it holds a character outside the spec's set."""
+    """text, or ValueError when it holds a character outside the design's set."""
     if not SHELL_ALLOWED.match(text):
         bad = sorted({ch for ch in text if not SHELL_ALLOWED.match(ch)})
         raise ValueError("characters outside the shell's set: %r" % "".join(bad))

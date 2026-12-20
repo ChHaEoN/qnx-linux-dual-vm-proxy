@@ -4,16 +4,22 @@ The repository keeps project source, pins and build recipes. Third-party
 archives, wheels, images, maps and generated catalogues are fetched or supplied
 at build/run time and are not vendored here; one third-party file is vendored,
 modified, in two versions, each with its own row below (Autoware's diagnostic
-graph, autoware_launch 0.52.0 and 0.53.0). MIT in [LICENSE](../LICENSE) and the
-scope note in [NOTICE](../NOTICE) do not relicense those inputs.
+graph, autoware_launch 0.52.0 and 0.53.0), and Gradle's wrapper, three files,
+is vendored unmodified, with its own row below, and Inter 4.1's outlines are
+vendored, modified, as text and as the cluster's glyph atlases, with their own
+row below. MIT in [LICENSE](../LICENSE) and the scope note in
+[NOTICE](../NOTICE) do not relicense those inputs.
 
 Except for the two vendored diagnostic graph rows below, every licence cell in
 these tables is **to be confirmed**: those rows have not been checked against
 the pinned project's own licence files, its image's component notices or its
-bundled dependencies' licences. No image was pulled or built for this
-inventory. The tables record each input's pin and use. "To be confirmed" is not
-a claim that an input has no licence, or that one licence covers a whole
-container.
+bundled dependencies' licences. The Inter row is the one other exception: its
+cell was checked against the release archive's own licence file. The licence
+cells of the two S-CORE rows and the libacl row were read from the files those
+rows name. No image was pulled or built for this inventory. The tables record
+each input's pin and use.
+"To be confirmed" is not a claim that an input has no licence, or that one
+licence covers a whole container.
 
 ## Catalogues, images and source inputs
 
@@ -37,6 +43,7 @@ container.
 | Amazon Root CA 1 | sha256 in [ca.json](connector/ca.json) | to be confirmed | Fetched at run time for the connector's TLS trust; not vendored. |
 | Autoware `sample-map-planning` (release 1.9.0's map archive) | map-file sha256 in [sample-lanelet-102.json](ctl/scenarios/sample-lanelet-102.json) | to be confirmed | Supplied outside the repo for the Autoware planning simulation; the scenario binds it by hash; no map file vendored. |
 | zenoh (`eclipse/zenoh-bridge-ros2dds`) | Pinned by digest in [images.json](stack/images.json); run by digest with its own entrypoint, never pulled, bundled, deployed or scanned by the stack | to be confirmed | Transport bridge image; no zenoh source, generated code or binary is vendored. |
+| Inter (the typeface) | 4.1, its release archive `Inter-4.1.zip` (sha256 in [inter-outlines.txt](cluster/fonts/inter-outlines.txt)); static TTFs Light, Regular, Medium and SemiBold | SIL Open Font License 1.1, checked against the archive's own LICENSE.txt, which is [cluster/fonts/OFL-Inter.txt](cluster/fonts/OFL-Inter.txt); it declares no Reserved Font Name | Vendored, modified: the outlines of the characters the cluster renderer v2 writes, converted to text at [cluster/fonts/inter-outlines.txt](cluster/fonts/inter-outlines.txt), and rasterised from it into the glyph atlases of [cluster/cl_font_inter.h](cluster/cl_font_inter.h) by [clfont.py](cluster/clfont.py); no font file is vendored. |
 | python-build-standalone | Runtime supplied to the setup harness in the upload bundle | to be confirmed, including its bundled libraries | Python environment unpacked outside the repo; no interpreter vendored. |
 | OpenCV and NumPy for camera-file tests | Pins below; the camera path also uses the host's python3-opencv package | to be confirmed | Installed into the test venv or supplied by the host; no package vendored. |
 | AWS CLI, Docker Engine / containerd, host Python and native C toolchain | Host-provided; Docker's required major is checked by the harness | to be confirmed, per component | Operator/host tools; no executable or SDK vendored. |
@@ -46,8 +53,27 @@ container.
 | Rust toolchain (rustc, cargo, rust-std, clippy, rustfmt) and rustup | 1.100.0, pinned in [rust-toolchain.toml](claimrs/rust-toolchain.toml); rustup-init from static.rust-lang.org | to be confirmed | Host-provided build tool for sdv/claimrs, installed in WSL only; nothing from it is vendored or redistributed. |
 | Android Emulator | Operator-supplied SDK tool | to be confirmed | Emulator host for the AAOS bridge; no executable vendored. |
 | Android SDK Platform-Tools (`adb`) | Operator-supplied SDK tool | to be confirmed | Bridge-to-emulator transport; no executable vendored. |
-| Android Automotive OS system image | Operator-supplied SDK image | to be confirmed, per bundled component | Bridge target on the PC; no image or display material vendored. |
+| Debian's `adb` package and its dependencies, in the adb tool image | 1:34.0.5-12 from the Debian snapshot 20261201T000000Z, pinned in [adb_image.json](aaos/adb_image.json) | to be confirmed, per package | Built into a local arm64 image on the PC for the AAOS bridge's board form; not vendored; the image is not committed. |
+| Android Automotive OS system image | Operator-supplied SDK image (emulator form) or operator-built AOSP image (board form) | to be confirmed, per bundled component | Bridge target on the PC (emulator form) or on a Raspberry Pi 5 (board form); no image or display material vendored. |
+| JDK, and the Android SDK's `platforms;android-35` (with its optional `android.car.jar`) and `build-tools;35.0.0` | Operator-supplied, found through `JAVA_HOME` and `ANDROID_HOME`; compileSdk 35 and build-tools 35.0.0 in [build.gradle.kts](aaos/cockpit-app/app/build.gradle.kts); no JDK version is pinned in the tree | to be confirmed, per component | Host-provided build tools for the cockpit app; the app is compiled against `android.car.jar` (`useLibrary`), which is not packaged into its APK; nothing from them is vendored or redistributed. |
+| Gradle wrapper (`gradlew`, `gradlew.bat`, `gradle-wrapper.jar`) | Gradle 8.14.9; the distribution's sha256 in [gradle-wrapper.properties](aaos/cockpit-app/gradle/wrapper/gradle-wrapper.properties) | Apache-2.0 (the licence header in `gradlew` and `gradlew.bat`) | Vendored, unmodified, as Gradle's wrapper task wrote them, at [aaos/cockpit-app/](aaos/cockpit-app/); the wrapper fetches the pinned Gradle distribution at build time; the distribution is not vendored. |
+| Android Gradle plugin | 8.13.2; it and its dependencies by sha256 in [verification-metadata.xml](aaos/cockpit-app/gradle/verification-metadata.xml) | to be confirmed, per bundled component | Resolved from Google's Maven repository at build time for the cockpit app; not vendored. |
+| Kotlin (Gradle plugin and standard library) | 2.4.21; by sha256 in [verification-metadata.xml](aaos/cockpit-app/gradle/verification-metadata.xml) | to be confirmed | Resolved from Maven Central at build time; the standard library is packaged into the cockpit app's APK, which is not committed. |
+| JUnit | 4.13.2; by sha256 in [verification-metadata.xml](aaos/cockpit-app/gradle/verification-metadata.xml) | to be confirmed | The cockpit app's JVM tests only; resolved at build time; not vendored or packaged. |
+| Hamcrest core | 1.3, JUnit's dependency; by sha256 in [verification-metadata.xml](aaos/cockpit-app/gradle/verification-metadata.xml) | to be confirmed | The cockpit app's JVM tests only; resolved at build time; not vendored or packaged. |
 | Feeder aarch64 wheels | [recorder lock](stack/recorder/requirements.aarch64.lock) and [sim lock](sim/requirements.aarch64.lock) | to be confirmed, per distribution | Supplied outside the repository for the feeder deploy set; no wheel vendored. |
+| kuksa.val.v2 API (`val.proto`, `types.proto`) | kuksa-client 0.6.0's descriptors (its wheel's sha256 in [requirements.lock](bridge/requirements.lock)), written back as [sdv/cpp/proto](cpp/proto/) | Apache-2.0 (the wheel's metadata) | Vendored as written back from the wheel's descriptors, each file under an SPDX header naming Eclipse KUKSA; compiled into the C++ base's kuksa client at build time. |
+| gRPC C++ (with upb and address_sorting) | 1.51.1; Ubuntu's .debs from one snapshot, by sha256 in the C++ build image's SHA256SUMS ([build_image.py](cpp/build_image.py)) | to be confirmed | Linked statically into the C++ base's binaries (sdv/cpp); the .debs are supplied outside the repo and installed only in a local build image; not vendored. |
+| Protocol Buffers C++ runtime | 3.21.12, with protoc; as gRPC's row | to be confirmed | Linked statically into the C++ base's binaries; protoc generates the API's code at build time; not vendored. |
+| Abseil C++ | 20220623.1; as gRPC's row | to be confirmed | Linked statically into the C++ base's binaries; not vendored. |
+| RE2 | 20230301; as gRPC's row | to be confirmed | Linked statically into the C++ base's binaries; not vendored. |
+| c-ares | 1.27.0; as gRPC's row | to be confirmed | Linked statically into the C++ base's binaries (its archive, libcares_static.a); not vendored. |
+| OpenSSL | 3.0.13; the Autoware 2.1.0 image's own (its `autoware2` entry in [images.json](stack/images.json)) | to be confirmed | Linked statically into the C++ base's binaries (gRPC's TLS); not vendored. |
+| zlib | 1.3; the Autoware 2.1.0 image's own | to be confirmed | Linked statically into the C++ base's binaries; not vendored. |
+| Eclipse S-CORE communication (`mw::com`, LoLa) | v0.7.0, commit `e4fba937dbd9882455b42da53c331221581138e2`, the PIN of [build_score.py](score/build_score.py) | Apache-2.0 (its LICENSE and NOTICE) | Linked statically into `libcl_score.so` and `cl-gw` (sdv/score); built in a clone outside the repository; not vendored. |
+| Eclipse S-CORE baselibs | 0.2.21, by communication's own lock file | Apache-2.0 (its LICENSE and NOTICE) | Linked statically into the same two files as communication's dependency; fetched by Bazel at build time; not vendored. |
+| libacl (Ubuntu's `libacl1-dev`) | 2.3.1-1, by baselibs' `acl-deb` rule | LGPL-2.1-or-later (the library, by the package's copyright file) | Linked statically into the Linux builds (amd64, arm64) of the same two files as baselibs' dependency; the QNX build has none; fetched by Bazel at build time; its copyright file and the licence's text go with the binaries; not vendored. |
+| GCC runtime libraries (libstdc++, libgcc) | 12.2.0, of the arm64 toolchain communication's lock file pins | GPL-3.0-or-later WITH GCC-exception-3.1 (the toolchain's COPYING3 and COPYING.RUNTIME) | Linked statically into the arm64 Linux builds of the same two files; the amd64 builds take the host's; fetched by Bazel at build time; not vendored. |
 
 Local project images inherit the base and locked dependencies above. The
 recorder additionally stages the pinned upstream `recorder.py` from

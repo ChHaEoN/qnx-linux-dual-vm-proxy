@@ -1,0 +1,16 @@
+{
+ "imageIds": [
+  {"imageDigest": "sha256:0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978", "imageTag": "rel-0001"},
+  {"imageDigest": "sha256:a0b1c2d3e4f5a6b7a0b1c2d3e4f5a6b7a0b1c2d3e4f5a6b7a0b1c2d3e4f5a6b7", "imageTag": "test-0002"},
+  {"imageDigest": "sha256:c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00", "imageTag": "rel-10003"},
+  {"imageDigest": "sha256:d1d1d1d1e2e2e2e2d1d1d1d1e2e2e2e2d1d1d1d1e2e2e2e2d1d1d1d1e2e2e2e2", "imageTag": "latest"},
+  {"imageDigest": "sha256:d2d2d2d2e3e3e3e3d2d2d2d2e3e3e3e3d2d2d2d2e3e3e3e3d2d2d2d2e3e3e3e3", "imageTag": "rel-12"},
+  {"imageDigest": "sha256:d3d3d3d3e4e4e4e4d3d3d3d3e4e4e4e4d3d3d3d3e4e4e4e4d3d3d3d3e4e4e4e4", "imageTag": "v1.2.3"},
+  {"imageDigest": "sha256:d4d4d4d4e5e5e5e5d4d4d4d4e5e5e5e5d4d4d4d4e5e5e5e5d4d4d4d4e5e5e5e5", "imageTag": "prod-0004"},
+  {"imageDigest": "sha256:d5d5d5d5e6e6e6e6d5d5d5d5e6e6e6e6d5d5d5d5e6e6e6e6d5d5d5d5e6e6e6e6", "imageTag": "rel-0005x"},
+  {"imageDigest": "sha256:d6d6d6d6e7e7e7e7d6d6d6d6e7e7e7e7d6d6d6d6e7e7e7e7d6d6d6d6e7e7e7e7"},
+  {"imageDigest": "sha256:D7D7D7D7E8E8E8E8D7D7D7D7E8E8E8E8D7D7D7D7E8E8E8E8D7D7D7D7E8E8E8E8", "imageTag": "rel-0006"},
+  {"imageDigest": "sha256:e9e9e9e9f0f0f0f0e9e9e9e9f0f0f0f0e9e9e9e9f0f0f0f0e9e9e9e9f0f0f0f0", "imageTag": "rel-0007",
+   "imagePushedAt": "2026-01-01T09:08:07+00:00", "imageSizeInBytes": 31415926}
+ ]
+}

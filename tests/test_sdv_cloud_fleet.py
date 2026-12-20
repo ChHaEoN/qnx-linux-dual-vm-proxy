@@ -1,4 +1,4 @@
-"""Video 3's fleet, the cloud package (fleet P2): twinctl's steps for cars B and C, `update-config function`, and the breaker's set.
+"""The fleet's cloud side: twinctl's steps for cars B and C, `update-config function`, and the breaker's set.
 
 NO AWS CALL IS MADE HERE, AND NO CREDENTIAL IS READ: this file drives tests/test_sdv_cloud.py's rig and its stand-in for the
 CLI (tests/twin_stub_aws.py), with tests/test_sdv_cloud_update_code.py's two update calls and one more, written into each test's
@@ -6,7 +6,7 @@ own directory: `lambda update-function-configuration`, which sets the function's
 the stand-in's other replies are written from memory of the documentation. Every invoke runs sdv/cloud/breaker/breaker.py's
 handler out of the function's zip, so every dry trip and alarm test here is the real code over the set the function names.
 
-THE NUMBERING: car A is the twin's own thing, certificate and policy; car B is 2 and car C is 3 (fleet P1's instances). The
+THE NUMBERING: car A is the twin's own thing, certificate and policy; car B is 2 and car C is 3 (sdv/stack/fleet.py's instances). The
 fixture values are put together when the tests run: things and policies under the rig's prefix, documentation values only.
 
 What is held here
@@ -27,7 +27,7 @@ What is held here
                   certificate no failure only while the breaker's proof stands; with no fleet key, today's lines.
   the rest        restore with no fleet ACTIVE call, restore and go-live refused while the function names what is gone,
                   fleet-still-covered and its waiver on a twin read as cut, the stop's file for one, two and three cars, the
-                  literals, exit-checks' rows per car, plan with the fleet, and one whole life in P4's order.
+                  literals, exit-checks' rows per car, plan with the fleet, and one whole life in the order a fleet is made.
 
 Does not demonstrate: anything in the account (IAM's reading of either role, IoT's three exclusive attachments, a list in the
 breaker role), what the real service answers to `update-function-configuration` or its wait, any timing or cost, or the
@@ -194,8 +194,8 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Rig:
 
 @pytest.fixture(scope="module")
 def ready(tmp_path_factory: pytest.TempPathFactory, made: Rig) -> Rig:
-    """Cars B and C joined, the breaker role remade, the function's configuration updated, the breaker run again on the set:
-    P4's steps 3-6. No fleet certificate is ACTIVE."""
+    """Cars B and C joined, the breaker role remade, the function's configuration updated, the breaker run again on the set.
+    No fleet certificate is ACTIVE."""
     rig = with_fleet(made.copy(tmp_path_factory.mktemp("fleet-ready") / "twin"))
     join(rig, 2)
     join(rig, 3)
@@ -207,7 +207,7 @@ def ready(tmp_path_factory: pytest.TempPathFactory, made: Rig) -> Rig:
 
 @pytest.fixture(scope="module")
 def active(tmp_path_factory: pytest.TempPathFactory, ready: Rig) -> Rig:
-    """`ready` with both fleet certificates made ACTIVE through fleet-active-k: P4's step 8."""
+    """`ready` with both fleet certificates made ACTIVE through fleet-active-k."""
     rig = with_fleet(ready.copy(tmp_path_factory.mktemp("fleet-active") / "twin"))
     rig.go("apply", "fleet-active-2")
     rig.go("apply", "fleet-active-3")
@@ -414,7 +414,7 @@ def test_the_fleet_certificate_is_held_to_the_listing_and_recover_puts_its_id_ba
 
 
 def test_recover_holds_a_fleet_certificate_to_its_cars_thing_once_the_cars_attachments_stand(twin: Rig) -> None:
-    """p2nit#5 (critic c17): with car B's attachments recorded, `recover fleet-certificate-2` puts the id back only when the account
+    """With car B's attachments recorded, `recover fleet-certificate-2` puts the id back only when the account
     shows the certificate attached to car B's thing; detached by hand it is refused, recover-not-decided, and nothing is put back."""
     join(twin, 2)
     cert = cert_of(twin, 2)
@@ -463,6 +463,17 @@ def test_recover_reads_car_cs_thing_while_car_cs_attachments_are_in_any_status_o
     since = len(both.log())
     both.go("recover", "fleet-certificate-3")
     assert cert_of(both, 3) == cert and [e for e in both.log()[since:] if e["argv"][:2] == ["iot", "list-thing-principals-v2"]] != []
+
+
+@pytest.mark.parametrize("status", ["deleted", TW.STALE, None], ids=["deleted", "stale", "no-entry"])
+def test_recover_does_not_read_car_cs_thing_while_car_cs_attachments_are_not_ours(both: Rig, status: Any) -> None:
+    """Car C's attachments record deleted, stale or absent: its thing is not read, and the id goes back on the PEM alone."""
+    cert = cert_of(both, 3)
+    edit_state(both, lambda s: (s["facts"].pop("fleet_certificate_id_3"), s["steps"].pop("fleet-attachments-3") if status is None
+                                else s["steps"]["fleet-attachments-3"].update(status=status)))
+    since = len(both.log())
+    both.go("recover", "fleet-certificate-3")
+    assert cert_of(both, 3) == cert and [e for e in both.log()[since:] if e["argv"][:2] == ["iot", "list-thing-principals-v2"]] == []
 
 
 def test_the_certificates_teardown_needs_it_inactive_and_detached(twin: Rig) -> None:
@@ -621,10 +632,10 @@ def test_a_leave_with_a_code_update_due_is_let_through_on_a_twin_read_as_cut(bot
 
 def test_two_cars_joined_before_update_config_and_a_code_update_due_leave_toward_what_the_function_names(
         twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """fable#2, verify#2 (review S1 for two cars): both cars joined before update-config (P4's step 3: the function names car A alone),
+    """Both cars joined before update-config (the function names car A alone),
     then a code update due on a twin that is NOT read as cut. Car C's leaving moves the set toward what the function names and is let
     through; its other steps go, the function naming none of them; car B's leaving is then the change back, and update-code has its
-    way. Before, every command was refused but `trip`."""
+    way."""
     join(twin, 2)
     join(twin, 3)
     assert twin.account()["rules"][RULE]["ruleDisabled"] is False             # live: no waiver
@@ -781,14 +792,16 @@ def test_a_leave_runs_update_config_on_the_wider_role_and_the_owner_narrows_it_a
 
 
 @pytest.mark.parametrize("sid, drops", [("PolicyTargets", "policy-3"), ("Connection", "client-3"), ("Certificate", "cert-3"),
+                                        ("PolicyTargets", "policy-2"), ("Connection", "client-2"), ("Certificate", "cert-2"),
                                         ("Certificate", "DetachPolicy"), ("Certificate", "DescribeCertificate"),
                                         ("Certificate", "UpdateCertificate"), ("Certificate", "cert-1"), ("Connection", "client-1"),
                                         ("PolicyTargets", "policy-1"), ("Certificate", "apart"), ("Certificate", "cert-3-denied")],
-                         ids=["a-policy-arn", "a-client-arn", "a-certificate-arn", "the-detach-action", "the-describe-action",
-                              "the-update-action", "the-twins-certificate-arn", "the-twins-client-arn", "the-twins-policy-arn",
+                         ids=["a-policy-arn", "a-client-arn", "a-certificate-arn", "car-bs-policy-arn", "car-bs-client-arn",
+                              "car-bs-certificate-arn", "the-detach-action", "the-describe-action", "the-update-action",
+                              "the-twins-certificate-arn", "the-twins-client-arn", "the-twins-policy-arn",
                               "the-actions-and-the-arns-apart", "a-certificate-arn-in-a-deny"])
 def test_a_role_without_one_of_the_sets_arns_is_breaker_role_short(both: Rig, sid: str, drops: str) -> None:
-    """p2nit#3 (critic c13) is the last case: car C's certificate ARN is taken out of the Allow statement and held, with the same
+    """The last case: car C's certificate ARN is taken out of the Allow statement and held, with the same
     three actions, by a Deny statement alone. A Deny statement allows nothing here: an action and ARN that only a Deny statement
     holds are not allowed."""
     both.go("teardown", "fleet-attachments-3")
@@ -796,6 +809,7 @@ def test_a_role_without_one_of_the_sets_arns_is_breaker_role_short(both: Rig, si
     configure(both, expect=1)                                       # nothing to update
     role = tc.ROLES["breaker-role"]
     car_c = {"policy-3": POLICIES[3], "client-3": THINGS[3], "cert-3": cert_of(both, 3), "cert-3-denied": cert_of(both, 3),
+             "policy-2": POLICIES[2], "client-2": THINGS[2], "cert-2": cert_of(both, 2),
              "cert-1": tc.CERT_1, "client-1": client_arn(tc.THING), "policy-1": policy_arn(tc.PREFIX + "-device")}.get(drops, "")
 
     def narrow(a: Dict[str, Any]) -> None:
@@ -838,7 +852,7 @@ SETTLES: List[Any] = [
 @pytest.mark.parametrize("settler", ["status", "update-config", "update-code"])
 def test_a_config_record_is_settled_by_its_own_fields_against_the_recorded_hashes(joined: Rig, settler: str, plants: Dict[str, Any],
                                                                                    reading: str) -> None:
-    """The config rule (review S7, S8), by each settler (review S6): the wait fails, so the record stays `updating`; then the time-out
+    """The config rule, by each settler: the wait fails, so the record stays `updating`; then the time-out
     and environment as read decide against the recorded hashes. `Failed` adds its word and never overrides the fields."""
     twin = joined
     marked = ["function-status", "dry-trip"]
@@ -947,7 +961,7 @@ def operator_policy(state: Path, render: Path) -> Any:
 
 def test_the_configuration_grant_is_rendered_only_with_a_fleet_key_or_its_record_judged_by_value(rig: Rig,
                                                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    """fable#7 (mutant 26): the operator policy of a twin that has made nothing, rendered here with no plan, so that a grant rendered
+    """The operator policy of a twin that has made nothing, rendered here with no plan, so that a grant rendered
     without its key is seen by value and not through the stand-in's refusal of the update's calls that plan would then walk."""
     no_twin_variables(monkeypatch)
 
@@ -958,7 +972,7 @@ def test_the_configuration_grant_is_rendered_only_with_a_fleet_key_or_its_record
     assert CONFIG_ACTION in function_actions() and TW.UPDATE_ACTION not in function_actions()
     monkeypatch.delenv("TWIN_FLEET_THING_2")
     assert CONFIG_ACTION not in function_actions()
-    # p2nit#2 (critic c10): a configuration update `updating`, with no key and nothing settled on record, asks for the grant alone
+    # a configuration update `updating`, with no key and nothing settled on record, asks for the grant alone
     edit_state(rig, lambda s: s["steps"].setdefault("function", {}).update(update={"kind": "config", "from": "0" * 64, "to": "1" * 64,
                                                                                     "render": "2" * 64, "sent": []}))
     assert CONFIG_ACTION in function_actions() and TW.UPDATE_ACTION not in function_actions()
@@ -969,16 +983,16 @@ def test_the_configuration_grant_is_rendered_only_with_a_fleet_key_or_its_record
     assert CONFIG_ACTION in function_actions()
 
 
-# IAM'S QUOTA FOR A ROLE'S INLINE POLICIES, as read on AWS's IAM quotas page ("IAM and AWS STS quotas") on 2026-11-15 for the owner's
-# decision of that day: 10,240 characters for the sum of all inline policies on one role, whitespace not counted,
+# IAM'S QUOTA FOR A ROLE'S INLINE POLICIES, as read on AWS's IAM quotas page ("IAM and AWS STS quotas"):
+# 10,240 characters for the sum of all inline policies on one role, whitespace not counted,
 # and it cannot be raised. The operator role has the one inline policy, which the owner's remake replaces.
 ROLE_INLINE_LIMIT = 10240
 
 
 def test_the_operator_policy_with_every_grant_and_the_longest_names_is_within_iams_inline_limit_for_a_role(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """verify#1, fable#3 (the owner's decision of 2026-11-15): the operator role keeps its one inline policy, as
-    rendered, and this holds the render within IAM's limit for a role, with every key that adds grants given (Phase 6's ECR, pull role
+    """The operator role keeps its one inline policy, as
+    rendered, and this holds the render within IAM's limit for a role, with every key that adds grants given (the image transport's ECR, pull role
     and pull thing, the notice, a fleet key for the configuration update's grant, a code update on record for the code's) and the
     longest prefix the key takes. The other names it is made of are at the longest their keys take too, and the region's name is one
     of 14 characters (its key's form has no bound; no region's name is longer, from memory). No measured size is pinned."""
@@ -1042,7 +1056,7 @@ PRE: List[Any] = [
     ("dry-trip-one-name", lambda rig: payload(rig, lambda r: r["counts"].pop("policies")), "dry-trip-not-covering"),
     ("dry-trip-not-cut", lambda rig: payload(rig, lambda r: r.update(cut=False)), "dry-trip-not-covering"),
     ("dry-trip-cut-a-number", lambda rig: payload(rig, lambda r: r.update(cut=1)), "dry-trip-not-covering"),
-    # p2nit#1 (critic c06): a record of another mode than the trip's, its counts and its cut those of the set, covers nothing
+    # a record of another mode than the trip's, its counts and its cut those of the set, covers nothing
     ("dry-trip-a-status", lambda rig: payload(rig, lambda r: r.update(mode="status")), "dry-trip-not-covering"),
     ("dry-trip-no-mode", lambda rig: payload(rig, lambda r: r.pop("mode")), "dry-trip-not-covering"),
     ("dry-trip-fewer-certificates", lambda rig: payload(rig, lambda r: r["counts"].update(certificates=2)), "dry-trip-not-covering"),
@@ -1053,7 +1067,7 @@ PRE: List[Any] = [
     ("dry-trip-no-record", lambda rig: (rig.state / "replies" / "payload-dry-trip.json").write_text("no record", encoding="utf-8"),
      "dry-trip-not-covering"),
     ("dry-trip-stale", lambda rig: mark(rig, "dry-trip", "stale"), "dry-trip-not-covering"),
-    # verify#14: status's proof holds function-status `done`, and so does the pre (a set change takes it back with the rest)
+    # status's proof holds function-status `done`, and so does the pre (a set change takes it back with the rest)
     ("function-status-stale", lambda rig: mark(rig, "function-status", "stale"), "function-status-not-done"),
 ]
 
@@ -1208,7 +1222,7 @@ def test_a_made_fleet_certificate_outside_the_set_fails_status_when_active(both:
 
 
 def test_a_trip_that_leaves_a_set_cars_certificate_active_fails_its_own_status(live: Rig) -> None:
-    """verify#15: a `twinctl trip` that ends in a function error prints its status before the dry trip's record is taken back; that
+    """a `twinctl trip` that ends in a function error prints its status before the dry trip's record is taken back; that
     status called a set car's ACTIVE certificate "a fleet session". A trip's status is its proof: a set car's certificate still ACTIVE
     after it is the cut that did not reach it, and FAILs there."""
     live.edit(lambda a: a.update(function_faults=[{"op": "update_certificate", "ignored": True, "times": 3}]))
@@ -1225,7 +1239,7 @@ def test_a_trip_that_leaves_a_set_cars_certificate_active_fails_its_own_status(l
 
 @pytest.mark.parametrize("change", ["in-alarm", "actions-disabled", "missing"])
 def test_a_set_cars_active_certificate_fails_status_while_a_breaker_alarm_is_not_armed(live: Rig, change: str) -> None:
-    """verify#15 (an alarm's own invoke that did not cut is not seen by twinctl): status's proof holds what fleet-active-k's pre held
+    """An alarm's own invoke that did not cut is not seen by twinctl: status's proof holds what fleet-active-k's pre held
     first, every breaker alarm there, not in ALARM, with its actions enabled. While one is not, a set car's ACTIVE certificate FAILs."""
     alarm = "%s-bytes" % tc.PREFIX
     live.edit(lambda a: a["alarms"][alarm].update(StateValue="ALARM") if change == "in-alarm" else
@@ -1347,10 +1361,10 @@ def test_the_stops_file_leaves_a_fleet_thing_the_names_file_does_not_give_as_a_c
 @pytest.mark.parametrize("how", ["names-not-the-states", "salt-gone", "state-unreadable"])
 def test_the_stops_file_keeps_each_fleet_cars_calls_with_its_certificate_as_a_slot_when_the_state_is_not_comparable(both: Rig,
                                                                                                                   how: str) -> None:
-    """fable#1, verify#3 (the calls-by-hand rule): where the state's names cannot be compared with the names file's (another TWIN_THING,
+    """The calls-by-hand rule: where the state's names cannot be compared with the names file's (another TWIN_THING,
     the salt gone) or the state cannot be read, the twin's own certificate stays a commented slot with its reason; so does each fleet
     car's, and its three calls stay in the file with the head line, the thing filled from the names file, and the read that finds the
-    id. Before, the fleet's calls were dropped without a word."""
+    id."""
     certs = {k: cert_of(both, k) for k in (2, 3)}
     env: Dict[str, str] = {}
     if how == "names-not-the-states":
@@ -1383,7 +1397,7 @@ def test_trip_is_held_to_the_account_only_and_not_to_a_fleet_key(both: Rig) -> N
 
 
 def test_a_car_whose_steps_are_on_record_stays_in_the_table_without_its_key(both: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """p2nit#6 (critic c18): a car is in the table while its key is given, and whatever the names file says once the state
+    """A car is in the table while its key is given, and whatever the names file says once the state
     records one of its steps. With the six fleet keys taken out, a stop (the one command the binding does not refuse then) still
     lists both cars' steps."""
     for k in TW.FLEET_CARS:
@@ -1454,7 +1468,7 @@ def test_exit_checks_reads_the_shadows_of_each_car_whose_thing_is_on_record(both
     vss = {"state": {"reported": {sorted(TW._allowlist()[1])[0]: 1.0}}}                    # a key of the allowlist
     both.edit(lambda a: a["things"][THINGS[2]]["shadows"].update({"vss": vss}))
     assert rows(both, "c")["S11: the shadows' keys of fleet car 2"]["result"] == "pass"
-    # p2nit#4 (critic c15): a config shadow's path outside the allowlist, and outside the excluded branch, fails the car's row
+    # a config shadow's path outside the allowlist, and outside the excluded branch, fails the car's row
     assert "config" not in both.account()["things"][THINGS[2]]["shadows"]
     both.edit(lambda a: a["things"][THINGS[2]]["shadows"].update({"config": {"state": {"reported": {"paths": ["Vehicle.NotOnTheAllowlist"]}}}}))
     row = rows(both, "c1")["S11: the shadows' keys of fleet car 2"]
@@ -1482,6 +1496,9 @@ def test_exit_checks_reads_the_shadows_of_each_car_whose_thing_is_on_record(both
     both.edit(lambda a: a["things"][THINGS[2]]["shadows"].update({"config": {"state": {"reported": {"paths": under}}}}))
     row = rows(both, "e3")["S11: the shadows' keys of fleet car 2"]
     assert row["result"] == "FAIL" and row["shape"]["under_the_excluded_branch"] == 3, row
+    both.edit(lambda a: a["things"][THINGS[2]]["shadows"].update({"vss": {"state": {"reported": {key: 1 for key in under}}}}))
+    row = rows(both, "e4")["S11: the shadows' keys of fleet car 2"]
+    assert row["result"] == "FAIL" and row["shape"]["under_the_excluded_branch"] == 4, row
 
 
 def test_plan_renders_every_fleet_step_and_update_config_and_holds_the_operator_policy_to_them(both: Rig) -> None:
@@ -1495,7 +1512,7 @@ def test_plan_renders_every_fleet_step_and_update_config_and_holds_the_operator_
     assert {tc.sig(c) for c in uc.sent(both)} - listed == set()
 
 
-# ================================================================================================= one whole life, in P4's order
+# ================================================================================================= one whole life, in the order a fleet is made
 
 def test_one_whole_life_in_p4s_order_then_a_cars_leaving_then_a_whole_teardown_with_no_update_config(
         made: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1553,8 +1570,8 @@ def test_one_whole_life_in_p4s_order_then_a_cars_leaving_then_a_whole_teardown_w
     assert not tc.clean("".join(r.text for r in rig.said))
 
 
-# What CLI 2.35.1 said offline of `lambda update-function-configuration`, given --generate-cli-skeleton output (v3-p2-core's probe,
-# 2026-11-15, made as the breaker update's cli-probe: a made-up function name, documentation values, no credential, the closed
+# What CLI 2.35.1 said offline of `lambda update-function-configuration`, given --generate-cli-skeleton output (a probe
+# with a made-up function name, documentation values, no credential, the closed
 # port): the CLI's own sample reply failing its own validation. Lines end in LF here (the capture's CRLF dropped).
 UPDATE_FUNCTION_CONFIGURATION_SAID = (
     "\n"
@@ -1574,7 +1591,7 @@ UPDATE_FUNCTION_CONFIGURATION_SAID = (
 
 def test_the_real_clis_offline_reading_of_the_configuration_update_is_placed_as_its_own_sample_failing(
         twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The text was captured offline from CLI 2.35.1 (v3-p2-core's probe). The call is update-config's step's own (its Built), with
+    """The text was captured offline from CLI 2.35.1. The call is update-config's step's own (its Built), with
     the function's name made up: the driver places that reading as the sample's, so `plan` reads it `read, sample fails`, and a
     time-out the call gives that is the sample's own figure would be the call's own refusal. The real service's answer is not covered."""
     for k in [k for k in os.environ if k.startswith(("TWIN_", "AWS_")) or k == "STUB_AWS_DIR"]:
@@ -1613,7 +1630,7 @@ def test_a_stop_is_not_refused_by_a_fleet_keys_fault(made: Rig, tmp_path: Path) 
 @pytest.mark.parametrize("key, value", [("TWIN_FLEET_THING_2", "car-zz2"), ("TWIN_FLEET_THING_3", tc.j(tc.PREFIX, "-car c")),
                                         ("TWIN_FLEET_CSR_2", "a\x01path")], ids=["seven-characters", "a-space", "a-control-character"])
 def test_a_stop_is_not_refused_by_a_fleet_key_that_has_not_its_form(made: Rig, tmp_path: Path, key: str, value: str) -> None:
-    """fable#4: a fault between the fleet keys let the stop go, and a fleet key whose value has not its key's form refused it before
+    """a fault between the fleet keys let the stop go, and a fleet key whose value has not its key's form refused it before
     its invoke. The six fleet keys are eased in a stop as STOP_NEEDS_NOT's key is: left out, said by the key, and the invoke goes;
     every other command is refused by the key, as before."""
     rig = made.copy(tmp_path / "stop")
@@ -1627,7 +1644,7 @@ def test_a_stop_is_not_refused_by_a_fleet_key_that_has_not_its_form(made: Rig, t
 
 
 def test_the_readme_and_the_docstring_say_the_fleets_calls_by_hand_and_restores_in_whole_sentences() -> None:
-    """verify#13: three sentences of README and one of the docstring were fragments ("With a fleet car's certificate on record, and
+    """three sentences of README and one of the docstring were fragments ("With a fleet car's certificate on record, and
     three calls for each fleet car ..."). Each is a whole sentence, and no phrase a test holds moved."""
     readme = " ".join((tc.REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8").split())
     doc = " ".join(str(TW.__doc__).split())
@@ -1640,7 +1657,7 @@ def test_the_readme_and_the_docstring_say_the_fleets_calls_by_hand_and_restores_
     assert ("**`restore`** gives the twin's three calls and, with a fleet car's certificate on record, one call for each fleet car of the "
             "set (its policy attached again).") in readme
     assert ("The stop's file holds the four calls and, with a fleet car's certificate on record, three calls for each fleet car.") in readme
-    assert ("With a fleet car's certificate on record (fleet P2), the file also holds three calls for each fleet car, after the four: its "
+    assert ("With a fleet car's certificate on record, the file also holds three calls for each fleet car, after the four: its "
             "certificate INACTIVE, its connection deleted, its own policy detached.") in doc
 
 
@@ -1648,7 +1665,7 @@ DOC_WIDTH = 120                                         # THE COMMANDS' entries 
 
 
 def test_the_docstrings_update_code_and_update_config_entries_are_within_the_width_of_their_neighbours() -> None:
-    """r2c#5's real line (NIT package 10, item 2): twinctl's module docstring, THE COMMANDS, the update-code and the update-config
+    """twinctl's module docstring, THE COMMANDS, the update-code and the update-config
     entries, from the update-code line to the status line, are wrapped to the width of the entries around them."""
     lines = str(TW.__doc__).split("\n")
     apply, start = lines.index(next(x for x in lines if x.startswith("  apply STEP "))), lines.index("  update-code function")
@@ -1661,7 +1678,7 @@ def test_the_docstrings_update_code_and_update_config_entries_are_within_the_wid
 
 
 def test_a_trips_status_says_one_failure_when_the_sets_environment_cannot_be_rendered(both: Rig) -> None:
-    """fable#5: a stop whose fleet things are not taken (car C's key without car B's), with both cars' steps on record: the set's
+    """a stop whose fleet things are not taken (car C's key without car B's), with both cars' steps on record: the set's
     environment cannot be rendered, and the trip's status said so and then printed both comparisons' FAIL lines against nothing. It
     is one failure, said once."""
     del both.extra["TWIN_FLEET_THING_2"]
@@ -1673,13 +1690,13 @@ def test_a_trips_status_says_one_failure_when_the_sets_environment_cannot_be_ren
     assert not [line for line in said if "client ids in the function's environment" in line or "policies in the function's" in line]
 
 
-# ================================================================================================= verify's and the hard review's missing assertions
+# ================================================================================================= further assertions on the set
 
 TEARDOWN = ("fleet-attachments-%d", "fleet-policy-%d", "fleet-certificate-%d", "fleet-thing-%d")
 
 
 def test_the_functions_environment_for_three_cars_names_each_cars_certificate_client_id_and_policy_in_car_order(both: Rig) -> None:
-    """fable#6: the three-car environment held by value, in car order (a set car left out of any of the lists, or the lists crossed)."""
+    """the three-car environment held by value, in car order (a set car left out of any of the lists, or the lists crossed)."""
     assert env_of(both) == {"TWIN_CERTIFICATE_ARNS": ",".join([arn(tc.CERT_1), arn(cert_of(both, 2)), arn(cert_of(both, 3))]),
                             "TWIN_CLIENT_IDS": ",".join([tc.THING, THINGS[2], THINGS[3]]), "TWIN_RULE": RULE,
                             "TWIN_POLICY": ",".join([POLICY, POLICIES[2], POLICIES[3]])}
@@ -1687,7 +1704,7 @@ def test_the_functions_environment_for_three_cars_names_each_cars_certificate_cl
 
 
 def test_the_whole_teardown_with_both_cars_named_needs_no_update_config(both: Rig) -> None:
-    """verify#4, the whole teardown's last resort: a trip, then car C's steps and car B's in reverse while the function names both; car C's
+    """The whole teardown's last resort: a trip, then car C's steps and car B's in reverse while the function names both; car C's
     certificate, deleted under the waiver, is then not found, and the twin still reads as cut."""
     since = len(both.log())
     both.run("trip")
@@ -1699,7 +1716,7 @@ def test_the_whole_teardown_with_both_cars_named_needs_no_update_config(both: Ri
 
 
 def test_the_sets_dry_trip_detaches_each_cars_own_policy_in_the_account(both: Rig) -> None:
-    """verify#5, the breaker's pairs end to end: after a dry trip on the set of three, every certificate of the set is INACTIVE and
+    """The breaker's pairs end to end: after a dry trip on the set of three, every certificate of the set is INACTIVE and
     carries no policy (a pair crossed in the render reads as cut while each car's own policy stays attached)."""
     both.go("apply", "dry-trip")
     certs = both.account()["certs"]
@@ -1711,7 +1728,7 @@ def test_the_sets_dry_trip_detaches_each_cars_own_policy_in_the_account(both: Ri
 
 
 def test_restore_is_refused_while_the_function_names_a_certificate_that_is_not_found(both: Rig) -> None:
-    """verify#6: fleet-named-gone's certificate half (the policy half is tested beside restore)."""
+    """fleet-named-gone's certificate half (the policy half is tested beside restore)."""
     cert = cert_of(both, 3)
     both.edit(lambda a: a["certs"].pop(cert))
     ran = both.run("restore", expect=1)
@@ -1720,9 +1737,9 @@ def test_restore_is_refused_while_the_function_names_a_certificate_that_is_not_f
 
 def test_named_gone_judges_every_certificate_the_environment_names_when_the_state_has_no_id_of_car_a(both: Rig,
                                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    """p2nit#7 (verify#12, fable#8), in this process: no command reaches it. With no certificate_id in the state there is no car A's
+    """In this process: no command reaches it. With no certificate_id in the state there is no car A's
     id to pass over, so each certificate the function's environment names is read, and car C's, not found, refuses fleet-named-gone
-    (the old `or "-"` passed over every ARN, each of which holds a "-")."""
+    (an `or "-"` would pass over every ARN, each of which holds a "-")."""
     cert = cert_of(both, 3)
     edit_state(both, lambda s: s["facts"].pop("certificate_id"))
     both.edit(lambda a: a["certs"].pop(cert))
@@ -1738,7 +1755,7 @@ def test_named_gone_judges_every_certificate_the_environment_names_when_the_stat
 
 
 def test_a_set_change_is_refused_while_a_made_certificate_outside_the_set_reads_active(twin: Rig) -> None:
-    """verify#7: car C's certificate is made and not in the set (its attachments never joined); ACTIVE, it still stands in the way
+    """car C's certificate is made and not in the set (its attachments never joined); ACTIVE, it still stands in the way
     of car B's joining."""
     for step in ("fleet-thing-2", "fleet-certificate-2", "fleet-policy-2", "fleet-thing-3", "fleet-certificate-3"):
         twin.go("apply", step)
@@ -1749,7 +1766,7 @@ def test_a_set_change_is_refused_while_a_made_certificate_outside_the_set_reads_
 
 
 def test_update_config_is_refused_while_a_made_certificate_outside_the_set_reads_active(joined: Rig) -> None:
-    """verify#7: the same standing refusal of update-config, for a made certificate outside the set."""
+    """the same standing refusal of update-config, for a made certificate outside the set."""
     for step in ("fleet-thing-3", "fleet-certificate-3"):
         joined.go("apply", step)
     set_cert(joined, cert_of(joined, 3), "ACTIVE")
@@ -1759,7 +1776,7 @@ def test_update_config_is_refused_while_a_made_certificate_outside_the_set_reads
 
 
 def test_the_stops_file_leaves_a_fleet_thing_given_otherwise_than_bound_as_a_slot(both: Rig) -> None:
-    """verify#8: a fleet thing the names file gives as another (prefixed) name than the state's records were bound to is no call's
+    """a fleet thing the names file gives as another (prefixed) name than the state's records were bound to is no call's
     value: it stays a commented slot, and its name is in no line."""
     renamed = tc.j(tc.PREFIX, "-car-renamed")
     both.extra["TWIN_FLEET_THING_2"] = renamed
@@ -1770,7 +1787,7 @@ def test_the_stops_file_leaves_a_fleet_thing_given_otherwise_than_bound_as_a_slo
 
 
 def test_a_join_on_a_twin_read_as_cut_is_still_refused_code_first(twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """verify#9: the waiver for a twin read as cut is for a leave only."""
+    """the waiver for a twin read as cut is for a leave only."""
     twin.run("trip")
     for step in ("fleet-thing-2", "fleet-certificate-2", "fleet-policy-2"):
         twin.go("apply", step)
@@ -1780,7 +1797,7 @@ def test_a_join_on_a_twin_read_as_cut_is_still_refused_code_first(twin: Rig, mon
 
 
 def test_the_stops_file_leaves_a_fleet_thing_without_the_prefix_as_a_slot_where_the_state_cannot_be_compared(both: Rig) -> None:
-    """verify#11 (v68): with the salt gone the thing is the names file's as it stands; one that does not begin with the prefix is
+    """With the salt gone the thing is the names file's as it stands; one that does not begin with the prefix is
     still no call's value (the commented slot says so)."""
     (both.state / "salt").unlink()
     both.extra["TWIN_FLEET_THING_2"] = "elsewhere-car-b"
@@ -1791,7 +1808,7 @@ def test_the_stops_file_leaves_a_fleet_thing_without_the_prefix_as_a_slot_where_
 
 
 def test_a_twin_whose_environment_names_something_that_is_no_certificate_arn_is_not_read_as_cut(both: Rig) -> None:
-    """verify#11 (v12): the rule disabled and every named certificate INACTIVE, but one entry of the environment is no ARN: not cut."""
+    """The rule disabled and every named certificate INACTIVE, but one entry of the environment is no ARN: not cut."""
     both.run("trip")
     both.go("teardown", "fleet-attachments-3")
     listed = env_of(both)["TWIN_CERTIFICATE_ARNS"] + ",not-a-certificate-arn"
@@ -1802,7 +1819,7 @@ def test_a_twin_whose_environment_names_something_that_is_no_certificate_arn_is_
 
 
 def test_restore_after_car_c_left_the_set_attaches_for_car_b_alone(both: Rig) -> None:
-    """verify#11 (v44): restore attaches the policy of each car of the SET, not of each car the table has a certificate for."""
+    """Restore attaches the policy of each car of the SET, not of each car the table has a certificate for."""
     both.go("teardown", "fleet-attachments-3")
     ran = both.run("restore", expect=0)
     runs = [line for line in ran.out.split("\n") if line.startswith("  run: ")]
@@ -1812,14 +1829,14 @@ def test_restore_after_car_c_left_the_set_attaches_for_car_b_alone(both: Rig) ->
 
 
 def test_a_go_live_after_a_trip_says_the_restores_fleet_sentence(both: Rig) -> None:
-    """verify#11 (v37): the go-live refused on a recorded-not-live twin names the restore, and its call for each fleet car."""
+    """The go-live refused on a recorded-not-live twin names the restore, and its call for each fleet car."""
     both.run("trip")
     ran = both.go("apply", "go-live-rule", expect=1)
     assert "and one call for each fleet car of the set" in ran.err and "`twinctl restore`" in ran.err
 
 
 def test_plan_holds_each_fleet_cars_delete_connection_and_shadow_reads_among_the_calls_outside_the_table(both: Rig) -> None:
-    """verify#11 (v39): the calls no step owns, as plan lists them, hold car k's delete-connection and its get-thing-shadow reads."""
+    """The calls no step owns, as plan lists them, hold car k's delete-connection and its get-thing-shadow reads."""
     both.run("plan", expect=0)
     other = json.loads((both.render / "plan.json").read_text(encoding="utf-8"))["other"]
     for k in (2, 3):
@@ -1828,7 +1845,7 @@ def test_plan_holds_each_fleet_cars_delete_connection_and_shadow_reads_among_the
 
 
 def test_a_certificate_still_on_its_thing_is_not_torn_down(twin: Rig) -> None:
-    """verify#11 (v59): a fleet certificate that is INACTIVE and has no policy, but is still on its thing, is not deleted."""
+    """A fleet certificate that is INACTIVE and has no policy, but is still on its thing, is not deleted."""
     join(twin, 2)
     twin.go("teardown", "fleet-attachments-2")
     twin.go("teardown", "fleet-policy-2")

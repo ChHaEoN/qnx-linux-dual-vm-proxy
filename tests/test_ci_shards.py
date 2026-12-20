@@ -4,6 +4,9 @@ The hosted run's pytest is split over six jobs by a list planned from a private 
 no seconds in it); a last job checks that every collected test ran in exactly one shard and runs the twin gate on the
 merged report. A wrong split would drop tests from CI without a red line, so the splitter, the selection, the merge check
 and the workflow's wiring each have tests here. Every duration below is invented.
+
+Does not demonstrate: a hosted run (no GitHub call is made here: the workflow is read as text), that the planned shards
+take equal time on a hosted runner (the balance is not tested), or that any test passed.
 """
 import json
 import os
@@ -147,6 +150,20 @@ def test_plan_command_writes_the_list_and_prints_counts_but_no_seconds(tmp_path)
     assert re.search(r"^shard 2: 2 file\(s\), 2 test\(s\)$", r.stdout, re.M), r.stdout
 
 
+def test_plan_command_counts_the_files_of_a_shard_that_holds_a_split_file_s_ids_once(tmp_path):
+    # test_a.py is over the share and split by test: shard 1 takes two of its ids (one file), shard 2 the third and b
+    durations = {"tests/test_a.py::t1": 10.0, "tests/test_a.py::t2": 10.0, "tests/test_a.py::t3": 10.0, "tests/test_b.py::t": 1.0}
+    src = tmp_path / "durations.json"
+    src.write_text(json.dumps(durations), encoding="utf-8")
+    out = tmp_path / "shards.txt"
+    r = tool("plan", src, out, "--shards", 2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert out.read_text(encoding="utf-8") == shard_text(["tests/test_a.py::t1", "tests/test_a.py::t3"],
+                                                         ["tests/test_a.py::t2", "tests/test_b.py"])
+    assert re.search(r"^shard 1: 1 file\(s\), 2 test\(s\)$", r.stdout, re.M), r.stdout
+    assert re.search(r"^shard 2: 2 file\(s\), 2 test\(s\)$", r.stdout, re.M), r.stdout
+
+
 def test_plan_command_refuses_a_file_it_cannot_read(tmp_path):
     src = tmp_path / "durations.json"
     src.write_text("{not json", encoding="utf-8")
@@ -262,6 +279,13 @@ def test_collected_ids_reads_pytest_s_quiet_collection_and_stops_at_its_first_se
     assert S.collected_ids(text) == ["tests/test_a.py::t1", "tests/test_a.py::t2[a b]", "tests/test_b.py::TestK::t"]
 
 
+def test_collected_ids_reads_a_collection_written_with_crlf_the_same():
+    text = ("tests/test_a.py::t1\ntests/test_a.py::t2[a b]\ntests/test_b.py::TestK::t\n\n3 tests collected in 0.01s\n"
+            "=============================== warnings summary ===============================\ntests/test_z.py::t\n")
+    assert S.collected_ids(text.replace("\n", "\r\n")) == S.collected_ids(text) == [
+        "tests/test_a.py::t1", "tests/test_a.py::t2[a b]", "tests/test_b.py::TestK::t"]
+
+
 def test_collected_ids_skips_an_indented_line_even_when_it_reads_as_an_id():
     # pytest indents what it prints under an id (a warning's location, a traceback); none of it is a collected test
     text = "tests/test_a.py::t1\n  tests/test_a.py::t_quoted\n\ttests/test_b.py::t_tab\ntests/test_b.py::t\n"
@@ -370,6 +394,24 @@ def test_check_names_a_shard_whose_report_is_missing_and_a_report_of_no_shard():
     assert "no report: shard 2 of 3" in problems
     assert "extra report: shard 4 is not one of 3" in problems
     assert "missing: tests/test_b.py::t ran in no shard" in problems
+
+
+def test_check_names_the_last_shard_s_report_when_it_is_the_one_missing():
+    j = good_junits()
+    del j[3]
+    problems = S.check(CHECK_LISTED, CHECK_COLLECTED, j)
+    assert "no report: shard 3 of 3" in problems
+    # and when the last shard held no test, its missing report is the only problem named
+    collected = [c for c in CHECK_COLLECTED if not c.startswith("tests/sub/")]
+    assert S.check(CHECK_LISTED, collected, j) == ["no report: shard 3 of 3"]
+
+
+def test_check_counts_every_collected_id_of_one_junit_key_as_ran_by_its_case():
+    # tests/test_a.py::TestK::t and tests/test_a/TestK.py::t are both (tests.test_a.TestK, t) in a junit report: the
+    # report cannot tell them apart, so its one case counts for both rather than naming the second missing
+    collected = ["tests/test_a.py::TestK::t", "tests/test_a/TestK.py::t"]
+    assert S.junit_key(collected[0]) == S.junit_key(collected[1])
+    assert S.check([["tests/test_a.py"], []], collected, {1: junit(("tests.test_a.TestK", "t", "passed")), 2: junit()}) == []
 
 
 def test_check_refuses_an_empty_collection():
@@ -741,14 +783,16 @@ LINT_STEPS = r"""      # The rule selection and its rationale are in pyproject.t
         # separately so mypy reaches all of them without a duplicate module.
         run: |
           set -euo pipefail
-          mypy --no-incremental --exclude '^sdv/(connector|rosvss|carlaif|carla10)/build_image\.py$' \
+          mypy --no-incremental --exclude '^sdv/(connector|rosvss|carlaif|carla10|cpp)/build_image\.py$' \
             scripts/ci scripts/aws scripts/twin tests \
             sdv/connector sdv/cloud sdv/ota sdv/carla sdv/feeder sdv/ctl sdv/lane sdv/aaos \
             sdv/rosvss sdv/steershim sdv/drill sdv/carlaif sdv/cluster sdv/carla10 \
+            sdv/display sdv/cpp sdv/score sdv/mappack \
             sdv/arm64/awscan.py sdv/sim/carla010_iso.py sdv/sim/carla10_iso.py
           for f in sdv/connector/build_image.py sdv/rosvss/build_image.py sdv/carlaif/build_image.py sdv/carla10/build_image.py; do
             mypy --no-incremental "$f"
           done
+          mypy --no-incremental sdv/cpp/build_image.py
 
 """
 VSS_STEPS = r"""      - name: Read the VSS archive pin
@@ -813,6 +857,14 @@ def test_the_workflow_keeps_its_header_claims_and_stays_ascii_with_lf():
                   "# no timing claim attaches to that boot."):
         assert claim in text
     assert "--durations" not in text
+
+
+def test_the_workflow_keeps_its_triggers_and_its_read_only_permissions():
+    # every push and every pull request runs it, and its token can read the repository and do nothing else
+    text = TOOLING.read_text(encoding="utf-8")
+    assert "\n\non:\n  push:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n" in text
+    assert len(re.findall(r"^on:", text, re.M)) == 1 and text.count("permissions:") == 1     # no job widens its token
+    assert "timeout-minutes" not in text
 
 
 def test_the_tool_and_the_list_are_lf_only():

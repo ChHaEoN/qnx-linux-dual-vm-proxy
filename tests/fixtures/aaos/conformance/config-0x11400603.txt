@@ -1,0 +1,3 @@
+Property:EV_BATTERY_DISPLAY_UNITS(0x11400603), group:SYSTEM(0x10000000), areaType:GLOBAL(0x1000000), valueType:INT32(0x400000),
+    access:READ_WRITE(0x3), changeMode:ON_CHANGE(0x1), configArray:[96, 100, 101], minSampleRateHz:0.000000, maxSampleRateHz:0.000000
+        areaId:GLOBAL(0x0), access:READ_WRITE(0x3), f min:0.000000, f max:0.000000, i min:0, i max:0, i64 min:0, i64 max:0

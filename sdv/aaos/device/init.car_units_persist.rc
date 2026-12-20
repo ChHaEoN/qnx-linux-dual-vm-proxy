@@ -1,0 +1,22 @@
+# car_units_persist: restore the saved display units after each boot, then save them on change
+# (car_units_persist.sh beside this file, installed as /vendor/bin/car_units_persist.sh).
+#
+# This file is NOT installed on the Pi 5's vendor image: the OTA launcher is the only launcher there and runs the
+# vendor copy of the script itself. It is kept as the form the AVD rehearsal (-writable-system) installs under
+# /vendor/etc/init, and as the source of record should that choice change. Never install it beside the OTA launcher:
+# two instances would poll and save one units.txt.
+# A disabled oneshot started on sys.boot_completed=1. Root, for the car_service set; seclabel u:r:shell:s0 relies on
+# androidboot.selinux=permissive (a limit, not a policy). The AVD read its units and the marker with SELinux enforcing,
+# from the su domain (u:r:su:s0), not from this one. Whether the shell domain may setprop vendor.sdv.units_restored or
+# write /data/vendor/car_units under enforcing was not read: the AVD rehearsal needs the AVD started permissive (or this
+# seclabel changed for the rehearsal).
+
+service car_units_persist /system/bin/sh /vendor/bin/car_units_persist.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:shell:s0
+
+on property:sys.boot_completed=1
+    start car_units_persist

@@ -1,5 +1,4 @@
-"""Instrument cluster renderer: the portable renderer (sdv/cluster; the cluster specification, the project's local design notes,
-sections 3.4, 3.5, 4.2, 4.4 and 6.1, with its tests in 6.2; not in this tree).
+"""Instrument cluster renderer: the portable renderer (sdv/cluster).
 
 What is tested, and how:
 
@@ -36,7 +35,7 @@ What is tested, and how:
   interpolates within 2 of the true value everywhere and exactly at whole degrees.
 - The glyph table: sdv/cluster/cl_glyphs.h holds the letters the cluster draws (P R N D, km/h, NO DATA, SIM), each
   7 rows of 5 cells drawn as text in the source.
-- The build: gcc with the specification's flags (-std=c99 -Wall -Wextra -ffp-contract=off, -lm) and -Werror -Wpedantic,
+- The build: gcc with the design's flags (-std=c99 -Wall -Wextra -ffp-contract=off, -lm) and -Werror -Wpedantic,
   at -O0, at -O2, and at -O1 under -fsanitize=address,undefined -fno-sanitize-recover=all where gcc links and runs it
   (skipped where it does not), into pytest's temporary directory; every test of the driver runs on all three. Integer
   arithmetic only (no float in the source, and on x86_64 or aarch64 it builds with -mgeneral-regs-only); C99's standard
@@ -45,8 +44,8 @@ What is tested, and how:
   (the tree's identifier scan reads every file under tests/ as UTF-8) and a NUL byte (so git takes it as binary); every
   text file is ASCII with LF only.
 
-Nothing here is a result: the states are simulated vehicle values a datagram can carry, and every number is the
-specification's or a design value of sdv/cluster.
+Nothing here is a result: the states are simulated vehicle values a datagram can carry, and every number is a
+design value of sdv/cluster.
 
 What this does NOT show: that a display shows these pixels (the stand-in does not drive a display), the channel order
 of SCREEN_FORMAT_RGBX8888 on the board, the feed step that makes stale and NO DATA states from a stream, anything
@@ -450,7 +449,7 @@ def test_the_palette_avoids_printable_ascii_and_utf8_lead_bytes():
 
 # ============================================================ the C build
 
-CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the specification's
+CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the design's
 STRICT = ("-Werror", "-Wpedantic")
 
 # The driver: one command per stdin line, one reply line each. A state is 19 integers: mode, present[6], fresh[6], then
@@ -710,6 +709,7 @@ static void command(void)
 		for (i = 0; i < 8; i++)
 			if (i % 4 != 3)
 				p[i] = 0xFF000000u | (uint32_t)(0x10 * i + 1) << 16 | (uint32_t)(0x10 * i + 2) << 8 | (uint32_t)(0x10 * i + 3);
+		p[3] = p[7] = 0x11223344u;	/* padding words the swap would change */
 		cl_canvas_swap_rb(&c);
 		for (i = 0; i < 8; i++)
 			printf(i ? " %08" PRIx32 : "%08" PRIx32, p[i]);
@@ -1234,6 +1234,20 @@ def test_each_digit_is_its_seven_segment_form_in_the_speed_and_the_readout(drive
     assert [c == CYAN for c in got[7:]] == want, (d, [hex(c) for c in got[7:]])
 
 
+@pytest.mark.parametrize("d", range(10))
+def test_each_digit_is_its_seven_segment_form_in_the_tens_and_the_hundreds_places(driver, d):
+    """The tens places (the speed's box at x 149, the readout's at x 162) light exactly d's segments at 1d0 km/h, and
+    the hundreds places (x 121 and x 153) exactly those of d at d00 km/h for d 1..3, so no place draws a digit as a
+    shape it is not."""
+    cases = [(100 + 10 * d, 149, 162)] + ([(100 * d, 121, 153)] if 1 <= d <= 3 else [])
+    want = [bool(SEVEN[d] >> i & 1) for i in range(7)]
+    for kmh, big_x, small_x in cases:
+        st = replace(SET_ST, speed_kmh10=10 * kmh, needle_kmh10=0, ctl_kmh10=10 * kmh)
+        got = probe(driver, st, _segment_pixels(big_x, 24, 22, 42, 5) + _segment_pixels(small_x, 83, 7, 12, 2))
+        assert [c == WHITE for c in got[:7]] == want, (d, kmh, [hex(c) for c in got[:7]])
+        assert [c == CYAN for c in got[7:]] == want, (d, kmh, [hex(c) for c in got[7:]])
+
+
 def test_the_bars_are_signed_steering_positive_left_and_acceleration_positive_forward(driver):
     """At 1920 x 1080 (6 px a unit, the design box from row 180): the steering bar's zero is x 260 on row 70, the
     acceleration bar's zero is row 68 on x 303; each fills from its zero, 27 and 35 units at full scale."""
@@ -1251,6 +1265,18 @@ def test_the_bars_are_signed_steering_positive_left_and_acceleration_positive_fo
     assert crc(driver, edge) == crc(driver, replace(edge, steer_d10=1500, ax_cms2=2600))
     assert crc(driver, replace(edge, steer_d10=-900, ax_cms2=-2000)) == crc(driver, replace(edge, steer_d10=-1500,
                                                                                           ax_cms2=-2600))
+
+
+def test_the_bars_fill_27_and_35_units_at_the_display_range_s_edges(driver):
+    """At 1920 x 1080 (6 px a unit, the design box from row 180), on row 70 and on column 303: at +-900 the steering
+    bar ends 27 units from its zero (x 233 and x 287), and at +-2000 the acceleration bar 35 units (rows 33 and 103)."""
+    row, col = 180 + 70 * 6, 303 * 6
+    pos = replace(MOVING_ST, steer_d10=900, ax_cms2=2000)
+    assert probe(driver, pos, [(233 * 6, row), (col, 180 + 33 * 6)]) == [WHITE, WHITE]
+    assert WHITE not in probe(driver, pos, [(233 * 6 - 1, row), (col, 180 + 33 * 6 - 1)])
+    neg = replace(MOVING_ST, steer_d10=-900, ax_cms2=-2000)
+    assert probe(driver, neg, [(287 * 6 - 1, row), (col, 180 + 103 * 6 - 1)]) == [WHITE, WHITE]
+    assert WHITE not in probe(driver, neg, [(287 * 6, row), (col, 180 + 103 * 6)])
 
 
 @pytest.mark.parametrize("kmh10", [0, 200, 540, 1000, 1500, 2000, 2800, 3000])
@@ -1377,7 +1403,7 @@ def test_the_channel_swap_exchanges_red_and_blue_and_leaves_the_padding(driver):
     want = []
     for i in range(8):
         if i % 4 == 3:
-            want.append("%08x" % 0xA5A5A5A5)
+            want.append("%08x" % 0x11223344)
         else:
             want.append("ff%02x%02x%02x" % (0x10 * i + 3, 0x10 * i + 2, 0x10 * i + 1))
     assert got == want

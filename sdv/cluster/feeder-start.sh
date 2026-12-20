@@ -10,11 +10,15 @@
 # leading zero), a CPU named twice, or core 0, 1, 2 or 4 (on the board cores 0-2 are QEMU's and core 4 the probe's).
 # The addresses come from the environment, so none is written here; a refusal names the variable, never an address, and
 # starts nothing. The feeder runs from this file's directory, the deploy set (deployset.py).
+#
+# THE LOCK. One feeder sends at a time: this script and sdv/score/score-start.sh take the same lock,
+# $HOME/.sdv-feeder.lock, and the second is refused. feed.py holds it as long as it runs. The file is never deleted.
 set -eu
 fail() {
 	echo "feeder-start: $*" >&2
 	exit 2
 }
+[ -n "${HOME:-}" ] || fail "HOME is unset: the lock's directory"
 [ -n "${FEED_VENV:-}" ] || fail "FEED_VENV is unset: the feeder's venv"
 [ -n "${FEED_BIND:-}" ] || fail "FEED_BIND is unset: the Orin's link address"
 [ -n "${FEED_TO:-}" ] || fail "FEED_TO is unset: the Pi's address"
@@ -37,4 +41,6 @@ for cpu in $(echo "$SDV_CONTAINER_CPUSET" | tr , ' '); do
 	seen="$seen$cpu,"
 done
 here=$(cd "$(dirname "$0")" && pwd -P)
+exec 9>>"$HOME/.sdv-feeder.lock"
+flock -n 9 || fail "another feeder holds the lock"
 exec taskset -c "$SDV_CONTAINER_CPUSET" "$FEED_VENV/bin/python" -I -B "$here/feed.py" broker --bind "$FEED_BIND" --to "$FEED_TO" "$@"

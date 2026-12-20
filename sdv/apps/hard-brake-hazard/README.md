@@ -9,6 +9,7 @@ hard and off again when the braking eases, and publishes its heartbeat.
 |---|---|
 | `hazard.py` | The pure core: the deceleration along the direction of travel, the decision with its hysteresis, the lifecycle state, the AppState record, the Monitor display. Standard library only; every design value with its reason. |
 | `app.py` | The container's entry point: kuksa-client I/O around the core (two kuksa.val.v2 subscriptions, the heartbeat publication, the actuation) and the JSON-lines log. |
+| `hazard_v2.py` | v2 (2.0.0): `hazard.py` edited on a copy in two whole lines, `APP_VERSION` to 2.0.0 and `DECEL_ON_MPS2` 4.0 to 3.5, so a moderate stop switches the lights on; `hazard.py` itself stays v1. No image of v2 is built here; `sdv/drill/build_drill.py` builds its release image. |
 | `appstate.schema.json` | The AppState record's schema, version 1, the design's file unchanged. |
 | `Dockerfile`, `requirements.lock` | The image: the pinned Python base by digest, kuksa-client and its resolution by exact version and hash. |
 | `requirements.aarch64.lock` | The lock's arm64 twin (SDV Phase 3 WP0), staged as the context's `requirements.lock` by `sdv/stack/stack.py`'s `build_local_arm64`; the amd64 build still uses this directory as its context. |
@@ -47,6 +48,10 @@ catalogue; the records against the schema; the write set; the Monitor independen
 variants that leak a verdict or its freshness and must fail it; and the shell (`app.py`, with
 stand-ins for kuksa-client) under a burst of Monitor updates while an actuation holds the shared
 lock.
+
+`tests/test_sdv_hazard_v2.py`: v2's edit, its decision at the moved edge, and the PC replay
+`tests/fixtures/ota5-replay/` (sigsim's seed-1 drive with its hard brake made a 3.75 m/s^2 stop),
+under which v1 leaves the hazard lights off and v2 switches them on.
 
 ## What this does not demonstrate
 

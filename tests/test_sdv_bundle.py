@@ -43,6 +43,15 @@ reads the real images.json or python-aarch64.json):
 - --docker 'sudo -n docker' reaches every docker argv of build, verify --loaded and verify-upstream; without it none
   goes through sudo.
 - Each command prints one JSON line of selected fields, never a raw inspect.
+- One extra recording by flag: with no --extra-recording, bundle.json and every member bundle.py writes are the
+  base's byte for byte, with and without --connector (pinned digests, mtimes and built_utc fixed; the values that follow
+  the fake docker's tar held to the files instead), even with another recording under --recordings; build
+  --extra-recording NAME (with and without --connector, repeatable, in the order given) adds rec-NAME.tar after the four, a
+  sigsim line marked hazard_window "none" taken, and verify takes it with and without the flag; build refuses a name not
+  under --recordings, a log or line whose sha256 differs, a DBC not the generation's, one of the four, a name given twice,
+  a name that is not one directory and a name over 100 characters, each before writing, and a build failing after the
+  extra member was written leaves nothing; verify refuses the flag with no listing, the member's log not its line's, its
+  DBC not the generation's, its bytes changed, its file on disk unlisted and another role.
 - The real python-aarch64.json: release, asset, version, the release's URLs, sha256, bytes, upload name; when
   ~/sdv-bundle-src holds the downloaded sums (SDV_BUNDLE_SRC), the pin is the published line for the asset and the
   sums file is the one pinned. The real images.json gives the three arm64 pins and the bridge's three labels.
@@ -96,6 +105,7 @@ SYN_COMMIT = "c0ffee" + "1" * 34
 DBC = b'VERSION ""\n\nBO_ 256 SliceDynamics: 8 SIGSRC\n SG_ LongVel : 0|16@1- (0.01,0) [-327.68|327.67] "m/s" VSSRX\n'
 CONTRACT = b"# a synthetic generated contract\nCATALOG_DIGEST = 0x12345678\n"
 CATALOG = "0x12345678"
+VSS_IDS = b"Vehicle.Speed: 1\n"          # the generation's catalogue id file: the connector pin's catalogue label is its sha256
 ASSET = "cpython-3.12.99+20990101-aarch64-unknown-linux-gnu-install_only.tar.gz"
 UPLOAD = "cpython-3.12-aarch64-install_only.tar.gz"
 RAW_MARK = "raw-inspect-field-never-printed"
@@ -290,7 +300,7 @@ def kit(tmp_path, monkeypatch):
     gen = root / "gen"
     gen.mkdir()
     outputs = {}
-    for name, data in (("vss_contract.py", CONTRACT), ("vss-databroker.json", b'{"Vehicle": {}}\n')):
+    for name, data in (("vss_contract.py", CONTRACT), ("vss-databroker.json", b'{"Vehicle": {}}\n'), ("vss-ids.vspec", VSS_IDS)):
         (gen / name).write_bytes(data)
         outputs[name] = {"sha256": sha(data), "bytes": len(data)}
     (gen / "manifest.json").write_text(json.dumps({"inputs": {"slice.dbc": dbc_sha}, "kind4": {"catalog_digest": CATALOG},
@@ -320,7 +330,16 @@ def kit(tmp_path, monkeypatch):
         state["images"][index] = {"Id": index, "Architecture": "arm64", "Os": "linux", "Config": {"Labels": {REV: rev}},
                                   "RepoTags": [ref], "RepoDigests": [ref], "GraphDriver": {"Data": {"MergedDir": RAW_MARK}}}
         state["refs"][ref] = index
-    images = {"format": 1, "upstream": upstream, "local": local, "bridge": {"arm64": pins["bridge"], "labels": labels}}
+    # the twin connector's arm64 image: its own pin and labels, sharing the base layer, built from this generation
+    # (its catalogue label is the generation's vss-ids.vspec's sha256); in the store, saved only by build --connector
+    clabels = {"sdv.twin.allowlist_digest": "0x0BADF00D", "sdv.twin.allowlist_version": "1", "sdv.twin.catalogue_sha256": sha(VSS_IDS)}
+    cimg = make_image(blobs, [b"a shared base layer", b"the connector's own layer"], clabels)
+    ctag = "sdv-local/twin-connector:0.0.0-arm64"
+    cpin = {"id": cimg["id"], "config_digest": cimg["config_digest"], "tag": ctag, "lock": "x/requirements.aarch64.lock"}
+    state["images"][cimg["id"]] = dict(cimg["info"], RepoTags=[ctag])
+    state["refs"][ctag] = cimg["id"]
+    images = {"format": 1, "upstream": upstream, "local": local, "bridge": {"arm64": pins["bridge"], "labels": labels},
+              "connector": {"about": "synthetic", "arm64": cpin, "labels": clabels}}
     images_file = root / "images.json"
     images_file.write_text(json.dumps(images, indent=1), encoding="utf-8")
     statef.write_text(json.dumps(state), encoding="utf-8")
@@ -395,7 +414,7 @@ def kit(tmp_path, monkeypatch):
 
     return types.SimpleNamespace(root=root, gen=gen, recs=recs, cache=cache, src=src, slice_dbc=slice_dbc, images_file=images_file,
                                  python_file=python_file, pins=pins, labels=labels, upstream=upstream, dbc_sha=dbc_sha,
-                                 bridge_layer="sha256:" + sha(bridge_layer),
+                                 cpin=cpin, clabels=clabels, bridge_layer="sha256:" + sha(bridge_layer),
                                  dbc_name="%s.dbc" % dbc_sha, build_args=build_args, entries=entries, calls=calls,
                                  get_state=get_state, put_state=put_state, edit_json=edit_json, remove_images=remove_images, load=load)
 
@@ -524,7 +543,7 @@ def test_build_writes_every_member_and_bundle_json_last_and_verify_takes_it(kit,
         log = REC_LOGS["carla" if "-carla-" in r else "sigsim"]
         assert (m["log"], m["log_sha256"]) == (log, sha_file(kit.recs / r / log)) and "sigsim_sha256" not in m, m
     # the tars: their files under one top directory, owned by no name, the recordings' events file carried
-    for name, top, files in (("sdv-gen.tar", "gen", ["manifest.json", "vss-databroker.json", "vss_contract.py"]),
+    for name, top, files in (("sdv-gen.tar", "gen", ["manifest.json", "vss-databroker.json", "vss-ids.vspec", "vss_contract.py"]),
                              ("rec-20261002-sigsim-1b-inj4.tar", "20261002-sigsim-1b-inj4",
                               ["events.json", "manifest-line.json", "sigsim.log", "sigsim.log.sha256", "summary.json"]),
                              ("rec-20261019-carla-1-inj.tar", "20261019-carla-1-inj",
@@ -1102,6 +1121,625 @@ def test_verify_loaded_refuses_each_check(built, capsys, change, why):
     assert rc == 1 and [x for x in rec["problems"] if x.startswith("bridge: ") and why in x], rec["problems"]
 
 
+# ============================================================ the connector in the Orin's deploy set
+
+CONNECTOR_TAR = "sdv-connector-arm64.tar"
+NO_CONNECTOR_MEMBERS = ["sdv-arm64-images.tar", "sdv-gen.tar", "rec-20260930-sigsim-1b.tar", "rec-20261002-sigsim-1b-inj4.tar",
+                        "rec-20261019-carla-1.tar", "rec-20261019-carla-1-inj.tar"]
+
+
+@pytest.fixture
+def built_c(kit, capsys):
+    """A bundle built with --connector: the Orin's deploy set."""
+    kit.out = kit.root / "out"
+    assert bundle.main(kit.build_args(kit.out, "--connector")) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    return kit
+
+
+@POSIX
+def test_build_connector_saves_the_connector_pin_by_id_as_a_member_of_its_own_with_its_sha256_in_bundle_json(kit, capsys):
+    """build --connector: the twin connector's arm64 pin (images.json connector.arm64), found in the daemon by its ID as
+    linux/arm64 with the entry's labels, saved by that ID alone into sdv-connector-arm64.tar, a member of its own (role
+    connector) listed last in bundle.json with its bytes, its sha256, the pin and the labels; the tar holds exactly that
+    image. verify takes the bundle with and without --connector."""
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 0, capsys.readouterr().err
+    rec = one_record(capsys)
+    doc = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
+    names = [m["name"] for m in doc["members"]]
+    assert names == NO_CONNECTOR_MEMBERS + [kit.dbc_name, UPLOAD, CONNECTOR_TAR]
+    assert [m["name"] for m in rec["members"]] == names and sorted(os.listdir(out)) == sorted(names + ["bundle.json"])
+    m = doc["members"][-1]
+    assert m["role"] == "connector" and m["bytes"] == (out / CONNECTOR_TAR).stat().st_size and m["sha256"] == sha_file(out / CONNECTOR_TAR)
+    assert m["images"] == {"connector": {"id": kit.cpin["id"], "config_digest": kit.cpin["config_digest"], "tag": kit.cpin["tag"]}}
+    assert m["labels"] == kit.clabels
+    saves = [c for c in kit.calls() if c[:1] == ["save"]]
+    assert saves[1:] == [["save", "-o", str(out / CONNECTOR_TAR), kit.cpin["id"]]], saves
+    with tarfile.open(str(out / CONNECTOR_TAR), "r:") as tf:
+        index = json.load(tf.extractfile("index.json"))
+    assert [x["digest"] for x in index["manifests"]] == [kit.cpin["id"]]
+    assert sorted(doc["images_report"]) == sorted(kit.pins)          # the images tar's report: still the three pins'
+    assert doc["connector_report"]["connector"]["ok"] is True and doc["connector_report"]["connector"]["id"] == kit.cpin["id"]
+    kit.out = out
+    for extra in ((), ("--connector",)):
+        rc, v = verify(kit, capsys, *extra)
+        assert rc == 0 and v["problems"] == [] and v["connector"] is bool(extra), v
+        assert v["connector_image"]["connector"]["ok"] is True and v["connector_image"]["connector"]["id"] == kit.cpin["id"]
+
+
+@POSIX
+def test_build_connector_refuses_a_saved_connector_tar_that_is_not_the_pin(kit, capsys, monkeypatch):
+    """build checks the connector tar it just saved as verify does: a tar that is not exactly the pin removes the output."""
+    real = bundle.check_images_tar
+
+    def check(path, pins, f=None):
+        if list(pins) == ["connector"]:
+            return {}, ["index.json lists 2 images"]
+        return real(path, pins, f)
+
+    monkeypatch.setattr(bundle, "check_images_tar", check)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 1
+    err = capsys.readouterr().err
+    assert "the saved connector tar" in err, err
+    assert not out.exists()
+
+
+@POSIX
+def test_build_connector_finds_the_connector_by_its_id_not_by_its_tag(kit, capsys):
+    """The pin's tag naming another image in the daemon while the pin's ID is there: build --connector inspects
+    and saves the ID, never the tag."""
+    s = kit.get_state()
+    s["refs"][kit.cpin["tag"]] = kit.pins["bridge"]["id"]
+    kit.put_state(s)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    inspects = [c for c in kit.calls() if c[:2] == ["image", "inspect"]]
+    assert any(c[-1] == kit.cpin["id"] for c in inspects) and not any(c[-1] == kit.cpin["tag"] for c in inspects), inspects
+
+
+@POSIX
+def test_build_connector_refuses_a_failed_save_of_the_connector_and_removes_the_output(kit, capsys, monkeypatch):
+    """The connector's docker save exiting non-zero is refused by its own name, before its tar is checked."""
+    real = bundle.Docker.run
+
+    def run(self, args, timeout=120):
+        if list(args[:1]) == ["save"] and kit.cpin["id"] in args:
+            return subprocess.CompletedProcess(list(args), 1, "", "a stand-in's failed save")
+        return real(self, args, timeout)
+
+    monkeypatch.setattr(bundle.Docker, "run", run)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 1
+    err = capsys.readouterr().err
+    assert "docker save (the connector): exit 1" in err and "the saved connector tar" not in err, err
+    assert not out.exists()
+
+
+@POSIX
+def test_a_bundle_built_without_connector_is_todays_and_verify_connector_refuses_it(built, capsys):
+    doc = json.loads((built.out / "bundle.json").read_text(encoding="utf-8"))
+    assert CONNECTOR_TAR not in [m["name"] for m in doc["members"]] and not (built.out / CONNECTOR_TAR).exists()
+    assert len([c for c in built.calls() if c[:1] == ["save"]]) == 1
+    rc, v = verify(built, capsys)
+    assert rc == 0 and v["connector"] is False and "connector_image" not in v
+    rc, v = verify(built, capsys, "--connector")
+    assert rc == 1 and v["problems"] == ["%s: not in bundle.json" % CONNECTOR_TAR], v["problems"]
+
+
+@POSIX
+@pytest.mark.parametrize("extra", [(), ("--connector",)])
+def test_verify_refuses_a_connector_member_on_disk_that_bundle_json_does_not_list(built_c, capsys, extra):
+    k = built_c
+    k.edit_json(k.out / "bundle.json", lambda doc: doc["members"].pop())          # the connector entry out, its file left
+    assert (k.out / CONNECTOR_TAR).is_file()
+    rc, v = verify(k, capsys, *extra)
+    assert rc == 1 and "%s: in the bundle directory, not in bundle.json" % CONNECTOR_TAR in v["problems"], v["problems"]
+    if extra:
+        assert "%s: not in bundle.json" % CONNECTOR_TAR in v["problems"], v["problems"]
+
+
+def _connector_change(kit, change):
+    if change == "no entry":
+        kit.edit_json(kit.images_file, lambda doc: doc.pop("connector"))
+        return
+    s = kit.get_state()
+    info = s["images"][kit.cpin["id"]]
+    if change == "missing":
+        del s["images"][kit.cpin["id"]]
+    elif change == "arch":
+        info["Architecture"] = "amd64"
+    elif change == "label":
+        info["Config"]["Labels"]["sdv.twin.catalogue_sha256"] = "f" * 64
+    kit.put_state(s)
+
+
+@POSIX
+@pytest.mark.parametrize("change, why", [
+    ("missing", "is not in the image store"),
+    ("arch", "linux/amd64, not linux/arm64"),
+    ("label", "labels differ from the pin's"),
+    ("no entry", "images.json has no connector"),
+])
+def test_build_connector_refuses_a_connector_pin_the_daemon_does_not_hold_as_pinned_before_writing_anything(kit, capsys, change, why):
+    _connector_change(kit, change)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 1
+    err = capsys.readouterr().err
+    assert why in err, err
+    assert not out.exists() and not [c for c in kit.calls() if c[:1] == ["save"]]
+    if change != "no entry":          # without --connector the connector is not looked for
+        assert bundle.main(kit.build_args(kit.root / "out2")) == 0, capsys.readouterr().err
+
+
+@POSIX
+def test_verify_refuses_a_connector_member_that_is_not_the_connector_pins_save_or_not_its_role(built_c, capsys):
+    k = built_c
+    images_tar = (k.out / "sdv-arm64-images.tar").read_bytes()
+    keep = (k.out / CONNECTOR_TAR).read_bytes()
+    (k.out / CONNECTOR_TAR).write_bytes(images_tar)          # another save under its name, bundle.json rewritten to match
+    rehash(k, CONNECTOR_TAR)
+    rc, v = verify(k, capsys)
+    assert rc == 1 and [x for x in v["problems"] if x.startswith(CONNECTOR_TAR + ": index.json lists")], v["problems"]
+    (k.out / CONNECTOR_TAR).write_bytes(keep)
+    rehash(k, CONNECTOR_TAR)
+    assert verify(k, capsys)[0] == 0
+    (k.out / CONNECTOR_TAR).write_bytes(keep + b"\0")         # bytes that are not the listed ones
+    rc, v = verify(k, capsys)
+    assert rc == 1 and [x for x in v["problems"] if x.startswith(CONNECTOR_TAR + ": ")], v["problems"]
+    (k.out / CONNECTOR_TAR).write_bytes(keep)
+
+    def role(doc):
+        doc["members"][-1]["role"] = "images"
+    k.edit_json(k.out / "bundle.json", role)
+    rc, v = verify(k, capsys)
+    assert rc == 1 and "%s: role 'images'; this bundle carries connector" % CONNECTOR_TAR in v["problems"], v["problems"]
+
+
+@POSIX
+def test_verify_loaded_connector_finds_the_connector_pin_in_the_daemon_and_verify_loaded_alone_does_not_look(built_c, capsys):
+    """The setup harness loads sdv-arm64-images.tar and runs verify --loaded with no --connector: that path inspects only the
+    three pins, whether or not the bundle carries the connector. verify --loaded --connector also finds the connector pin
+    by its ID, linux/arm64, with the entry's labels."""
+    k = built_c
+    s = k.get_state()
+    del s["images"][k.cpin["id"]]
+    k.put_state(s)
+    before = len(k.calls())
+    rc, v = verify(k, capsys, "--loaded")
+    assert rc == 0 and v["ok"] is True and "connector" not in v["loaded_images"], v["problems"]
+    assert not [c for c in k.calls()[before:] if c[:2] == ["image", "inspect"] and c[-1] == k.cpin["id"]]
+    rc, v = verify(k, capsys, "--loaded", "--connector")
+    assert rc == 1 and [x for x in v["problems"] if x.startswith("connector: ") and "is not in the image store" in x], v["problems"]
+    assert k.load(k.out / CONNECTOR_TAR) == [k.cpin["id"]]
+    rc, v = verify(k, capsys, "--loaded", "--connector")
+    assert rc == 0 and v["ok"] is True, v["problems"]
+    assert v["loaded_images"]["connector"] == {"id": k.cpin["id"], "platform": "linux/arm64"}
+    for change, why in (("arch", "linux/amd64, not linux/arm64"), ("label", "labels differ from the pin's")):
+        _connector_change(k, change)
+        rc, v = verify(k, capsys, "--loaded", "--connector")
+        assert rc == 1 and [x for x in v["problems"] if x.startswith("connector: ") and why in x], v["problems"]
+    assert not [c for c in k.calls() if c[:1] in (["pull"], ["load"], ["build"])]
+
+
+OTHER_IDS = VSS_IDS + b"Vehicle.Width: 2\n"
+GEN_IDS_WHY = {"missing": "the generation holds no vss-ids.vspec, whose sha256 the connector pin's label sdv.twin.catalogue_sha256 names",
+               "other": "the generation's vss-ids.vspec hashes to %s, the connector pin's label says %s" % (sha(OTHER_IDS), sha(VSS_IDS))}
+
+
+def _gen_ids(files: Dict[str, bytes], change: str) -> Dict[str, bytes]:
+    """A generation ({name: bytes}) with vss-ids.vspec gone ("missing") or another file ("other") and its manifest rewritten
+    to match: the generation stays whole and the bridge pin's three labels still agree; only the connector pin's catalogue
+    label does not."""
+    files = dict(files)
+    man = json.loads(files["manifest.json"])
+    if change == "missing":
+        del files["vss-ids.vspec"]
+        man["outputs"].pop("vss-ids.vspec")
+    else:
+        files["vss-ids.vspec"] = OTHER_IDS
+        man["outputs"]["vss-ids.vspec"] = {"sha256": sha(OTHER_IDS), "bytes": len(OTHER_IDS)}
+    files["manifest.json"] = json.dumps(man).encode()
+    return files
+
+
+@POSIX
+@pytest.mark.parametrize("change", ["missing", "other"])
+def test_build_connector_refuses_a_generation_that_is_not_the_connector_pins_before_writing_anything(kit, capsys, change):
+    """The connector pin's sdv.twin.catalogue_sha256 names the generation it was built from (the sha256 of
+    vss-ids.vspec), which the stack holds equal on the board; build --connector refuses a generation without that file or
+    with another, as gen_problems refuses one that is not the bridge pin's, before anything is saved or written. Without
+    --connector the connector is not looked for: that build stops later, at the bridge image's baked manifest."""
+    files = {p.name: p.read_bytes() for p in kit.gen.iterdir()}
+    (kit.gen / "vss-ids.vspec").unlink()
+    for n, data in _gen_ids(files, change).items():
+        (kit.gen / n).write_bytes(data)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--connector")) == 1
+    err = capsys.readouterr().err
+    assert "the generation is not the connector pin's: " + GEN_IDS_WHY[change] in err, err
+    assert not out.exists() and not [c for c in kit.calls() if c[:1] == ["save"]]
+    assert bundle.main(kit.build_args(kit.root / "out2")) == 1          # the manifest is no longer the one the bridge bakes in
+    err = capsys.readouterr().err
+    assert "the bridge image bakes in" in err and "connector" not in err, err
+
+
+@POSIX
+@pytest.mark.parametrize("change", ["missing", "other"])
+def test_verify_refuses_a_bundle_whose_generation_is_not_the_connector_pins_when_the_connector_is_listed_or_asked_for(
+        built_c, capsys, change):
+    """verify's side: the generation member is held to the connector pin's catalogue label whenever bundle.json
+    lists the connector or --connector is given, and only then. The gen tar is written again with vss-ids.vspec gone or
+    another file and its manifest to match (bundle.json rehashed), so only the connector's comparison can name it."""
+    k = built_c
+    regen = _gen_ids(bundle.read_tar(k.out / "sdv-gen.tar", "gen"), change)
+    write_items(k.out / "sdv-gen.tar", [("gen/" + n, regen[n]) for n in sorted(regen)])
+    rehash(k, "sdv-gen.tar")
+    for extra in ((), ("--connector",)):
+        rc, v = verify(k, capsys, *extra)
+        assert rc == 1 and GEN_IDS_WHY[change] in v["problems"], v["problems"]
+    # the same bundle with the connector's member and entry taken out: refused for this only when --connector asks for it
+    k.edit_json(k.out / "bundle.json", lambda doc: doc["members"].pop())
+    (k.out / CONNECTOR_TAR).unlink()
+    rc, v = verify(k, capsys)
+    assert GEN_IDS_WHY[change] not in v["problems"], v["problems"]
+    rc, v = verify(k, capsys, "--connector")
+    assert rc == 1 and GEN_IDS_WHY[change] in v["problems"], v["problems"]
+
+
+def test_the_real_images_json_gives_the_connectors_arm64_pin_and_its_three_labels():
+    pin, labels = bundle.connector_pin(json.loads((STACK_DIR / "images.json").read_text(encoding="utf-8")))
+    real = json.loads((STACK_DIR / "images.json").read_text(encoding="utf-8"))["connector"]
+    assert pin == real["arm64"] and pin["tag"].endswith("-arm64") and labels == real["labels"]
+    assert sorted(labels) == ["sdv.twin.allowlist_digest", "sdv.twin.allowlist_version", "sdv.twin.catalogue_sha256"]
+    for broken in ({}, {"connector": {"arm64": {"id": "x", "config_digest": "y"}, "labels": labels}},
+                   {"connector": {"arm64": dict(pin, config_digest="y"), "labels": labels}},
+                   {"connector": {"arm64": dict(pin, id="x"), "labels": labels}},
+                   {"connector": {"arm64": pin, "labels": {}}},
+                   {"connector": {"arm64": pin, "labels": {k: v for k, v in labels.items() if k != "sdv.twin.catalogue_sha256"}}}):
+        with pytest.raises(bundle.BundleError, match="images.json"):
+            bundle.connector_pin(broken)
+
+
+# ============================================================ one extra recording by flag
+
+EXTRA = "20261211-sigsim-1-ota5stop"          # a made-up name in the form a sigsim recording's name takes
+EXTRA_TAR = "rec-%s.tar" % EXTRA
+FIXED_MTIME = 1767225600                       # 2026-01-01T00:00:00Z: every input file's mtime in the byte-for-byte test
+FIXED_UTC = "2026-01-01T00:00:00Z"
+# The base's stand-in build with no --extra-recording, mtimes and built_utc fixed: the sha256 of each member
+# bundle.py writes from its inputs itself, and of bundle.json with the values that follow the fake docker's tar bytes (the
+# image tar's bytes and sha256, `pins`, the image pins, images_report) put back as placeholders; those are held to the
+# files and the pins one by one instead (the image tar is the fake's, and its gzipped bridge layer follows zlib). With
+# --connector (the Orin's deploy set) the connector member's bytes, sha256 and pin and connector_report are held and put back so too.
+BASE_MEMBER_SHA = {
+    "sdv-gen.tar": "17a415830d3e522b7712795b2103890b8664eb55f5d93bb19325d2633b24ec6a",
+    "rec-20260930-sigsim-1b.tar": "474f9fa8fbb86364d2d6ed7d80007c20dab59ded78d5aeb8ce7794ba87495902",
+    "rec-20261002-sigsim-1b-inj4.tar": "7d3dba8dba8e956ced531d1b066e9d8e562721acf8128e8ae16709f5dd43b845",
+    "rec-20261019-carla-1.tar": "e6f39e8c75aef21855caeae2800b3a7e57e274b5212bcd6151b74d7de3968b9e",
+    "rec-20261019-carla-1-inj.tar": "33c60204bff02c42e6be85c1a84fe219043ff367bcdf7614505b20648d82e749",
+}
+BASE_DOC_SHA = {False: "a5f7384d03f6e6e6a03315eedf0faa636c12d3fa26d62f44bedb2e904ef36109",          # without --connector
+                True: "d8a35a5f12726a3855f7641d28aac9db892db19ad6b97c6598dc073bd68c885d"}           # with --connector
+
+
+def make_extra(kit, name: str = EXTRA, marked: bool = True) -> Path:
+    """A sigsim recording beside the four, under --recordings, as make_replay.py record writes one: its manifest line
+    carries source.params.hazard_window "none" when marked."""
+    d = kit.recs / name
+    make_recording(d, name, kit.dbc_sha, events=False)
+    if marked:
+        kit.edit_json(d / "manifest-line.json", lambda line: line["source"]["params"].update(hazard_window="none"))
+    return d
+
+
+def normalized_doc(kit, out: Path, connector: bool = False) -> Dict[str, Any]:
+    """bundle.json with the values that follow the fake docker's tar bytes held to the files and pins, then replaced by
+    placeholders (BASE_DOC_SHA's comment); with connector the connector member's and connector_report too."""
+    raw = (out / "bundle.json").read_text(encoding="utf-8")
+    doc = json.loads(raw)
+    assert raw == json.dumps(doc, indent=1, sort_keys=True) + "\n"
+    images = doc["members"][0]
+    assert images["name"] == "sdv-arm64-images.tar"
+    assert (images["bytes"], images["sha256"]) == ((out / images["name"]).stat().st_size, sha_file(out / images["name"]))
+    assert images["images"] == {n: {"id": p["id"], "config_digest": p["config_digest"], "tag": p["tag"]} for n, p in kit.pins.items()}
+    assert doc["pins"] == {"sdv/stack/images.json": sha_file(kit.images_file), "sdv/sim/python-aarch64.json": sha_file(kit.python_file)}
+    assert doc["images_report"] == bundle.check_images_tar(out / images["name"], kit.pins)[0]
+    images.update(bytes="IMAGES-BYTES", sha256="IMAGES-SHA", images="IMAGES-PINS")
+    doc.update(pins="PINS", images_report="IMAGES-REPORT")
+    if connector:
+        c = doc["members"][-1]
+        assert (c["name"], c["role"]) == (CONNECTOR_TAR, "connector")
+        assert (c["bytes"], c["sha256"]) == ((out / CONNECTOR_TAR).stat().st_size, sha_file(out / CONNECTOR_TAR))
+        assert c["images"] == {bundle.CONNECTOR: {k: kit.cpin[k] for k in ("id", "config_digest", "tag")}}
+        assert doc["connector_report"] == bundle.check_images_tar(out / CONNECTOR_TAR, {bundle.CONNECTOR: kit.cpin})[0]
+        c.update(bytes="CONNECTOR-BYTES", sha256="CONNECTOR-SHA", images="CONNECTOR-PINS")
+        doc.update(connector_report="CONNECTOR-REPORT")
+    return doc
+
+
+def fix_mtimes(kit) -> None:
+    for top in (kit.gen, kit.recs, kit.cache, kit.src):
+        for p in [top] + sorted(top.rglob("*")):
+            os.utime(str(p), (FIXED_MTIME, FIXED_MTIME))
+
+
+@POSIX
+@pytest.mark.parametrize("connector", [False, True])
+def test_build_without_extra_recording_is_byte_for_byte_the_bases(kit, capsys, monkeypatch, connector):
+    """With no --extra-recording, bundle.json and every member bundle.py writes are what the base wrote, with and without
+    --connector (the Orin's deploy set and the gate's upload bundle are unchanged unless asked): each written member's sha256 and
+    bundle.json's, normalized as BASE_DOC_SHA's comment says, are the base's; the DBC and the tarball are their sources'
+    bytes."""
+    monkeypatch.setattr(bundle, "utc_now", lambda: FIXED_UTC)
+    make_extra(kit)                    # beside the four under --recordings, as a sigsim recording leaves it: not carried unless asked
+    fix_mtimes(kit)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, *(["--connector"] if connector else []))) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    got = {n: sha_file(out / n) for n in BASE_MEMBER_SHA}
+    assert got == BASE_MEMBER_SHA, json.dumps(got, indent=1)
+    assert (out / kit.dbc_name).read_bytes() == DBC and (out / UPLOAD).read_bytes() == (kit.src / ASSET).read_bytes()
+    doc = normalized_doc(kit, out, connector)
+    text = json.dumps(doc, indent=1, sort_keys=True) + "\n"
+    assert sha(text.encode("utf-8")) == BASE_DOC_SHA[connector], (sha(text.encode("utf-8")), text)
+    assert sorted(os.listdir(out)) == sorted(list(MEMBERS[:-2]) + [kit.dbc_name, UPLOAD, "bundle.json"]
+                                             + ([CONNECTOR_TAR] if connector else []))
+
+
+@POSIX
+@pytest.mark.parametrize("connector", [False, True])
+def test_build_extra_recording_adds_one_member_with_the_fours_checks_and_verify_takes_it(kit, capsys, connector):
+    """build --extra-recording NAME: one member rec-NAME.tar (role recording) listed after the four with its log, the log's
+    sha256 and its files, written as the four are; a sigsim line marked hazard_window "none" is taken. With
+    --connector (the Orin's deploy set) the connector stays last. verify takes the bundle with and without
+    --extra-recording NAME, and checks the member's content (its log by its line)."""
+    make_extra(kit)
+    out = kit.root / "out"
+    extra = ["--extra-recording", EXTRA] + (["--connector"] if connector else [])
+    assert bundle.main(kit.build_args(out, *extra)) == 0, capsys.readouterr().err
+    rec = one_record(capsys)
+    doc = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
+    names = [m["name"] for m in doc["members"]]
+    assert names == NO_CONNECTOR_MEMBERS + [EXTRA_TAR, kit.dbc_name, UPLOAD] + ([CONNECTOR_TAR] if connector else [])
+    assert [m["name"] for m in rec["members"]] == names and sorted(os.listdir(out)) == sorted(names + ["bundle.json"])
+    m = doc["members"][len(NO_CONNECTOR_MEMBERS)]
+    log = (kit.recs / EXTRA / "sigsim.log").read_bytes()
+    assert m["role"] == "recording" and m["recording"] == EXTRA and (m["log"], m["log_sha256"]) == ("sigsim.log", sha(log))
+    assert m["files"] == ["manifest-line.json", "sigsim.log", "sigsim.log.sha256", "summary.json"]
+    assert (m["bytes"], m["sha256"]) == ((out / EXTRA_TAR).stat().st_size, sha_file(out / EXTRA_TAR))
+    with tarfile.open(str(out / EXTRA_TAR), "r:") as tf:
+        members = tf.getmembers()
+        assert member_bytes(tf, "%s/sigsim.log" % EXTRA) == log
+    assert sorted(x.name for x in members if x.isreg()) == ["%s/%s" % (EXTRA, f) for f in m["files"]]
+    assert all(x.uname == "" and x.uid == 0 for x in members)
+    kit.out = out
+    for flags in ((), ("--extra-recording", EXTRA)):
+        rc, v = verify(kit, capsys, *flags)
+        assert rc == 0 and v["problems"] == [], v["problems"]
+        assert v["contents"][EXTRA_TAR] == {"recording": EXTRA, "log": "sigsim.log", "log_sha256": sha(log), "dbc_sha256": kit.dbc_sha}
+
+
+@POSIX
+def test_build_takes_extra_recordings_in_the_order_given(kit, capsys):
+    """The flag repeats: each name one member, in the order given, after the four."""
+    second = "20261212-sigsim-1-other"
+    make_extra(kit)
+    make_extra(kit, second, marked=False)
+    out = kit.root / "out"
+    assert bundle.main(kit.build_args(out, "--extra-recording", second, "--extra-recording", EXTRA)) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    doc = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
+    assert [m["name"] for m in doc["members"]][len(NO_CONNECTOR_MEMBERS):-2] == ["rec-%s.tar" % second, EXTRA_TAR]
+    kit.out = out
+    rc, v = verify(kit, capsys, "--extra-recording", EXTRA, "--extra-recording", second)
+    assert rc == 0 and v["problems"] == [], v["problems"]
+
+
+def _extra_log(kit):
+    (kit.recs / EXTRA / "sigsim.log").write_bytes(b"(0.000000) vcan0 100#0000000000000000\n")
+
+
+def _extra_line_sha(kit):
+    kit.edit_json(kit.recs / EXTRA / "manifest-line.json", lambda line: line["recording"].update(sha256="0" * 64))
+
+
+def _extra_dbc(kit):
+    kit.edit_json(kit.recs / EXTRA / "manifest-line.json", lambda line: line["source"]["params"].update(dbc_sha256="d" * 64))
+
+
+def _extra_no_summary(kit):
+    (kit.recs / EXTRA / "summary.json").unlink()
+
+
+def _extra_other_name(kit):
+    kit.edit_json(kit.recs / EXTRA / "manifest-line.json", lambda line: line.update(name="another"))
+
+
+def _extra_generator(kit):
+    kit.edit_json(kit.recs / EXTRA / "manifest-line.json", lambda line: line["source"].update(generator="carla"))
+
+
+def _extra_is_a_file(kit):
+    (kit.recs / "20261213-sigsim-1-file").write_text("not a directory", encoding="utf-8")
+
+
+@POSIX
+@pytest.mark.parametrize("names, change, why", [
+    (["20261213-sigsim-1-absent"], None, "--extra-recording 20261213-sigsim-1-absent: no such recording under"),
+    ([EXTRA], _extra_log, "recording %s: sigsim.log hashes to" % EXTRA),
+    ([EXTRA], _extra_line_sha, "the manifest line's sha256 is " + "0" * 64),
+    ([EXTRA], _extra_dbc, "recording %s's is %s" % (EXTRA, "d" * 64)),
+    ([EXTRA], _extra_no_summary, "recording %s: no summary.json" % EXTRA),
+    ([EXTRA], _extra_other_name, "recording %s: its manifest line names 'another'" % EXTRA),
+    ([EXTRA], _extra_generator, "generator 'carla'"),
+    *[([name], None, "--extra-recording %s: one of the four recordings the bundle carries already" % name) for name in bundle.RECORDINGS],
+    (["20261213-sigsim-1-file"], _extra_is_a_file, "--extra-recording 20261213-sigsim-1-file: no such recording under"),
+    ([EXTRA, EXTRA], None, "--extra-recording %s: given twice" % EXTRA),
+    (["../" + EXTRA], None, "--extra-recording '../%s': a recording's name under --recordings" % EXTRA),
+    (["sub/" + EXTRA], None, "--extra-recording 'sub/%s': a recording's name under --recordings" % EXTRA),
+    ([".."], None, "--extra-recording '..': a recording's name under --recordings"),
+])
+def test_build_refuses_an_extra_recording_before_writing_anything(kit, capsys, names, change, why):
+    """A name not under --recordings, a log whose sha256 differs from its line's (or a line whose sha256 differs from the
+    log's), a DBC that is not the generation's, a duplicate of one of the four, a name given twice and a name that is not
+    one directory under --recordings: each refused naming it, before anything is written."""
+    make_extra(kit)
+    (kit.recs / "sub" / EXTRA).mkdir(parents=True)
+    if change is not None:
+        change(kit)
+    out = kit.root / "out"
+    args = kit.build_args(out)
+    for n in names:
+        args += ["--extra-recording", n]
+    assert bundle.main(args) == 1
+    err = capsys.readouterr().err
+    assert why in err, err
+    assert not out.exists() and not [c for c in kit.calls() if c[:1] == ["save"]]
+
+
+@POSIX
+def test_verify_extra_recording_requires_it_listed(built, capsys):
+    """verify --extra-recording NAME on a bundle built without it: refused, naming the member, and for nothing else."""
+    rc, v = verify(built, capsys, "--extra-recording", EXTRA)
+    assert rc == 1 and v["problems"] == ["%s: not in bundle.json" % EXTRA_TAR], v["problems"]
+    rc, v = verify(built, capsys, "--extra-recording", "20260930-sigsim-1b")
+    assert rc == 1 and v["problems"] == ["--extra-recording 20260930-sigsim-1b: one of the four recordings the bundle carries already"], v["problems"]
+    rc, v = verify(built, capsys, "--extra-recording", "20261213-sigsim-1-first-unused", "--extra-recording", EXTRA)
+    assert rc == 1 and sorted(v["problems"]) == sorted(
+        ["rec-20261213-sigsim-1-first-unused.tar: not in bundle.json", "%s: not in bundle.json" % EXTRA_TAR]), v["problems"]
+    rc, v = verify(built, capsys, "--extra-recording", "..")
+    assert rc == 1 and len(v["problems"]) == 1 and v["problems"][0].startswith(
+        "--extra-recording '..': a recording's name under --recordings"), v["problems"]
+
+
+@pytest.fixture
+def built_x(kit, capsys):
+    """A bundle built with --extra-recording EXTRA."""
+    make_extra(kit)
+    kit.out = kit.root / "out"
+    assert bundle.main(kit.build_args(kit.out, "--extra-recording", EXTRA)) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    return kit
+
+
+@POSIX
+@pytest.mark.parametrize("flags", [(), ("--extra-recording", EXTRA)])
+def test_verify_refuses_an_extra_recording_tar_whose_log_is_not_its_lines(built_x, capsys, flags):
+    """The extra member's content is checked as the four's: its log rewritten (bundle.json rehashed, so only the content
+    check can name it) is refused."""
+    rewrite_tar(built_x.out / EXTRA_TAR, lambda n, d: d + b"(9.000000) vcan0 100#00\n" if n.endswith("/sigsim.log") else d)
+    rehash(built_x, EXTRA_TAR)
+    rc, v = verify(built_x, capsys, *flags)
+    assert rc == 1 and [x for x in v["problems"] if x.startswith("recording %s: sigsim.log hashes to" % EXTRA)], v["problems"]
+
+
+@POSIX
+def test_verify_takes_no_extra_recording_member_by_a_name_build_refuses(built_x, capsys):
+    """A member rec-NAME.tar is an extra recording to verify only by a NAME build takes: the extra member renamed
+    to a NAME of 101 characters (over EXTRA_NAME_MAX; bundle.json's entry renamed and rehashed) is no member this bundle
+    carries."""
+    name = "rec-%s.tar" % (EXTRA + "x" * (101 - len(EXTRA)))
+    (built_x.out / EXTRA_TAR).rename(built_x.out / name)
+
+    def rename(doc):
+        for m in doc["members"]:
+            if m["name"] == EXTRA_TAR:
+                m["name"] = name
+    built_x.edit_json(built_x.out / "bundle.json", rename)
+    rehash(built_x, name)
+    rc, v = verify(built_x, capsys)
+    assert rc == 1 and "%s: role 'recording'; this bundle carries no such member" % name in v["problems"], v["problems"]
+
+
+@POSIX
+@pytest.mark.parametrize("flags", [(), ("--extra-recording", EXTRA)])
+def test_verify_refuses_an_extra_recording_tar_whose_dbc_is_not_the_generations(built_x, capsys, flags):
+    """The extra member's DBC is held to the generation's as the four's are: its manifest line naming another DBC
+    (bundle.json rehashed, so only the content check can name it) is refused, naming the recording and that DBC."""
+    def other_dbc(n: str, d: bytes) -> bytes:
+        if not n.endswith("/manifest-line.json"):
+            return d
+        line = json.loads(d)
+        line["source"]["params"]["dbc_sha256"] = "d" * 64
+        return (json.dumps(line) + "\n").encode("utf-8")
+    rewrite_tar(built_x.out / EXTRA_TAR, other_dbc)
+    rehash(built_x, EXTRA_TAR)
+    rc, v = verify(built_x, capsys, *flags)
+    assert rc == 1 and [x for x in v["problems"] if "recording %s's is %s" % (EXTRA, "d" * 64) in x], v["problems"]
+
+
+@POSIX
+def test_build_with_an_extra_recording_that_fails_after_its_member_was_written_leaves_nothing(kit, capsys, monkeypatch):
+    """A build with --extra-recording that fails once the members are being written (the DBC's copy, after the extra tar)
+    removes every member it wrote, the extra one included, and the directory it made."""
+    make_extra(kit)
+    out = kit.root / "out"
+    real, seen = shutil.copyfile, []
+
+    def copyfile(src, dst, *a, **k):
+        if str(dst).endswith(".dbc"):
+            seen.append((out / EXTRA_TAR).is_file())
+            raise OSError("a stand-in write failure")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(bundle.shutil, "copyfile", copyfile)
+    assert bundle.main(kit.build_args(out, "--extra-recording", EXTRA)) == 1
+    assert "a stand-in write failure" in capsys.readouterr().err
+    assert seen == [True] and not out.exists()
+
+
+@POSIX
+@pytest.mark.parametrize("length, ok", [(100, True), (101, False), (160, False)])
+def test_build_bounds_an_extra_recordings_name_before_writing_anything(kit, capsys, length, ok):
+    """NAME holds at most bundle.EXTRA_NAME_MAX (100) characters, ustar's name field: a longer one, a recording under
+    --recordings all the same, is refused naming the flag before anything is written (no docker save); 100 builds."""
+    stem = "20261211-sigsim-1-"
+    name = stem + "a" * (length - len(stem))
+    make_extra(kit, name)
+    out = kit.root / "out"
+    rc = bundle.main(kit.build_args(out, "--extra-recording", name))
+    err = capsys.readouterr().err
+    if ok:
+        assert rc == 0 and (out / ("rec-%s.tar" % name)).is_file(), err
+        return
+    assert rc == 1 and "--extra-recording %s: a recording's name of at most 100 characters" % name in err, err
+    assert not out.exists() and not [c for c in kit.calls() if c[:1] == ["save"]]
+
+
+@POSIX
+def test_verify_refuses_an_extra_recording_member_whose_bytes_differ(built_x, capsys):
+    p = built_x.out / EXTRA_TAR
+    data = bytearray(p.read_bytes())
+    data[-1] ^= 0x01
+    p.write_bytes(bytes(data))
+    rc, v = verify(built_x, capsys)
+    assert rc == 1 and [x for x in v["problems"] if x.startswith("%s: sha256 %s, bundle.json says " % (EXTRA_TAR, sha(bytes(data))))], v["problems"]
+
+
+@POSIX
+@pytest.mark.parametrize("flags", [(), ("--extra-recording", EXTRA)])
+def test_verify_refuses_an_extra_recording_on_disk_that_bundle_json_does_not_list(built_x, capsys, flags):
+    """The extra member's entry taken out of bundle.json, its file left: refused as a file bundle.json does not list (and,
+    with the flag, as not listed)."""
+    built_x.edit_json(built_x.out / "bundle.json", lambda doc: doc.update(members=[m for m in doc["members"] if m["name"] != EXTRA_TAR]))
+    rc, v = verify(built_x, capsys, *flags)
+    assert rc == 1 and "%s: in the bundle directory, not in bundle.json" % EXTRA_TAR in v["problems"], v["problems"]
+    assert ("%s: not in bundle.json" % EXTRA_TAR in v["problems"]) is bool(flags), v["problems"]
+
+
+@POSIX
+def test_verify_refuses_an_extra_recording_listed_under_another_role(built_x, capsys):
+    def role(doc):
+        for m in doc["members"]:
+            if m["name"] == EXTRA_TAR:
+                m["role"] = "dbc"
+    built_x.edit_json(built_x.out / "bundle.json", role)
+    rc, v = verify(built_x, capsys)
+    assert rc == 1 and "%s: role 'dbc'; this bundle carries recording" % EXTRA_TAR in v["problems"], v["problems"]
+
+
 # ============================================================ verify-upstream
 
 @POSIX
@@ -1184,10 +1822,26 @@ def test_each_command_prints_one_json_line_of_selected_fields(built, capsys):
     for argv in (["verify", "--in", str(built.out), "--loaded"], ["verify-upstream"]):
         assert bundle.main(argv) == 0
         rec = one_record(capsys)                       # one line; no raw inspect field
-        assert set(rec) <= {"tool", "ok", "problems", "loaded", "commit", "members", "images", "loaded_images", "docker", "contents"}
+        assert set(rec) <= {"tool", "ok", "problems", "loaded", "connector", "commit", "members", "images", "connector_image", "loaded_images",
+                            "docker", "contents"}
         text = json.dumps(rec)
         for raw in ("RepoTags", "GraphDriver", "Config", "RootFS", "DriverStatus"):
             assert raw not in text
+
+
+@POSIX
+def test_each_command_prints_one_json_line_of_selected_fields_on_a_connector_bundle(built_c, capsys):
+    k = built_c
+    k.remove_images()
+    k.load(k.out / "sdv-arm64-images.tar")
+    k.load(k.out / CONNECTOR_TAR)
+    assert bundle.main(["verify", "--in", str(k.out), "--loaded", "--connector"]) == 0
+    rec = one_record(capsys)
+    assert set(rec) <= {"tool", "ok", "problems", "loaded", "connector", "commit", "members", "images", "connector_image", "loaded_images",
+                        "docker", "contents"}
+    text = json.dumps(rec)
+    for raw in ("RepoTags", "GraphDriver", "Config", "RootFS", "DriverStatus"):
+        assert raw not in text
 
 
 # ============================================================ the real pins

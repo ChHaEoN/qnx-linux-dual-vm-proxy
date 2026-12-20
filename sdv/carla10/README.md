@@ -2,9 +2,9 @@
 
 Phase 9 moves the closed loop from CARLA 0.10.0's Python bridge (`sdv/carlaif`) to CARLA 1.0's native ROS 2 interface.
 This directory holds the 1.0 path's files: the client image, which `sdv/stack/images.json` pins beside the server image,
-the vehicle side (the project client, arm A's node, the kinematic state and the publisher checks, with the Autoware
-launch's argument for the SDV diagnostic graph), the take side and the re-render, each tool mounted into the client
-image from the export.
+the vehicle side (the project client, arm A's node, the kinematic state and the publisher checks, run with the SDV
+diagnostic graph through the Autoware launch's argument, below), the take side and the re-render, each tool mounted into
+the client image from the export.
 
 CARLA 1.0 drives, their takes, recordings and records are never compared with any CARLA 0.9.16 or 0.10.0 take, recording
 or record. The 0.9.16 and 0.10.0 files stay as they are; for them, see `sdv/carla/README.md`.
@@ -39,17 +39,17 @@ a server that is not 1.0, a world that already holds a vehicle or a sensor (the 
 settings that do not read back as synchronous at the take's step with rendering on.
 
 The vehicle, of the take's blueprint under a role of its own (never `ego`, and not registered for Autoware control), is
-spawned half a metre above the first step's transform (a spawn touching the road can be refused),
-with physics off, and set at each step's recorded transform before each tick, its front wheels turned
-only to look right, by `set_wheel_steer_direction` from the recorded steer, where the client has that call. Two cameras
-ride on it, chase and front. Every second step of each view is written as
-an RGB PNG with a band at the bottom that reads SIMULATED with the CARLA credit (CARLA assets, CC-BY); no other value is
-drawn on a frame. `frames.json` lists each frame with its step, the take's frame and its simulated time, and
-`frames.sha256` holds the sum of every file written. At the end the cameras and the vehicle are destroyed and the
-world's settings are put back, whatever ended the render, with a short client timeout; a server that does not answer, or
-a Ctrl-C during that cleanup, skips the server calls left, and the files and the verdict are still written. The last
-line on stdout is the verdict, one JSON object; the exit is 0 when it rendered, 1 when it was refused after connecting
-or failed, 2 when it was refused before connecting, and, as `follow10.py`'s, 130 for a Ctrl-C and 143 for a SIGTERM.
+spawned half a metre above the first step's transform (a spawn touching the road can be refused), with physics off, and
+set at each step's recorded transform before each tick, its front wheels turned only to look right, by
+`set_wheel_steer_direction` from the recorded steer, where the client has that call. Two cameras ride on it, chase and
+front. Every second step of each view is written as an RGB PNG with a band at the bottom that reads SIMULATED with the
+CARLA credit (CARLA assets, CC-BY); no other value is drawn on a frame. `frames.json` lists each frame with its step,
+the take's frame and its simulated time, and `frames.sha256` holds the sum of every file written. At the end the cameras
+and the vehicle are destroyed and the world's settings are put back, whatever ended the render, with a short client
+timeout; a server that does not answer, or a Ctrl-C during that cleanup, skips the server calls left, and the files and
+the verdict are still written. The last line on stdout is the verdict, one JSON object; the exit is 0 when it rendered,
+1 when it was refused after connecting or failed, 2 when it was refused before connecting (a usage error included), and,
+as `follow10.py`'s, 130 for a Ctrl-C and 143 for a SIGTERM. `-h` prints argparse's help and exits 0, with no verdict.
 
 1.0 frames are never compared with any 0.10.0 take or frame, and a 1.0 take is never re-rendered in 0.10.0's world.
 
@@ -129,11 +129,12 @@ Every record of a 1.0 run says, once each:
    tighter than Autoware's model for the commanded angle;
 2. a project node spawns the two sensors whose output becomes the kinematic state, ticks the world, publishes the objects
    and teleports the ego;
-3. the glue's two nodes come from the Autoware image, plus arm A's node, a project node that republishes
-   one kinematic state per stamp;
+3. the glue's two nodes come from the Autoware image, plus arm A's node, a project node that republishes one kinematic
+   state per stamp;
 4. a project node feeds the perception path with an empty cloud;
 5. the gear: `gear_cmd`, PARK included, is received and discarded; the report reads NEUTRAL until the first control and
-   DRIVE from then on, never PARK; under acceleration control `get_control()`'s gear reads 0; after arrival Autoware's own stop hold keeps the ego still;
+   DRIVE from then on, never PARK; under acceleration control `get_control()`'s gear reads 0; after arrival Autoware's
+   own stop hold keeps the ego still;
 6. no GPU device on any container;
 7. the base_link offset, `BASE_LINK_OFFSET_M`, and the map, `Town10HD-aw-n28`, by its three hashes;
 8. the run is not compared with any 0.10.0 run;
@@ -194,7 +195,7 @@ stay as they are). Each runs in a container of the client image on WSL with `--n
 `LAUNCH_ENV`, with the export's tree mounted read-only, and reaches the 1.0 server on WSL's loopback, 127.0.0.1, only.
 None runs the Windows firewall check, since no Windows client exists on this path. None ticks the world, applies its
 settings, loads a world, applies physics, moves an actor or sets a velocity: `FORBIDDEN` in each file lists the calls it
-never makes, and only `npc10.py` spawns, controls and destroys, its own NPC alone.
+never makes, and only `npc10.py` spawns, controls and destroys, the actors of role `npc` alone.
 
 | file | what |
 |---|---|
@@ -252,7 +253,9 @@ image runs, or anything on an arm64 host: no arm64 image is built, since the ser
 alone. The vehicle side's files are tested on stand-ins only, so it is not shown that the server, the glue or Autoware
 behave as those do, that a teleport at the lane's height settles under native control, that an empty object list changes
 nothing on a drive, that the publisher checks see every endpoint, or that the kinematic state carries one message per
-stamp on a run. No timing is taken or claimed.
+stamp on a run. For Autoware 2.1.0, the tests read its launch and graph as text: that its aggregator checks only what
+they mirror, or which nodes of a running graph take the launch's three parameters, is not shown. No timing is taken or
+claimed.
 
 ## The encoder
 

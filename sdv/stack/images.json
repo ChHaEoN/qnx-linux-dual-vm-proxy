@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "about": "The slice stack's container images (sdv/stack). Project-written. Upstream images are pulled and run only as repo@index-digest; the digests are the Phase 0 pins (read 2026-09-30, identical on ghcr and the quay mirror), and each image's revision label must equal the pinned commit. Local images are built from a base pinned by digest and run by image ID. Under Docker Engine 29's containerd image store the local image ID of a pulled image is its index digest, not the config digest. Each local entry's arm64 member, and the top-level bridge entry, pin an arm64 build (SDV Phase 3 WP0, sdv/arm64/arm64.py build): its ID, which under that store is the built image's manifest digest, and the config digest, the identity no store changes, with the tag and the aarch64 lock it was built with. The top-level test_only entry (SDV Phase 4 WP0) pins images that only an opt-in test runs: the stack never pulls, starts, loads, bundles or scans them. The top-level connector entry (SDV Phase 4 WP3) pins the twin connector's two images in the bridge entry's shape, with the labels they were built with; the stack starts the amd64 one by ID only when a run asks for a connector, and no bundle or deploy set holds either.",
+  "about": "The slice stack's container images (sdv/stack). Project-written. Upstream images are pulled and run only as repo@index-digest; the digests are the pins (identical on ghcr and the quay mirror), and each image's revision label must equal the pinned commit. Local images are built from a base pinned by digest and run by image ID. Under Docker Engine 29's containerd image store the local image ID of a pulled image is its index digest, or its manifest digest when it has no index (carla10), not the config digest. Each local entry's arm64 member, and the top-level bridge entry, pin an arm64 build (sdv/arm64/arm64.py build): its ID, which under that store is the built image's manifest digest, and the config digest, the identity no store changes, with the tag and the aarch64 lock it was built with. The top-level test_only entry pins images that only an opt-in test runs: the stack never pulls, starts, loads, bundles or scans them. The top-level connector entry pins the twin connector's two images in the bridge entry's shape, with the labels they were built with; the stack starts the amd64 one by ID only when a run asks for a connector, and on SDV_HOST_ROLE=orin with --images loaded the arm64 one, which the Orin's deploy set carries (sdv/stack/bundle.py build --connector); no other bundle or deploy set holds either.",
   "upstream": {
     "kuksa-databroker": {
       "repo": "ghcr.io/eclipse-kuksa/kuksa-databroker",
@@ -113,16 +113,16 @@
     }
   },
   "connector": {
-    "about": "The twin connector's images (sdv/connector/build_image.py build --arch all --write-pins; SDV Phase 4 WP3), in the bridge entry's shape, one member per architecture. Each bakes in the frozen allowlist: the labels are the allowlist version and digest and the sha256 of the catalogue's id file it was generated from, so a new generation, a new allowlist or a changed connector module means a rebuild and new pins. Built locally and never pushed to any registry; in no bundle and no deploy set. The PC's opt-in runs start the amd64 image by this ID; the arm64 image is built under emulation, scanned, and runs nowhere before Phase 5.",
+    "about": "The twin connector's images (sdv/connector/build_image.py build --arch all --write-pins; SDV Phase 4 WP3), in the bridge entry's shape, one member per architecture. Each bakes in the frozen allowlist: the labels are the allowlist version and digest and the sha256 of the catalogue's id file it was generated from, so a new generation, a new allowlist or a changed connector module means a rebuild and new pins. Built locally and never pushed to any registry. The PC's opt-in runs start the amd64 image by this ID. The arm64 image is built under emulation and scanned; the Orin's deploy set carries it (sdv/stack/bundle.py build --connector: a member of its own, saved by this ID, with its sha256 in bundle.json), and the stack starts it by this ID on SDV_HOST_ROLE=orin with --images loaded and --bridge none. No other bundle or deploy set holds either image.",
     "amd64": {
-      "id": "sha256:a1fa3c723e0186bd918ee4a098d4b370c45e9da6c11ff2ab7f443d97fa4fd0ae",
-      "config_digest": "sha256:a4ce061ca88eb1b1404c8b101315e53a7139df866037dfa89f960a313b52e624",
+      "id": "sha256:d49f7103ebb2852466c3af46ce7aa18304a5dbbe3f6bf408de79361c04088318",
+      "config_digest": "sha256:e442e05e0f5faad69a57b2b2d5d2d2403dd2e0d1804b270ce12bede59f94b55a",
       "tag": "sdv-local/twin-connector:0.1.0",
       "lock": "sdv/connector/requirements.lock"
     },
     "arm64": {
-      "id": "sha256:862c7ceb01227469c0b3b26e07ad75d0ce8ff403e25dee2b21c8025a26b29105",
-      "config_digest": "sha256:32ff1f14af2e443720a78470ef170980d33d860ea547995023ca324fe233bf81",
+      "id": "sha256:18875454be44afd231ac98f49b99ef1f269cc9bdda95ed65f107875bab747eed",
+      "config_digest": "sha256:7c447f2f0be958ce93c3187d4a629e90a970ea834bcd760db3b5d3afd4239f25",
       "tag": "sdv-local/twin-connector:0.1.0-arm64",
       "lock": "sdv/connector/requirements.aarch64.lock"
     },
@@ -152,7 +152,7 @@
     "entrypoint": "never run (2.12)"
   },
   "autoware2": {
-    "about": "Autoware's Jazzy universe image, release 2.1.0 (the Autoware 2.x upgrade of the CARLA 1.0 path), beside the autoware entry, which every other path keeps: the 0.10.0 path, G1 and the edge, the feeder (rosvss) and the 0.10.0 interface (carlaif) stay on 1.9.0. Pinned by its index digest (an OCI image index with a linux/amd64 and a linux/arm64 member), trust on first use: the first pull, of the amd64 member, was by its index digest. Under the containerd image store the image ID is the index digest. The image carries no revision label, as the 1.9.0 one carries none, so the entry has no revision field. Its config's ENV puts its own venv, /opt/autoware-venv, first on PATH. Run only as repo@sha256:<digest>, only under the project entrypoint and flags (the image's own entrypoint never runs); the stack never pulls, bundles, deploys or scans it as a slice image. CARLA 1.0's client image (carla10client) is built from its amd64 manifest. The arm64 member is named and not pulled: no leg runs 2.x on arm64.",
+    "about": "Autoware's Jazzy universe image, release 2.1.0 (the Autoware 2.x upgrade of the CARLA 1.0 path), beside the autoware entry, which every other path keeps: the 0.10.0 path, gate G1 and the edge, the feeder (rosvss) and the 0.10.0 interface (carlaif) stay on 1.9.0. Pinned by its index digest (an OCI image index with a linux/amd64 and a linux/arm64 member), trust on first use: the first pull, of the amd64 member, was by its index digest. Under the containerd image store the image ID is the index digest. The image carries no revision label, as the 1.9.0 one carries none, so the entry has no revision field. Its config's ENV puts its own venv, /opt/autoware-venv, first on PATH. Run only as repo@sha256:<digest>, only under the project entrypoint and flags (the image's own entrypoint never runs); the stack never pulls, bundles, deploys or scans it as a slice image. CARLA 1.0's client image (carla10client) and the C++ claim node's (ctlcpp) are built from its amd64 manifest. The arm64 member is named and not pulled: no leg runs 2.x on arm64.",
     "repo": "ghcr.io/autowarefoundation/autoware",
     "tag": "universe-jazzy-2.1.0",
     "release": "2.1.0",
@@ -166,7 +166,7 @@
     },
     "arm64": {
       "manifest_digest": "sha256:119d5b1a08269b323753ea80a1a845f2b93fb047581365548fdf53148de6aa24",
-      "pulled": null
+      "pulled": "2026-12-12"
     },
     "entrypoint": "never run (2.12)"
   },
@@ -182,6 +182,199 @@
       "sdv.rosvss.base_digest": "sha256:e656efed42f68444bca718163619f3f47c3250ced658e4b2477799fc5c967d7b",
       "sdv.rosvss.lock_sha256": "d153c21b89190dbcceb528ce8d929cbe07d78567e7b76b41facdfb508694d846",
       "sdv.rosvss.sources_sha256": "366db96324499ef25653f01f2086522591f7246d49bfab6ffa3e651c3c1a9216"
+    }
+  },
+  "bridgecpp": {
+    "about": "The C++ claim bridge's runtime image, sdv-claim-bridge (sdv/cpp/bridge/Dockerfile and build_bridge.py): FROM the base entry's pinned Python 3.12 by digest, the static binary sdv-claim-bridge of this tree's bridge sources, the generated contract baked in, run as uid 10001 with SDV_SCENARIO_LOCK_MUST_EXIST=1. Broker mode only; the stack starts it with --bridge-impl cpp. Its kind 4 labels are the bridge entry's, so a new generation means a rebuild and a new pin. Each ID is the built image's manifest digest under the containerd store; config_digest proved from the image's save stream (build_bridge.py pin). Each member also names the binary in it: sources_sha256, the bridge package's sources digest (sdv/cpp/build_image.py sources --target sdv-claim-bridge), and binary_sha256, the image's sdv.cpp labels; both are cppbuild.binaries' sdv-claim-bridge pin of the arch (the binary is built and pinned there, as every sdvcpp target), so a source change re-pins the binary and its image together. arm64's is the deployed binary, checked by the stack and the bundle when loaded. Built locally and never pushed.",
+    "amd64": {
+      "id": "sha256:444c7bec5a84796fc6b64a4a8779a4f7f318329455b8d8a3f343d179eba12e23",
+      "config_digest": "sha256:486b969f5cffd0355361c49023170440a4228bd9d4801d4acab8638df6727ded",
+      "tag": "sdv-local/sdv-claim-bridge:0.1.0",
+      "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2",
+      "binary_sha256": "d542bff35915a9fed89712bdfe70c3cb693c16b408239108f52d338dc663a7a7"
+    },
+    "arm64": {
+      "id": "sha256:20d6423b66d397a4fe4b65adbf24e264244e8c34b6f0d1d3a02fa5aa1f3b38ea",
+      "config_digest": "sha256:21e29efd9db9a8a7ec6769f6a6d837d7afcfde2bcc86184bf2b4a330fc2312ea",
+      "tag": "sdv-local/sdv-claim-bridge:0.1.0-arm64",
+      "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2",
+      "binary_sha256": "d7e82b2d9bfd295d081f08209c51a2bc36695c90c14e2a520731ee0b430a29fc"
+    },
+    "labels": {
+      "sdv.kind4.catalog_digest": "0x4D68EA68",
+      "sdv.kind4.contract_sha256": "efc0d9983addf3ed52c2d628cc047868fa565b2945849718b48b492d67d2d27e",
+      "sdv.kind4.dbc_sha256": "531b9369996fbd133ee2e94a2fe434900a485436338e96ea3515e1c6142907e0"
+    }
+  },
+  "cppbuild": {
+    "about": "The C++ base's toolchain build image, sdv-cppbuild (sdv/cpp/Dockerfile.build and sdv/cpp/build_image.py), one per arch: FROM the autoware2 entry's manifest digest of that arch (Autoware 2.1.0), the fifteen gRPC and protobuf .debs of one Ubuntu snapshot installed with no network from a directory outside the repo, checked against the pinned SHA256SUMS and bound into the build, never copied into a layer. It holds no project source: sdv/cpp is mounted read-only into a container of it, run by ID with no network, and the binaries come out. Each ID is the built image's manifest digest under the containerd store; config_digest the identity no store changes, proved from the image's save stream (build_image.py pin). The labels per arch are the base digest, the SHA256SUMS digest, the snapshot, g++'s, CMake's and OpenSSL's versions (the base's, read before the build), protoc's and gRPC's versions and the arch, so a changed Dockerfile.build or .debs means a rebuild and a new pin. binaries pins each target's deployed binary per arch by its sources digest and sha256, from a build run twice with equal bytes; the deploy set's manifest takes the arm64 ones, and a change under sdv/cpp that moves a target's sources digest means a rebuild of both arches and a new pin. Built locally and never pushed; in no group, no bundle and no deploy set; the stack never starts it.",
+    "amd64": {
+      "config_digest": "sha256:43bc3df87ea225cad2df56c25b2169bed87d555b5b7afd0a61f63dc4f2c177be",
+      "id": "sha256:f152f260b001360338b6a93703bab794fca22b7d436f4949f15024afb3771e81",
+      "tag": "sdv-cppbuild:amd64"
+    },
+    "arm64": {
+      "config_digest": "sha256:5b0d569375dfffb1f0a37d9e55f81e43d5f4ab04ab32cb2ae4ffcd73964f404c",
+      "id": "sha256:8279fdbf05d1b45fdf98379510ae848b056e75d9da9be52c57c0b490ce4b9713",
+      "tag": "sdv-cppbuild:arm64"
+    },
+    "binaries": {
+      "amd64": {
+        "sdvcpp_selftest": {
+          "sha256": "54d5d95de58f541f705cd2b4e612eb45399ce947c1371c4607feb128b5bf6b14",
+          "sources_sha256": "29582c0433cfc1717d2a8531a602cd71306b8a793ca9d83f4957201549617404"
+        },
+        "sdvcpp_vectors": {
+          "sha256": "6a556cd4fc9178cd140217db8e6493edfb0e0bdda4b9bc5d9322f6d817386fd1",
+          "sources_sha256": "213da687c33f7b039fe6e5b2a10e04708a39fc81053fb19d5808d984780aa7ff"
+        },
+        "sdv-car-state": {
+          "sha256": "976361bcf9855be00cb4d4dbbec33cf9c510df6dfeab12917ebac874435d5174",
+          "sources_sha256": "8a0b22b7999dab27ab622965654fd11d8338f4e892f37cf0d82b1992adbf8791"
+        },
+        "sdv-app-status": {
+          "sha256": "0f79750c06785de436586a5531ed1afe2dfdf51327db69c7356f155f6a4afc20",
+          "sources_sha256": "4710c2ad179455aa0d4b4c33c3d0f1968b860d86f0eaf46c1faa0b272f65f442"
+        },
+        "appstatus_vectors": {
+          "sha256": "ffa37e86726f106d57e6384d4f7d7b12690082bbf5e7daf00bb717ae5dbc00ca",
+          "sources_sha256": "4710c2ad179455aa0d4b4c33c3d0f1968b860d86f0eaf46c1faa0b272f65f442"
+        },
+        "sdv-claim-bridge": {
+          "sha256": "d542bff35915a9fed89712bdfe70c3cb693c16b408239108f52d338dc663a7a7",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "bridgecpp_vectors": {
+          "sha256": "c7db991c757928d04f7b2e30f9ef3bbf2f183609d6eda28aba41bb0803ce5851",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "bridgecpp_drive": {
+          "sha256": "15dab32186aff2f5763ec6b66d21b5c40a87e867add6cbd23c2e30374082b496",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "otapi5_vectors": {
+          "sha256": "d535aad235d8d739fa00476fc2f8e9d1e5078bd61a5e8d82fe2c2e00e40a9e26",
+          "sources_sha256": "c4a90c9760dc74130b97fe8bd476cd085731eedd0d65bc2fc3cb7a5296d9201e"
+        },
+        "sdv-ota-pi5": {
+          "sha256": "853d8cef162bff42719e5939f74e1d6b9548d402a8303a1c4e3ff842a7d1f0f0",
+          "sources_sha256": "c4a90c9760dc74130b97fe8bd476cd085731eedd0d65bc2fc3cb7a5296d9201e"
+        },
+        "sdv-cockpit-orin": {
+          "sha256": "a448bdcaec16829c644fe16385fa576676aabec3742de9a911d7ba92030874cc",
+          "sources_sha256": "da6b6baeca401bdaacd4ec765a34c7fe01503c960986ef32b5194e152876a632"
+        },
+        "scene_vectors": {
+          "sha256": "86672b5f0e60fdf4aaa61150fa35dde5d78699ab663fe96c20db2ec8d8154a35",
+          "sources_sha256": "2c25a7d8c3ae23556af1117201d422cb4769ad38bd41be6a50b776f9092918ad"
+        },
+        "sdv-scene-send": {
+          "sha256": "dce2b05bd110aab9b506e17bde0adca71e6ce2728848d58069b275936e148562",
+          "sources_sha256": "2c25a7d8c3ae23556af1117201d422cb4769ad38bd41be6a50b776f9092918ad"
+        },
+        "sdv-cluster-backup": {
+          "sha256": "12713369c6ef67ff6a9ff94990a5e2ceebd63227520a4bb53a77a2a5871d1bba",
+          "sources_sha256": "760203ddd1641c98fa68d5c570397731cff314c39ce9ad9f56cb3243c38b14b8"
+        },
+        "clbackup_vectors": {
+          "sha256": "2bead2abf4f31329fdc59359caffd0c33128430a8ae672d6ba32c31d112256da",
+          "sources_sha256": "760203ddd1641c98fa68d5c570397731cff314c39ce9ad9f56cb3243c38b14b8"
+        },
+        "cl-feed": {
+          "sha256": "17ee356c247a7c94d2aa47e55848c0ba3c0aef06a4bec67b75e874a7051d89d1",
+          "sources_sha256": "ee9e7ae644c9b30d014f5cc724e11a93edc7b88d30dbaf242056e3cf0167388e"
+        }
+      },
+      "arm64": {
+        "sdvcpp_selftest": {
+          "sha256": "b9f5d2cc929afeda8fd81cbb86e9c0d726a3dd5bba50e6021af80a36cffe7e0e",
+          "sources_sha256": "29582c0433cfc1717d2a8531a602cd71306b8a793ca9d83f4957201549617404"
+        },
+        "sdvcpp_vectors": {
+          "sha256": "1112acbdd8c9c9b548ce02b4a129c2ef91efd74b8a4c309422d0bbebba5a0961",
+          "sources_sha256": "213da687c33f7b039fe6e5b2a10e04708a39fc81053fb19d5808d984780aa7ff"
+        },
+        "sdv-car-state": {
+          "sha256": "09f74fe9e6833ff3ea2fcaf7d32d524c7b32a1e860fb7e45836a6123f31d8d61",
+          "sources_sha256": "8a0b22b7999dab27ab622965654fd11d8338f4e892f37cf0d82b1992adbf8791"
+        },
+        "sdv-app-status": {
+          "sha256": "ac87e79ae057e515256cda1cfcdef07a68c2dbf2b61919e99c73dfdba82aef41",
+          "sources_sha256": "4710c2ad179455aa0d4b4c33c3d0f1968b860d86f0eaf46c1faa0b272f65f442"
+        },
+        "appstatus_vectors": {
+          "sha256": "1f591018d4871110df46845208bbbc94cc64d53701d02c3d2f689172da3f25ed",
+          "sources_sha256": "4710c2ad179455aa0d4b4c33c3d0f1968b860d86f0eaf46c1faa0b272f65f442"
+        },
+        "sdv-claim-bridge": {
+          "sha256": "d7e82b2d9bfd295d081f08209c51a2bc36695c90c14e2a520731ee0b430a29fc",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "bridgecpp_vectors": {
+          "sha256": "700b82c34d58cb27810b2069cad95be18a3058e20d0c90fd65d187880012c423",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "bridgecpp_drive": {
+          "sha256": "88fca16fb80401036a77123dde059cfd195a1d8676b0d3a30fe2427c57a362cb",
+          "sources_sha256": "22f2b1c885d76a22e2050b4167d1cc8f26a72870065faf9cdd6838d7a1c2f6c2"
+        },
+        "otapi5_vectors": {
+          "sha256": "c4b34cfed9ff9f3271d50664cd544f202c105d161c7f36344c9aa03495575fd7",
+          "sources_sha256": "c4a90c9760dc74130b97fe8bd476cd085731eedd0d65bc2fc3cb7a5296d9201e"
+        },
+        "sdv-ota-pi5": {
+          "sha256": "f3728d473837307be49311b780e18cc18a925d14427239b6f23860ddba9f830f",
+          "sources_sha256": "c4a90c9760dc74130b97fe8bd476cd085731eedd0d65bc2fc3cb7a5296d9201e"
+        },
+        "sdv-cockpit-orin": {
+          "sha256": "84f7ad8c226e4c1751311dcd83665e0bb8d4b84b04d2f117f6669f9e9ee5acf0",
+          "sources_sha256": "da6b6baeca401bdaacd4ec765a34c7fe01503c960986ef32b5194e152876a632"
+        },
+        "scene_vectors": {
+          "sha256": "832e313504cf6b1454ffe91c50e4f2c8d685f32ce0b96e9fe56e835171d65ded",
+          "sources_sha256": "2c25a7d8c3ae23556af1117201d422cb4769ad38bd41be6a50b776f9092918ad"
+        },
+        "sdv-scene-send": {
+          "sha256": "8ee50c5ede76e0e30c4e9f5c5a5c7603ca3530eaadd1d5cca20fefc9201f8059",
+          "sources_sha256": "2c25a7d8c3ae23556af1117201d422cb4769ad38bd41be6a50b776f9092918ad"
+        },
+        "sdv-cluster-backup": {
+          "sha256": "43d3917c0232cc8ca31bad5a66321077a5bccbae76fab6545d7cbcc2131f820b",
+          "sources_sha256": "760203ddd1641c98fa68d5c570397731cff314c39ce9ad9f56cb3243c38b14b8"
+        },
+        "clbackup_vectors": {
+          "sha256": "835d50a2bcaf01b60b4abc97755d37cb961aff12603772cf1ec80149ebf1c666",
+          "sources_sha256": "760203ddd1641c98fa68d5c570397731cff314c39ce9ad9f56cb3243c38b14b8"
+        },
+        "cl-feed": {
+          "sha256": "b3a1afe6c2b19a9510538b5460c270974d2f6d0e32fbc56d2909afef46600b5a",
+          "sources_sha256": "ee9e7ae644c9b30d014f5cc724e11a93edc7b88d30dbaf242056e3cf0167388e"
+        }
+      }
+    },
+    "labels": {
+      "amd64": {
+        "sdv.cppbuild.arch": "amd64",
+        "sdv.cppbuild.base_digest": "sha256:968047ad83fb84afb4d7e20c4f9a4fa750fadaf36effb47e5806c807076757b2",
+        "sdv.cppbuild.cmake": "3.28.3",
+        "sdv.cppbuild.debs_sha256": "dc2f91c827cdc8310f6755bd765c00d7edb1425f65dc926abede6c1fd323847b",
+        "sdv.cppbuild.grpc": "1.51.1",
+        "sdv.cppbuild.gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+        "sdv.cppbuild.openssl": "3.0.13",
+        "sdv.cppbuild.protoc": "3.21.12",
+        "sdv.cppbuild.snapshot": "20261201T000000Z"
+      },
+      "arm64": {
+        "sdv.cppbuild.arch": "arm64",
+        "sdv.cppbuild.base_digest": "sha256:119d5b1a08269b323753ea80a1a845f2b93fb047581365548fdf53148de6aa24",
+        "sdv.cppbuild.cmake": "3.28.3",
+        "sdv.cppbuild.debs_sha256": "f3dbe095b0051b2dfe6fe2f43d59ff4b7b2076595aaace3b130f4102d2e1328e",
+        "sdv.cppbuild.grpc": "1.51.1",
+        "sdv.cppbuild.gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+        "sdv.cppbuild.openssl": "3.0.13",
+        "sdv.cppbuild.protoc": "3.21.12",
+        "sdv.cppbuild.snapshot": "20261201T000000Z"
+      }
     }
   },
   "ctlcpp": {

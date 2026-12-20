@@ -1,62 +1,67 @@
-"""Instrument cluster QNX back end: the QNX back end qnx-cluster and the cluster's Makefile (sdv/cluster; the cluster specification, the
-project's local design notes, sections 3.2, 3.5, 6.1 and 6.3; not in this tree).
+"""Instrument cluster QNX back end: the QNX back end qnx-cluster and the cluster's Makefile (sdv/cluster).
 
 What is tested, and how, on Linux with no QNX SDP:
 
 - The back end's source, read as text (qnx_cluster.c, with cl_app.c and cl_app.h, qnx-cluster's portable half):
-  - qnx_cluster.c includes <screen/screen.h>, POSIX and the cluster's own headers only, and the portable half C99,
-    POSIX and the cluster's own headers only; none of them includes a header of monitor.c's, and the Makefile names
-    nothing under ipc-test/.
+  - qnx_cluster.c includes <screen/screen.h>, <hyp_shm.h>, POSIX and the cluster's own headers only, and the portable
+    half C99, POSIX and the cluster's own headers only; none of them includes a header of monitor.c's, and the Makefile
+    names nothing under ipc-test/.
   - Every Screen function, type and constant qnx_cluster.c names is one of the Screen interface names,
-    written out here from the specification's text (never read from screen.h), or one of the property accessors and
+    written out here by hand (never read from screen.h), or one of the property accessors and
     handle types by which the properties are set and read; no other file of sdv/cluster names one.
     Both routes are there: the window route posts with flags 0; the pixmap route blits the whole
     pixmap and posts with SCREEN_WAIT_IDLE (the wait means the display shows the post, so the blit has read the one
     pixmap buffer before the next frame writes it); two window buffers; the socket on every address at port 7190.
   - A buffer is drawn into only when its pointer, stride and size fit, and it is the route's own; the window's own
     buffer size is read only without --size, and the bounds are checked before any buffer is made; the stride is
-    taken in pixels, the blit and the posts name the window's render buffer, each frame takes that buffer afresh, and
-    the window's and the pixmap's format, usage and size are set before their buffers are made.
+    taken in pixels, the blit and the posts name the window's render buffer, each frame takes that buffer afresh (and
+    refuses a handle read as NULL), and the window's and the pixmap's format, usage and size are set before their
+    buffers are made; the pixmap's buffer is read as its render buffer, the size kept is width by height in that order,
+    the pixmap route blits before it posts, and the posted rectangle is width by height.
   - SIGUSR1 alone is held off while the display is opened and while a frame or a dump is made; SIGTERM and SIGINT are
     never held, and the first of them puts back both signals' default action.
   - The drain loop checks the stop flag and is bounded; the back end's C is integer only and reads CLOCK_MONOTONIC only.
-  - The portable sources the two back ends build from are pinned by their sha256.
+  - The portable sources the two back ends build from are pinned by their sha256; cl_app.c and the guest's C files
+    keep their lines within 120 columns at tab 8.
 - cl_app.c built here with gcc behind a display written here in place of qnx_cluster.c's Screen calls (a canvas whose
   rows carry padding that a frame must never write), through cl_app_main as qnx_cluster.c's main calls it, on loopback
   and an ephemeral port this file chooses (never 7190):
   - --render-state FILE --dump PATH [--size WxH], as cluster-sim's: each dump golden at 320 x 120, the manifest at the
     default 1920 x 1080, a datagram over the backstop as the frozen golden, every refusal (exit 2, nothing written and
-    no display opened), and a dump that cannot be written (exit 1);
+    no display opened), and a dump that cannot be written or whose close fails (a link-time wrap of fclose) (exit 1);
   - --pattern: the test pattern against a reference written here, at --size and at the display's own size, red and
-    blue exchanged by --swap-rb, the route handed to the display, SIGUSR1 ignored;
+    blue exchanged by --swap-rb, the route handed to the display, SIGUSR1 ignored; cl_app_pattern refuses a canvas
+    whose stride is under its width and writes nothing;
   - the cluster: the first frame no data, datagrams to the goldens' frames, the SIGUSR1 dump of a fresh state (the
     needle settled, the blink lit) and of a silent one after STALE_MS (the dump's own cl_tick, with frames far apart),
-    without --dump and when it cannot be written (the cluster draws on), a burst of SIGUSR1 while frames are drawn (a
-    sanity check: nothing here interrupts the test's display), --swap-rb on the frames and never on the dump, every
-    drop counted on the counts line;
+    without --dump and when it cannot be written or its close fails (the cluster draws on), a burst of SIGUSR1 while
+    frames are drawn (a sanity check: nothing here interrupts the test's display), --swap-rb on the frames and never on
+    the dump, every drop counted on the counts line;
   - the drain, one pass at a time: at most CL_APP_DRAIN_MAX datagrams, and none once the stop flag is set;
   - the signals: the display checks in its open and in every frame that SIGUSR1 is held and SIGTERM and SIGINT are
     not; a post that waits for a signal is ended by SIGTERM or SIGINT with exit 0 and never by SIGUSR1; a post that
     never returns is ended by a second SIGTERM or SIGINT, by that signal's default action; a signal that lands inside a
-    post, or SIGTERM inside the dump (a link-time wrap of fopen), is acted on as that ends, before the next frame;
-  - the live frames: the telltale's two phases, and NO DATA once the feed has been silent for twice STALE_MS;
+    post, or SIGTERM inside the dump (a link-time wrap of fopen), is acted on as that ends, before the next frame; a
+    SIGUSR1 inside the dump is taken as the dump ends, so a second dump follows;
+  - the live frames: the telltale's two phases, and NO DATA once the feed has been silent (waited for with a
+    deadline); after a late frame the next frames come a period apart, never in a burst of the frames it missed;
   - the failures: a display that cannot be opened, buffers outside the renderer's bounds, a frame that cannot be
     drawn or posted, a port that cannot be bound, a clock or a receive that fails (link-time wraps of clock_gettime
     and recv) (exit 1); every refused command line (exit 2, nothing opened).
-- The Makefile, with make: `make -n qnx-cluster` names qcc -Vgcc_ntoaarch64le with the specification's flags
-  (-std=c99 -Wall -Wextra -ffp-contract=off) and -lscreen -lsocket -lm, writing to OUT; `make cluster-sim` builds with
-  gcc into OUT with no warning, and the binary draws the goldens; an OUT inside the repository is refused by its text,
-  and under another spelling (a symbolic link, or another letter case where the file system ignores case) by the
-  directory's identity, before anything is made and by `make -n` too; the default OUT is outside it, and the
-  qnx-cluster target stops before any compiler without the SDP's environment.
+- The Makefile, with make: `make -n qnx-cluster` names qcc -Vgcc_ntoaarch64le with the design's flags
+  (-std=c99 -Wall -Wextra -ffp-contract=off), cl_link.c and -lhyp -lscreen -lsocket -lm, writing to OUT; `make
+  cluster-sim` builds with gcc into OUT with no warning, and the binary draws the goldens; an OUT inside the repository
+  is refused by its text, and under another spelling (a symbolic link, or another letter case where the file system
+  ignores case) by the directory's identity, before anything is made and by `make -n` too; the default OUT is outside
+  it, and the qnx-cluster target stops before any compiler without the SDP's environment.
 
-Nothing here is a result: the values are simulated vehicle values a datagram can carry, and every number is the
-specification's or a design value of sdv/cluster.
+Nothing here is a result: the values are simulated vehicle values a datagram can carry, and every number is a
+design value of sdv/cluster.
 
 What this does NOT show: that qnx-cluster builds (the qcc build runs on the PC with the SDP, never in CI) or runs on
 QNX; any Screen call (none is executed anywhere: the display here is this file's own); that the CPU can write a window
 buffer under the Pi's display driver, which route draws, what the display shows, which channel order it wants, or where the window
-sits beside the launcher, all unverified; whether a signal would interrupt a Screen call, or
+sits beside the launcher, all left unchecked here; whether a signal would interrupt a Screen call, or
 whether a Screen call returns once a stop has come (the display here stands in for a post that waits and for one that
 never returns); any timing (the sleeps are margins, not figures); and any safety property: the cluster judges nothing.
 
@@ -106,15 +111,15 @@ DROPS = 12              # cl_step.h's CL_STEP_DROPS: cl_feed.h's ten rules after
 # The portable sources qnx-cluster and cluster-sim are built from, by sha256. The QNX back end includes them and edits
 # none: a change to one updates this table with it.
 PORTABLE_SHA256 = {
-    "cl_state.h": "24b62ee3aa33e239d105423d31f3c599d6f86d88ef16e277d8a138920da6fe94",
-    "cl_feed.h": "51ab2a8ef7535d00f912ff3653aa1ccc645d440a13c3a979f8a4c0e5fd9f1d22",
-    "cl_feed.c": "abf39433e7c3e38b97502585664e79dbe10670c388f78dd8dccdc3d2b45792ce",
+    "cl_state.h": "15be52aa7384233131068562f8cfed94cf81ea9d80a6892af9490d1afb2072a7",
+    "cl_feed.h": "f3d0809ec241e418d72ead8894be7cbcea87427b97047e47b281c2051d3ed6ef",
+    "cl_feed.c": "97a72ff1347cf73d2fc003bd942d19f1973359ff6526075d60dcfa4984642042",
     "cl_render.h": "87929b7dc2601314fbdabb044729fa4102e82fc45f1a9ac5f8c70653f11e62e4",
     "cl_render.c": "0b20e6b9856d9bf257549b1adc6ba043b0989edfe327430e3b78921bf58e1e6c",
     "cl_glyphs.h": "910cffad0d56399fcfebbd73b5b141f72c6da1769d1b5b2a8da4f9e40af4d887",
     "cl_sine.h": "da5892ef2fbd088a1f1633d980f44eecaddf8c3c3b1f2e3318342827b0e340ff",
-    "cl_step.h": "b016300e1256205275e9903a0df3ec8440fee0613dbd189cd4bc24e2555d50ee",
-    "cl_step.c": "db99dfebba000a3d8cbe026a8040ed196db835e5ff8dd2eb23af48cb23d2bab3",
+    "cl_step.h": "fcd0d1aa0d04456ee23a886d3f5cb550373339fa38729893ee186b60be79b64f",
+    "cl_step.c": "372159122d426a863dec39548aabb87b2258931021024c4be66d97a9db0cc0ae",
     "cluster_sim.c": "9d08e5b8b6181208f0769540ad1e38426d41f44090be8e2580c1cf6df12463e4",
 }
 
@@ -137,9 +142,10 @@ SPEC_32 = SPEC_32_CALLS | SPEC_32_CONSTANTS | SPEC_32_ACCESSORS | SPEC_32_TYPES
 MONITOR_HEADERS = {"frame.h", "frame_io.h", "shm_chan.h", "shm_map.h", "vss_contract.h", "vss_profiles.h", "vss_ctl.h",
                    "console_io.h", "ivshm_client.h"}
 POSIX_HEADERS = {"<arpa/inet.h>", "<errno.h>", "<fcntl.h>", "<netinet/in.h>", "<poll.h>", "<signal.h>", "<stddef.h>",
-                 "<stdint.h>", "<stdio.h>", "<stdlib.h>", "<string.h>", "<sys/socket.h>", "<sys/types.h>", "<time.h>",
-                 "<unistd.h>"}
-OWN_HEADERS = {'"cl_app.h"', '"cl_feed.h"', '"cl_render.h"', '"cl_state.h"', '"cl_step.h"'}
+                 "<stdint.h>", "<stdio.h>", "<stdlib.h>", "<string.h>", "<sys/socket.h>", "<sys/stat.h>", "<sys/types.h>",
+                 "<time.h>", "<unistd.h>"}
+OWN_HEADERS = {'"cl_app.h"', '"cl_feed.h"', '"cl_render.h"', '"cl_state.h"', '"cl_step.h"', '"cl_link.h"', '"cl_super.h"',
+               '"cl_backup.h"', '"../score/cl_load.h"'}
 
 DUMP_GOLDENS = (
     ("parked-n", dict(v=0.0, a_x=0.0, steer=0.0, gear=0, hazard=0)),
@@ -227,7 +233,8 @@ def _function(name, fn, strings=False):
 def test_the_back_end_includes_screen_h_posix_and_the_cluster_s_headers_only():
     incs = _includes("qnx_cluster.c")
     assert "<screen/screen.h>" in incs and '"cl_app.h"' in incs
-    assert incs <= {"<screen/screen.h>"} | POSIX_HEADERS | OWN_HEADERS, incs
+    # <hyp_shm.h>: qnx_cluster.c alone (the link's region), never the portable half below
+    assert incs <= {"<screen/screen.h>", "<hyp_shm.h>"} | POSIX_HEADERS | OWN_HEADERS, incs
     for name in ("cl_app.c", "cl_app.h"):
         incs = _includes(name)
         assert incs and incs <= POSIX_HEADERS | OWN_HEADERS, (name, incs)
@@ -300,18 +307,27 @@ def _flat(name, fn):
 
 def test_the_back_end_reads_the_stride_in_bytes_and_blits_posts_and_rotates_its_buffers_as_the_source_orders_them():
     """Read from the source, as nothing here runs Screen: SCREEN_PROPERTY_STRIDE is a byte count, so the canvas takes
-    it in pixels; the pixmap route blits the pixmap into the window's render buffer, which both routes then post, whole
-    and with the buffer of the frame; each frame takes the window's render buffer afresh and is refused, not drawn,
-    when the buffer does not fit."""
+    it in pixels; the pixmap's buffer is read as its render buffer; the size kept is width by height in that order;
+    the pixmap route blits the pixmap into the window's render buffer before it posts, and both routes post it whole
+    (width by height) and with the buffer of the frame; each frame takes the window's render buffer afresh, refuses a
+    handle read as NULL, and is refused, not drawn, when the buffer does not fit."""
     assert "c->stride = stride / (int)sizeof(uint32_t);" in _flat("qnx_cluster.c", "canvas_of")
+    opened = _flat("qnx_cluster.c", "open_display")
+    assert "screen_get_pixmap_property_pv(back.pix, SCREEN_PROPERTY_RENDER_BUFFERS, &pb)" in opened
+    assert "back.width = size[0];" in opened and "back.height = size[1];" in opened
+    assert "SCREEN_PROPERTY_RENDER_BUFFERS, &pb) != 0 || !pb)" in opened, "a NULL pixmap buffer is refused"
     show = _flat("qnx_cluster.c", "show")
     assert "screen_blit(b->ctx, b->wbuf, b->pbuf, NULL)" in show
+    assert show.index("screen_blit(") < show.index("SCREEN_WAIT_IDLE)"), "the pixmap route blits, then posts"
+    assert "rect[0] = 0;" in show and "rect[1] = 0;" in show, "the dirty rectangle starts at the origin"
+    assert "rect[2] = b->width;" in show and "rect[3] = b->height;" in show
     posts = re.findall(r"screen_post_window\(([^;]*)\)\s*!=\s*0", show)
     assert len(posts) == 2 and all(p.startswith("b->win, b->wbuf, 1, rect,") for p in posts), posts
     body = _function("qnx_cluster.c", "frame", strings=True)
     assert "\n\tb->wbuf = rb[0];\n" in body, "an unconditional statement at the body's own level"
     assert ('if (canvas_of(b, b->route == CL_APP_ROUTE_PIXMAP ? b->pbuf : b->wbuf, c) != 0) '
             'return fail("the buffer cannot be drawn into");') in re.sub(r"\s+", " ", body)
+    assert "SCREEN_PROPERTY_RENDER_BUFFERS, rb) != 0 || !rb[0])" in re.sub(r"\s+", " ", body)
 
 
 def test_the_back_end_sets_the_format_usage_and_size_of_the_window_and_the_pixmap_before_their_buffers():
@@ -352,10 +368,14 @@ def test_the_drain_loop_checks_the_stop_flag_and_is_bounded():
     loops = re.findall(r"\b(?:while|for)\s*\(([^{;]*(?:;[^{;]*;[^{]*)?)\)\s*\{", body)
     assert len(loops) == 1, loops
     assert "CL_APP_DRAIN_MAX" in loops[0] and re.search(r"!\s*\*\s*stop\b", loops[0]), loops[0]
-    assert "cl_feed_step(" in body and "recv(" in body
-    live = _function("cl_app.c", "run_cluster")
-    assert re.search(r"while\s*\(\s*!\s*stop_flag\s*\)", live) and "cl_app_drain(" in live
-    assert re.search(r"cl_app_drain\([^;]*&stop_flag\s*\)", live)
+    assert "cl_app_take(" in body and "recv(" in body and "cl_feed_step(" in _function("cl_app.c", "cl_app_take")
+    assert re.search(r"cl_app_drain\([^;]*&stop_flag\s*\)", _function("cl_app.c", "feed_take"))
+    assert _code("cl_app.c").count("cl_app_drain(") == 2, "feed_take alone calls it"
+    backup = _function("cl_app.c", "drain_backup")
+    assert re.search(r"while \([^;{]*n < CL_APP_DRAIN_MAX && !stop_flag\)", backup) and "r2ops->backup(" in backup
+    live = _function("cl_app.c", "cluster_loop")
+    assert re.search(r"while\s*\(\s*!\s*stop_flag\s*\)", live) and live.count("feed_take(") == 1
+    assert live.count("drain_backup(") == 1 and live.index("drain_backup(") < live.index("mono_ms(") < live.index("draw(")
 
 
 def test_sigusr1_alone_is_held_while_the_display_is_opened_and_a_frame_or_a_dump_is_made():
@@ -364,7 +384,7 @@ def test_sigusr1_alone_is_held_while_the_display_is_opened_and_a_frame_or_a_dump
     Screen call that waits, and the first of them puts back both signals' default action, so that a second one ends a
     process whose Screen call does not return even then."""
     for fn, works in (("draw", ("d->frame(d->impl, &c)", "d->show(d->impl)")),
-                      ("dump_now", ("write_dump(o->dump, state, d->width, d->height)",)),
+                      ("dump_now", ("write_dump(o->dump, state, d->width, d->height, o->level_id)",)),
                       ("cl_app_main", ("platform->open(&d, o.route_id, o.width, o.height)",))):
         body = re.sub(r"\s+", " ", _function("cl_app.c", fn))
         assert body.count("hold_signals(1);") == 1 and body.count("hold_signals(0);") == 1, fn
@@ -378,16 +398,18 @@ def test_sigusr1_alone_is_held_while_the_display_is_opened_and_a_frame_or_a_dump
     assert "stop_flag = 1;" in stop
     for sig in ("SIGTERM", "SIGINT"):
         assert "sigaction(%s, &dfl, NULL)" % sig in stop, sig
-    for fn in ("run_cluster", "run_pattern"):
+    for fn in ("cluster_loop", "run_pattern"):
         assert "stop_flag ? 0 : 1" in re.sub(r"\s+", " ", _function("cl_app.c", fn)), "a frame a stop cuts short: " + fn
 
 
-def test_the_back_end_is_integer_only_and_reads_clock_monotonic_only():
+def test_the_back_end_is_integer_only_and_every_rule_is_on_clock_monotonic():
+    """The one read of the time of day is local_min's, for --clock's digits: nothing else takes it."""
     for name in ("qnx_cluster.c", "cl_app.c", "cl_app.h"):
         code = _code(name)
         assert not re.search(r"\b(float|double)\b|<math\.h>|\b\d+\.\d*f?\b|\b\d+e\d+\b", code), name
-        assert not re.search(r"\b(gettimeofday|time|clock|sleep|usleep|nanosleep)\s*\(|CLOCK_REALTIME", code), name
-    assert re.findall(r"clock_gettime\s*\(\s*(\w+)", _code("cl_app.c")) == ["CLOCK_MONOTONIC"]
+        assert not re.search(r"\b(gettimeofday|time|clock|sleep|usleep|nanosleep)\s*\(", code), name
+    assert sorted(re.findall(r"clock_gettime\s*\(\s*(\w+)", _code("cl_app.c"))) == ["CLOCK_MONOTONIC", "CLOCK_REALTIME"]
+    assert "CLOCK_REALTIME" in _function("cl_app.c", "local_min") and _code("cl_app.c").count("local_min") == 2
     assert "clock_gettime" not in _code("qnx_cluster.c")
     assert not re.search(r"\b(MSG_DONTWAIT|SO_REUSE\w+)\b", _code("cl_app.c")), "POSIX: O_NONBLOCK by fcntl"
 
@@ -409,6 +431,13 @@ def test_qnx_files_and_this_one_are_ascii_with_lf_only():
         data = p.read_bytes()
         assert b"\r" not in data, p.name
         data.decode("ascii")
+
+
+def test_cl_app_c_and_the_guest_s_c_files_keep_their_lines_within_120_columns_at_tab_8():
+    for name in ("cl_app.c", "cl_guest.c", "cl_guest.h", "qnx_cl_guest.c"):
+        lines = (CLUSTER / name).read_text(encoding="ascii").split("\n")
+        wide = [i + 1 for i, ln in enumerate(lines) if len(ln.expandtabs(8)) > 120]
+        assert not wide, (name, wide)
 
 
 def _sections(text):
@@ -440,7 +469,7 @@ def test_the_readme_states_the_back_end_s_rules_and_what_its_tests_do_not_show()
     for rule in ("`--render-state FILE --dump PATH [--size WxH]`", "`--route window|pixmap`", "`--pattern`",
                  "`--swap-rb`", "SIGUSR1", "`qnx-cluster: dump written`", "`qnx-cluster: ready`", "port 7190",
                  "`CL_APP_DRAIN_MAX` (64)", "`CL_APP_PERIOD_MS` (40)", "`SCREEN_WAIT_IDLE`", "from 320 x 120 to 16384 x 16384",
-                 "`make qnx-cluster`", "`make cluster-sim`", "`qcc -Vgcc_ntoaarch64le`", "`-lscreen -lsocket -lm`",
+                 "`make qnx-cluster`", "`make cluster-sim`", "`qcc -Vgcc_ntoaarch64le`", "`-lhyp -lscreen -lsocket -lm`",
                  "is never committed", "`OUT` inside the repository is refused before anything is made",
                  "tests/test_sdv_cluster_qnx.py", "What these tests do not show"):
         assert rule in words, rule
@@ -466,8 +495,8 @@ def test_the_readme_states_the_signals_and_the_out_guard_as_the_code_keeps_them(
 
 
 def test_qnx_cluster_sets_no_window_size_position_or_z_order_and_the_readme_says_so():
-    """Window placement is unverified: the
-    window and the pixmap get the format, the usage and the buffer size alone, and the README states the limit."""
+    """Window placement is not checked here: the window and the pixmap get the format, the usage and the buffer size
+    alone, and the README states the limit."""
     code = _code("qnx_cluster.c")
     for kind in ("window", "pixmap"):
         props = sorted(re.findall(r"screen_set_%s_property_iv\([^,]+,\s*(\w+)" % kind, code))
@@ -479,7 +508,7 @@ def test_qnx_cluster_sets_no_window_size_position_or_z_order_and_the_readme_says
 
 # ============================================================ the C build
 
-CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the specification's
+CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the design's
 STRICT = ("-Werror", "-Wpedantic")
 SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 
@@ -496,15 +525,20 @@ SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 #   Environment hooks, read once (none set: none acts):
 #       DRV_SLOW_SHOW=N:MS     the post of frame N prints "driver: post N slow" and takes MS ms (a late frame)
 #       DRV_RAISE_IN_SHOW=SIG  the post of frame 0 raises TERM, INT or USR1 (a signal that lands inside a post)
-#   With -DWRAPS and -Wl,--wrap=fopen,--wrap=clock_gettime,--wrap=recv (the wrapped build) each of these can fail or
-#   raise a signal in the calls cl_app.c makes:
+#   With -DWRAPS and -Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recv (the wrapped build) each of these
+#   can fail or raise a signal in the calls cl_app.c makes:
 #       DRV_DUMP=PATH, DRV_RAISE_IN_DUMP=SIG   the dump's fopen of PATH prints whether the signal mask is cl_app.h's,
-#                                              then raises TERM, INT or USR1 (a signal that lands inside the dump)
+#                                              then, in the first dump only, raises TERM, INT or USR1 (a signal that
+#                                              lands inside the dump)
+#       DRV_DUMP=PATH, DRV_FCLOSE_FAIL_FILE=F  the dump's fclose closes PATH, then fails (EIO) while F exists
 #       DRV_CLOCK_FAIL_FILE=PATH               CLOCK_MONOTONIC fails (EIO) while PATH exists
 #       DRV_RECV_FAIL_FILE=PATH                recv() fails (EIO) while PATH exists
 #   app drain
 #       one socket on loopback and cl_app_drain on it, from stdin: "send HEX" sends a datagram to it, "stop V" sets
 #       the stop flag, "drain" runs one pass and prints how many it read and the step's accepted count.
+#   app pattern W H STRIDE
+#       cl_app_pattern on a canvas of W x H at STRIDE words a row, every word of its buffer SENTINEL first: prints
+#       "R N", its return and how many words it changed.
 DRIVER_C = r"""
 #define _POSIX_C_SOURCE 200809L
 
@@ -561,16 +595,24 @@ static void nap(long ms)
 
 #ifdef WRAPS
 FILE *__real_fopen(const char *path, const char *mode);
+int __real_fclose(FILE *f);
 int __real_clock_gettime(clockid_t id, struct timespec *ts);
 ssize_t __real_recv(int fd, void *buf, size_t len, int flags);
 FILE *__wrap_fopen(const char *path, const char *mode);
+int __wrap_fclose(FILE *f);
 int __wrap_clock_gettime(clockid_t id, struct timespec *ts);
 ssize_t __wrap_recv(int fd, void *buf, size_t len, int flags);
 
-/* The dump's fopen: whether the mask is cl_app.h's (SIGUSR1 held, SIGTERM and SIGINT not), then a signal raised. */
+static FILE *dump_file;	/* the dump's stream, from its fopen to its fclose */
+
+/*
+ * The dump's fopen: whether the mask is cl_app.h's (SIGUSR1 held, SIGTERM and SIGINT not), then, in the first dump
+ * only, a signal raised; the stream is kept for the dump's fclose.
+ */
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
 	const char *dump = getenv("DRV_DUMP");
+	static int raised;
 
 	if (dump && path && strcmp(path, dump) == 0) {
 		sigset_t cur;
@@ -579,8 +621,12 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 
 		printf("driver: dump open, the signal mask is %scl_app.h's\n", ok ? "" : "NOT ");
 		fflush(stdout);
-		if (sig_named(getenv("DRV_RAISE_IN_DUMP")))
+		if (!raised && sig_named(getenv("DRV_RAISE_IN_DUMP"))) {
+			raised = 1;
 			raise(sig_named(getenv("DRV_RAISE_IN_DUMP")));
+		}
+		dump_file = __real_fopen(path, mode);
+		return dump_file;
 	}
 	return __real_fopen(path, mode);
 }
@@ -591,6 +637,22 @@ static int flagged(const char *name)
 	const char *path = getenv(name);
 
 	return path && access(path, F_OK) == 0;
+}
+
+/* The dump's fclose: the real one, then EIO while the file DRV_FCLOSE_FAIL_FILE names exists. Others: the real one. */
+int __wrap_fclose(FILE *f)
+{
+	int r;
+
+	if (!f || f != dump_file)
+		return __real_fclose(f);
+	dump_file = NULL;
+	r = __real_fclose(f);
+	if (flagged("DRV_FCLOSE_FAIL_FILE")) {
+		errno = EIO;
+		return EOF;
+	}
+	return r;
 }
 
 int __wrap_clock_gettime(clockid_t id, struct timespec *ts)
@@ -751,6 +813,7 @@ static int drain_mode(void)
 	struct sockaddr_in sa;
 	socklen_t len = sizeof sa;
 	volatile sig_atomic_t stop = 0;
+	uint64_t gap = 0;
 	cl_step ctx;
 	int rx, tx, fl, i, size = 1 << 20;
 
@@ -785,7 +848,7 @@ static int drain_mode(void)
 			stop = line[5] == '1';
 			printf("stop %d\n", (int)stop);
 		} else if (strcmp(line, "drain\n") == 0) {
-			int n = cl_app_drain(rx, &ctx, buf, sizeof buf, 0, &stop);
+			int n = cl_app_drain(rx, &ctx, &gap, buf, sizeof buf, 0, &stop);
 
 			printf("%d %llu\n", n, (unsigned long long)ctx.accepted);
 		} else {
@@ -793,6 +856,29 @@ static int drain_mode(void)
 		}
 		fflush(stdout);
 	}
+	return 0;
+}
+
+static int pattern_mode(int w, int h, int stride)
+{
+	size_t i, n = (size_t)(w + PAD) * (size_t)h, changed = 0;
+	uint32_t *p = malloc(n * sizeof *p);
+	cl_canvas c;
+	int r;
+
+	if (w <= 0 || h <= 0 || !p)
+		return 98;
+	for (i = 0; i < n; i++)
+		p[i] = SENTINEL;
+	c.pixels = p;
+	c.width = w;
+	c.height = h;
+	c.stride = stride;
+	r = cl_app_pattern(&c);
+	for (i = 0; i < n; i++)
+		changed += p[i] != SENTINEL;
+	printf("%d %lu\n", r, (unsigned long)changed);
+	free(p);
 	return 0;
 }
 
@@ -805,8 +891,11 @@ int main(int argc, char **argv)
 
 	if (argc == 2 && strcmp(argv[1], "drain") == 0)
 		return drain_mode();
+	if (argc == 5 && strcmp(argv[1], "pattern") == 0)
+		return pattern_mode(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]));
 	if (argc < 8 || argc > 60 || strcmp(argv[1], "run") != 0)
 		return 99;
+	memset(&p, 0, sizeof p);
 	p.open = fk_open;
 	p.addr = INADDR_LOOPBACK;
 	p.port = (uint16_t)atoi(argv[2]);
@@ -876,7 +965,8 @@ def build_app(gcc, d, *opts):
     src.write_text(DRIVER_C, encoding="ascii")
     out = d / "qnx-cluster-test"
     r = _compile([gcc, *CFLAGS, *STRICT, *opts, "-I", str(CLUSTER), "-o", str(out), str(src), str(CLUSTER / "cl_app.c"),
-                  str(CLUSTER / "cl_step.c"), str(CLUSTER / "cl_feed.c"), str(CLUSTER / "cl_render.c"), "-lm"])
+                  str(CLUSTER / "cl_step.c"), str(CLUSTER / "cl_feed.c"), str(CLUSTER / "cl_render.c"),
+                  str(CLUSTER / "cl_link.c"), "-lm"])
     assert r.returncode == 0 and not r.stderr, r.stderr
     return str(out)
 
@@ -902,12 +992,12 @@ def app_o2(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def app_wrap(tmp_path_factory):
-    """The -O2 build with link-time wraps of fopen, clock_gettime and recv (the driver's DRV_* hooks), for the signal
-    that lands inside the dump and for the clock and the socket that fail."""
+    """The -O2 build with link-time wraps of fopen, fclose, clock_gettime and recv (the driver's DRV_* hooks), for the
+    signal that lands inside the dump, the dump's close that fails, and the clock and the socket that fail."""
     if not sys.platform.startswith("linux"):
         _missing("the socket and signal tests need Linux")
     return build_app(_gcc(), tmp_path_factory.mktemp("clapp-wrap"), "-O2", "-DWRAPS",
-                     "-Wl,--wrap=fopen,--wrap=clock_gettime,--wrap=recv")
+                     "-Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recv")
 
 
 def free_port():
@@ -921,10 +1011,10 @@ def free_port():
             return port
 
 
-def one_shot(exe, *args, own="320x120"):
+def one_shot(exe, *args, own="320x120", env=None):
     """cl_app_main once, to its end: (exit status, stdout, stderr)."""
     r = subprocess.run([exe, "run", "0", str(PERIOD_MS), "-", own, "0", "-1", *map(str, args)], capture_output=True,
-                       timeout=300)
+                       timeout=300, env=dict(os.environ, **env) if env else None)
     return r.returncode, r.stdout.decode("ascii"), r.stderr.decode("ascii")
 
 
@@ -998,6 +1088,15 @@ def frames_of(d):
     names = sorted(p.name for p in d.iterdir())
     assert names == ["frame-%06d.ppm" % i for i in range(len(names))], names
     return [(d / n).read_bytes() for n in names]
+
+
+def _wait_for(done, what, a, within=30):
+    """Poll done() each 20 ms until it is true; fail after within seconds, or as soon as the run has ended."""
+    deadline = time.monotonic() + within
+    while not done():
+        assert a.p.poll() is None, "the run ended before %s" % what
+        assert time.monotonic() < deadline, "no %s within %d s" % (what, within)
+        time.sleep(0.02)
 
 
 # ============================================================ --render-state, the one shot
@@ -1120,7 +1219,7 @@ def test_pattern_draws_the_test_pattern_every_frame_at_the_buffers_size(app, tmp
     frames.mkdir()
     a = App(app, *args, own=own, period=20, frames=frames, max_frames=4)
     try:
-        time.sleep(0.4)
+        _wait_for(lambda: (frames / "frame-000001.ppm").exists(), "second frame", a)
         rc, err = a.stop()
     finally:
         a.kill()
@@ -1131,6 +1230,15 @@ def test_pattern_draws_the_test_pattern_every_frame_at_the_buffers_size(app, tmp
     assert not any(ln.startswith("qnx-cluster: accepted") for ln in a.lines), "the pattern takes no datagram"
     pix = frames_of(frames)
     assert len(pix) >= 2 and set(pix) == {pattern_ppm(*size)}
+
+
+def test_the_pattern_refuses_a_canvas_whose_stride_is_under_its_width_and_writes_nothing(app):
+    """cl_app_pattern on a buffer of sentinel words: at a stride one under the width it returns -1 and every word is as
+    it was; at the width itself it draws, and the words it changes are width x height."""
+    w, h = SMALL
+    for stride, want in ((w - 1, "-1 0"), (w, "0 %d" % (w * h))):
+        r = subprocess.run([app, "pattern", str(w), str(h), str(stride)], capture_output=True, text=True, timeout=60)
+        assert (r.returncode, r.stdout, r.stderr) == (0, want + "\n", ""), (stride, r.returncode, r.stdout, r.stderr)
 
 
 def test_pattern_with_swap_rb_exchanges_red_and_blue_in_every_frame(app, tmp_path):
@@ -1406,24 +1514,47 @@ def _ends(a, within=10):
 def test_the_live_frames_blink_the_telltale_on_the_clock_and_go_to_no_data_when_the_feed_falls_silent(app_o2, tmp_path):
     """Each frame is drawn at its own time (the telltale blinks on the Pi's clock, so a hazard state shows both
     its phases) and after the tick of its time (a feed that stops is NO DATA after STALE_MS): hazard datagrams for
-    about 1.6 s, then silence for twice STALE_MS, and the last frame is NO DATA."""
+    about 1.6 s, then silence until a frame is NO DATA (waited for, with a deadline), and the last frame is NO DATA."""
     frames = tmp_path / "frames"
     frames.mkdir()
     a = App(app_o2, "--size", "320x120", period=20, frames=frames, max_frames=100000)
     keep = _keep(HAZARD)
+    no_data = golden("no-data")
     try:
         end = time.monotonic() + 1.6
         while time.monotonic() < end:
             a.send(keep())
             time.sleep(0.05)
-        time.sleep(2 * STALE_MS / 1000)
+        _wait_for(lambda: any((frames / n).read_bytes() == no_data for n in sorted(os.listdir(frames))[-2:]),
+                  "NO DATA frame after the feed fell silent", a)
         rc, err = a.stop()
     finally:
         a.kill()
     assert rc == 0 and err == "", err
     pix = frames_of(frames)
     assert golden("hazard-lit") in pix and golden("hazard-dark") in pix, "both phases of the blink"
-    assert pix[-1] == golden("no-data"), "silent for twice STALE_MS: NO DATA"
+    assert pix[-1] == no_data, "the feed fell silent: NO DATA"
+
+
+def test_after_a_late_frame_the_next_frames_come_a_period_apart_not_in_a_burst_of_the_frames_it_missed(app_o2, tmp_path):
+    """Frame 1's post takes a second at a 20 ms period. The frames after it are not the burst of the fifty or so
+    frames the slow post missed, drawn back to back: of frames 2 to 22, those written within 100 ms of frame 2 (five
+    periods) are at most ten. That bound is all this holds; when exactly each frame after the late one comes is not
+    timed here. Read from the frames' own write times, so a loaded machine can slow the frames down but not crowd them
+    together."""
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    a = App(app_o2, "--size", "320x120", period=20, frames=frames, max_frames=100000, env={"DRV_SLOW_SHOW": "1:1000"})
+    try:
+        a.expect("driver: post 1 slow")
+        _wait_for(lambda: (frames / "frame-000022.ppm").exists(), "frame 22", a)
+        rc, err = a.stop()
+    finally:
+        a.kill()
+    assert rc == 0 and err == "", err
+    t = [(frames / ("frame-%06d.ppm" % i)).stat().st_mtime_ns for i in range(2, 23)]
+    near = [x for x in t if x < t[0] + 100 * 1000000]
+    assert len(near) <= 10, (len(near), [(x - t[0]) // 1000000 for x in t])
 
 
 @pytest.mark.parametrize("args,counts", [(("--size", "320x120"), 1), (("--pattern", "--size", "320x120"), 0)],
@@ -1493,6 +1624,58 @@ def test_a_stop_that_lands_inside_the_dump_ends_the_cluster_before_the_frame_tha
     assert out.read_bytes() == golden("no-data")
     assert len(frames_of(frames)) == 2, "frames 0 and 1 only: the stop came inside the dump, before the next frame"
     assert counts(lines)[0] == 0
+
+
+@pytest.mark.parametrize("source", [(), ("--source", "link", "--link", "udp", "--bind", "127.0.0.1", "--peer",
+                                          "127.0.0.1")], ids=["feed", "link"])
+def test_a_sigusr1_that_lands_inside_the_dump_is_taken_as_the_dump_ends_and_writes_a_second_dump(app_wrap, tmp_path,
+                                                                                                source):
+    """With frames a minute apart, SIGUSR1 writes the dump, and a SIGUSR1 raised inside that dump's fopen (held there,
+    as through the whole dump) is taken as the hold ends: its flag outlives the dump it came in, so a second dump
+    follows, and no third; SIGTERM then ends the run with exit 0. Both loops hold it, the feed's and the link's (on
+    udp, its socket on the driver's link_port 0, an ephemeral port, and no datagram sent)."""
+    out = tmp_path / "d.ppm"
+    a = App(app_wrap, *source, "--size", "320x120", "--dump", out, period=60000,
+            env={"DRV_DUMP": str(out), "DRV_RAISE_IN_DUMP": "USR1"})
+    try:
+        a.send_signal(signal.SIGUSR1)
+        a.expect("qnx-cluster: dump written", timeout=10)
+        a.expect("qnx-cluster: dump written", timeout=10)
+        rc, err = a.stop()
+    finally:
+        a.kill()
+        a.sock.close()
+    assert rc == 0 and err == "", (rc, err)
+    assert a.lines.count("qnx-cluster: dump written") == 2, a.lines
+    assert a.lines.count("driver: dump open, the signal mask is cl_app.h's") == 2, a.lines
+    assert out.read_bytes() == golden("no-data")
+
+
+def test_a_dump_whose_close_fails_is_not_written_in_the_one_shot_nor_at_sigusr1_and_the_cluster_draws_on(app_wrap,
+                                                                                                         tmp_path):
+    """The dump's fclose failing (EIO after the real close, while a flag file exists) is a dump that cannot be
+    written: the one shot exits 1 with its line, and a SIGUSR1 dump says the same, writes no 'dump written' line, and
+    the cluster draws on."""
+    f, out, flag = tmp_path / "s.bin", tmp_path / "d.ppm", tmp_path / "fclose-fails"
+    f.write_bytes(dg(**MOVING))
+    flag.write_text("")
+    env = {"DRV_DUMP": str(out), "DRV_FCLOSE_FAIL_FILE": str(flag)}
+    rc, _so, err = one_shot(app_wrap, "--render-state", f, "--dump", out, "--size", "320x120", env=env)
+    assert rc == 1 and err == "qnx-cluster: --dump: the dump cannot be written\n", (rc, err)
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    a = App(app_wrap, "--size", "320x120", "--dump", out, period=20, frames=frames, max_frames=1000, env=env)
+    try:
+        a.send(dg(seq=1, **MOVING))
+        a.send_signal(signal.SIGUSR1)
+        a.expect("driver: dump open, the signal mask is cl_app.h's", timeout=10)
+        before = len(list(frames.iterdir()))
+        _wait_for(lambda: len(list(frames.iterdir())) > before + 2, "frame after the dump", a)
+        rc, err = a.stop()
+    finally:
+        a.kill()
+    assert rc == 0 and err == "qnx-cluster: --dump: the dump cannot be written\n", err
+    assert "qnx-cluster: dump written" not in a.lines
 
 
 def _wait_for_frame_0(frames):
@@ -1649,11 +1832,13 @@ def test_the_makefile_s_qnx_cluster_target_names_qcc_and_the_specification_s_fla
     assert words[1] == "-Vgcc_ntoaarch64le"
     for flag in ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off"):
         assert flag in words, flag
-    assert words[-3:] == ["-lscreen", "-lsocket", "-lm"], words
+    assert words[-4:] == ["-lhyp", "-lscreen", "-lsocket", "-lm"], words
     assert words[words.index("-o") + 1].strip('"') == "%s/qnx-cluster" % out
     srcs = [Path(w).name for w in words if w.endswith(".c")]
-    assert srcs == ["qnx_cluster.c", "cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c"], srcs
-    assert all(Path(w).parent == CLUSTER for w in words if w.endswith(".c"))
+    assert srcs == ["qnx_cluster.c", "cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c",
+                    "cl_r2.c", "cl_r2_static.c", "cl_budget.c", "cl_show.c", "cl_mode.c", "cl_backup.c", "cl_load.c"], srcs
+    assert all(Path(w).resolve().parent == (REPO / "sdv" / "score" if w.endswith("/cl_load.c") else CLUSTER)
+               for w in words if w.endswith(".c"))
 
 
 def test_the_makefile_s_cluster_sim_target_builds_with_no_warning_into_out_and_draws_the_goldens(tmp_path):

@@ -1,6 +1,5 @@
 """AAOS emulator bridge library: the map, the conversions, the meta check, the command text and the sink's tick and failure
-logic (sdv/aaos; the bridge specification, the project's local design notes, sections 3, 5, 7, 8, 9 and 11.1; not in
-this tree).
+logic (sdv/aaos; the bridge specification is in the project's design notes).
 
 What is tested, and how:
 
@@ -12,9 +11,9 @@ What is tested, and how:
   R4 and R5 for 0, +1, +3, +9, +10 (no write), -1, -2, -10 (no write) and a float gear (no write); R6 for false and
   true; NaN, the infinities, a float32 overflow, a bool and a string refused. Gear 0 is GEAR_NEUTRAL on both rows,
   and no gear ever becomes GEAR_PARK.
-- The command text: the spec's two example commands to the byte, `-f` and `-i`, the `0x` id form, the
+- The command text: the design's two example commands to the byte, `-f` and `-i`, the `0x` id form, the
   marker lines and the line a tick sends; a float written with the fewest digits that read back as the same binary32,
-  in positional form; no character outside the spec's set (with the line's one LF) in any line, over the edge values
+  in positional form; no character outside the design's set (with the line's one LF) in any line, over the edge values
   and a seeded corpus, and the check that refuses one.
 - The meta check: the stand-in tests/fixtures/aaos/types-meta-standin.json (written for this test) passes; each
   tampered copy (an id changed or gone, a wrong enum value, a name gone, a data_enum changed or added, no enum list, a
@@ -1375,7 +1374,7 @@ def test_an_adb_call_that_raises_on_the_reconnect_path_is_logged_and_tried_again
     assert [i for i, _f, _v in last_sets(dev)] == [ROW_ID[n] for n in ORDER]
 
 
-# --- the sink: start once (fable#7), the start's own refusals --------------------------------------------------------
+# --- the sink: start once, the start's own refusals ------------------------------------------------------------------
 
 def test_a_second_start_raises_and_keeps_the_first_shell():
     sink, dev, clock, logs = started()
@@ -1606,7 +1605,7 @@ def trickle(sh, limit):
     sh.readline = readline
 
 
-# v05 (SHOULD): the design, no marker within ACK_TIMEOUT_S of the send, whatever else the shell prints
+# the design, no marker within ACK_TIMEOUT_S of the send, whatever else the shell prints
 def test_a_shell_that_keeps_printing_without_the_marker_is_killed_after_ack_timeout_s():
     sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "hang"})
     sh = dev.shells[0]
@@ -1619,7 +1618,7 @@ def test_a_shell_that_keeps_printing_without_the_marker_is_killed_after_ack_time
     assert [x for x in logs if "no marker" in x]
 
 
-# v37 (SHOULD): the design, at most once per row: one row's log never hides another's
+# the design, at most once per row: one row's log never hides another's
 def test_two_rows_failing_in_one_tick_are_logged_once_each():
     sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail", ("set", ROW_ID["R2"]): "fail"})
     offer(sink)
@@ -1628,7 +1627,7 @@ def test_two_rows_failing_in_one_tick_are_logged_once_each():
         assert len([x for x in logs if x.startswith(name + " ") and "--set" in x]) == 1, logs
 
 
-# v38 (SHOULD): the design, at most once per row per FAIL_LOG_S: a second failure just inside it is not logged
+# the design, at most once per row per FAIL_LOG_S: a second failure just inside it is not logged
 def test_a_second_failure_inside_fail_log_s_is_not_logged():
     sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail"})
     offer(sink)
@@ -1640,13 +1639,13 @@ def test_a_second_failure_inside_fail_log_s_is_not_logged():
     assert len([x for x in logs if x.startswith("R1 ") and "--set" in x]) == 1
 
 
-# v13 (NIT): a failure string beside a success line is a failure
+# a failure string beside a success line is a failure
 def test_a_failure_string_beside_a_success_line_is_a_failure():
     ok = success_line(ROW_ID["R4"], "-i", "8")
     assert vm.set_outcome([ok, "failed to set property: x", ""]) == ("failed", [])
 
 
-# v01 (NIT): output that arrives while nothing is written is logged as unexpected
+# output that arrives while nothing is written is logged as unexpected
 def test_output_found_by_an_idle_tick_is_logged():
     sink, dev, clock, logs = started()
     offer(sink)
@@ -1657,20 +1656,20 @@ def test_output_found_by_an_idle_tick_is_logged():
     assert sink.connected
 
 
-# v02 (NIT): unexpected --get output at the start is logged, and the row stays supported
+# unexpected --get output at the start is logged, and the row stays supported
 def test_unexpected_get_output_at_the_start_is_logged():
     sink, dev, clock, logs = started(script={("get", ROW_ID["R1"]): "garbage"})
     assert "R1" not in sink.unsupported
     assert [x for x in logs if x.startswith("R1: unexpected output: ") and "never asked" in x], logs
 
 
-# v03 (NIT): text before the first marker at the start is logged
+# text before the first marker at the start is logged
 def test_text_before_the_first_marker_at_the_start_is_logged():
     sink, dev, clock, logs = started(prefix=["a stray line"])
     assert [x for x in logs if x == "start: unexpected output: a stray line"], logs
 
 
-# v04 (NIT): an adb call that raises on the reconnect path is logged and tried again, never raised
+# an adb call that raises on the reconnect path is logged and tried again, never raised
 def test_an_adb_call_that_raises_on_the_reconnect_path_is_tried_again():
     sink, dev, clock, logs = started()
     offer(sink)
@@ -1691,7 +1690,7 @@ def test_an_adb_call_that_raises_on_the_reconnect_path_is_tried_again():
     assert sink.connected
 
 
-# v06 (NIT): the capped log says how many lines it held back
+# the capped log says how many lines it held back
 def test_the_capped_log_says_how_many_it_held_back():
     sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail"})
     for v in (1.0, 2.0, 3.0):
@@ -1704,7 +1703,7 @@ def test_the_capped_log_says_how_many_it_held_back():
     assert len(r1) == 2 and r1[1].endswith("(2 like it held back)"), r1
 
 
-# v07 (NIT): an unexpected line is logged cut to LOG_TEXT_MAX
+# an unexpected line is logged cut to LOG_TEXT_MAX
 def test_an_unexpected_line_is_logged_cut_to_log_text_max():
     sink, dev, clock, logs = started()
     dev.prefix = ["x" * (vc.LOG_TEXT_MAX + 50)]
@@ -1714,7 +1713,7 @@ def test_an_unexpected_line_is_logged_cut_to_log_text_max():
     assert hit and hit[0].endswith("x" * vc.LOG_TEXT_MAX) and "x" * (vc.LOG_TEXT_MAX + 1) not in hit[0]
 
 
-# v08 (NIT): the VHAL check matches the service name exactly
+# the VHAL check matches the service name exactly
 def test_a_longer_service_name_is_not_the_vhal():
     sink, dev, clock, logs = make(services_list=["  " + SERVICE + "x", "  activity"])
     with pytest.raises(vc.Refused, match="IVehicle/default"):
@@ -1722,7 +1721,7 @@ def test_a_longer_service_name_is_not_the_vhal():
     assert dev.shells == []
 
 
-# v09 (NIT): a start-check reply that lacks a row's marker refuses the start
+# a start-check reply that lacks a row's marker refuses the start
 def test_a_start_check_reply_without_a_rows_marker_refuses():
     sink, dev, clock, logs = make()
     real_open = dev.open_shell
@@ -1742,7 +1741,7 @@ def test_a_start_check_reply_without_a_rows_marker_refuses():
     assert dev.shells[0].closed
 
 
-# v15, v16 (NIT): a metadata file with a second VehicleProperty list, or a second list of an enum, is refused
+# a metadata file with a second VehicleProperty list, or a second list of an enum, is refused
 @pytest.mark.parametrize("name, rows", [("VehicleProperty", None), ("VehicleGear", {"R4", "R5"})])
 def test_a_second_list_of_one_name_is_refused(tmp_path, name, rows):
     doc = standin()
@@ -1755,7 +1754,7 @@ def test_a_second_list_of_one_name_is_refused(tmp_path, name, rows):
         assert {p.split(" ", 1)[0] for p in problems} == rows, problems
 
 
-# v24 (NIT): an unchanged gear above GEAR_5 is not written again
+# an unchanged gear above GEAR_5 is not written again
 def test_an_unchanged_high_gear_is_not_written_again():
     sink, dev, clock, logs = started()
     sink.offer(GEARP, 9)
@@ -1763,3 +1762,122 @@ def test_an_unchanged_high_gear_is_not_written_again():
     sink.offer(GEARP, 9)
     sink.tick()
     assert len(dev.lines) == 2
+
+
+# --- the sink: the source-lost time, the counters, the marker line, the caps and DEL ----------------------------------
+# the source lost counts the time since the LAST value, not the first
+def test_source_lost_counts_from_the_last_value_not_the_first():
+    sink, dev, clock, logs = started()
+    sink.offer(SPEED, 1.0)
+    clock.advance(2.0)
+    sink.offer(SPEED, 2.0)
+    clock.advance(3.5)
+    assert sink.source_lost().startswith("source lost: 3.5 s since the last value")
+
+
+# the counters printed at exit give each row's own numbers
+def test_the_counters_text_gives_each_rows_numbers():
+    sink, dev, clock, logs = started(script={("set", ROW_ID["R2"]): "fail"})
+    for v in (1.0, 2.0, 3.0):
+        sink.offer(SPEED, v)
+    sink.offer(SPEED_KMH, 45.0)
+    sink.offer(GEARP, 10)
+    sink.tick()
+    lines = sink.close().splitlines()
+    assert lines[0].endswith("written 1, coalesced 2, failed 0, out of range 0"), lines[0]
+    assert lines[1].endswith("written 0, coalesced 0, failed 1, out of range 0"), lines[1]
+    assert lines[3].endswith("written 0, coalesced 0, failed 0, out of range 1"), lines[3]
+
+
+# a tty that echoes the sent line (it ends in the tick's marker) does not end the tick early
+def echoing(dev):
+    real_open = dev.open_shell
+
+    def open_shell():
+        sh = real_open()
+        real_send = sh.send
+
+        def send(line):
+            n = len(sh.out)
+            real_send(line)
+            sh.out.insert(n, line[:-1])
+        sh.send = send
+        return sh
+    dev.open_shell = open_shell
+
+
+def test_a_shell_that_echoes_each_line_still_waits_for_the_marker_on_its_own_line():
+    sink, dev, clock, logs = make()
+    echoing(dev)
+    sink.start()
+    assert sink.connected and sink.unsupported == set()
+    offer(sink)
+    sink.tick()
+    assert all((sink.counts[n].written, sink.counts[n].failed) == (1, 0) for n in ORDER)
+    assert sink.connected and len(dev.shells) == 1
+
+
+# rows whose send never reached the shell are counted failed, not written
+def test_rows_whose_send_failed_are_counted_failed():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    dev.shells[0].send = raising(BrokenPipeError("pipe"))
+    sink.offer(SPEED, 3.0)
+    sink.offer(GEARP, 2)
+    sink.tick()
+    assert [(sink.counts[n].written, sink.counts[n].failed) for n in ("R5", "R1")] == [(1, 1), (1, 1)]
+    assert all((sink.counts[n].written, sink.counts[n].failed) == (1, 0) for n in ("R4", "R2", "R3", "R6"))
+
+
+# the held-back count starts again after each line it is said in
+def test_the_held_back_count_starts_again_after_each_line():
+    sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail"})
+    v = 1.0
+    for _round in range(2):
+        for _ in range(3):
+            sink.offer(SPEED, v)
+            v += 1.0
+            sink.tick()
+        clock.advance(vc.FAIL_LOG_S)
+    sink.offer(SPEED, v)
+    sink.tick()
+    r1 = [x for x in logs if x.startswith("R1 ") and "--set" in x]
+    assert [x.endswith("(2 like it held back)") for x in r1] == [False, True, True], r1
+
+
+# a new reconnect step is logged at once, not hidden by the last one
+def test_a_new_reconnect_step_is_logged_at_once():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    lost_shell(dev)
+    sink.tick()
+    dev.state = "offline"
+    clock.advance(vc.RECONNECT_S)
+    sink.tick()
+    dev.state = "device"
+    dev.root_ok = False
+    clock.advance(vc.RECONNECT_S)
+    sink.tick()
+    steps = [x for x in logs if x.startswith("reconnect: ")]
+    assert len(steps) == 2 and "no device" in steps[0] and "root refused" in steps[1], steps
+
+
+# unexpected output in two places is logged in each
+def test_unexpected_output_in_two_places_is_logged_in_each():
+    sink, dev, clock, logs = started(script={("set", ROW_ID["R2"]): "garbage"})
+    dev.prefix = ["a stray line"]
+    offer(sink)
+    sink.tick()
+    assert [x for x in logs if x.startswith("tick: unexpected")], logs
+    assert [x for x in logs if x.startswith("R2: unexpected")], logs
+
+
+# DEL is not printable
+def test_del_is_logged_as_a_question_mark():
+    sink, dev, clock, logs = started()
+    dev.prefix = ["a\x7fb"]
+    offer(sink)
+    sink.tick()
+    assert "tick: unexpected output: a?b" in logs, logs

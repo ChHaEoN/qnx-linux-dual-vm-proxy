@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""feed.py -- the instrument cluster's feeder: the cluster feed v1 sent from a file or from the databroker (sdv/cluster).
+"""feed.py -- the instrument cluster's feeder: the cluster feed sent from a file or from the databroker (sdv/cluster).
 
-The feeder sends one 48-byte datagram (clfeed.py's encoder) per 100 ms tick, over UDP to the QNX cluster's port 7190
-(the cluster specification, the project's local design notes, sections 4.4 and 4.5; not in this tree).
+The feeder sends one datagram (clfeed.py's encoder) per 100 ms tick, over UDP to the QNX cluster's port 7190 (the
+cluster specification, the project's local design notes, sections 4.4 and 4.5; not in this tree): the feed v1's 48
+bytes, or with --feed v2 the feed v2's 96 (THE FEED V2, below).
 
-    feed.py play FILE --bind ADDR --to ADDR [--port PORT]
-    feed.py broker --bind ADDR --to ADDR [--port PORT] [--databroker 127.0.0.1:PORT] [--seconds S]
+    feed.py play FILE --bind ADDR --to ADDR [--port PORT] [--feed v1|v2]
+    feed.py broker --bind ADDR --to ADDR [--port PORT] [--feed v1|v2] [--databroker 127.0.0.1:PORT] [--seconds S]
 
 THE SOCKET. At start, before anything is read or sent, one UDP socket is bound to --bind (the Orin's link address)
 and then connected to --to and --port (the Pi's, 7190). A connected UDP socket is no listener, so a host's listener
@@ -52,6 +53,29 @@ feed). Each tick makes one GetValues of the six paths, in slot order, with a dea
     channel argument ("grpc.use_local_subchannel_pool", 1): no subchannel and no reconnect backoff carries from one tick
     to the next, so a feeder started before the databroker sends in the first tick after it serves.
 
+THE FEED V2 (--feed v2; without it, or with --feed v1, every request and datagram is v1's). Everything above holds, with
+these differences:
+
+  - Broker: the read asks for eleven paths, the six above and these, whose units in the generated catalogue are the
+    wire's, so no value is converted:
+
+    a_y      Vehicle.Acceleration.Lateral                     float [m/s^2]
+    odo_m    Vehicle.TraveledDistance                         uint32 [m]
+    trip_m   Vehicle.TripMeterReading                         uint32 [m]
+    range_m  Vehicle.Powertrain.Range                         uint32 [m]
+    temp     Vehicle.Exterior.AirTemperature                  float [degrees C]
+
+    Nothing in the stack writes them yet, and a path with no value is sent absent. a_y is a periodic value as v1's
+    are. The other four are slow: each needs a stamp no older than SLOW_AGE_MAX_MS and never enters the age, so a producer
+    may write them once a second or slower. The engagement, the takeover level and its time left have no path in any
+    catalogue, so they are not asked for (an unknown path would fail the whole read) and are sent absent.
+  - Play: a line may also name "a_y", "odo_m", "trip_m", "range_m", "temp", "engage" (0 manual, 1 engaged, 2 ending),
+    "takeover" (0, 1 or 2) and "takeover_left_ms" (it needs a takeover level, or an engagement of 1, which the
+    producer's rule gives level 2); with v1 a file that names one is refused.
+  - THE PRODUCER'S RULE, in both modes: an engagement of 1 (engaged) with no takeover level is sent with takeover level 2,
+    so a level lost on the way asks the driver to take over; the cluster never guesses one. `level_rule` in the counts
+    says how many datagrams it changed.
+
 A failing stretch logs each kind of read failure (its status code, or the exception's class) once, the first time it
 occurs, however the kinds alternate, and one line when reads succeed again; the next stretch logs afresh. SIGTERM or
 SIGINT ends either mode after its current tick; at the end one line gives the counts (ticks, sent, read_failed, ...).
@@ -94,13 +118,22 @@ NS = 1_000_000_000
 PATHS = ("Vehicle.DualVm.Motion.LongitudinalVelocity", "Vehicle.Acceleration.Longitudinal",
          "Vehicle.Chassis.Axle.Row1.SteeringAngle", "Vehicle.Powertrain.Transmission.CurrentGear",
          "Vehicle.Body.Lights.Hazard.IsSignaling", "Vehicle.DualVm.ControlCommand.Velocity")      # slot i is flag bit i
+PATHS2 = PATHS + ("Vehicle.Acceleration.Lateral", "Vehicle.TraveledDistance", "Vehicle.TripMeterReading",
+                  "Vehicle.Powertrain.Range", "Vehicle.Exterior.AirTemperature")
+READ2 = cf.SLOT_NAMES + ("a_y", "odo_m", "trip_m", "range_m", "temp")      # the slot each of PATHS2 fills
+FEEDS = ("v1", "v2")
+FEED_PATHS = {"v1": PATHS, "v2": PATHS2}
+SLOW_AGE_MAX_MS = 5000                             # design value: the age bound of v2's slow slots
 KINDS = ("float", "float", "float", "int32", "bool", "float")      # the kuksa.val.v2 Value field each slot takes
+KINDS2 = KINDS + ("float", "uint32", "uint32", "uint32", "float")
 GEAR_MIN, GEAR_MAX = -128, 127
 HOST_NETS = tuple(ipaddress.IPv4Network(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 COUNTERS = ("ticks", "sent", "refused", "send_failed", "read_failed", "valueless", "wrong_type", "untimed", "over_age",
             "not_finite", "age_negative")
+COUNTERS2 = COUNTERS + ("level_rule",)
 PLAY_SLOTS = ("v", "a_x", "steer", "ctl_v", "gear", "hazard", "age_ms")
+PLAY_SLOTS2 = PLAY_SLOTS + cf.XSLOT_NAMES
 HOLD_MAX_MS = 3_600_000                            # bound on one play line's hold: an hour, far past any state's need
 
 
@@ -210,11 +243,12 @@ def _code_of(err: BaseException) -> str:
 
 
 class GetValuesReader:
-    """One kuksa.val.v2 GetValues of PATHS per read, on an insecure channel it owns (the module docstring's read and
-    reconnect rules). `modules` stands in for (grpc, types_pb2, val_pb2, val_pb2_grpc) in the tests; left out, they are
-    imported here, from grpcio and kuksa-client."""
+    """One kuksa.val.v2 GetValues of the feed's paths per read, on an insecure channel it owns (the module docstring's
+    read and reconnect rules). `modules` stands in for (grpc, types_pb2, val_pb2, val_pb2_grpc) in the tests; left out,
+    they are imported here, from grpcio and kuksa-client."""
 
-    def __init__(self, target: str = DATABROKER, deadline_ms: int = READ_DEADLINE_MS, modules: Optional[Sequence[Any]] = None) -> None:
+    def __init__(self, target: str = DATABROKER, deadline_ms: int = READ_DEADLINE_MS, modules: Optional[Sequence[Any]] = None,
+                 feed: str = "v1") -> None:
         if modules is None:
             import grpc
             from kuksa.val.v2 import types_pb2, val_pb2, val_pb2_grpc
@@ -222,7 +256,9 @@ class GetValuesReader:
         self._grpc, types, val, self._stubs = modules
         self._target = target
         self._timeout = deadline_ms / 1000.0
-        self._request = val.GetValuesRequest(signal_ids=[types.SignalID(path=p) for p in PATHS])
+        paths = FEED_PATHS[feed]
+        self._count = len(paths)
+        self._request = val.GetValuesRequest(signal_ids=[types.SignalID(path=p) for p in paths])
         self._channel: Any = None
         self._stub: Any = None
         self.opened = 0
@@ -239,7 +275,7 @@ class GetValuesReader:
         except Exception as err:  # noqa: BLE001 -- any failed read is the tick's, and closes the channel
             self._drop()
             raise ReadFailed(_code_of(err)) from err
-        if len(points) != len(PATHS):
+        if len(points) != self._count:
             self._drop()
             raise ReadFailed("count")
         return points
@@ -257,21 +293,20 @@ class GetValuesReader:
         self._drop()
 
 
-def pack(points: Sequence[Point], seq: int, now_ns: int, mono_ns: int, n: Optional[Dict[str, int]] = None) -> bytes:
-    """The datagram one tick's six points make (the module docstring's slots and age bound), counting each slot sent
-    absent in `n` by why."""
-    counts = n if n is not None else dict.fromkeys(COUNTERS, 0)
+def _take(names: Sequence[str], kinds: Sequence[str], points: Sequence[Point], now_ns: int, counts: Dict[str, int]) -> Dict[str, Any]:
+    """The slots one tick's points fill and the age they make ("age_ms"), counting each slot left out in `counts` by why."""
     values: Dict[str, Any] = {}
     ages: List[int] = []
-    for slot, (name, kind_wanted, point) in enumerate(zip(cf.SLOT_NAMES, KINDS, points)):
+    for name, kind_wanted, point in zip(names, kinds, points):
         kind, value, stamp = point
         if kind is None:
             counts["valueless"] += 1
             continue
-        if kind != kind_wanted or (slot == cf.SLOT_GEAR and (isinstance(value, bool) or not GEAR_MIN <= value <= GEAR_MAX)):
+        if kind != kind_wanted or (name == "gear" and (isinstance(value, bool) or not GEAR_MIN <= value <= GEAR_MAX)) \
+                or (kind == "uint32" and (isinstance(value, bool) or not 0 <= value <= cf.U32_MAX)):
             counts["wrong_type"] += 1
             continue
-        if slot == cf.SLOT_HAZARD:
+        if name == "hazard":
             values["hazard"] = 1 if value else 0
             continue
         if stamp is None:
@@ -282,29 +317,55 @@ def pack(points: Sequence[Point], seq: int, now_ns: int, mono_ns: int, n: Option
             counts["age_negative"] += 1
             age_ns = 0
         age_ms = age_ns // MS
-        if age_ms > FEED_AGE_MAX_MS:
+        slow = name in cf.SLOW_SLOTS
+        if age_ms > (SLOW_AGE_MAX_MS if slow else FEED_AGE_MAX_MS):
             counts["over_age"] += 1
             continue
         if kind == "float" and not math.isfinite(value):
             counts["not_finite"] += 1
             continue
         values[name] = value
-        ages.append(age_ms)
-    return cf.encode(seq, mono_ns, age_ms=max(ages) if ages else 0, **values)
+        if not slow:
+            ages.append(age_ms)
+    values["age_ms"] = max(ages) if ages else 0
+    return values
+
+
+def pack(points: Sequence[Point], seq: int, now_ns: int, mono_ns: int, n: Optional[Dict[str, int]] = None) -> bytes:
+    """The v1 datagram one tick's six points make (the module docstring's slots and age bound), counting each slot sent
+    absent in `n` by why."""
+    counts = n if n is not None else dict.fromkeys(COUNTERS, 0)
+    return cf.encode(seq, mono_ns, **_take(cf.SLOT_NAMES, KINDS, points, now_ns, counts))
+
+
+def pack2(points: Sequence[Point], seq: int, now_ns: int, mono_ns: int, n: Optional[Dict[str, int]] = None) -> bytes:
+    """The v2 datagram one tick's eleven points make, counting as pack does."""
+    counts = n if n is not None else dict.fromkeys(COUNTERS2, 0)
+    return datagram2(seq, mono_ns, _take(READ2, KINDS2, points, now_ns, counts), counts)
+
+
+def datagram2(seq: int, mono_ns: int, values: Dict[str, Any], counts: Dict[str, int]) -> bytes:
+    """The v2 datagram of these values, every v2 datagram the feeder sends: the producer's rule (the module docstring) first,
+    then clfeed's encoder. `values` is left as it is."""
+    if values.get("engage") == cf.ENGAGE_ENGAGED and values.get("takeover") is None:
+        values = dict(values, takeover=cf.TAKEOVER_LEVEL_MAX)
+        counts["level_rule"] += 1
+    return cf.encode2(seq, mono_ns, **values)
 
 
 class Feeder:
     """Broker mode's tick: one read, then one datagram, or none when the read failed. It keeps no value between ticks."""
 
     def __init__(self, reader: Any, send: Callable[[bytes], Any], realtime_ns: Callable[[], int] = time.time_ns,
-                 monotonic_ns: Callable[[], int] = time.monotonic_ns, log: Callable[[str], None] = _log) -> None:
+                 monotonic_ns: Callable[[], int] = time.monotonic_ns, log: Callable[[str], None] = _log, feed: str = "v1") -> None:
         self._reader = reader
         self._send = send
         self._realtime_ns = realtime_ns
         self._monotonic_ns = monotonic_ns
         self._log = log
+        self._pack = pack2 if feed == "v2" else pack
         self.seq = 0
-        self.n: Dict[str, int] = dict.fromkeys(COUNTERS, 0)
+        self.n: Dict[str, int] = dict.fromkeys(COUNTERS2 if feed == "v2" else COUNTERS, 0)
         self._failing: Set[str] = set()            # the kinds of failure logged since the last read that succeeded
 
     def tick(self) -> Optional[bytes]:
@@ -321,7 +382,7 @@ class Feeder:
             self._log("read ok again")
             self._failing.clear()
         self.seq += 1
-        datagram = pack(points, self.seq, self._realtime_ns(), self._monotonic_ns(), self.n)
+        datagram = self._pack(points, self.seq, self._realtime_ns(), self._monotonic_ns(), self.n)
         deliver(self._send, datagram, self.n)
         return datagram
 
@@ -347,8 +408,9 @@ def _no_constant(name: str) -> Any:
     raise ValueError("%s is no JSON number" % name)
 
 
-def parse_play(text: str) -> List[PlayState]:
+def parse_play(text: str, feed: str = "v1") -> List[PlayState]:
     """A play file's states (the module docstring, PLAY); FeederError names the first wrong line."""
+    slots = PLAY_SLOTS2 if feed == "v2" else PLAY_SLOTS
     states: List[PlayState] = []
     for n, raw in enumerate(text.split("\n"), 1):
         line = raw.strip()
@@ -364,7 +426,10 @@ def parse_play(text: str) -> List[PlayState]:
             raise FeederError("line %d: not one JSON object (nested too deeply)" % n) from None
         if not isinstance(obj, dict):
             raise FeederError("line %d: not one JSON object" % n)
-        unknown = sorted(set(obj) - {"hold_ms", "silent"} - set(PLAY_SLOTS))
+        newer = sorted(set(obj) & set(PLAY_SLOTS2) - set(slots))
+        if newer:
+            raise FeederError("line %d: %s needs --feed v2" % (n, ", ".join(newer)))
+        unknown = sorted(set(obj) - {"hold_ms", "silent"} - set(slots))
         if unknown:
             raise FeederError("line %d: unknown key %s" % (n, ", ".join(unknown)))
         hold = obj.get("hold_ms")
@@ -373,17 +438,20 @@ def parse_play(text: str) -> List[PlayState]:
         silent = obj.get("silent", False)
         if not isinstance(silent, bool):
             raise FeederError("line %d: silent is true or false" % n)
-        nulls = [k for k in PLAY_SLOTS if k in obj and obj[k] is None]
+        nulls = [k for k in slots if k in obj and obj[k] is None]
         if nulls:
             raise FeederError("line %d: %s is null: leave a slot out to send it absent" % (n, ", ".join(nulls)))
-        values = {k: obj[k] for k in PLAY_SLOTS if k in obj}
+        values = {k: obj[k] for k in slots if k in obj}
         if silent:
             if values:
                 raise FeederError("line %d: a silent line names no slot" % n)
             states.append(PlayState(hold, None))
             continue
         try:
-            cf.encode(1, 0, **values)
+            if feed == "v2":
+                datagram2(1, 0, values, dict.fromkeys(COUNTERS2, 0))
+            else:
+                cf.encode(1, 0, **values)
         except cf.FeedError as err:
             raise FeederError("line %d: %s" % (n, err)) from None
         states.append(PlayState(hold, values))
@@ -392,20 +460,20 @@ def parse_play(text: str) -> List[PlayState]:
     return states
 
 
-def load_play(path: str) -> List[PlayState]:
+def load_play(path: str, feed: str = "v1") -> List[PlayState]:
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as err:
         raise FeederError("the state file cannot be read (%s)" % type(err).__name__) from None
-    return parse_play(text)
+    return parse_play(text, feed)
 
 
 class Player:
     """Play mode's tick: the next tick of the file's states, each state's ticks counted down, never expanded."""
 
     def __init__(self, states: Sequence[PlayState], send: Callable[[bytes], Any],
-                 monotonic_ns: Callable[[], int] = time.monotonic_ns) -> None:
+                 monotonic_ns: Callable[[], int] = time.monotonic_ns, feed: str = "v1") -> None:
         self._states = list(states)
         self._ticks = [s.hold_ms // TICK_MS for s in states]
         self._send = send
@@ -415,6 +483,9 @@ class Player:
         self._skip()
         self.seq = 0
         self.n: Dict[str, int] = {"ticks": 0, "sent": 0, "refused": 0, "send_failed": 0, "silent": 0}
+        self._v2 = feed == "v2"
+        if self._v2:
+            self.n["level_rule"] = 0
 
     def _skip(self) -> None:
         while self._i < len(self._states) and self._k >= self._ticks[self._i]:
@@ -435,7 +506,10 @@ class Player:
             self.n["silent"] += 1
             return None
         self.seq += 1
-        datagram = cf.encode(self.seq, self._monotonic_ns(), **state.values)
+        if self._v2:
+            datagram = datagram2(self.seq, self._monotonic_ns(), state.values, self.n)
+        else:
+            datagram = cf.encode(self.seq, self._monotonic_ns(), **state.values)
         deliver(self._send, datagram, self.n)
         return datagram
 
@@ -465,17 +539,18 @@ def run_loop(tick: Callable[[], Any], finished: Callable[[], bool] = lambda: Fal
 
 
 def run_broker(bind: str, to: str, port: int, target: str = DATABROKER, seconds: Optional[float] = None, reader: Any = None,
-               should_stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> Dict[str, int]:
+               should_stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log,
+               feed: str = "v1") -> Dict[str, int]:
     """Broker mode: the reader (imported here when not given), then the socket, before the first read; then the ticks."""
     if reader is None:
-        reader = GetValuesReader(target)
+        reader = GetValuesReader(target, feed=feed)
     try:
         sock = open_socket(bind, to, port)
     except OSError:
         reader.close()
         raise
     try:
-        feeder = Feeder(reader, sock.send, log=log)
+        feeder = Feeder(reader, sock.send, log=log, feed=feed)
         log("broker: socket bound and connected; reading the databroker")
         loop = run_loop(feeder.tick, should_stop=should_stop, seconds=seconds)
     finally:
@@ -522,7 +597,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = _Parser(prog="feed.py", description="The instrument cluster's feeder: the cluster feed v1 over UDP.")
+    p = _Parser(prog="feed.py", description="The instrument cluster's feeder: the cluster feed over UDP.")
     sub = p.add_subparsers(dest="mode", metavar="{play,broker}")
     for mode, what in (("play", "send a state file's states in turn"), ("broker", "send what the databroker serves")):
         q = sub.add_parser(mode, help=what, description=what)
@@ -531,6 +606,7 @@ def _parser() -> argparse.ArgumentParser:
         q.add_argument("--bind", required=True, help="the address the socket is bound to (an IPv4 literal)")
         q.add_argument("--to", required=True, help="the cluster's address (an IPv4 literal)")
         q.add_argument("--port", type=int, default=PORT, help="the cluster's UDP port (default %d)" % PORT)
+        q.add_argument("--feed", choices=FEEDS, default="v1", help="the feed's version (default v1)")
         if mode == "broker":
             q.add_argument("--databroker", default=DATABROKER, help="the databroker, HOST:PORT on loopback (default %s)" % DATABROKER)
             q.add_argument("--seconds", type=float, default=None, help="end after S seconds (default: run until SIGTERM)")
@@ -566,7 +642,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         signal.signal(sig, lambda _s, _f: stop.set())
     if args.mode == "play":
         try:
-            states = load_play(args.file)
+            states = load_play(args.file, args.feed)
         except FeederError as err:
             _log("the state file is refused: %s" % err)
             return 2
@@ -576,19 +652,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             _log("the socket cannot be opened (%s)" % type(err).__name__)
             return 1
         try:
-            player = Player(states, sock.send)
+            player = Player(states, sock.send, feed=args.feed)
             loop = run_loop(player.tick, finished=player.finished, should_stop=stop.is_set)
         finally:
             sock.close()
         _log(_summary(dict(player.n, late=loop["late"])))
         return 0
     try:
-        reader = GetValuesReader(args.databroker)
+        reader = GetValuesReader(args.databroker, feed=args.feed)
     except ImportError as err:
         _log("broker needs grpcio and kuksa-client 0.6.0 (sdv/stack/recorder/requirements.aarch64.lock): %s" % type(err).__name__)
         return 2
     try:
-        counts = run_broker(args.bind, args.to, args.port, seconds=args.seconds, reader=reader, should_stop=stop.is_set)
+        counts = run_broker(args.bind, args.to, args.port, seconds=args.seconds, reader=reader, should_stop=stop.is_set,
+                            feed=args.feed)
     except OSError as err:
         _log("the socket cannot be opened (%s)" % type(err).__name__)
         return 1

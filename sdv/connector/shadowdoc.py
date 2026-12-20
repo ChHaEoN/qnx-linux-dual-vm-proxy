@@ -1,5 +1,4 @@
-"""shadowdoc.py -- the `vss` reported document, its change rule, and the `config` report (sdv/connector; SDV Phase 4
-WP2; prep gaps h, l; the report's status keys SDV Phase 6 WP2).
+"""shadowdoc.py -- the `vss` reported document, its change rule, and the `config` report (sdv/connector).
 
 Standard library only.
 
@@ -29,9 +28,17 @@ THE `config` REPORT
   record's three keys as the record has them: the image that runs, the scenario last accepted and the latest outcome.
   Once the shadow shows a status (the connector reported one, or a get's answer holds one), a status that is gone or
   refused is reported as three nulls, which the service deletes.
-  No desired value, no refused value, no echo of anything that was asked for.
+  No refused value, no echo of anything that was asked for.
+  THE COCKPIT PART: beside them, when the connector gives it, the cockpit keys whose value differs from the shadow's
+  reported value as the connector last knew it, each with the report file's value, and cockpit_link when it changed
+  (connector.py, cockpit.py); never the report file whole. Without it the report is byte for byte what it was before.
+  THE CLEAR: a report may also carry the cockpit agent's decisions of operator writes (outcome.json):
+    {"state": {"reported": {..., "cockpit_last": {<key>: <reason> or null}}, "desired": {<key>: null}}}
+  each decided key's desired value null (which the service deletes) and, in cockpit_last, the agent's reason, or null
+  after an apply (which deletes an earlier reason). The only desired value the connector writes is that null; no value
+  of the key is in the clear. reported(state, desired) builds it; without `desired` the payload has no desired part.
 
-THE GUARDS (the service's limits, aws-map A3.7; held here before anything is sent)
+THE GUARDS (the service's limits; held here before anything is sent)
   reported() refuses (DocRefused) a document whose JSON is over limits.SHADOW_DOC_LIMIT_BYTES (8 KB; held on the
   whole payload, which is stricter than the state alone) or nests deeper than limits.SHADOW_DOC_MAX_DEPTH levels
   (8; objects and arrays both count, from the payload's own braces), or that is not JSON (a NaN).
@@ -85,12 +92,18 @@ def changed(previous: Mapping[str, Any], current: Mapping[str, Any], ignore: Fro
     return any(type(previous.get(k)) is not type(current.get(k)) or previous.get(k) != current.get(k) for k in keys)
 
 
-def config_state(rate_hz: int, effective: Sequence[str], status: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """The `config` report's state: the rate and the path set, and the status record's three keys when `status` is given
-    (the connector's own: a valid record, or three nulls that clear one)."""
+def config_state(rate_hz: int, effective: Sequence[str], status: Optional[Mapping[str, Any]] = None,
+                 cockpit: Optional[Mapping[str, Any]] = None, last: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """The `config` report's state: the rate and the path set, the status record's three keys when `status` is given
+    (the connector's own: a valid record, or three nulls that clear one), the cockpit keys of `cockpit` after them, and
+    `cockpit_last` ({key: reason or null}) when `last` is given."""
     state: Dict[str, Any] = {"rate_hz": int(rate_hz), "paths": list(effective)}
     if status is not None:
         state.update((key, status[key]) for key in statusrec.KEYS)
+    if cockpit:
+        state.update(cockpit)
+    if last:
+        state["cockpit_last"] = dict(last)
     return state
 
 
@@ -103,9 +116,12 @@ def depth(obj: Any) -> int:
     return 0
 
 
-def reported(state: Mapping[str, Any]) -> bytes:
-    """The update payload that reports `state`, or DocRefused."""
-    doc = {"state": {"reported": dict(state)}}
+def reported(state: Mapping[str, Any], desired: Optional[Mapping[str, Any]] = None) -> bytes:
+    """The update payload that reports `state`, with a desired part when `desired` is given (the clear), or
+    DocRefused."""
+    doc: Dict[str, Any] = {"state": {"reported": dict(state)}}
+    if desired:
+        doc["state"]["desired"] = dict(desired)
     levels = depth(doc)
     if levels > limits.SHADOW_DOC_MAX_DEPTH:
         raise DocRefused("a shadow document of %d levels: the limit is %d levels" % (levels, limits.SHADOW_DOC_MAX_DEPTH))

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cockpit app's priv-app allowlist, for the AVD only: pushed to /system/etc/permissions/ beside the app in
+     /system/priv-app/ on an emulator started with -writable-system. It names every permission the manifest requests;
+     an entry grants only a permission that is privileged, and where the allowlist is enforced a privileged one left
+     out can stop the boot. Which of the eleven are privileged on the image is to be read there. -->
+<permissions>
+    <privapp-permissions package="sdv.cockpit">
+        <permission name="android.car.permission.CAR_SPEED" />
+        <permission name="android.car.permission.CAR_POWERTRAIN" />
+        <permission name="android.car.permission.CAR_EXTERIOR_LIGHTS" />
+        <permission name="android.car.permission.READ_CAR_DISPLAY_UNITS" />
+        <permission name="android.car.permission.CONTROL_CAR_CLIMATE" />
+        <permission name="android.car.permission.CONTROL_CAR_DISPLAY_UNITS" />
+        <permission name="android.car.permission.CAR_VENDOR_EXTENSION" />
+        <permission name="android.car.permission.CAR_MILEAGE" />
+        <permission name="android.car.permission.CAR_TIRES" />
+        <permission name="android.car.permission.CONTROL_CAR_DOORS" />
+        <permission name="android.car.permission.CAR_DRIVING_STATE" />
+    </privapp-permissions>
+</permissions>

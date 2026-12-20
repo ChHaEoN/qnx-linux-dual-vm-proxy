@@ -1,0 +1,123 @@
+{
+ "about": "The moderate-stop replay (tests/fixtures/ota5-replay/make_replay.py): sigsim's seed-1 drive with its one hard brake replaced by a moderate stop. Simulated vehicle values; no run measured anything.",
+ "base": {
+  "generator": "sdv/sim/sigsim.py",
+  "seed": 1
+ },
+ "format": 1,
+ "log": "moderate-stop.candump",
+ "log_sha256": "ee0dec33a1a33c521d16593b23370954e8f1a5edb68cf9bc6cadf84c4dc9d1d2",
+ "segments": [
+  [
+   "idle",
+   0,
+   1000
+  ],
+  [
+   "engage forward",
+   1000,
+   1500
+  ],
+  [
+   "launch",
+   1500,
+   7500
+  ],
+  [
+   "cruise",
+   7500,
+   14300
+  ],
+  [
+   "approach",
+   14300,
+   19300
+  ],
+  [
+   "turn in",
+   19300,
+   21050
+  ],
+  [
+   "turn",
+   21050,
+   22350
+  ],
+  [
+   "turn out",
+   22350,
+   24100
+  ],
+  [
+   "accelerate",
+   24100,
+   28100
+  ],
+  [
+   "cruise again",
+   28100,
+   31900
+  ],
+  [
+   "moderate stop",
+   31900,
+   35900
+  ],
+  [
+   "stopped",
+   35900,
+   36400
+  ],
+  [
+   "neutral",
+   36400,
+   37400
+  ],
+  [
+   "engage reverse",
+   37400,
+   37900
+  ],
+  [
+   "reverse",
+   37900,
+   39234
+  ],
+  [
+   "reverse steer",
+   39234,
+   40734
+  ],
+  [
+   "reverse turn",
+   40734,
+   42434
+  ],
+  [
+   "reverse straighten",
+   42434,
+   43934
+  ],
+  [
+   "reverse stop",
+   43934,
+   44934
+  ],
+  [
+   "stopped in reverse",
+   44934,
+   45434
+  ],
+  [
+   "neutral at end",
+   45434,
+   46434
+  ]
+ ],
+ "transform": {
+  "decel_mps2": 3.75,
+  "replaced_segment": "hard brake",
+  "segment": "moderate stop",
+  "v_target": 0.0
+ }
+}

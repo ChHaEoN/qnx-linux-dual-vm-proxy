@@ -1,17 +1,21 @@
-"""config.py -- what the twin connector takes from the `config` shadow (sdv/connector; SDV Phase 4 WP2; prep gap l).
+"""config.py -- what the twin connector takes from the `config` shadow (sdv/connector).
 
 Standard library only.
 
 The cloud writes desired state into the `config` named shadow; the device answers with reported state. This module
 is what the device makes of a desired state. It sends nothing and writes nothing: the connector does both.
 
-DESIRED, four keys (KEYS); every other key is ignored
+DESIRED, four keys (KEYS); the cockpit keys are handed on (below); every other key is ignored
     rate_hz    1 or 10, an integer. Anything else (5, "10", 10.0, true) is ignored.
     paths      a list of exact leaf paths: the effective set becomes the frozen allowlist's members that the list
                names (pathset.py: exact, case-sensitive membership; it can narrow, never widen). An entry that is no
                member is ignored; a value that is no list is ignored whole.
     image_id   a requested app image ID,   } for the spool and nowhere else (spool.py checks the form of each;
     scenario   a requested scenario name   } a value of the wrong form is ignored).
+
+THE COCKPIT KEYS: the twelve keys of cockpit.py are no setting of the connector's and are not ignored either: apply()
+hands them on, as they came, in Outcome.cockpit, and changes nothing for them. What becomes of them (desired.json, with
+the downlink switch on; nothing without it) is cockpit.py's and the connector's. cockpit_link is no desired key: ignored.
 
 TWO KINDS OF DESIRED STATE
     the whole of it (the answer to the get at start): a key it does not name means the default, the rate of 1 Hz and
@@ -40,6 +44,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
+import cockpit
 import limits
 import pathset
 import spool
@@ -53,6 +58,7 @@ class Outcome(NamedTuple):
     paths_changed: bool
     spool: Optional[Dict[str, Optional[str]]]   # the spool record this desired state asks for, or None
     ignored: int                                # how many keys, values and path entries had no effect
+    cockpit: Dict[str, Any]                     # the desired state's cockpit keys, as they came (cockpit.py)
 
 
 def parse(payload: Any) -> Optional[Dict[str, Any]]:
@@ -83,8 +89,9 @@ class Config:
     def apply(self, desired: Any, full: bool) -> Outcome:
         """Take one desired state: the whole of it (`full`) or a delta."""
         if not isinstance(desired, dict):
-            return Outcome(False, False, False, None, 1)
-        ignored = len([k for k in desired if k not in KEYS])
+            return Outcome(False, False, False, None, 1, {})
+        handed = {k: v for k, v in desired.items() if cockpit.is_key(k)}
+        ignored = len([k for k in desired if k not in KEYS and k not in handed])
         rate, paths = self.rate_hz, self.paths
 
         value = desired.get("rate_hz")
@@ -119,4 +126,4 @@ class Config:
 
         rate_changed, paths_changed = rate != self.rate_hz, paths != self.paths
         self.rate_hz, self.paths = rate, paths
-        return Outcome(rate_changed or paths_changed, rate_changed, paths_changed, record, ignored)
+        return Outcome(rate_changed or paths_changed, rate_changed, paths_changed, record, ignored, handed)

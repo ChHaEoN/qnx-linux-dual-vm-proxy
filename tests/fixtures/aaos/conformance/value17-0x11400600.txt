@@ -1,0 +1,1 @@
+HalPropValue{Property ID: DISTANCE_DISPLAY_UNITS(0x11400600), Area ID: GLOBAL(0x0), ElapsedRealtimeNanos: 0, SystemStatus: AVAILABLE(0x0), VendorStatus: 0, Value: MILE(0x24)}

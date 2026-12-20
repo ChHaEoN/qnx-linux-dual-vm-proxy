@@ -264,9 +264,9 @@ it is a run type of its own beside `carla-autoware`, which stays the 0.10.0 clos
 profile 5. Its layer carries profile 6's L, so its catalogue `vss-databroker-carla10-autoware.json` is
 `vss-databroker.json` but for the Wheelbase default.
 
-- **Profile 6** (`carla10-taxi`, the `carla10` envelope) was **not compiled** by this package: it
-  was in `vss_contract.py` only, and a guest built from that generation answers it with reason 8; a
-  recording made meanwhile was judged in Python by profile 6's own row and says it is not compiled.
+- **Profile 6** (`carla10-taxi`, the `carla10` envelope) was **not compiled** when the run type was
+  added: it was in `vss_contract.py` only, and a guest built from that generation answers it with
+  reason 8; a recording made meanwhile was judged in Python by profile 6's own row and says it is not compiled.
   Its L and `delta_max` are `PROBED` from Phase 9's reads (L from the wheel positions of the physics
   control in a CARLA 1.0 probe, `delta_max` by profile 5's rule on the takes), each held only on its
   line in `profiles.toml` and once in `tests/test_sdv_vss.py`'s `PROBED`; its other values are
@@ -321,7 +321,7 @@ it stayed Python-only. The freeze changed:
 It does not show that any row bounds a drive beyond the calibration inputs, that the understeer row is
 free of the law's own error (it carries it), that the narrowed a_y bound is the right one (it is the
 rule's, a design decision), that a recording or a guest judges anything under the frozen profile (the
-package judged none), or that the reading inside the window is the right one (it is a decision).
+freeze judged none), or that the reading inside the window is the right one (it is a decision).
 
 Repeated runs over the same inputs are byte-identical: no output carries a timestamp, an absolute path
 or run state.

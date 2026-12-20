@@ -2,20 +2,55 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sdv-local:schema:manifest:1",
   "title": "Local deployment manifest, version 1",
-  "description": "One host's list of the container images and host units that may run on it, by identity (manifest-classes.md sections 3, 4 and 9). Read by the updater ota-lite (sdv/ota/ota_lite.py check and run), which acts on app-class entries only. Local only: the file never enters the repo, a registry, S3 or the twin. Does not demonstrate: that any listed image runs, or any secure OTA property; the manifest is an access-control list for one host's updater, nothing more.",
-  "$comment": "manifest-classes.md section 9 with exactly the changes of the Phase 6 specification (section 2.5): (1) the local-build pull carries the store's ID, store_id, because the updater cannot find a built image by its config digest; (2) image_id is the config digest everywhere (2.1); (3) the ecr pull's ref names the literal placeholder <registry> and the repository sdv-twin/<name>, and the updater puts the registry host in from a separate root-only file (owner decision D7: the account id stands in that one file per pulling host, never here). Checks the schema cannot express are the loader's (sdv/ota/ota_manifest.py).",
+  "description": "One host's list of the container images and host units that may run on it, by identity. Read by the updater ota-lite (sdv/ota/ota_lite.py check and run), which acts on app-class entries only. The file never enters the repo, a registry, S3 or the twin. Does not demonstrate: that any listed image runs, or any secure OTA property; the manifest is an access-control list for one host's updater, nothing more.",
+  "$comment": "The design notes' manifest form with a few changes: (1) the local-build pull carries the store's ID, store_id, because the updater cannot find a built image by its config digest; (2) image_id is the config digest everywhere; (3) the ecr pull's ref names the literal placeholder <registry> and the repository sdv-twin/<name>, and the updater puts the registry host in from a separate root-only file (the account id stands in that one file per pulling host, never here). The optional `ota` section holds the release statement's source and the pinned keys. Checks the schema cannot express are the loader's (sdv/ota/ota_manifest.py).",
   "type": "object",
   "additionalProperties": false,
   "required": ["manifest_version", "host_role", "arch", "written", "components", "scenarios"],
   "properties": {
     "manifest_version": { "const": 1 },
-    "host_role": { "enum": ["pc", "a1-metal", "c7g-metal", "orin"] },
+    "host_role": { "enum": ["pc", "a1-metal", "c7g-metal", "orin", "c7g-vm", "g5g-vm", "pi4-linux"] },
     "arch": { "enum": ["amd64", "arm64"] },
     "written": { "$ref": "#/$defs/date" },
     "components": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/component" } },
-    "scenarios": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/scenario" } }
+    "scenarios": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/scenario" } },
+    "ota": { "$ref": "#/$defs/ota" },
+    "pi5": { "$ref": "#/$defs/pi5" }
   },
   "$defs": {
+    "ota": {
+      "description": "Where ota-lite finds the release statement of an image this manifest does not list, and the keys it verifies one under. With this section an image the manifest lacks runs only on a statement that verifies under the pinned key, and every switch passes the may-run gate; without it an image the manifest lacks is refused. The test key verifies test statements only, the release key release statements only; the loader refuses one pin or one file for both.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statements"],
+      "anyOf": [ { "required": ["release_key"] }, { "required": ["test_key"] } ],
+      "properties": {
+        "statements": {
+          "oneOf": [
+            { "type": "object", "additionalProperties": false, "required": ["via"], "properties": { "via": { "const": "ecr" } } },
+            { "type": "object", "additionalProperties": false, "required": ["via", "path"],
+              "properties": { "via": { "const": "dir" }, "path": { "$ref": "#/$defs/path" } } }
+          ]
+        },
+        "release_key": { "$ref": "#/$defs/key" },
+        "test_key": { "$ref": "#/$defs/key" }
+      }
+    },
+    "pi5": {
+      "description": "The Orin's push of the Pi 5's payload after ota-lite applied an image whose test statement names one companion. serial_file is a file of its owner's only (0600: no group or other bit; the owner is not checked), outside the repo, never through a link, holding one IPv4 HOST:PORT line, the Pi 5's adb address, so the manifest holds no LAN address; adb is the adb to run (the AAOS bridge's orin-adb); payloads is the directory of payload directories, each named by the 64 hex of its digest. Needs ota.test_key and host_role orin (ota_manifest.cross_problems). push is the deployed sdv-ota-pi5 binary ota-lite's hook spawns and push_sha256 the 64 hex of its sha256: a binary of another sha256 is refused at pi5-binary before any spawn. Does not demonstrate: that the Pi 5 is reachable or that a push lands.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serial_file", "adb", "payloads", "push", "push_sha256"],
+      "properties": {
+        "serial_file": { "$ref": "#/$defs/path" },
+        "adb": { "$ref": "#/$defs/path" },
+        "payloads": { "$ref": "#/$defs/path" },
+        "push": { "$ref": "#/$defs/path" },
+        "push_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "key": { "type": "object", "additionalProperties": false, "required": ["pub", "pin"],
+             "properties": { "pub": { "$ref": "#/$defs/path" }, "pin": { "$ref": "#/$defs/sha256" } } },
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
     "name": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$" },

@@ -1,4 +1,4 @@
-"""The twin's create and teardown driver (sdv/cloud/twinctl.py, sdv/cloud/templates/): SDV Phase 4 WP6.
+"""The twin's create and teardown driver (sdv/cloud/twinctl.py, sdv/cloud/templates/).
 
 NO AWS CALL IS MADE HERE, AND NO CREDENTIAL IS READ. The driver's executable is tests/twin_stub_aws.py, a stand-in
 for the CLI written in Python: one account in a JSON file under the test's own directory, three logs of what
@@ -11,15 +11,15 @@ id are digests of a sentence, and the thresholds are invented counts. They are p
 stand in no file as written: `twinctl literals` refuses a value the work tree already holds, and these are its
 literals.
 
-What is held here (the driver contract, and the rules carried over from the hard review)
+What is held here (the driver contract, and the rules of its failure cases)
   plan       executes nothing (the stub's log of executed calls is empty; the control call arrived without a
              credential; every other call arrived with --generate-cli-skeleton, two empty credential files and the
              closed endpoint), and its rendered list is what the stub receives in a real run. A step whose input
              is not there (the thresholds file, the breaker's zip) is refused by name.
   documents  the device policy is topics.py and holds no wildcard; each service role has exactly its actions on
-             its one resource; the operator role's policy is A1 row 3's statements; the function's resource policy
+             its one resource; the operator role's policy is its render's statements; the function's resource policy
              is one statement per breaker alarm; the rule payload is one firehose action, batchMode false,
-             ruleDisabled true; every alarm is notBreaching with gap q's dimensions and a threshold of the file;
+             ruleDisabled true; every alarm is notBreaching with its dimensions and a threshold of the file;
              the bucket policy is its two Deny statements. A template that gains a wildcard, an action or another
              value fails every command that renders it.
   apply      refuses without an approval, with another step's, with one for a changed render, with one that was
@@ -39,13 +39,13 @@ What is held here (the driver contract, and the rules carried over from the hard
              commit of a fixture repository adds and the next removes, and one that is only in a commit message.
   names      a state records, salted, the names it was made under: under other names every command is refused, by
              the key's name and never by its value, until nothing stands and a new baseline takes the new names.
-  after the first re-check (WP6-verify-1)
+  calls and approvals
              an approval lets ONE run of its calls through; every call a command sends is one `plan` lists, and
              the operator role's rendered policy allows each of them and denies none; `status` makes its two
              assertions although another read is denied; a listing that says there is more is no whole listing;
              `trip` goes on without the literals file and on a state that cannot be read, and a refused trip
              prints the four calls by hand; a teardown needs no create-time input.
-  after the hard review (fable-wp6) and the second re-check (WP6-verify-2)
+  identity and lost values
              every command that sends a call reads the caller's identity first: the reads are held to the operator
              role like the writes, the stop to the account alone, and the runner sends nothing before that read;
              a teardown whose render stands on a value the state lost is refused, and a step with nothing to read
@@ -57,7 +57,7 @@ What is held here (the driver contract, and the rules carried over from the hard
              the salt gone is said by its name; a step being deleted is not made again before it is recorded as
              deleted; a path of the names file in Git Bash's form is refused under Windows Python; IoT's own log
              group, when it was there before, is adopted by the owner's switch and never created or deleted.
-  with the breaker (WP7's integration)
+  with the breaker
              THE FUNCTION IS THE REAL ONE: the stand-in runs the handler of sdv/cloud/breaker/breaker.py out of the
              zip the function was created from, over fake clients that act on the stand-in's account, so every
              trip, dry trip, alarm's test and status invoke here is that file's code and its own record. An
@@ -68,7 +68,7 @@ What is held here (the driver contract, and the rules carried over from the hard
              directory, and only once the account showed the one certificate that reply made; `build-breaker`
              writes the zip; the status invoke's two facts are printed; the function's environment and its
              role's policy name the same resources.
-  the carried regression cases (WP7-tests20)
+  the judges' values
              each value a step's judge compares is changed in the account on its own (the bucket's ownership, versioning and
              lifecycle, the stream's status, the rule before and after go-live, the thing's attributes, the device policy, the
              Glue table, the workgroup, a log group's retention, the function's layer, VPC and URL, an alarm in ALARM, IoT
@@ -77,26 +77,26 @@ What is held here (the driver contract, and the rules carried over from the hard
              security group's IPv6 ranges are counted; the bucket's objects are not deleted by a caller the profile became after
              the listing, nor under an approval already spent; verify-gone counts a recorded step it could not read; the
              notice topic is not recorded as made while its subscription waits for the owner.
-  after WP7's first verification (WP7-verify-r1)
+  steps applied again and answered errors
              a step that stands, approved AGAIN with another zip or signing request at the path, is not "already made, as
              rendered"; a create the service ANSWERED with an error stays on record like one whose reply was lost (no error
              code is trusted to say that nothing was made), and the listing settles its teardown; a trip's write words are
              printed from the function's own record, in the form a write word has and in no other; an action's `done` is the
              record of its last run, and a run that does not come to its end takes it back with what stood on it.
-  after WP7's second verification and its hard review (WP7-verify-r2, fable-wp7)
+  the certificates' listing and a trip that fails
              `apply` reads the certificates' listing before it creates one and refuses a name neither the baseline nor a
              state knows (the stub's listing can be made to lag one read behind a create); a manual trip that ends in a
              function error takes the dry trip's record back; a trip whose invoke failed still prints the status, and a
              throttled one says that a run may be under way; a function error is said by its kind and by the file its
              message is read in; the status invoke names what the function-status reading records on addresses.
-  the owner's two calls on WP7 (2026-10-12)
+  the function's own message and the zip's source
              the function's own failure message IS printed, and only when the error's type is the breaker's own and
              every clause of the message is one of the function's own sentence forms (a table the driver holds, and
              this file holds equal to breaker.py's source): any other type, a clause outside the table, a count that
              is not the clauses', a control character stay the read-by-hand sentence; `apply function` refuses a zip
              that is not the build of the breaker's source as it stands, its printed render says so, `plan` says so,
              and `status` says beside the function's line when the source has changed since the recorded build.
-  WP8's fixes before A2 (the re-checks of 2026-10-12 and the owner's decision of that day)
+  the stop's file, the Glue statement and the one region
              the operator role's Glue statement holds every resource the database's delete is authorised on, the
              user-defined functions among them, and none outside the prefix (the driver's own check matches no
              resource and could not see it); a trip's FIRST act is the file of the four calls by hand, in the state
@@ -106,7 +106,7 @@ What is held here (the driver contract, and the rules carried over from the hard
              is said by its key; a trip is held to the account and not to the role or the profile a state was made
              under; the one region whose buckets take no LocationConstraint is refused where the names are read,
              by the key and never by the value.
-  after the rehearsal of WP8 and the hard review of its fixes (wp8-review-fix)
+  what a stop says and needs
              a trip needs no operator role: with the key gone from the names file, or not in its form, it says so and
              goes on; an invoke that was sent and whose answer is not known is said so, with the status, and is no trip
              "refused before the function was invoked"; the caller is read once more before a trip's status, and a
@@ -119,14 +119,14 @@ What is held here (the driver contract, and the rules carried over from the hard
              taken by every command and by a stop whose file is behind; a go-live step that was tripped reads as not
              live and its refusals name `restore`; of a function error only the kind goes into a capture unless the
              message is the function's own; the rehearsal's plan holds its calls to the twin's operator policy.
-  after the last verification of WP8's fixes (verify-final, the package its critic left for before A2)
+  a line that cannot be read
              of argparse's message for a line it could not read, an ambiguous option is cut at its `=`, and an argument an
              option ignored and a word quoted in either quotes are not printed; a mistyped stop that names its state
              directory twice gets its file in the last one, as argparse takes it; only the one region is refused, not a
              region beside it; and a state made under the default region records its names and is held to them.
-  Phase 6 WP4 (the image transport: the image-transport contract)
+  the image transport
              WITH NO NEW KEY NOTHING MOVES: every existing step renders, hashes, reads and lists as at the baseline
-             recorded before Phase 6 WP4. The commands `status`, `exit-checks`, the teardown's order, `verify-gone`,
+             recorded without the image transport. The commands `status`, `exit-checks`, the teardown's order, `verify-gone`,
              `plan` and `literals` print as there
              (the values recorded from that tree before any edit, under a fixed salt, the rig's directory written as <base>);
              with the keys, only the operator role's policy and the calls outside the table change. TWIN_ECR=1 adds the ECR
@@ -566,7 +566,7 @@ SHORT_PREFIX = j("exam", "plzz")                # 8 characters: the shortest pre
 WORKGROUP_CALL = TW.R("athena", "get-work-group", "--work-group", SHORT_PREFIX + "-twin")
 ALARMS_CALL = TW.R("cloudwatch", "describe-alarms", "--alarm-names", "abc", "de")
 GROUP_CALL = TW.W("logs", "create-log-group", "--log-group-name", "g", "--tags", "k=v")
-# what CLI 2.35.1 said, offline, of its own sample reply to `athena get-work-group` (WP6-verify-2, w06): the second line's
+# what CLI 2.35.1 said, offline, of its own sample reply to `athena get-work-group`: the second line's
 # member begins with the word the option --work-group reads as, and its value is the length of a workgroup's name under a
 # prefix of 8 characters
 WORKGROUP_SAMPLE = "\n".join((
@@ -577,7 +577,7 @@ WORKGROUP_SAMPLE = "\n".join((
     "Invalid value for parameter WorkGroup.Configuration.EngineConfiguration.DefaultExecutorDpuSize, value: 0, valid min value: 1"))
 FUNCTION_CALL = TW.W("lambda", "create-function", "--function-name", "f", "--timeout", "30", "--memory-size", "128", "--environment", "file:///x.json")
 # the five calls whose documents are given by file, each with the words CLI 2.35.1 said offline of a document with a member
-# missing or misspelt (wp8-item1's probe): the CLI's refusal of that document, never the sample reply's
+# missing or misspelt: the CLI's refusal of that document, never the sample reply's
 TAGGING_CALL = TW.W("s3api", "put-bucket-tagging", "--bucket", "b", "--tagging", "file:///t.json")
 RULE_CALL = TW.W("iot", "create-topic-rule", "--rule-name", "r", "--topic-rule-payload", "file:///p.json")
 DATABASE_CALL = TW.W("glue", "create-database", "--database-input", "file:///d.json")
@@ -640,6 +640,29 @@ def test_what_the_cli_says_after_reading_a_call_is_told_from_a_refusal_of_its_ar
     assert TW.sample_only(call, says) is sample
 
 
+def test_the_samples_made_up_text_is_not_the_text_the_call_gave_by_file(tmp_path: Path) -> None:
+    """The sample reply of `ecr put-lifecycle-policy` holds the member's own name as its text: 19 characters, under the
+    model's least length. A file of another length is not what that line is about; everything else stays the call's own."""
+    line = "Invalid length for parameter lifecyclePolicyText, value: %d, valid min length: 100"
+    doc, same, odd = tmp_path / "d.json", tmp_path / "same.json", tmp_path / "odd.json"
+    doc.write_bytes(b"x" * 180)
+    same.write_bytes(b"x" * 19)
+    odd.write_bytes(b"\xff" * 180)
+
+    def told(value: str, says: str = line % 19) -> bool:
+        return TW.sample_only(TW.W("ecr", "put-lifecycle-policy", "--repository-name", "r", "--lifecycle-policy-text", value), HEAD + says)
+
+    given = "file://" + doc.as_posix()
+    assert told(given)
+    assert not told(given, line % 180) and not told(given, line % 18)
+    assert not told(given, (line % 19).replace("length for", "value for")) and not told(given, (line % 19).replace("Text,", "Text.rules,"))
+    assert not told(given, line % 19 + "\n" + line % 180) and not told(given, line % 19 + '\nUnknown parameter in lifecyclePolicyText: "x"')
+    assert not told("file://" + same.as_posix()) and not told("file://" + odd.as_posix())
+    assert not told("file://" + (tmp_path / "none.json").as_posix()) and not told("fileb://" + doc.as_posix())
+    two = TW.W("ecr", "put-lifecycle-policy", "--lifecycle-policy-text", given, given)
+    assert not TW.sample_only(two, HEAD + line % 19)
+
+
 def test_plan_fails_when_the_cli_refuses_a_calls_arguments(rig: Rig) -> None:
     rig.edit(lambda a: a.update(skeleton_says={
         "iot create-thing": "aws: [ERROR]: An error occurred (ParamValidation): the following arguments are required: --thing-name",
@@ -667,7 +690,7 @@ def test_a_sample_reply_that_fails_the_clis_own_validation_is_not_the_calls_refu
 
 
 def test_plan_is_clean_under_a_prefix_of_eight_characters(tmp_path: Path) -> None:
-    """WP6-verify-2's SHOULD 2. A workgroup's name is the prefix and `-twin`: under the shortest prefix the driver takes
+    """A workgroup's name is the prefix and `-twin`: under the shortest prefix the driver takes
     it has 13 characters, the length the CLI's sample reply gives a member whose path begins with `WorkGroup`. The line
     was read as the call's own, and `plan` with the real CLI could never be clean under such a prefix."""
     rig = Rig(tmp_path / "twin")
@@ -822,7 +845,7 @@ def test_each_service_roles_policy_has_exactly_its_actions_each_on_its_one_resou
             "Objects": (["s3:AbortMultipartUpload", "s3:GetObject", "s3:PutObject"], [bucket + "/errors/*", bucket + "/telemetry/*"]),
             "ErrorLog": (["logs:PutLogEvents"], [logs + PREFIX + "-firehose-errors:log-stream:delivery"])},
         "iot-logging-role": {"Logs": (["logs:CreateLogStream", "logs:PutLogEvents"], [logs + "AWSIotLogsV2:log-stream:*"])},
-        # gap t's list: no ListAttachedPolicies (it has no resource type), and the log resource ends in a stream wildcard
+        # no ListAttachedPolicies (it has no resource type), and the log resource ends in a stream wildcard
         "breaker-role": {
             "Certificate": (["iot:DescribeCertificate", "iot:DetachPolicy", "iot:UpdateCertificate"], [iot_arn("cert", CERT_1)]),
             "Rule": (["iot:DisableTopicRule", "iot:GetTopicRule"], [iot_arn("rule", PREFIX + "_telemetry")]),
@@ -1066,9 +1089,9 @@ def test_the_bucket_policy_has_its_two_deny_statements_and_the_bucket_its_design
 def test_every_template_is_rendered_and_no_placeholder_or_local_path_is_left(planned: Rig) -> None:
     rendered = {p.stem for p in planned.render.rglob("*.json") if p.parent != planned.render and p.parent.name != "offline"}
     templates = {p.stem for p in TEMPLATES.glob("*.json")}
-    # row 19's two wait for A4's readings and the rehearsal's shadow for the rehearsal: each has a test of its own below; and
-    # Phase 6's wait for TWIN_ECR and TWIN_PULL_ROLE, the operator policy's two fragments among them (merged into its document,
-    # never a document of their own): the tests of Phase 6 WP4 render them; and the budget's three wait for TWIN_BUDGET
+    # row 19's two wait for the account's first readings and the rehearsal's shadow for the rehearsal: each has a test of its own below; and
+    # the image transport's wait for TWIN_ECR and TWIN_PULL_ROLE, the operator policy's two fragments among them (merged into its document,
+    # never a document of their own): the image transport's tests render them; and the budget's three wait for TWIN_BUDGET
     # (tests/test_sdv_cloud_budget.py renders them)
     assert templates - rendered == {"alarm-rule-count", "function-policy-rule-count", "shadow-rehearsal", "repository-encryption",
                                     "repository-tags", "repository-lifecycle", "pull-role-trust", "pull-role-policy", "pull-policy",
@@ -1154,7 +1177,7 @@ def _allow(doc: Any, sid: str) -> Any:
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "Function")["Action"].append("lambda:*")),
     ("operator-role-policy", "operator-role", lambda d: d["Statement"].remove(_allow(d, "DenyPublicPaths"))),
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "PassTheRuleRole").update(Resource="arn:aws:iam::@@ACCOUNT@@:role/*")),
-    # WP8 (K1): the function resource the database's delete needs, wider than the prefix
+    # the function resource the database's delete needs, wider than the prefix
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "Glue")["Resource"].append(
         "arn:aws:glue:@@REGION@@:@@ACCOUNT@@:userDefinedFunction/*")),
     ("operator-role-trust", "operator-role", lambda d: d["Statement"][0].update(Principal={"AWS": "*"})),
@@ -1703,7 +1726,7 @@ def test_status_prints_states_and_never_values_and_passes_on_the_built_twin(buil
 
 
 def test_status_prints_the_sha256_of_the_thresholds_file_the_alarms_are_rendered_from(built: Rig, tmp_path: Path) -> None:
-    """The burst tool's hard review, SHOULD 2 (sdv/cloud/burst, its decision 6). The burst tool sizes a burst on a thresholds
+    """The burst tool (sdv/cloud/burst) sizes a burst on a thresholds
     file and is given the sha256 of the file the account's alarms were rendered from: `status`, which holds the alarms to that
     file (`as rendered`, or how they differ), prints it after the alarms' lines. It is the hash of the file's BYTES as they
     stand, for a file load_thresholds takes; a file that is refused has no hash printed, and a refusal's name in its place.
@@ -1747,7 +1770,7 @@ def test_status_prints_the_sha256_of_the_thresholds_file_the_alarms_are_rendered
 
 def test_status_prints_the_sha256_of_a_thresholds_file_the_names_file_gives_with_a_tilde_under_the_home_the_test_gives(
         built: Rig, tmp_path: Path) -> None:
-    """burst-verify-final, problem 5 (its mutant X02; the ledger's burst-critic#7). The hash is read from the path load_thresholds
+    """The hash is read from the path load_thresholds
     takes, `~` expanded, and no test wrote TWIN_THRESHOLDS with one: without the expansion in the hash's read, `status` would say
     `not read (thresholds-missing)` for a file it had just taken, and the whole file passed. Here the names file gives
     `~/thresholds.json` and the process is given a home of the test's own (HOME and USERPROFILE, whichever the platform reads),
@@ -1800,7 +1823,7 @@ def test_trip_invokes_the_function_and_shows_the_cut_and_no_call_ever_asks_for_a
     assert "trip: the function ran" in ran.out and not clean(ran.text)
     a = twin.account()
     assert a["rules"][PREFIX + "_telemetry"]["ruleDisabled"] is True and a["certs"][CERT_1] == {"status": "INACTIVE", "policies": []}
-    # the four calls by hand are written out, unredacted, in the state directory: the trip's first act (WP8's fixes, below)
+    # the four calls by hand are written out, unredacted, in the state directory: the trip's first act (below)
     hand, _notes = by_hand(twin)
     assert [line.split()[1:3] for line in hand] == [["iot", "disable-topic-rule"], ["iot", "update-certificate"],
                                                     ["iot-data", "delete-connection"], ["iot", "detach-policy"]]
@@ -2098,7 +2121,7 @@ def test_a_command_refuses_to_print_without_the_literals_or_with_a_file_that_is_
     rig.run("plan", "--no-cli", expect=0)
 
 
-# ================================================================================================= the rehearsal (A2)
+# ================================================================================================= the rehearsal
 
 def test_the_rehearsal_is_the_kinds_that_need_no_service_role_under_names_of_their_own(rig: Rig) -> None:
     rig.run("--rehearsal", "plan", "--no-cli", expect=0)
@@ -2138,7 +2161,7 @@ def test_the_rehearsal_is_the_kinds_that_need_no_service_role_under_names_of_the
     assert not clean("".join(r.text for r in rig.said))
 
 
-# ================================================================================================= the exit's read-only checks (A5)
+# ================================================================================================= the exit's read-only checks
 
 def live(twin: Rig) -> None:
     """What a replay leaves: the two shadows with allowlisted keys, and batches under the three prefixes."""
@@ -2239,14 +2262,14 @@ def test_exit_checks_fails_on_each_public_path_and_on_a_key_outside_the_allowlis
     assert "not-run  S11: Athena's distinct paths" in ran.out and not clean(ran.text)                # not given: that is not a pass either
 
 
-# ================================================================================================= after the first re-check (WP6-verify-1)
+# ================================================================================================= calls and approvals
 
 def calls_of(rig: Rig) -> List[Any]:
     return [TW.Call(c[0], c[1], tuple(c[2:]), False) for c in every_call(rig)]
 
 
 def test_every_call_plan_lists_is_allowed_by_the_operator_roles_policy_and_denied_by_no_statement(planned: Rig) -> None:
-    """The owner makes the operator role by hand from this render (A1 row 3): a call of the driver that the role does not
+    """The owner makes the operator role by hand from this render: a call of the driver that the role does not
     let through costs a second pass through the console. Judged by the action's name and by the conditions a call
     itself settles; resources are not matched, and every action name is from memory, as the template's own are."""
     doc = planned.doc("operator-role", "operator-role-policy")
@@ -2330,7 +2353,7 @@ def test_status_makes_its_two_assertions_although_another_read_is_denied(twin: R
 
 def test_a_state_refuses_every_command_under_other_names_than_the_ones_it_was_made_under(rig: Rig, tmp_path: Path) -> None:
     """A state records that a step was made, and under which names: with another suffix in the environment the same
-    redacted render would send the delete to a bucket this state never made (WP6-verify-1, f04)."""
+    redacted render would send the delete to a bucket this state never made."""
     rig.go("apply", "bucket")
     mine = "%s-telemetry-%s" % (PREFIX, SUFFIX)
     suffix = j("zz9zz9", "zz9zz9")
@@ -2348,7 +2371,7 @@ def test_a_state_refuses_every_command_under_other_names_than_the_ones_it_was_ma
     changes = (({"TWIN_BUCKET_SUFFIX": suffix}, "TWIN_BUCKET_SUFFIX"),
                ({"TWIN_PREFIX": another, "TWIN_THING": another + "-thing"}, "TWIN_PREFIX, TWIN_THING"),
                ({"TWIN_REGION": "eu-central-1"}, "TWIN_REGION"), ({"TWIN_ACCOUNT": "123456789012"}, "TWIN_ACCOUNT"))
-    # every command but trip: since the owner's A4 answers of 2026-10-16 another suffix no longer ends a trip (its own test)
+    # every command but trip: another suffix does not end a trip (its own test)
     for env, keys in changes:
         for argv in ([c for c in commands if c != ["trip"]] if keys == "TWIN_BUCKET_SUFFIX" else commands[:5]):
             ran = rig.run(*argv, env=env, expect=1)
@@ -2414,7 +2437,7 @@ def test_an_approval_lets_one_run_of_its_calls_through_and_the_render_is_printed
 
 
 def test_an_action_runs_once_per_approval(twin: Rig) -> None:
-    """One state change, one invoke: an alarm's test given twice with one approval tripped twice (WP6-verify-1, f06)."""
+    """One state change, one invoke: an alarm's test given twice with one approval tripped twice."""
     for step, call in (("alarm-test-bytes", ["cloudwatch", "set-alarm-state"]), ("dry-trip", ["lambda", "invoke"])):
         digest = twin.shown("apply", step)
         since = len(twin.log())
@@ -2514,7 +2537,7 @@ def test_trip_is_not_stopped_by_a_literals_file_that_is_behind_or_gone_or_by_a_s
     assert (twin.state / "state.json").read_bytes() == cut and not clean(ran.text)
     (twin.state / "state.json").write_bytes(whole)
     # a trip that IS refused (a key nobody knows; a key in no form twinctl takes) says the manual stop's four calls by hand. Another
-    # suffix than the state's was the second case until the owner's A4 answers of 2026-10-16: it ends a trip no more
+    # suffix than the state's does not end a trip
     for env in ({"TWIN_PREFFIX": "x"}, {"TWIN_NOTICE": "2"}):
         since = len(twin.log())
         ran = twin.run("trip", env=env, expect=1)
@@ -2540,7 +2563,7 @@ def test_a_step_that_stands_from_another_render_says_so_and_does_not_say_apply_a
     assert "apply again with the same approval reads it once more" in ran.err and "this render is not the one" not in ran.err
 
 
-# ================================================================================================= after the hard review and WP6-verify-2
+# ================================================================================================= identity and lost values
 
 OTHER_ACCOUNT = "123456789012"                  # the documentation account: another one than the twin's
 PROFILE_2 = j("example", "-second", "-zz")
@@ -2590,7 +2613,7 @@ def attached(tmp_path_factory: pytest.TempPathFactory) -> Rig:
 
 def test_every_command_that_sends_a_call_reads_the_callers_identity_first_and_refuses_another_account(twin: Rig, rig: Rig,
                                                                                                        tmp_path: Path) -> None:
-    """The hard review's SHOULD 1. With the profile answering for another, empty account, `verify-gone` said gone on
+    """With the profile answering for another, empty account, `verify-gone` said gone on
     that account's listings while the twin stood, `status` passed both assertions on it, `exit-checks` passed its
     checks on it, and `trip` invoked its function of the twin's name."""
     bucket = "%s-telemetry-%s" % (PREFIX, SUFFIX)
@@ -2651,7 +2674,7 @@ def test_the_runner_sends_no_call_before_the_callers_identity_was_read(rig: Rig,
 
 
 def test_trip_does_not_need_the_replies_directory_to_be_there(twin: Rig) -> None:
-    """WP6-verify-2's NIT 3 (f16): the invoke's output file lies in <state>/replies, which was made after the call."""
+    """The invoke's output file lies in <state>/replies, which was made after the call."""
     shutil.rmtree(str(twin.state / "replies"))
     twin.edit(lambda a: a["faults"].append({"service": "sts", "op": "get-caller-identity", "code": "Throttling", "times": 99}))
     ran = twin.run("trip")
@@ -2660,7 +2683,7 @@ def test_trip_does_not_need_the_replies_directory_to_be_there(twin: Rig) -> None
 
 def test_a_teardown_whose_render_stands_on_a_value_the_state_lost_is_refused_and_nothing_is_recorded_deleted(attached: Rig, twin: Rig,
                                                                                                              tmp_path: Path) -> None:
-    """The hard review's SHOULD 2 (c04, c09). With the certificate's id gone from the state, `teardown attachments`
+    """With the certificate's id gone from the state, `teardown attachments`
     printed two detach calls on the placeholder with their target masked, sent them, and recorded the step as deleted
     while the real certificate kept its policy; on the live twin the certificate stayed ACTIVE."""
     half = attached.copy(tmp_path / "half")
@@ -2670,7 +2693,7 @@ def test_a_teardown_whose_render_stands_on_a_value_the_state_lost_is_refused_and
     assert "refused: render-provisional:" in ran.err and "(certificate)" in ran.err and "render sha256" not in ran.text
     assert half.writes() == made and status_of(half, "attachments") == "created"
     assert half.account()["certs"][CERT_1]["policies"] == [PREFIX + "-device"] and not clean(ran.text)
-    # nor is it "not found" on no read (NIT 2): a step the state records as made is not settled, and stays recorded
+    # nor is it "not found" on no read: a step the state records as made is not settled, and stays recorded
     ran = half.run("verify-gone", "attachments", expect=1)
     assert re.search(r"by name +attachments +no read", ran.out) and "not found" not in ran.out
     assert "verify-gone: NOT gone: 1 found by name" in ran.err and status_of(half, "attachments") == "created"
@@ -2685,7 +2708,7 @@ def test_a_teardown_whose_render_stands_on_a_value_the_state_lost_is_refused_and
 
 def test_a_certificate_whose_reply_was_refused_is_torn_down_by_its_id_and_one_with_no_id_is_never_called_deleted(rig: Rig, started: Rig,
                                                                                                                  tmp_path: Path) -> None:
-    """The hard review's SHOULD 2 (c05) and NIT 2. The create goes through and its reply is refused: the step is
+    """The create goes through and its reply is refused: the step is
     `creating` with no id. `teardown certificate` then had no call and no read and still said "deleted; read back, not
     found; recorded", and no command could delete the certificate the account held."""
     # the reply holds an id under an ARN of another region: kept, unconfirmed, for this step's own read and teardown
@@ -2725,7 +2748,7 @@ def test_a_certificate_whose_reply_was_refused_is_torn_down_by_its_id_and_one_wi
     assert re.search(r"by name +certificate +no read", ran.out) and not re.search(r"certificate +not found", ran.out)
     assert "NOT gone: 1 found by name, 1 name(s) the baseline lacks" in ran.err and status_of(second, "certificate") == "creating"
     # no create call went through at all: nothing was made, and the record is taken back, on the listing's word (an answered
-    # error does not say that nothing was made: WP7-verify-r1's SHOULD 2) and never as "read back, not found"
+    # error does not say that nothing was made) and never as "read back, not found"
     third = started.copy(tmp_path / "third", logs=False)
     third.edit(lambda a: a["faults"].append({"service": "iot", "op": "create-certificate-from-csr", "code": "ThrottlingException"}))
     assert "call 1 of 1 failed" in third.go("apply", "certificate", expect=1).err and status_of(third, "certificate") == "partial"
@@ -2738,7 +2761,7 @@ def test_a_certificate_whose_reply_was_refused_is_torn_down_by_its_id_and_one_wi
 
 
 def test_an_approval_printed_under_one_role_and_profile_is_none_under_another(rig: Rig) -> None:
-    """The hard review's SHOULD 3 (c06, c06b). The role and the profile were in no hash and bound to no state: after one
+    """The role and the profile were in no hash and bound to no state: after one
     `twinctl literals` under another role and profile, the approval printed under the first let creates through
     under the second."""
     first = rig.shown("apply", "bucket")
@@ -2772,7 +2795,7 @@ def test_an_approval_printed_under_one_role_and_profile_is_none_under_another(ri
 
 
 def test_a_step_the_state_records_stays_in_the_table_when_its_keys_are_taken_out_of_the_names_file(twin: Rig) -> None:
-    """The hard review's NIT 1. Row 19 is a step once its three keys are given, while the twin stands; with the keys taken
+    """Row 19 is a step once its three keys are given, while the twin stands; with the keys taken
     out again after its alarm was made, `teardown rule-count-alarm` was step-unknown, the printed order left it out,
     and `verify-gone` read it by no name."""
     readings = {"TWIN_RULE_COUNT_METRIC": "RulesExecuted", "TWIN_RULE_COUNT_DIMENSIONS": "RuleName=%s_telemetry" % PREFIX,
@@ -2800,7 +2823,7 @@ def test_a_step_the_state_records_stays_in_the_table_when_its_keys_are_taken_out
 
 
 def test_a_record_does_not_outlive_what_it_stood_on(started: Rig, tmp_path: Path, source_at: Path) -> None:
-    """WP6-verify-2's SHOULD 1 (f14, f15). A dry trip, an alarm's test and an owner-made role's reading are records of
+    """A dry trip, an alarm's test and an owner-made role's reading are records of
     the function, the alarms and the certificate as they were. With the function made again from another zip, go-live
     passed on a breaker that never ran; with the certificate made again, the function was created on a role whose
     policy named the old one."""
@@ -2832,7 +2855,7 @@ def test_a_record_does_not_outlive_what_it_stood_on(started: Rig, tmp_path: Path
     twin.go("apply", "go-live-rule")
     twin.go("apply", "go-live-certificate")
     assert twin.account()["rules"][rule]["ruleDisabled"] is False and twin.account()["certs"][CERT_1]["status"] == "ACTIVE"
-    # f15: the certificate made again, with another id; the role the owner made names the first
+    # the certificate made again, with another id; the role the owner made names the first
     source_at.write_bytes(BREAKER_SOURCE)                           # a rig of its own, with the tree's source and its build
     second = Rig(tmp_path / "second", notice=False).build(until="function")
     assert status_of(second, "breaker-role") == "verified"
@@ -2865,7 +2888,7 @@ def test_a_record_does_not_outlive_what_it_stood_on(started: Rig, tmp_path: Path
 
 
 def test_the_salt_gone_is_said_by_its_name_and_has_a_way_back(rig: Rig) -> None:
-    """The hard review's NIT 3. Without the salt every name read as another: names-changed with "give those names back"."""
+    """Without the salt every name read as another: names-changed with "give those names back"."""
     rig.go("apply", "thing")
     (rig.state / "salt").unlink()
     ran = Ran(0, "", "")
@@ -2886,7 +2909,7 @@ def test_the_salt_gone_is_said_by_its_name_and_has_a_way_back(rig: Rig) -> None:
 
 
 def test_a_step_recorded_as_being_deleted_is_not_made_again_before_it_is_recorded_as_deleted(rig: Rig) -> None:
-    """The hard review's NIT 4: `apply` on a step recorded `deleting` whose resource was not found made it again at once,
+    """`apply` on a step recorded `deleting` whose resource was not found made it again at once,
     while the teardown's own message says `verify-gone STEP` comes first."""
     rig.go("apply", "thing")
     state = state_of(rig)
@@ -2903,7 +2926,7 @@ def test_a_step_recorded_as_being_deleted_is_not_made_again_before_it_is_recorde
 
 
 def test_iots_own_log_group_that_was_there_before_is_adopted_by_the_owners_switch_and_never_created_or_deleted(rig: Rig) -> None:
-    """The hard review's NIT 6. The service makes the group of its own fixed name once logging was ever on in the region;
+    """The service makes the group of its own fixed name once logging was ever on in the region;
     `apply iot-log-group` then refused it as not ours, for good, and offered the owner no choice."""
     rig.edit(lambda a: a["log_groups"].update({"AWSIotLogsV2": {"streams": []}}))
     ran = rig.go("apply", "iot-log-group", expect=1)
@@ -2949,7 +2972,7 @@ def test_iots_own_log_group_that_was_there_before_is_adopted_by_the_owners_switc
 
 
 def test_a_path_of_the_names_file_in_git_bashs_form_is_refused_under_windows_python(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hard review's NIT 5. Git Bash converts /e/... on a command line and in the environment, never in a file's text;
+    """Git Bash converts /e/... on a command line and in the environment, never in a file's text;
     Windows Python then looked for the path on the current drive, and the refusal was input-missing."""
     rig.write_names(TWIN_CSR="/e/device/device.csr")
     monkeypatch.setattr(TW, "WINDOWS", False, raising=False)
@@ -2964,7 +2987,7 @@ def test_a_path_of_the_names_file_in_git_bashs_form_is_refused_under_windows_pyt
     assert "names-path-form" in example and "E:/..." in example and "never as /e/..." in example
 
 
-# ================================================================================================= with the breaker (WP7's integration)
+# ================================================================================================= with the breaker
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -2998,9 +3021,9 @@ def rebuilt(rig: Rig, source_at: Path, source: bytes) -> None:
 
 def test_an_approval_covers_the_zips_content_and_the_function_is_held_to_the_hash_that_was_approved(before_function: Rig, tmp_path: Path,
                                                                                                     source_at: Path) -> None:
-    """WP6's critic, problem 5 (WP6-verify-2's NIT 2, w05). The render named the zip's PATH: with the zip replaced after
+    """The render named the zip's PATH: with the zip replaced after
     the printing, the first approval created the function from the other zip, and `status` then compared the function
-    with whatever lay at the path. (Since the zip is held to the source, 2026-10-12, "another zip" is here what it is
+    with whatever lay at the path. (As the zip is held to the source, "another zip" is here what it is
     in the field: the source edited and built again.)"""
     twin = before_function.copy(tmp_path / "twin")
     first = (twin.inputs / "breaker.zip").read_bytes()
@@ -3023,7 +3046,7 @@ def test_an_approval_covers_the_zips_content_and_the_function_is_held_to_the_has
     rebuilt(twin, source_at, BREAKER_SOURCE)                        # the file at the path changed since: said, and no difference of the function
     line = status_lines(twin.run("status"))["function"]
     assert "as rendered" in line and "the zip at its path is not the one it was made from" in line and "DIFFERS" not in line
-    # WP7-verify-r1, SHOULD 1. The step that stands, printed and approved AGAIN with that other file at the path: the render
+    # the step that stands, printed and approved AGAIN with that other file at the path: the render
     # that is approved names the other zip, and "already made ... as rendered" would be said of a function that is not it
     since = len(twin.log())
     third = twin.shown("apply", "function")
@@ -3052,7 +3075,7 @@ SOURCE_CHANGED = "the breaker's source has changed since the build this function
 
 def test_apply_function_refuses_a_zip_that_is_not_the_build_of_the_source_as_it_stands_and_status_says_when_the_source_changed(
         before_function: Rig, tmp_path: Path, source_at: Path) -> None:
-    """WP7's critic, ledger WP7#9 (WP7-verify-final, NOTE 3.5b), DECIDED 2026-10-12. Nothing held the zip at TWIN_BREAKER_ZIP
+    """Nothing held the zip at TWIN_BREAKER_ZIP
     to the source: a zip built before breaker.py last changed, or any other zip, was printed with its hash, approved
     and created, and after a fix to breaker.py and no rebuild the account ran the old code with no word anywhere. The
     comparison is of built bytes: what `build-breaker` would write from the source now, against what lies at the path."""
@@ -3076,7 +3099,7 @@ def test_apply_function_refuses_a_zip_that_is_not_the_build_of_the_source_as_it_
     assert "refused: zip-not-the-source:" in ran.err and twin.writes(since) == [] and twin.account()["functions"] == {}
     assert function_events() == [] and status_of(twin, "function") == "absent"
     # with an approval the render is NOT printed again: the run without one printed it, and the refusal on standard error is all
-    # there is to say (burst-verify-r1, problem 8, its mutant X09: the code prints an unfit render only when there is no approval)
+    # there is to say (the code prints an unfit render only when there is no approval)
     assert ran.out == "", ran.out
     # any other zip at the path, with the source as it was: the same
     source_at.write_bytes(BREAKER_SOURCE)
@@ -3140,7 +3163,7 @@ def test_an_approval_covers_the_content_of_the_signing_request(rig: Rig) -> None
     assert second != digest and "input TWIN_CSR: sha256 %s" % sha(other) in rig.said[-1].out
     rig.run("apply", "certificate", "--approve", "certificate:" + second, expect=0)
     assert state_of(rig)["steps"]["certificate"]["inputs"] == {"TWIN_CSR": sha(other)} and len(rig.account()["certs"]) == 1
-    # WP7-verify-r1, SHOULD 1. The certificate stands; printed and approved AGAIN with another request at the path, it is not
+    # the certificate stands; printed and approved AGAIN with another request at the path, it is not
     # "already made ... as rendered": the render that is approved names a request this certificate was not made from
     (rig.inputs / "device.csr").write_bytes(first)
     made = rig.writes()
@@ -3167,7 +3190,7 @@ def test_an_approval_covers_the_content_of_the_signing_request(rig: Rig) -> None
 
 
 def test_a_function_whose_step_records_no_hash_of_its_zip_is_not_read_as_rendered(before_function: Rig, tmp_path: Path) -> None:
-    """WP7-verify-r1#4 (W05). A state that records no hash of the zip a function was made from (a hand-edited one: every
+    """A state that records no hash of the zip a function was made from (a hand-edited one: every
     state this driver writes records one) cannot say that the code is the approved one. `status` does not read the
     function `as rendered` on that: it says its code cannot be compared."""
     twin = before_function.copy(tmp_path / "twin")
@@ -3183,7 +3206,7 @@ def test_a_function_whose_step_records_no_hash_of_its_zip_is_not_read_as_rendere
 
 
 def test_plan_records_the_content_hash_of_each_file_a_step_uploads_and_no_other_step_has_one(rig: Rig) -> None:
-    """WP7-verify-r1#4 (W07). plan.json says, for the function and for the certificate, the sha256 of the file the render
+    """plan.json says, for the function and for the certificate, the sha256 of the file the render
     names (the zip, the signing request) and for the rehearsal's certificate the rehearsal's own request; no other step
     uploads a file."""
     rig.run("plan", expect=0)
@@ -3219,7 +3242,7 @@ def lost(rig: Rig, status: str = "creating", certs: int = 1) -> None:
 
 
 def test_a_create_whose_reply_is_lost_is_not_taken_back_by_its_teardown(started: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP6's critic, problem 1 (WP6-verify-final's NIT 1, R2). The create goes through and its reply is lost: a reply that
+    """The create goes through and its reply is lost: a reply that
     is no JSON, a call cut off before it answered, a run that ended there. The step was `creating` with no call recorded,
     so `teardown certificate` took the record back with exit 0 while the account held the certificate, and the next
     `apply certificate` made a second one."""
@@ -3284,7 +3307,7 @@ def test_a_create_whose_reply_is_lost_is_not_taken_back_by_its_teardown(started:
 
 
 def test_a_create_the_service_answered_with_an_error_stays_on_record_and_the_listing_settles_its_teardown(started: Rig, tmp_path: Path) -> None:
-    """WP7-verify-r1, SHOULD 2: what was left of WP6's critic, problem 1. The service takes the call, makes the certificate
+    """The service takes the call, makes the certificate
     and ANSWERS WITH AN ERROR (a 5xx does not say that nothing was made). The call was taken off the record as one that
     never went through: `teardown certificate` took the record back unread with exit 0 while the account held the
     certificate, and the next `apply certificate` made a second one. No error code is trusted to say "nothing was made":
@@ -3345,7 +3368,7 @@ def test_a_create_the_service_answered_with_an_error_stays_on_record_and_the_lis
     assert "an error does not say that nothing was made" in docstring and "No record with a call on it is taken back unread" in docstring
     readme = " ".join((REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8").split())
     assert "answered with an error" in readme and "does not say that nothing was made" in readme
-    # WP7-verify-r2#6. The README counts what the throttled create above cost before its record was taken back: the two calls
+    # the README counts what the throttled create above cost before its record was taken back: the two calls
     # that test held (the caller's identity, the listing), not "one read"
     assert "costs two calls, the caller's identity and the listing, before its record is taken back" in readme and "costs one read" not in readme
 
@@ -3376,7 +3399,7 @@ def lost_twin_certificate_beside_the_rehearsals(started: Rig, base: Path, unconf
 @pytest.mark.parametrize("unconfirmed", [False, True], ids=["the-rehearsals-certificate", "the-rehearsals-id-kept-unconfirmed"])
 def test_a_lost_create_is_settled_on_the_listing_less_what_the_other_state_knows_and_no_more(started: Rig, tmp_path: Path,
                                                                                             unconfirmed: bool) -> None:
-    """WP7-verify-r1#4 (W03, W04). The listing the teardown of a lost create reads holds the rehearsal's certificate beside
+    """The listing the teardown of a lost create reads holds the rehearsal's certificate beside
     the twin's: a name the baseline lacks, and one the OTHER state knows, by its confirmed id or by the id it kept as
     unconfirmed. Neither is a stray. A name no state knows still is."""
     rig = lost_twin_certificate_beside_the_rehearsals(started, tmp_path / "rig", unconfirmed)
@@ -3407,7 +3430,7 @@ def reply_files(rig: Rig) -> List[Path]:
 
 
 def test_recover_puts_the_certificates_id_back_from_a_reply_of_the_state_directory_once_the_account_showed_it(twin: Rig, tmp_path: Path) -> None:
-    """WP6's critic, problem 3, the second half (WP6-verify-final's NIT 7; the hard review's c09). On a live twin whose
+    """On a live twin whose
     state lost the certificate's id, every teardown whose render stands on it was refused until state.json was edited
     by hand: no command put a fact back from replies/."""
     forget(twin, "certificate_id")
@@ -3430,7 +3453,7 @@ def test_recover_puts_the_certificates_id_back_from_a_reply_of_the_state_directo
                                                                                   ["iot", "list-thing-principals-v2"]]
     assert twin.writes(since) == [] and state_of(twin)["facts"]["certificate_id"] == CERT_1 and status_of(twin, "certificate") == "created"
     assert CERT_1 in json.loads((twin.state / "literals.json").read_text(encoding="utf-8"))["literals"]["certificate-id"] and not clean(ran.text)
-    # WP7-critic, ledger WP7#4 (WP7-verify-final's VT06): the trail of approvals.jsonl for this command: printed; refused for the
+    # the trail of approvals.jsonl for this command: printed; refused for the
     # caller (no record); given again and let through, and spent
     trail = [json.loads(x) for x in (twin.state / "approvals.jsonl").read_text(encoding="utf-8").split("\n") if x.strip()]
     assert [e["event"] for e in trail if e["mode"] == "recover" and e["step"] == "certificate"] == ["shown", "used", "spent"]
@@ -3476,7 +3499,7 @@ def test_recover_puts_nothing_back_unless_exactly_one_certificate_of_the_replies
         reply.rename(reply.with_name("a-note-with-an-id.json"))
         name = "no-reply-to-recover-from"
     elif case in ("described-under-another-accounts-arn", "described-under-another-regions-arn"):
-        # WP7-verify-r1#4 (W01). The account answers the id's read with the PEM the reply holds, and with an ARN that is not this
+        # the account answers the id's read with the PEM the reply holds, and with an ARN that is not this
         # account's and region's: it is not shown to be the twin's own, though it stands, is attached and holds its reply's PEM
         elsewhere = j("arn:aws:iot:", REGION, ":", OTHER_ACCOUNT, ":cert/", CERT_1) if "account" in case else j(
             "arn:aws:iot:", "eu-central-1:", ACCOUNT, ":cert/", CERT_1)
@@ -3494,7 +3517,7 @@ def test_recover_puts_nothing_back_unless_exactly_one_certificate_of_the_replies
 
 
 def test_recover_compares_the_two_pems_by_their_text_and_not_by_their_line_ends(twin: Rig) -> None:
-    """WP7-critic, ledger WP7#8 (WP7-verify-final's VT43). The account's reading of the certificate may carry the PEM with other
+    """The account's reading of the certificate may carry the PEM with other
     line ends than the reply the CLI wrote (CRLF, a last line end more or less, a blank line after it): the same certificate.
     recover still puts the id back for each. (A PEM that differs in its text is the case "another-pem" above.)"""
     reply, = reply_files(twin)
@@ -3513,7 +3536,7 @@ def test_recover_compares_the_two_pems_by_their_text_and_not_by_their_line_ends(
 
 
 def test_a_recover_that_decided_nothing_has_spent_its_approval_and_a_new_printing_gives_another(twin: Rig) -> None:
-    """WP7-verify-r1#4 (W02). One printing of a render lets ONE run of its reads through, as for every command that goes on
+    """One printing of a render lets ONE run of its reads through, as for every command that goes on
     an approval: a recover that ended `recover-not-decided` read the account under it, and the same approval given again
     is spent, without a new printing."""
     forget(twin, "certificate_id")
@@ -3561,7 +3584,7 @@ def test_recover_reads_again_a_certificate_whose_run_ended_between_the_reply_and
 
 
 def test_a_step_with_no_read_is_never_called_not_found_by_status_or_by_apply(twin: Rig, rig: Rig) -> None:
-    """WP6's critic, problem 3 (WP6-verify-final's NIT 2, P4). With the certificate's id gone from the state, `status`
+    """With the certificate's id gone from the state, `status`
     printed `created  not found` for three steps that had no read at all, and an approved `apply certificate` said
     "nothing of it is found: teardown clears the record"."""
     forget(twin, "certificate_id")
@@ -3584,7 +3607,7 @@ def test_a_step_with_no_read_is_never_called_not_found_by_status_or_by_apply(twi
 
 
 def test_function_status_prints_the_two_facts_of_the_functions_own_record(before_function: Rig, tmp_path: Path) -> None:
-    """A3 row 13: the status record names the runtime's SDK and whether its data-plane client has the call. The driver
+    """Row 13: the status record names the runtime's SDK and whether its data-plane client has the call. The driver
     reads the invoke's verdict as before, and prints these two facts from the record's file."""
     twin = before_function.copy(tmp_path / "twin")
     twin.go("apply", "function")
@@ -3594,7 +3617,7 @@ def test_function_status_prints_the_two_facts_of_the_functions_own_record(before
     assert re.search(r"function-status: the runtime's boto3 is \S+; its data-plane client has DeleteConnection: yes", ran.out), ran.out
     record = json.loads((twin.state / "replies" / "payload-function-status.json").read_text(encoding="utf-8"))
     assert record["mode"] == "status" and record["has_delete_connection"] is True and not clean(ran.text)
-    # and what the function-status reading records beside the two facts (the hard review's SHOULD 1): the function's connect time-out is per
+    # and what the function-status reading records beside the two facts: the function's connect time-out is per
     # address, and how many addresses its two endpoints' names resolve to is not known before the account is met
     assert "function-status: for the function-status reading: how many addresses" in ran.out and "per address" in ran.out
     # a record that does not hold the two facts in the form they have: said, and nothing of it is printed
@@ -3607,7 +3630,7 @@ WRITES_SAID = "the function's record of its writes"
 
 
 def test_a_trips_write_words_are_printed_from_the_functions_own_record_in_their_form_only(twin: Rig) -> None:
-    """WP7-verify-r1, NIT 5 (A3 row 17a exists to show what each API answers when its work is already done). The write
+    """Row 17a exists to show what each API answers when its work is already done. The write
     words of a dry trip's record stood in the payload's file only, and a write the service answered with an error on a
     twin that is cut already was `done` unseen."""
     ran = twin.go("apply", "dry-trip")                              # the built twin is live: each write does its work
@@ -3642,7 +3665,7 @@ def test_a_trips_write_words_are_printed_from_the_functions_own_record_in_their_
 
 def test_a_run_of_an_action_that_does_not_come_to_its_end_takes_back_the_record_of_its_earlier_run(twin: Rig,
                                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP7-verify-r1, NIT 8. An action applied AGAIN that ended in a function error left its earlier `done`: the alarm
+    """An action applied AGAIN that ended in a function error left its earlier `done`: the alarm
     tests and go-live stand on that record, and it then said "the breaker ran to its end" of a breaker whose last run
     did not. An action's `done` is the record of its LAST run."""
     after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
@@ -3718,7 +3741,7 @@ DETACH_REFUSED = {"op": "detach_policy", "code": "AccessDeniedException", "statu
 
 
 def test_a_trip_whose_invoke_fails_still_prints_the_status_and_a_throttle_says_that_a_run_may_be_under_way(twin: Rig) -> None:
-    """The hard review of WP7 (fable-wp7), NIT 2. A trip whose invoke the service refused printed RUN THE FOUR CALLS BY HAND
+    """A trip whose invoke the service refused printed RUN THE FOUR CALLS BY HAND
     and returned without `status`, which the manual stop contract names as the proof for those calls. And under reserved
     concurrency 1 a throttled invoke means that a run of the function, an alarm's own, may be under way: the owner was
     sent to the calls by hand without the one read that shows a cut in progress."""
@@ -3747,10 +3770,10 @@ def test_a_trip_whose_invoke_fails_still_prints_the_status_and_a_throttle_says_t
 
 
 def test_a_manual_trip_that_ends_in_a_function_error_takes_the_dry_trips_record_back(twin: Rig) -> None:
-    """WP7-verify-r2, NIT 5 (the case of WP7-verify-r1's NIT 8, reached through the other command that sends the same
-    invoke). The alarm tests and go-live stand on "the dry trip ran to its end". A manual `trip` that ended in a function
+    """The case of an action's failed run, reached through the other command that sends the same
+    invoke. The alarm tests and go-live stand on "the dry trip ran to its end". A manual `trip` that ended in a function
     error, with one of the function's cuts refused, left that `done`: go-live was not refused after a trip that had
-    shown the function cannot make one of its cuts. DECIDED: such a trip takes the dry trip's record back."""
+    shown the function cannot make one of its cuts. Such a trip takes the dry trip's record back."""
     after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
     assert {status_of(twin, s) for s in ["dry-trip"] + after} == {"done"}
     twin.edit(lambda a: a.update(function_faults=[dict(DETACH_REFUSED)]))
@@ -3802,8 +3825,8 @@ OUTSIDE_ITS_FORMS: List[Any] = [
     "the trip did not complete: 1 failure(s): certificate 1 of 1234 is not INACTIVE",
     "the breaker stopped on an error no step names (a kind; with text): look at the state by hand",
     "the breaker stopped on an error no step names (KeyError): look at the state by hand, then at " + THING, "", 7, None, [OWN_ONE],
-    # a head that counts FEWER failures than the message has clauses: both clauses are the function's own forms, the count is not
-    # (burst-verify-r1, problem 8, its mutant X06). It stands before the last entry, which is the one that is too long.
+    # a head that counts FEWER failures than the message has clauses: both clauses are the function's own forms, the count is not.
+    # It stands before the last entry, which is the one that is too long.
     "the trip did not complete: 1 failure(s): the rule is not disabled; the rule is not disabled",
     "the trip did not complete: 999 failure(s): " + "; ".join(["the rule is not disabled"] * 999)]          # its forms, and too long
 
@@ -3840,7 +3863,7 @@ def clause_words(form: str, whys: Dict[str, str]) -> List[str]:
 
 def test_a_function_error_is_said_by_its_kind_and_the_functions_own_message_is_printed_in_its_own_sentence_forms_only(twin: Rig,
                                                                                                                        tmp_path: Path) -> None:
-    """The hard review of WP7 (fable-wp7), NIT 3; ledger WP7#1, DECIDED by the owner on 2026-10-12: print it. A run that
+    """A run that
     ended in a function error printed the error's KIND and the name of the file its message is read in, and not the
     message. Printed now: the function's own failure message, ONLY when the error's type is the breaker's own AND every
     clause of the message is one of the function's own sentence forms. Anything else stays the read-by-hand sentence
@@ -3922,7 +3945,7 @@ def test_the_table_of_the_functions_own_sentence_forms_is_what_breaker_py_can_ra
     syntax tree, with every word it can put into a `%s`. A sentence added to breaker.py fails this test until the table
     has it; a table entry no sentence of breaker.py matches fails it too."""
     forms, heads, whys = breaker_forms()
-    assert len(forms) == 22 == len(set(forms)) == len(TW.OWN_CLAUSES) and sorted(heads) == [     # fleet P2: the pairs' five sentences
+    assert len(forms) == 22 == len(set(forms)) == len(TW.OWN_CLAUSES) and sorted(heads) == [     # the pairs' five sentences
         "the %s did not complete: %d failure(s): %s", "the breaker stopped on an error no step names (%s): look at the state by hand"]
     used = set()
     for form in forms:
@@ -4012,7 +4035,7 @@ def test_error_said_prints_a_clause_of_the_function_in_every_form_with_every_wor
                 message = "the trip did not complete: 1 failure(s): " + clause
                 assert said(message) == OWN_SAID % (what, message, "payload-trip.json"), message
                 seen += 1
-    assert len(forms) == 22 and seen == 3 * sum(len(clause_words(form, whys)) for form in forms) > 3 * len(forms)     # fleet P2: 17 and the pairs' 5
+    assert len(forms) == 22 and seen == 3 * sum(len(clause_words(form, whys)) for form in forms) > 3 * len(forms)     # 17 and the pairs' 5
     for case in OUTSIDE_ITS_FORMS:
         text = said(case)
         assert text == what + NOT_ITS_FORMS[len("trip"):] and text.startswith(what + ": the function's error is of the kind BreakerError"), (
@@ -4022,10 +4045,10 @@ def test_error_said_prints_a_clause_of_the_function_in_every_form_with_every_wor
 
 
 def test_a_certificate_nobody_knows_in_the_listing_stops_the_create_of_another(started: Rig, tmp_path: Path) -> None:
-    """WP7-verify-r2, NIT 4: what was left of WP7-verify-r1's SHOULD 2. The teardown of a create whose outcome is not known
+    """The teardown of a create whose outcome is not known
     takes the record back on ONE read of the certificates' listing. With a listing that does not show yet what the create
     made, it said "nothing of it stands", and the next `apply certificate` made a SECOND certificate. Whether the real
-    listing lags is not established. DECIDED: `apply` reads the same listing before it creates a step that is read by an
+    listing lags is not established. `apply` reads the same listing before it creates a step that is read by an
     id only a reply gives, and refuses while it holds a name neither the baseline nor a state knows."""
     rig = started.copy(tmp_path / "lag", logs=False)
     rig.edit(lambda a: a.update(reply_error={"iot create-certificate-from-csr": "InternalFailureException"}))
@@ -4107,7 +4130,7 @@ def test_the_breakers_zip_is_built_by_a_command_of_its_own(rig: Rig, tmp_path: P
     # and one whose handler is not there would be created and fail at its first invoke
     source.write_bytes(b"def another(event, context):\n    return None\n")
     assert "refused: source-has-no-handler:" in rig.run("build-breaker", expect=1).err and not target.exists()
-    # WP7-critic, ledger WP7#7 (WP7-verify-final's VT32). A source that is no UTF-8 at all, or holds a NUL, compiles to nothing: the
+    # a source that is no UTF-8 at all, or holds a NUL, compiles to nothing: the
     # same refusal and no zip, never an error no check names
     for text in (b"def handler(event, context):\n    return None\n# \xff\xfe\n", b"\xc3\x28", b"def handler(event, context):\n    return None\n\x00"):
         source.write_bytes(text)
@@ -4115,12 +4138,12 @@ def test_the_breakers_zip_is_built_by_a_command_of_its_own(rig: Rig, tmp_path: P
         assert "refused: source-has-no-handler:" in ran.err and not target.exists() and "no check names" not in ran.text, text
 
 
-# ================================================================================================= guards of the driver's WP7 parts
+# ================================================================================================= guards of the driver's parts for the breaker
 # Regression cases for guards on inputs the function, SDK or an unedited state does not give, and for the driver's text.
 # Each holds the one thing it changes; the final cases also hold what the state records afterwards.
 
 def test_build_breaker_takes_a_handler_at_the_top_of_the_source_and_no_nested_one(rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP7-verify-r2#3 (T01). A function nested in another, or a method of a class, is not what the handler setting
+    """A function nested in another, or a method of a class, is not what the handler setting
     `breaker.handler` names: created from such a source the function would fail at its first invoke. Refused, no zip."""
     target = rig.inputs / "built" / "breaker.zip"
     rig.write_names(TWIN_BREAKER_ZIP=str(target))
@@ -4140,7 +4163,7 @@ def test_build_breaker_takes_a_handler_at_the_top_of_the_source_and_no_nested_on
 
 
 def test_a_recorded_hash_that_is_no_sha256_in_hex_is_no_hash_and_the_function_cannot_be_compared(before_function: Rig, tmp_path: Path) -> None:
-    """WP7-verify-r2#3 (T02). A state this driver wrote records a sha256 in lower-case hex. Anything else in its place (a
+    """A state this driver wrote records a sha256 in lower-case hex. Anything else in its place (a
     hand-edited state, a damaged one) is no hash: `status` says the code cannot be compared, as for a state with none. Taken
     for a hash, it ends the command on an error of its own, or (upper-case hex) reads as the approved code."""
     twin = before_function.copy(tmp_path / "twin")
@@ -4161,7 +4184,7 @@ def test_a_recorded_hash_that_is_no_sha256_in_hex_is_no_hash_and_the_function_ca
 
 def test_the_render_of_a_signing_request_ends_after_its_sha256_and_only_the_zips_line_adds_the_form_the_service_reports(
         rig: Rig, before_function: Rig, tmp_path: Path) -> None:
-    """WP7-verify-r2#3 (T03). The approval covers the CONTENT of every file a create uploads, and the render prints its sha256.
+    """The approval covers the CONTENT of every file a create uploads, and the render prints its sha256.
     The form the service reports a function's CODE in (base64) is the zip's alone: a signing request has no such form."""
     def input_lines(ran: Ran) -> List[str]:
         return [line.strip() for line in ran.out.split("\n") if line.strip().startswith("input ")]
@@ -4179,7 +4202,7 @@ def test_the_render_of_a_signing_request_ends_after_its_sha256_and_only_the_zips
 
 
 def test_a_trips_record_with_entries_that_are_no_objects_is_read_by_hand_and_the_status_still_follows(twin: Rig) -> None:
-    """WP7-verify-r2#3 (T05, T06). The write words are printed from the function's own record, in their form only. A record
+    """The write words are printed from the function's own record, in their form only. A record
     whose rule, certificates or connections are not objects is none of that form (the real function never gives one): said,
     and the `status` that is the proof for the calls by hand is still printed, not lost to an error after the invoke."""
     unread = "trip: the record does not hold its write words in their form: it is read by hand, in the state directory's replies"
@@ -4195,10 +4218,10 @@ def test_a_trips_record_with_entries_that_are_no_objects_is_read_by_hand_and_the
 
 
 def test_a_payload_file_that_cannot_be_opened_or_read_is_the_read_by_hand_sentence_and_ends_no_command(tmp_path: Path) -> None:
-    """WP7-verify-r2#3 (T08). The function's record is read from the file the CLI wrote. A file that is not there, a path
+    """The function's record is read from the file the CLI wrote. A file that is not there, a path
     that is a directory, and bytes that are no text are all `read by hand`: the command goes on to its status. The same three
-    paths are given to the other two readers of the record (WP7-critic, ledger WP7#5 and #6; WP7-verify-final's VT12 and VT13:
-    each lived with an OSError let out of its reader and the whole file passing): error_said() and status_facts()."""
+    paths are given to the other two readers of the record, error_said() and status_facts():
+    an OSError is let out of neither."""
     directory = tmp_path / "a-directory.json"
     directory.mkdir()
     binary = tmp_path / "bytes.json"
@@ -4216,7 +4239,7 @@ def test_a_payload_file_that_cannot_be_opened_or_read_is_the_read_by_hand_senten
 
 
 def test_status_offers_recover_for_a_step_the_state_made_and_for_one_it_never_made_it_does_not(twin: Rig, rig: Rig) -> None:
-    """WP7-verify-r2#3 (T10). The line of a step with no read says where the way back is, when there is one to take: a step
+    """The line of a step with no read says where the way back is, when there is one to take: a step
     the state records as made, whose id it lost. A step never made has nothing to put back."""
     hint = "`twinctl recover certificate` puts it back from a reply"
     steps = ("certificate", "attachments", "go-live-certificate")
@@ -4232,7 +4255,7 @@ def test_status_offers_recover_for_a_step_the_state_made_and_for_one_it_never_ma
 
 
 def test_status_facts_prints_a_version_of_digits_and_dots_and_a_boolean_and_nothing_else(tmp_path: Path) -> None:
-    """WP7-verify-r2#3 (T13). The runtime's SDK version is printed only in the form it has (one to four groups of one to four
+    """The runtime's SDK version is printed only in the form it has (one to four groups of one to four
     digits, two to four groups in all); a version with letters, words or blanks in it is said, and nothing of it is printed."""
     said = "function-status: the record does not hold the two facts in their form: it is read by hand, in the state directory's replies"
     path = tmp_path / "status.json"
@@ -4256,7 +4279,7 @@ def test_status_facts_prints_a_version_of_digits_and_dots_and_a_boolean_and_noth
 @pytest.mark.parametrize("status", ["creating", "partial"])
 def test_recover_records_the_create_call_it_found_made_as_done_and_as_sent(started: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                          status: str) -> None:
-    """WP7-verify-r2#3 (T14). A step half made, whose state is a copy older than the call's record, holds no call as sent or
+    """A step half made, whose state is a copy older than the call's record, holds no call as sent or
     done. Once the account showed the certificate and recover put its id back, the step records both (`unverified`), so that
     the state says what the account showed; the next `apply` reads it again and records it made."""
     rig = started.copy(tmp_path / "older", logs=False)
@@ -4281,7 +4304,7 @@ def test_recover_records_the_create_call_it_found_made_as_done_and_as_sent(start
 
 
 def test_a_failing_run_of_an_action_whose_record_is_taken_back_already_takes_nothing_back_again(twin: Rig) -> None:
-    """WP7-verify-r2#3 (T16). A run that does not come to its end takes the record of the action's earlier run back. When
+    """A run that does not come to its end takes the record of the action's earlier run back. When
     that record is taken back already (`stale`: the run before failed too) there is nothing to take back: no line says it
     is, and what stood on the record was taken back at the first failure."""
     after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
@@ -4315,8 +4338,7 @@ def test_the_functions_environment_and_its_roles_policy_name_the_same_resources(
     assert TW.HANDLER == "breaker.handler" and a["functions"][PREFIX + "-breaker"]["config"]["Handler"] == TW.HANDLER
 
 
-# ================================================================================================= the judges and the gates a re-check found unheld
-# WP7-tests20: regression cases for the judges and gates below; no mutation-run result is published here.
+# ================================================================================================= the judges and the gates
 
 def _bucket(a: Dict[str, Any]) -> Dict[str, Any]:
     return a["buckets"]["%s-telemetry-%s" % (PREFIX, SUFFIX)]
@@ -4481,7 +4503,7 @@ _DEFAULT_DOMAINS = [{"domainConfigurationName": "iot:Data-ATS", "serviceType": "
 ], ids=["the_two_defaults", "three_defaults", "a_custom_one", "no_name", "a_name_that_is_no_string", "no_object"])
 def test_exit_checks_takes_the_default_endpoints_domain_configurations_and_fails_on_any_other(twin: Rig, tmp_path: Path, domains: Any,
                                                                                              verdict: str, shape: Dict[str, int]) -> None:
-    """A5 (2026-10-16) listed iot:Data-ATS and iot:CredentialProvider in an account with no custom domain, and the check
+    """The exit's check listed iot:Data-ATS and iot:CredentialProvider in an account with no custom domain, and the check
     failed on them. A name with a colon is one no customer can make (CreateDomainConfiguration takes [\\w.-]+, a listing's
     names are [\\w.:-]+), so only a listed configuration without one is a custom domain; an entry that does not show its
     name as a string counts as one."""
@@ -4557,7 +4579,7 @@ def test_verify_gone_does_not_call_gone_what_it_could_not_read(rig: Rig) -> None
     assert "verify-gone: gone" in rig.run("verify-gone", expect=0).out                           # the fault was one call's: read again, it is gone
 
 
-# ================================================================================================= branch-scan (gap ab): the one test that runs git
+# ================================================================================================= branch-scan: the one test that runs git
 
 def _git(repo: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
@@ -4628,9 +4650,8 @@ def test_branch_scan_finds_a_literal_one_commit_adds_and_the_next_removes_and_on
     assert twinctl(["--state", str(state), "branch-scan", "--repo", str(repo), "--base", base], {}).rc == 1
 
 
-# ================================================================================================= WP8's fixes before A2 (wp8-core): the
-# operator policy's Glue statement (K1), the stop and its file of the four calls by hand (K2), the one region that is not taken (K3).
-# Each test fails on the tree as it was.
+# ================================================================================================= the stop's file
+# The operator policy's Glue statement, the stop and its file of the four calls by hand, the one region that is not taken.
 
 def iam_matches(pattern: str, arn: str) -> bool:
     """A resource of a policy against an ARN, as the service matches one: `*` is any run of characters, the separators among
@@ -4638,7 +4659,7 @@ def iam_matches(pattern: str, arn: str) -> bool:
     return re.fullmatch("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), arn, re.S) is not None
 
 
-# What the service authorization reference lists as REQUIRED for glue:DeleteDatabase, as the re-check of 2026-10-12 read its page (the
+# What the service authorization reference lists as REQUIRED for glue:DeleteDatabase, as read on its page (the
 # root catalog, the database, a table, a user-defined function), each by the form its ARN has after the account. From that reading,
 # never from an account.
 GLUE_DELETE_DATABASE_NEEDS = {"rootcatalog": "catalog", "database": "database/%(database)s", "table": "table/%(database)s/%(table)s",
@@ -4647,18 +4668,18 @@ GLUE_DELETE_DATABASE_NEEDS = {"rootcatalog": "catalog", "database": "database/%(
 
 def test_the_operator_roles_glue_statement_holds_every_resource_the_databases_delete_is_authorised_on_and_none_outside_the_prefix(
         planned: Rig) -> None:
-    """K1 (the re-check of Codex's T12, D12-1). The teardown's `glue delete-database` is authorised on the catalog, the database,
+    """The teardown's `glue delete-database` is authorised on the catalog, the database,
     every table and EVERY USER-DEFINED FUNCTION in it; the statement had the first three, so the delete could be refused. The twin
     makes no function: the resource is there for the authorisation alone, and it is no wider than the prefix. The driver's own check
     of this policy against its calls judges actions and conditions and matches NO resource (operator_gaps()), so it could not see
-    the gap: this test holds it, on the rendered document the owner makes the role from (A1 row 3)."""
+    the gap: this test holds it, on the rendered document the owner makes the role from."""
     doc = planned.doc("operator-role", "operator-role-policy")
     st = statements(doc)["Glue"]
     resources = listed(st["Resource"])
     assert "glue:DeleteDatabase" in st["Action"] and st["Effect"] == "Allow" and "Condition" not in st
     delete, = [c for s in planned.plan() if s["id"] == "glue" for c in s["deletes"] if c[:2] == ["glue", "delete-database"]]
     twins = delete[delete.index("--name") + 1]
-    rehearsals = str(TW.Names(dict(planned.names()), rehearsal=True).glue_database)      # A2 rehearses the kind under the same role
+    rehearsals = str(TW.Names(dict(planned.names()), rehearsal=True).glue_database)      # the rehearsal makes the kind under the same role
     assert twins == PREFIX + "_twin" and rehearsals.startswith(PREFIX) and rehearsals != twins
     glue = "arn:aws:glue:%s:%s:" % (REGION, ACCOUNT)
     for database in (twins, rehearsals):
@@ -4686,7 +4707,7 @@ def test_the_operator_roles_glue_statement_holds_every_resource_the_databases_de
                          ids=lambda argv: "-".join(a.strip("-").lower() for a in argv))
 def test_the_one_region_the_twin_is_not_written_for_is_refused_where_the_names_are_read_by_its_key_and_never_by_its_value(
         rig: Rig, tmp_path: Path, argv: List[str]) -> None:
-    """K3 (the re-check of Codex's T11, row L22; an old NIT of WP6). The bucket's create passes a LocationConstraint of the twin's
+    """The bucket's create passes a LocationConstraint of the twin's
     region, which the service refuses for the one region whose buckets take none; and the exit's check reads the account's Block
     Public Access a second time THROUGH that region. Refused where the names are held to their form, so before anything is
     rendered, read or written and by every command alike: by the key's name, with the reason, and never with the value."""
@@ -4710,7 +4731,7 @@ def test_the_one_region_the_twin_is_not_written_for_is_refused_where_the_names_a
 
 
 def test_the_accounts_block_public_access_is_read_a_second_time_through_the_region_the_twin_never_lives_in(rig: Rig) -> None:
-    """K3's other half, a pin and no new behaviour (it passes on the tree as it was, for any twin outside that region). The second
+    """The region's other half. The second
     read was written for a twin that lives in another region than the one it goes through; with that region refused as the twin's
     own it is always a second read, and `plan` lists both: once without a region of its own, once through that one."""
     rig.run("plan", "--no-cli", expect=0)
@@ -4719,7 +4740,7 @@ def test_the_accounts_block_public_access_is_read_a_second_time_through_the_regi
     assert sorted(c[c.index("--region") + 1] if "--region" in c else "" for c in blocks) == ["", j("us-", "east-1")]
 
 
-# --- K2: the stop
+# --- the stop
 
 WRITTEN = ("trip: the four calls by hand (sdv/cloud/README.md), for when the function does not make the cut, are written out for this twin "
            "before anything else: ")
@@ -4774,7 +4795,7 @@ def the_file_came_first(rig: Rig, ran: Ran, said: List[str], seen: Dict[str, Any
 
 def test_a_trips_first_act_is_the_file_of_the_four_calls_by_hand_and_no_ending_before_its_invoke_comes_without_it(
         twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """K2 (the owner's decision of 2026-10-12: write the by-hand file before the refusals). The file with the manual stop's four calls and
+    """The by-hand file is written before the refusals. The file with the manual stop's four calls and
     the twin's own values was written once a trip had got as far as its invoke: a trip that was refused before that (a key nobody
     knows, other names than the state's, a caller of another account) printed the calls with placeholders and left no file. It is
     the trip's FIRST act now, in the state directory, and every refusal comes after it."""
@@ -4796,7 +4817,7 @@ def test_a_trips_first_act_is_the_file_of_the_four_calls_by_hand_and_no_ending_b
     assert ran.rc == 1 and "refused: names-key-unknown:" in ran.err and twin.log()[since:] == []
     the_file_came_first(twin, ran, said, seen)
     assert by_hand(twin)[0] == whole_by_hand()
-    # (a suffix that is not the state's no longer ends a trip, the owner's A4 answers of 2026-10-16: its own test, below)
+    # (a suffix that is not the state's does not end a trip: its own test, below)
     # ... by a render that cannot be made (the trip's own payload is not the trip's)
     (twin.state / HAND_FILE).unlink()
     tampered(monkeypatch, tmp_path, "invoke-trip", lambda d: d.update(manual="status"))
@@ -4833,7 +4854,7 @@ def test_a_trips_first_act_is_the_file_of_the_four_calls_by_hand_and_no_ending_b
 
 def test_the_calls_by_hand_never_hold_another_twins_value_and_every_slot_left_open_is_said_by_its_key(
         twin: Rig, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """K2. FOR THIS TWIN, AS FAR AS THE NAMES FILE AND THE STATE GIVE IT. The names in the file are the names file's; the
+    """FOR THIS TWIN, AS FAR AS THE NAMES FILE AND THE STATE GIVE IT. The names in the file are the names file's; the
     certificate's id is a fact of the state. A state that was made under another prefix, thing, account or region recorded another
     twin's certificate, and that id beside these names would send the owner's own deactivation to it: it is left out. A call that
     lacks a value is a comment with its slot left in (it runs nothing), and each open slot is said by the key its value comes
@@ -4963,12 +4984,12 @@ def test_one_fault_in_the_names_costs_a_stop_only_the_values_that_fault_takes(tw
                                                                               file: Dict[str, Optional[str]], env: Dict[str, str], refusal: str,
                                                                               runs: List[int], names: Dict[str, str],
                                                                               open_slot: Optional[str]) -> None:
-    """K2. The trip is refused by the fault's own name, as every command is; its file was written first, from the stop's own reading
+    """The trip is refused by the fault's own name, as every command is; its file was written first, from the stop's own reading
     of the names, which takes every value that is in order. A key the four calls are not made of (the role, the suffix, the notice's
     switch) costs the file nothing. One they are made of leaves its own slots open and no other; and the certificate of the state
     is put in only while all four names it is held to (the account, the region, the prefix, the thing) are the state's. A profile
     that is not there, or has not its form, makes no call a comment: the four are written without --profile, as the manual stop has
-    them (the hard review of WP8's fixes, NIT 4), and the slot's line says so. The operator role's key is no row here: a stop
+    them, and the slot's line says so. The operator role's key is no row here: a stop
     needs no role (its own test, below)."""
     twin.write_names(**file)
     since = len(twin.log())
@@ -4986,7 +5007,7 @@ def test_one_fault_in_the_names_costs_a_stop_only_the_values_that_fault_takes(tw
 
 
 def test_the_default_region_is_put_into_the_calls_only_from_names_that_were_read_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """K2. The region is the one name with a default. From names that were read whole and do not set it, the default is the twin's
+    """The region is the one name with a default. From names that were read whole and do not set it, the default is the twin's
     region and goes into the calls, as every command takes it. Once anything of the names was passed over unread (a line or a
     variable that is no KEY=VALUE of a known key, a file that cannot be read), what was passed over may have been this key,
     misspelt: the default is NOT put in its place, and the slot is said. A misspelt key must not read as unset, here either."""
@@ -5027,14 +5048,14 @@ SPELLED = "operator-role"                       # a role's name that the redacto
                               "suffix-notice-and-profile"])
 def test_a_trip_is_held_to_the_account_and_not_to_the_role_or_the_profile_the_state_was_made_under(twin: Rig, monkeypatch: pytest.MonkeyPatch,
                                                                                                    change: Dict[str, str]) -> None:
-    """K2 (the owner's decision of 2026-10-12: `trip` is held to the account only, not to the role and profile bindings). The role
+    """`trip` is held to the account only, not to the role and profile bindings. The role
     and the profile are bound to a state so that no approval printed under one runs under another; a trip takes no approval. A
     profile renamed in the CLI's own configuration while the twin is live refused the one-command stop (names-changed). It goes on
     now, under the profile the names file gives, and says so by the keys' names; every other command stays refused, and so does a
     trip under any other name that is not the state's. Nor is it ended by a new name that `twinctl literals` would have refused
     (one a mask of the redactor spells): the literals file is behind under a new name, and the stop's own redactor leaves such a
-    word out instead of refusing to be built. The owner's A4 answers of 2026-10-16 (question 13) ease the bucket's suffix and the
-    notice's switch the same way: no call of a stop is made of either."""
+    word out instead of refusing to be built. The bucket's suffix and the
+    notice's switch are eased the same way: no call of a stop is made of either."""
     keys = ", ".join(sorted(change))
     if "TWIN_PROFILE" in change:
         twin.edit(lambda a: a.update(profile=PROFILE_2))            # the CLI's configuration answers under the new name
@@ -5069,7 +5090,7 @@ def test_a_trip_is_held_to_the_account_and_not_to_the_role_or_the_profile_the_st
 
 
 def test_the_stops_two_names_eased_on_2026_10_16_are_written_down_and_the_old_sentence_is_gone() -> None:
-    """The owner's A4 answers of 2026-10-16, question 13: the bucket's suffix and the notice's switch hold the stop no more. The
+    """The bucket's suffix and the notice's switch do not hold the stop. The
     driver's docstring and the README say so in their own words, and neither still says that a trip under another suffix or
     notice's switch is refused like every command."""
     def fold(text: str) -> str:
@@ -5077,13 +5098,13 @@ def test_the_stops_two_names_eased_on_2026_10_16_are_written_down_and_the_old_se
 
     doc = fold(str(TW.__doc__))
     readme = fold((REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8"))
-    for said in ("Nor another bucket suffix or notice's switch (the owner's A4 answers of 2026-10-16): no call of a stop is made of either.",
-                 "Since the owner's A4 answers of 2026-10-16 the same holds for the bucket's suffix and the notice's switch",
+    for said in ("Nor another bucket suffix or notice's switch: no call of a stop is made of either.",
+                 "The same holds for the bucket's suffix and the notice's switch",
                  "Under another account, region, prefix or thing a trip is refused like every command"):
         assert said in doc, said
-    for said in ("Nor is it stopped by another bucket suffix or notice's switch (the owner's A4 answers of 2026-10-16): no call of a stop is "
+    for said in ("Nor is it stopped by another bucket suffix or notice's switch: no call of a stop is "
                  "made of either.",
-                 "Since the owner's A4 answers of 2026-10-16 the same holds for the bucket's suffix and the notice's switch",
+                 "The same holds for the bucket's suffix and the notice's switch",
                  "Under another account, region, prefix or thing it is refused like every command"):
         assert said in readme, said
     for where in (doc, readme):
@@ -5092,7 +5113,7 @@ def test_the_stops_two_names_eased_on_2026_10_16_are_written_down_and_the_old_se
 
 def test_a_trip_that_cannot_write_its_file_prints_the_four_calls_with_the_keys_their_slots_are_made_of(
         twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """K2. Where no file can be written (no state directory is named, it would lie in a work tree, the write fails) the four calls
+    """Where no file can be written (no state directory is named, it would lie in a work tree, the write fails) the four calls
     are printed with their slots, and each slot is said by the key it is made of: BEFORE the refusal, and once more after it. A
     trip is never ended by its own second net: with the file's place taken, it goes on to its invoke."""
     calls = ["  " + line for line in BY_HAND]
@@ -5146,7 +5167,7 @@ def test_a_trip_that_cannot_write_its_file_prints_the_four_calls_with_the_keys_t
     assert by_hand(twin)[0] == whole_by_hand()
 
 
-# --- the review of WP8's fixes (wp8-review-fix): what the rehearsal and the hard review found in the stop
+# --- the stop's harder cases
 
 WRITTEN_FOR = ("trip: the four calls by hand (sdv/cloud/README.md), for when the function does not make the cut, are written out for %s before "
                "anything else: ")
@@ -5163,7 +5184,7 @@ FOUND_BY = "trip: by hand: where the certificate's id is not filled in, the file
                          ids=["the-key-is-gone", "the-value-has-not-its-form"])
 def test_a_trip_needs_no_operator_role_and_goes_on_when_the_names_file_gives_none(twin: Rig, monkeypatch: pytest.MonkeyPatch,
                                                                                   value: Optional[str], why: str, refusal: str) -> None:
-    """The hard review of WP8's fixes (fable-wp8), SHOULD 1. The owner's decision of 2026-10-12 holds the stop to the account
+    """The stop is held to the account
     only. A CHANGED role went on; a role whose KEY was gone from the names file, or whose value had not the form the driver
     takes (the line taken out after the role was deleted, the new name mistyped), still ended the trip before its invoke
     (names-missing, names-invalid), with the file of the four calls as the only help. The trip never uses the role: its
@@ -5200,12 +5221,12 @@ def test_a_trip_needs_no_operator_role_and_goes_on_when_the_names_file_gives_non
 
 def test_a_trip_whose_invoke_was_sent_and_whose_answer_is_not_known_says_so_and_the_status_follows(twin: Rig, monkeypatch: pytest.MonkeyPatch,
                                                                                                    tmp_path: Path) -> None:
-    """The verification of WP8's fixes (verify-fixes#5). When the invoke was SENT and its reply could not be read (the CLI printed
+    """When the invoke was SENT and its reply could not be read (the CLI printed
     what is no JSON after the function did its work; a CLI cut off; a reply that could not be written), the trip ended
     `reply-unreadable`, said `trip was refused before the function was invoked` and printed no `status`, while the account was
     tripped. It says now that the function MAY HAVE RUN, and `status` follows, as it follows a failed invoke. What certainly
     sent nothing (no CLI; an error from before the CLI was run) stays a refusal before the invoke; and with no CLI that runs,
-    the manual stop's console way is named after the calls (the rehearsal's item 5, NIT 5)."""
+    the manual stop's console way is named after the calls."""
     hand = twin.state / HAND_FILE
     twin.edit(lambda a: a.update(reply_garbage={"lambda invoke": "<html>not what was asked for</html>"}))
     trips = twin.account()["trips"]
@@ -5265,7 +5286,7 @@ def test_a_trip_whose_invoke_was_sent_and_whose_answer_is_not_known_says_so_and_
 
 
 def test_a_trips_status_is_not_read_under_another_account_than_the_one_its_invoke_went_to(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hard review of WP8's fixes (fable-wp8), NIT 3. The identity was read once, before the invoke, and `status` followed
+    """The identity was read once, before the invoke, and `status` followed
     with no second read. A profile repointed between two calls of one command (the CLI's own configuration, edited meanwhile)
     made the status another account's: `not found` for every step and `ok: no ACTIVE certificate ...`, exit 0, a wrong
     all-clear where the manual stop reads its proof. The caller is read once more right before a trip's status: under another
@@ -5301,7 +5322,7 @@ def test_a_trips_status_is_not_read_under_another_account_than_the_one_its_invok
 
 @pytest.mark.parametrize("reply", ["{}", "[]", '""', '{"Account": "12345"}', '{"Account": 7}', '{"Account": "1234567890123"}'])
 def test_a_reply_to_the_read_of_the_caller_that_names_no_account_is_an_identity_that_could_not_be_read(twin: Rig, reply: str) -> None:
-    """The verification of WP8's fixes (verify-fixes#8). A reply that came back with exit 0 and named no account (an empty one, one
+    """A reply that came back with exit 0 and named no account (an empty one, one
     in another shape) refused the stop as `identity-other-account`, while every other reply that cannot be read (denied, no
     JSON, cut off) lets it go on. Only a reply that NAMES an account, twelve digits, can name another one."""
     twin.edit(lambda a: a.update(reply_garbage={"sts get-caller-identity": reply}))
@@ -5320,7 +5341,7 @@ def test_a_reply_to_the_read_of_the_caller_that_names_no_account_is_an_identity_
 
 def test_a_call_by_hand_keeps_its_values_without_a_profile_and_the_file_gives_the_read_that_finds_the_certificates_id(
         twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hard review of WP8's fixes (fable-wp8), NIT 4, and the rehearsal's item 5, NIT 3. With the profile's slot alone open,
+    """With the profile's slot alone open,
     every one of the four calls was a comment although every other value was there, for a value the manual stop never puts into
     the calls. And with the certificate's id open, the two calls that keep the device out were comments and the file said
     only that the id is a fact of the state. The calls are written without --profile now where the names give none, and the
@@ -5362,7 +5383,7 @@ def test_a_call_by_hand_keeps_its_values_without_a_profile_and_the_file_gives_th
 
 
 def test_a_rehearsals_trip_says_in_its_file_and_on_the_terminal_whose_set_the_calls_are(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The verification of WP8's fixes (verify-fixes#7). `--rehearsal trip` writes the same file, with the rehearsal's rule, thing
+    """`--rehearsal trip` writes the same file, with the rehearsal's rule, thing
     and certificate, and its head and the terminal said `this twin`. One file name serves both sets; each run says whose it
     wrote, in the file and on the terminal, and a trip of the twin writes the twin's again."""
     hand = twin.state / HAND_FILE
@@ -5383,7 +5404,7 @@ def test_a_rehearsals_trip_says_in_its_file_and_on_the_terminal_whose_set_the_ca
 
 def test_the_file_a_failed_write_got_as_far_as_is_named_when_it_holds_this_runs_calls_and_taken_away_when_it_does_not(
         twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rehearsal's item 5, NIT 6. When the file's own place was taken, the terminal said that the file could NOT be written,
+    """When the file's own place was taken, the terminal said that the file could NOT be written,
     while this run's four calls lay whole in the file the write had got as far as, which nothing named and nothing removed.
     It is named now, and is the run's file from there on; one that does not hold the calls whole is taken away."""
     hand, tmp = twin.state / HAND_FILE, twin.state / (HAND_FILE + ".tmp")
@@ -5418,7 +5439,7 @@ def test_the_file_a_failed_write_got_as_far_as_is_named_when_it_holds_this_runs_
 
 def test_a_mistyped_stop_gets_its_file_in_the_state_directory_its_line_names_and_no_word_it_could_not_read_is_printed(
         twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The verification of WP8's fixes (verify-fixes#4) and its hard review (fable-wp8, NIT 2). A mistyped stop that named its
+    """A mistyped stop that named its
     state directory by `--state DIR` got no file and was told that no state directory is named, which was not so; and with
     the option after the command's word, argparse's own message printed the directory as typed, where no literal and no
     mask was loaded yet. The directory is read from the line's own words now: the file is written there, the directory is
@@ -5457,7 +5478,7 @@ def test_a_mistyped_stop_gets_its_file_in_the_state_directory_its_line_names_and
 
 def test_an_ambiguous_option_an_argument_an_option_ignored_and_a_quoted_word_print_nothing_that_was_typed_after_the_option(
         twin: Rig) -> None:
-    """The last verification of WP8's fixes (verify-final#1, N1). said_unreadable() masked `unrecognized arguments` and a word
+    """said_unreadable() masked `unrecognized arguments` and a word
     argparse calls invalid, but two other forms of its message print a word as typed: `ambiguous option: --r=VALUE could match
     --render, --rehearsal` and `argument --rehearsal: ignored explicit argument 'VALUE'` (a renamed profile typed after the
     wrong option, before any literal is loaded); and a word argparse quotes in double quotes, because it holds a single
@@ -5504,8 +5525,7 @@ def test_an_ambiguous_option_an_argument_an_option_ignored_and_a_quoted_word_pri
 
 def test_a_mistyped_stop_that_names_its_state_directory_twice_gets_its_file_in_the_last_one_as_argparse_takes_it(
         twin: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The last verification of WP8's fixes (verify-final, live mutant V08: typed_state() taking the FIRST `--state` of a line
-    passed every test, none of which typed two in the same form). argparse takes the last `--state` of a line it can read; the
+    """typed_state() does not take the FIRST `--state` of a line. argparse takes the last `--state` of a line it can read; the
     words of a line it cannot read are read the same way, so the file of the four calls goes where the state would have been."""
     other = tmp_path / "another-state"
     other.mkdir()
@@ -5524,9 +5544,8 @@ def test_a_mistyped_stop_that_names_its_state_directory_twice_gets_its_file_in_t
 
 
 def test_only_the_one_region_is_refused_and_its_neighbours_are_regions_like_any_other(tmp_path: Path) -> None:
-    """The last verification of WP8's fixes (verify-final, live mutant V22: every `us-east-*` region refused passed every test).
-    K3 refuses the ONE region whose buckets take no LocationConstraint, by its whole name; a region beside it is taken, and its
-    bucket is rendered with that region as its constraint."""
+    """Not every `us-east-*` region is refused: the ONE refused is the region whose buckets take no LocationConstraint, by its
+    whole name; a region beside it is taken, and its bucket is rendered with that region as its constraint."""
     for region in (j("us-", "east-2"), j("us-", "west-2")):
         rig = Rig(tmp_path / region)
         rig.write_names(TWIN_REGION=region)
@@ -5536,9 +5555,8 @@ def test_only_the_one_region_is_refused_and_its_neighbours_are_regions_like_any_
 
 
 def test_a_state_made_under_the_default_region_records_its_names_and_holds_every_command_to_them(tmp_path: Path) -> None:
-    """The last verification of WP8's fixes (verify-final, live mutant V24, the one that matters: with the clause
-    `or k == "TWIN_REGION"` gone from names_changed(), a state made under a names file that leaves the region to its default
-    records no names, and every names-changed refusal is off for it; no test built such a twin and looked at its binding).
+    """With the clause `or k == "TWIN_REGION"` gone from names_changed(), a state made under a names file that leaves the
+    region to its default would record no names, and every names-changed refusal would be off for it.
     The region is the one bound name with a default: a state made under the default records it with the others, a command
     under another region is refused by the key, and the default given by its value is the same name."""
     rig = Rig(tmp_path / "default-region")
@@ -5556,7 +5574,7 @@ def test_a_state_made_under_the_default_region_records_its_names_and_holds_every
 
 def test_a_kind_the_owner_added_to_the_literals_file_is_taken_by_every_command_and_by_a_stop_whose_file_is_behind(
         twin: Rig, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rehearsal's item 5, SHOULD 1, and the verification of WP8's fixes (verify-fixes#6). THE REGION IS NO LITERAL OF THE
+    """THE REGION IS NO LITERAL OF THE
     DRIVER'S: the one document that holds nothing else, the bucket's location, prints it. An owner who keeps it off the terminal
     adds a kind `region` to the literals file by hand; `twinctl literals` keeps a kind that is not its own. And a stop whose
     literals file is behind (it always is under another profile or role) printed a value of such a kind, because its own
@@ -5592,7 +5610,7 @@ def test_a_kind_the_owner_added_to_the_literals_file_is_taken_by_every_command_a
 
 
 def test_after_a_trip_the_go_live_steps_read_as_not_live_and_what_refuses_them_names_restore(twin: Rig) -> None:
-    """The rehearsal's item 5, NIT 2. After a trip, `status` and `verify-gone` said `not found` of go-live-rule and of
+    """After a trip, `status` and `verify-gone` said `not found` of go-live-rule and of
     go-live-certificate beside `DIFFERS: it is disabled` of the rule: the rule and the certificate are there, and are not live.
     And `apply go-live-rule`, approved again, was refused with the sentence written for the alarm tests, then with
     `recorded-not-found ... teardown clears the record`, neither of which names what the owner does after a trip."""
@@ -5616,7 +5634,7 @@ def test_after_a_trip_the_go_live_steps_read_as_not_live_and_what_refuses_them_n
 
 
 def test_of_a_function_error_only_its_kind_goes_into_a_capture_unless_its_message_is_the_functions_own(twin: Rig, tmp_path: Path) -> None:
-    """The rehearsal's item 5, NIT 4. `trip --capture` copied a function error's payload with its message, redacted by the
+    """`trip --capture` copied a function error's payload with its message, redacted by the
     redactor alone, while the terminal withholds that same message when it is not in the function's own sentence forms. The
     rule of the terminal holds for the copy now: the kind, in the form a kind has, and a sentence in the message's place."""
     planted = "KeyError: the environment said %s and a word nobody listed, zq7" % j("some", "thing", "-private")
@@ -5646,8 +5664,8 @@ def test_of_a_function_error_only_its_kind_goes_into_a_capture_unless_its_messag
 
 
 def test_the_rehearsals_plan_holds_its_calls_to_the_twins_operator_policy(rig: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The verification of the rehearsal (verify-rehearsal#2). `--rehearsal plan` held none of its calls to the operator role's
-    policy (`not rendered here: not held`), although A2 sends them under that role and one operation stands in the rehearsal's
+    """`--rehearsal plan` held none of its calls to the operator role's
+    policy (`not rendered here: not held`), although they are sent under that role and one operation stands in the rehearsal's
     plan alone: the shadow's update. The twin's policy is rendered from the same names now, written nowhere, and held to
     them; a policy that cannot be rendered holds nothing, which is said and fails the plan."""
     ran = rig.run("--rehearsal", "plan", "--no-cli", expect=0)
@@ -5672,9 +5690,28 @@ def test_the_rehearsals_plan_holds_its_calls_to_the_twins_operator_policy(rig: R
     assert "(the role's policy is not rendered here: not held)" in ran.out and "1 refused for an input that is not there or not fit" in ran.out
 
 
+def test_a_fleet_cars_signing_request_is_said_to_be_made_where_its_key_is_made_not_in_wsl() -> None:
+    """A fleet car's CSR is not said to be made in WSL alone, false for a board that holds its own key (the
+    Orin in a fleet slot): the README's row of the path keys, the names template and _b_fleet_certificate's docstring each
+    say it is made where the key is made and stays, in WSL for a PC car and on the board for a board's. Text only: the
+    step's render does not change."""
+    def fold(text: str) -> str:
+        return " ".join(text.replace("`", "").split())
+
+    readme = fold((REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8"))
+    example = fold((REPO / "sdv" / "cloud" / ".env.example").read_text(encoding="utf-8").replace("\n# ", "\n"))
+    doc = fold(str(TW._b_fleet_certificate.__doc__))
+    for where, text in (("README.md", readme), (".env.example", example), ("_b_fleet_certificate", doc)):
+        assert "made in WSL" not in text, where
+        assert "where its key is made" in text and "on the board for a board's" in text, where
+    assert "car k's signing request (made where its key is made and stays: in WSL for a PC car, on the board for a board's)" in readme
+    assert "Car k's signing request is made where its key is made and stays, in its own device directory: in WSL for a PC car, on the board " \
+           "for a board's." in example
+
+
 def test_the_docstring_the_readme_and_the_names_template_say_what_the_review_of_wp8s_fixes_decided() -> None:
-    """The sentences this round's fixes are written down in stand in the driver's docstring, in the README and in the names
-    template (white space and code marks aside): each said something else before, or nothing."""
+    """The sentences these rules are written down in stand in the driver's docstring, in the README and in the names
+    template (white space and code marks aside)."""
     def fold(text: str) -> str:
         return " ".join(text.replace("`", "").split())
 
@@ -5730,8 +5767,8 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_the_review_of_
 
 
 def test_the_docstring_the_readme_and_the_names_template_say_what_wp8_fixed() -> None:
-    """The sentences WP8's fixes are written down in stand in the driver's docstring, in the README and in the names template, each in
-    its own words (white space and code marks aside): each said something else before, or nothing."""
+    """The sentences the stop's rules are written down in stand in the driver's docstring, in the README and in the names template, each in
+    its own words (white space and code marks aside)."""
     def fold(text: str) -> str:
         return " ".join(text.replace("`", "").split())
 
@@ -5750,7 +5787,7 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_wp8_fixed() ->
                  "or by another operator role or profile than the state was made under: it is held to the account only, and a caller of "
                  "another account is refused",
                  "No ending of a trip is only a refusal",
-                 "One exception, the owner's decision of 2026-10-12: trip is not held to the role or to the profile.",
+                 "One exception: trip is not held to the role or to the profile.",
                  "us-east-1 is refused where the names are read (names-region-not-taken), by the key and never by the value",
                  "plan knows which actions a call needs, not which resources an action is authorised on",
                  "(trip-by-hand.txt, unredacted) are in the state directory"):
@@ -5763,10 +5800,10 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_wp8_fixed() ->
     assert "A trip that is refused prints the manual stop's four calls" not in doc
 
 
-# ================================================================================================= wp8-review-fix-exact
+# ================================================================================================= the stop, plan and the policy in their edge cases
 
 def test_a_state_that_records_no_names_yet_gives_its_certificate_to_the_calls_by_hand(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """wp8-verify-fixes, mutant O01. The certificate's id is held to the names a state was made under (STOP_NAMES). A state that
+    """The certificate's id is held to the names a state was made under (STOP_NAMES). A state that
     records NO names is taken as the driver takes it everywhere: it is bound with its next write, and its certificate is this
     twin's. That is the state the salt-missing refusal tells the owner to make (take the entry `names` out of state.json): a stop
     right after it must still get all four calls. Nothing held it: with such a state read as another twin's the whole file passed."""
@@ -5787,7 +5824,7 @@ def test_a_state_that_records_no_names_yet_gives_its_certificate_to_the_calls_by
 
 def test_a_mistyped_stop_of_the_rehearsal_gets_the_rehearsals_set_and_never_the_twins(twin: Rig, monkeypatch: pytest.MonkeyPatch,
                                                                                       tmp_path: Path) -> None:
-    """wp8-verify-fixes, mutant O02. A command line that names `--rehearsal trip` and cannot be read gets the file first, for the
+    """A command line that names `--rehearsal trip` and cannot be read gets the file first, for the
     REHEARSAL's set: its names and its own state's certificate. Nothing held which set a mistyped stop writes: with the twin's set
     written for it (the twin's rule, thing and certificate, under a sentence that says `this twin`) the whole file passed."""
     twin.go("apply", "certificate", "--rehearsal")
@@ -5803,7 +5840,7 @@ def test_a_mistyped_stop_of_the_rehearsal_gets_the_rehearsals_set_and_never_the_
 
 
 def test_a_trip_is_not_ended_by_an_error_of_its_own_file_that_is_no_error_of_the_system(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """wp8-verify-fixes, mutant O25. hand_first NEVER RAISES: whatever its own file could not do, the stop goes on. The tests gave it
+    """hand_first NEVER RAISES: whatever its own file could not do, the stop goes on. The tests gave it
     a write that fails, which is an error of the system; with its net narrowed to those the whole file passed. Here the making of
     the file's text raises an error of another class: the calls and their keys are printed, and the trip goes on to its invoke."""
     def broken(_state_dir: Path, _rehearsal: bool) -> Tuple[str, List[str]]:
@@ -5820,7 +5857,7 @@ def test_a_trip_is_not_ended_by_an_error_of_its_own_file_that_is_no_error_of_the
 
 
 def test_plan_without_the_clis_reading_names_no_call_as_read_by_forms_only(rig: Rig) -> None:
-    """wp8-review-fix-exact, item1#2. With --no-cli no call is given to the CLI, so none is said to have been read by option names and
+    """With --no-cli no call is given to the CLI, so none is said to have been read by option names and
     value forms only: no such line is printed and plan.json holds an empty list."""
     ran = rig.run("plan", "--no-cli", expect=0)
     assert "read by option names" not in ran.out and "The calls were NOT given to the CLI" in ran.out
@@ -5829,7 +5866,7 @@ def test_plan_without_the_clis_reading_names_no_call_as_read_by_forms_only(rig: 
 
 def test_plan_lists_the_certificates_delete_and_the_principals_read_among_the_calls_outside_the_table_from_any_state(
         rig: Rig, planned: Rig) -> None:
-    """wp8-review-fix-exact, item1#4 (wp8-item1, finding 3). The table lists `iot delete-certificate` and `iot list-thing-principals-v2`
+    """The table lists `iot delete-certificate` and `iot list-thing-principals-v2`
     only once the state holds the certificate's id, so that from the state the operator role is made from (no id) plan gave neither to
     the CLI and held the operator role's policy to neither. The calls outside the table list both: with the placeholder id where the
     state has none, with the id where it has."""
@@ -5843,7 +5880,7 @@ def test_plan_lists_the_certificates_delete_and_the_principals_read_among_the_ca
 
 
 def test_the_operator_roles_put_object_takes_the_one_buckets_athena_results_and_no_other_key(rig: Rig) -> None:
-    """wp8-review-fix-exact, item1#3. A `*` of IAM takes `/` as well: the resource that read `arn:aws:s3:::<prefix>*/athena-results/*`
+    """A `*` of IAM takes `/` as well: the resource that read `arn:aws:s3:::<prefix>*/athena-results/*`
     took any key that HOLDS `/athena-results/`, such as telemetry/x/athena-results/y, which the bucket policy lets through because it
     lies under telemetry/. The statement names the one bucket now, and its key wildcard follows the one prefix. The plan is run
     in the test itself: a render the driver's list of wildcard exceptions does not take is refused, and that is the test's failure."""
@@ -5862,9 +5899,9 @@ def test_the_operator_roles_put_object_takes_the_one_buckets_athena_results_and_
 
 
 def test_the_docstring_and_the_readme_say_what_the_exact_fixes_decided() -> None:
-    """wp8-review-fix-exact. The sentences this round is written down in stand in the driver's docstrings and in the README (white
+    """The sentences these rules are written down in stand in the driver's docstrings and in the README (white
     space and code marks aside): the calls plan read by names and forms only, and the certificate's id of a state that records no
-    names; each said something else before."""
+    names."""
     def fold(text: str) -> str:
         return " ".join(text.replace("`", "").split())
 
@@ -5891,7 +5928,7 @@ def test_the_docstring_and_the_readme_say_what_the_exact_fixes_decided() -> None
     assert "Otherwise another twin's id is not put beside this twin's names." in doc
 
 
-# ================================================================================================= Phase 6 WP4: what stands as it was
+# ================================================================================================= what stands as it was
 
 # A salt of the test's own, written into a copy of a rig, so that a render's hash can be held: a state's own salt is random.
 FIXED_SALT = hashlib.sha256(b"a test's salt, fixed so that a render's hash can be held: no state's").digest()
@@ -5958,10 +5995,9 @@ def outputs_of(rig: Rig, tmp: Path) -> Dict[str, str]:
     return out
 
 
-# What `renders_of` and `outputs_of` gave at the baseline recorded before any edit of Phase 6 WP4 (the
-# source comparison uses these tests' names, inputs and stub). The function pins include the publication scrub's
-# comment/docstring-only breaker source change, and video 3 fleet P2's (the breaker's pairs and its time for a set of cars),
-# because its zip holds those bytes. Every other render pin is retained.
+# What `renders_of` and `outputs_of` gave at the baseline recorded without the image transport (the
+# source comparison uses these tests' names, inputs and stub). The function pins move with any change of the breaker's
+# source, a comment's too, because its zip holds those bytes.
 # `status`, `exit-checks`, the teardown's order, `verify-gone`, `plan` and `literals` keep their output pins while
 # neither TWIN_ECR nor TWIN_PULL_ROLE is given.
 HELD_RENDERS: Dict[str, Dict[str, str]] = {
@@ -6023,8 +6059,9 @@ HELD_RENDERS: Dict[str, Dict[str, str]] = {
         "other": "312d760f7be5fa45af4d9101", "policy": "cab05655204006a7ae81eed2", "shadows": "91a75b06aacf7583da7c6710",
         "thing": "541995a3a513ffd77f15318a", "workgroup": "42f6a3ff24328a85a8be4a5e"},
 }
+# exit-checks: S11's row holds its count config_keys_outside_the_cockpit (0 on the built twin); nothing else
 HELD_OUTPUTS: Dict[str, str] = {
-    "status": "3199b568b7ed1294e7fb7db1", "exit-checks": "3fe407b4d315d1f1b1686cbc", "teardown": "805f963739ce433f4926032a",
+    "status": "3199b568b7ed1294e7fb7db1", "exit-checks": "17c34d8873b05354ceee9ae6", "teardown": "805f963739ce433f4926032a",
     "verify-gone": "e39606e6890d1a745187f7ad", "plan": "1577874a8c01ef80a98b05f7", "literals": "14f9b0f887a57759b5822b51"}
 
 
@@ -6052,7 +6089,7 @@ def test_existing_commands_print_as_at_the_image_transport_baseline(built: Rig, 
     assert {k: v for k, v in got.items() if v != HELD_OUTPUTS[k]} == {}
 
 
-# ================================================================================================= Phase 6 WP4: ECR and the pull identity
+# ================================================================================================= ECR and the pull identity
 
 PULL_ROLE = j("example", "-pull-role", "-zz")
 PULL_THING = j(PREFIX, "-pull-thing")
@@ -6066,9 +6103,10 @@ ALIAS_ARN = "arn:aws:iot:%s:%s:rolealias/%s" % (REGION, ACCOUNT, ALIAS)
 REPOSITORIES_ARN = "arn:aws:ecr:%s:%s:repository/sdv-twin/*" % (REGION, ACCOUNT)
 PHASE6_IDENTIFIERS = (PULL_ROLE, CRED_PREFIX, CRED_ENDPOINT, REGISTRY, ECR_PASSWORD)
 ECR_STEPS = ["ecr-repository", "ecr-lifecycle"]
+OTA_STEPS = ["ota-repositories", "ota-lifecycle"]          # with TWIN_ECR=1, right after ECR_STEPS
 PULL_STEPS = ["pull-role", "role-alias", "pull-policy", "pull-certificate", "pull-attachment", "pull-active", "pull-inactive"]
 # ECR Public's actions of the access levels Write, Permissions management and Tagging, as the Service Authorization Reference's
-# ECR Public page lists them (read 2026-10-17)
+# ECR Public page lists them
 ECR_PUBLIC_WRITES = sorted(["ecr-public:BatchDeleteImage", "ecr-public:CompleteLayerUpload", "ecr-public:CreateRepository",
                             "ecr-public:DeleteRepository", "ecr-public:DeleteRepositoryPolicy", "ecr-public:InitiateLayerUpload",
                             "ecr-public:PutImage", "ecr-public:PutRegistryCatalogData", "ecr-public:PutRepositoryCatalogData",
@@ -6077,12 +6115,12 @@ ECR_PUBLIC_WRITES = sorted(["ecr-public:BatchDeleteImage", "ecr-public:CompleteL
 
 
 def clean6(text: str) -> List[str]:
-    """clean(), and none of Phase 6's own fixture identifiers either."""
+    """clean(), and none of the image transport's own fixture identifiers either."""
     return clean(text) + ["phase 6 identifier %d" % i for i, value in enumerate(PHASE6_IDENTIFIERS) if value in text]
 
 
 def with_keys(rig: Rig, ecr: bool = True, pull: bool = True, thing: bool = False) -> Rig:
-    """The rig with Phase 6's keys in its environment, the Orin's placeholder signing request, the stub's credential endpoint and
+    """The rig with the image transport's keys in its environment, the Orin's placeholder signing request, the stub's credential endpoint and
     registry password, and the literals written again (the pull role is a literal)."""
     if ecr:
         rig.extra["TWIN_ECR"] = "1"
@@ -6106,8 +6144,9 @@ def owner_makes_pull_role(rig: Rig) -> None:
 
 
 def build_phase6(rig: Rig) -> Rig:
-    """The ECR steps (with TWIN_ECR) and the pull steps (rows B1-B3), each approved as shown; the two actions are left out."""
-    steps = (ECR_STEPS if rig.extra.get("TWIN_ECR") == "1" else []) + PULL_STEPS[:3] + (["pull-thing"] if "TWIN_PULL_THING" in rig.extra else [])
+    """The ECR and OTA steps (with TWIN_ECR) and the pull steps (rows B1-B3), each approved as shown; the two actions are left out."""
+    steps = (ECR_STEPS + OTA_STEPS if rig.extra.get("TWIN_ECR") == "1" else []) + PULL_STEPS[:3]
+    steps += ["pull-thing"] if "TWIN_PULL_THING" in rig.extra else []
     for step in steps + ["pull-certificate", "pull-attachment"]:
         if step == "pull-role":
             owner_makes_pull_role(rig)
@@ -6168,16 +6207,17 @@ def test_the_ecr_steps_are_in_the_table_only_with_twin_ecr_and_after_every_exist
     rig.extra["TWIN_ECR"] = "0"
     assert step_ids(rig) == before
     rig.extra["TWIN_ECR"] = "1"
-    assert step_ids(rig) == before + ECR_STEPS
+    assert step_ids(rig) == before + ECR_STEPS + OTA_STEPS
     # on the built twin too, after row 19's steps: so a teardown removes them first
     twin = built.copy(tmp_path / "twin")
     twin.write_names(TWIN_RULE_COUNT_METRIC="RulesExecuted", TWIN_RULE_COUNT_DIMENSIONS="RuleName=%s_telemetry" % PREFIX,
                      TWIN_RULE_COUNT_READING="per_execution")
     with_keys(twin)
     ids = step_ids(twin)
-    assert ids[-len(ECR_STEPS + PULL_STEPS):] == ECR_STEPS + PULL_STEPS and ids.index("alarm-test-rule-count") < ids.index("ecr-repository")
-    assert teardown_ids(twin)[:7] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ecr-lifecycle", "ecr-repository",
-                                      "rule-count-alarm"]
+    assert ids[-len(ECR_STEPS + OTA_STEPS + PULL_STEPS):] == ECR_STEPS + OTA_STEPS + PULL_STEPS
+    assert ids.index("alarm-test-rule-count") < ids.index("ecr-repository")
+    assert teardown_ids(twin)[:9] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories",
+                                      "ecr-lifecycle", "ecr-repository", "rule-count-alarm"]
     assert not clean6("".join(r.text for r in twin.said))
 
 
@@ -6223,7 +6263,7 @@ def test_a_repository_read_back_otherwise_than_rendered_says_why(p6: Rig, change
 
 
 def test_a_lifecycle_policy_read_back_otherwise_than_rendered_says_so(p6: Rig) -> None:
-    """verify#9: the lifecycle step compares what it reads with its render (the rule's selection included), not only that a policy
+    """the lifecycle step compares what it reads with its render (the rule's selection included), not only that a policy
     document is there."""
     other = {"rules": [{"rulePriority": 1, "description": "keep the newest 10 images of the repository", "action": {"type": "expire"},
                         "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 1000}}]}
@@ -6244,7 +6284,7 @@ def test_a_repository_that_is_there_and_not_ours_is_refused_and_not_touched(rig:
 
 def test_the_ecr_steps_are_torn_down_after_the_pull_steps_and_a_repository_with_images_is_emptied_first(p6: Rig) -> None:
     """A repository is not deleted while it holds an image (no --force): emptying it is by hand (the README says how)."""
-    for step in ("pull-attachment", "pull-certificate", "pull-policy", "role-alias"):
+    for step in ("pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories"):
         p6.go("teardown", step)
     assert "refused: teardown-order:" in p6.run("teardown", "ecr-repository", expect=1).err       # the lifecycle stands
     p6.go("teardown", "ecr-lifecycle")
@@ -6366,7 +6406,7 @@ def test_the_pull_certificate_is_inactive_and_detached_before_its_teardown_and_a
     cert, = list(rig.account()["certs"])
     arn = "arn:aws:iot:%s:%s:cert/%s" % (REGION, ACCOUNT, cert)
     assert rig.account()["things"][PULL_THING]["principals"] == {arn: "EXCLUSIVE_THING"}
-    # verify#11: the attachment is judged exclusive, not only there
+    # the attachment is judged exclusive, not only there
     rig.edit(lambda a: a["things"][PULL_THING]["principals"].update({arn: "NON_EXCLUSIVE_THING"}))
     line = [x for x in rig.run("status").out.split("\n") if x.split()[:1] == ["pull-attachment"]][0]
     assert "DIFFERS: the pull certificate's attachment to the pull thing is not exclusive" in line
@@ -6403,11 +6443,11 @@ def test_a_state_with_the_pull_steps_and_the_ecr_steps_keeps_them_in_its_table_w
     p6.go("teardown", "pull-attachment")
     p6.extra["TWIN_ECR"] = "0"
     ids = [line.split()[0] for line in p6.run("teardown", expect=0).out.split("\n") if line.startswith("  ")]
-    assert ids[:5] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ecr-lifecycle"]
+    assert ids[:7] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories", "ecr-lifecycle"]
 
 
 def test_the_pull_role_stays_bound_while_any_pull_step_is_on_record_so_for_good_once_read(p6: Rig) -> None:
-    """The decision on the late binding's reach (verify#3): TWIN_PULL_ROLE is held while any pull step is on record, the owner's read
+    """The decision on the late binding's reach: TWIN_PULL_ROLE is held while any pull step is on record, the owner's read
     of the role (`verified`) and a record taken back (`stale`) as well as a resource that stands. twinctl never deletes the owner's pull
     role, so once `apply pull-role` has read it the binding stays for good, as TWIN_OPERATOR_ROLE's does; the way out is the twin's
     own: once nothing stands, `literals` and then `baseline --again` take the new names."""
@@ -6419,12 +6459,12 @@ def test_the_pull_role_stays_bound_while_any_pull_step_is_on_record_so_for_good_
     p6.extra["TWIN_PULL_ROLE"] = another
     for argv in (["status"], ["plan", "--no-cli"], ["literals"]):
         ran = p6.run(*argv, expect=1)
-        assert "refused: names-changed: " in ran.err and "TWIN_PULL_ROLE" in ran.err and "2 step(s) are recorded as standing" in ran.err, argv
+        assert "refused: names-changed: " in ran.err and "TWIN_PULL_ROLE" in ran.err and "4 step(s) are recorded as standing" in ran.err, argv
     del p6.extra["TWIN_PULL_ROLE"]
     assert "refused: names-changed: " in p6.run("status", expect=1).err
     # nothing stands once the ECR steps are torn down too: `literals` and then `baseline --again` take the new names
     p6.extra["TWIN_PULL_ROLE"] = PULL_ROLE
-    for step in ("ecr-lifecycle", "ecr-repository"):
+    for step in ("ota-lifecycle", "ota-repositories", "ecr-lifecycle", "ecr-repository"):
         p6.go("teardown", step)
     p6.extra["TWIN_PULL_ROLE"] = another
     assert "refused: names-changed: " in p6.run("status", expect=1).err and "Nothing is recorded as standing" in p6.said[-1].err
@@ -6435,7 +6475,7 @@ def test_the_pull_role_stays_bound_while_any_pull_step_is_on_record_so_for_good_
 
 
 def test_the_pull_role_is_free_again_once_every_pull_step_is_deleted_and_bound_again_by_the_next_record(rig: Rig) -> None:
-    """verify#21: the binding is held while a pull step is on record, and not after: a pull step made and deleted, with no other one
+    """the binding is held while a pull step is on record, and not after: a pull step made and deleted, with no other one
     on record, leaves another pull role free, and the next pull step recorded binds that one."""
     with_keys(rig, ecr=False)
     rig.go("apply", "pull-policy")
@@ -6454,7 +6494,7 @@ def test_the_pull_role_is_free_again_once_every_pull_step_is_deleted_and_bound_a
 
 
 def test_the_pull_thing_is_bound_once_its_step_is_recorded_and_free_again_once_it_is_deleted(rig: Rig) -> None:
-    """fable#3: TWIN_PULL_THING is bound from pull-thing's first record and held while that step is on record. Under another thing the
+    """TWIN_PULL_THING is bound from pull-thing's first record and held while that step is on record. Under another thing the
     teardown of pull-attachment would send its detach to a thing that holds nothing, take "not found" for gone and record the
     attachment deleted while the old thing kept the certificate. The stop is not held to it: no call of a stop is made of it."""
     with_keys(rig, thing=True)
@@ -6483,7 +6523,7 @@ def test_the_pull_thing_is_bound_once_its_step_is_recorded_and_free_again_once_i
 
 
 def test_the_owners_read_of_the_pull_role_binds_it_with_no_other_pull_step_recorded(rig: Rig) -> None:
-    """verify#20: `apply pull-role` binds TWIN_PULL_ROLE itself (bind_late on the owner's step): with that the only pull step on record,
+    """`apply pull-role` binds TWIN_PULL_ROLE itself (bind_late on the owner's step): with that the only pull step on record,
     the value it was read under goes on being taken, and another is refused. Without the binding the first command after the read
     would be refused under the very value it was read under."""
     with_keys(rig, ecr=False)
@@ -6496,7 +6536,7 @@ def test_the_owners_read_of_the_pull_role_binds_it_with_no_other_pull_step_recor
 
 
 def test_a_role_alias_that_is_not_the_twins_is_neither_a_leftover_nor_in_the_way(rig: Rig) -> None:
-    """verify#22: the role-alias listing is held to the twin's namespace (sdv-twin...): an alias of someone else's is not ours to
+    """the role-alias listing is held to the twin's namespace (sdv-twin...): an alias of someone else's is not ours to
     find at `verify-gone`."""
     with_keys(rig, ecr=False)
     owner_makes_pull_role(rig)
@@ -6509,7 +6549,7 @@ def test_a_role_alias_that_is_not_the_twins_is_neither_a_leftover_nor_in_the_way
 
 
 def test_the_pull_policy_is_not_deleted_while_it_is_attached_to_a_certificate_the_state_does_not_record(p6: Rig) -> None:
-    """verify#12: the pull policy's own precondition (its targets, read before the delete) holds it, whatever the state records."""
+    """the pull policy's own precondition (its targets, read before the delete) holds it, whatever the state records."""
     for step in ("pull-attachment", "pull-certificate"):
         p6.go("teardown", step)
     nobody = hashlib.sha256(b"a certificate nobody made").hexdigest()
@@ -6521,7 +6561,7 @@ def test_the_pull_policy_is_not_deleted_while_it_is_attached_to_a_certificate_th
     assert PREFIX + "-ecr-pull" in p6.account()["policies"] and len(p6.writes()) == before
 
 
-# c04: the pull certificate is not deleted while a policy the state no longer records is attached to it
+# the pull certificate is not deleted while a policy the state no longer records is attached to it
 def test_the_pull_certificate_is_not_deleted_while_a_policy_is_attached_to_it_by_hand(p6: Rig) -> None:
     cert, = list(p6.account()["certs"])
     p6.go("teardown", "pull-attachment")
@@ -6533,7 +6573,7 @@ def test_the_pull_certificate_is_not_deleted_while_a_policy_is_attached_to_it_by
     assert len(p6.writes()) == made and cert in p6.account()["certs"]
 
 
-# c05: nor while the pull thing holds it
+# nor while the pull thing holds it
 def test_the_pull_certificate_is_not_deleted_while_the_pull_thing_holds_it(started: Rig, tmp_path: Path) -> None:
     r = started.copy(tmp_path / "t", logs=False)
     with_keys(r, ecr=False, thing=True)
@@ -6549,7 +6589,7 @@ def test_the_pull_certificate_is_not_deleted_while_the_pull_thing_holds_it(start
     assert len(r.writes()) == made and cert in r.account()["certs"]
 
 
-# c15: the id a refused reply gave for the pull certificate is forgotten once its teardown found nothing
+# the id a refused reply gave for the pull certificate is forgotten once its teardown found nothing
 def test_the_pull_certificates_unconfirmed_id_is_forgotten_once_it_is_torn_down(rig: Rig) -> None:
     with_keys(rig, ecr=False)
     elsewhere = "arn:aws:iot:eu-central-1:%s:cert/%s" % (ACCOUNT, CERT_1)
@@ -6562,7 +6602,7 @@ def test_the_pull_certificates_unconfirmed_id_is_forgotten_once_it_is_torn_down(
 
 
 def test_the_pull_certificate_is_not_written_inside_a_work_tree(rig: Rig) -> None:
-    """verify#19: where the pull certificate's PEM goes is held outside every work tree, before the create call is sent."""
+    """where the pull certificate's PEM goes is held outside every work tree, before the create call is sent."""
     with_keys(rig, ecr=False)
     owner_makes_pull_role(rig)
     for step in ("role-alias", "pull-policy"):
@@ -6577,7 +6617,7 @@ def test_the_pull_certificate_is_not_written_inside_a_work_tree(rig: Rig) -> Non
 
 
 def test_twin_ecr_0_takes_effect_only_once_no_ecr_step_stands(rig: Rig, tmp_path: Path) -> None:
-    """fable#2 and verify#4: while an ECR step stands its steps stay in the table, and TWIN_ECR follows them: the operator policy keeps
+    """While an ECR step stands its steps stay in the table, and TWIN_ECR follows them: the operator policy keeps
     the grants they need, `plan` lists push's calls, the exit keeps its ECR rows. Once both are torn down the key decides again."""
     store, cfg, blobs = stub_image()
     with_keys(rig, pull=False)
@@ -6609,7 +6649,7 @@ def test_twin_ecr_0_takes_effect_only_once_no_ecr_step_stands(rig: Rig, tmp_path
     assert not clean6("".join(x.text for x in rig.said))
 
 
-# c22: TWIN_ECR follows a recorded ECR step in any standing form, not only `created`
+# TWIN_ECR follows a recorded ECR step in any standing form, not only `created`
 @pytest.mark.parametrize("status", ["unverified", "deleting"])
 def test_twin_ecr_0_keeps_the_grants_while_the_repository_stands_in_any_form(rig: Rig, status: str) -> None:
     with_keys(rig, pull=False)
@@ -6649,7 +6689,7 @@ def test_status_says_an_active_pull_certificate_and_fails_on_an_active_one_outsi
 
 
 def test_a_pull_certificate_whose_step_is_recorded_deleted_is_no_longer_in_the_pull_set(built: Rig, tmp_path: Path) -> None:
-    """verify#18: the pull set is the pull certificate WHILE its step stands. With the record taken to `deleted` and the certificate
+    """the pull set is the pull certificate WHILE its step stands. With the record taken to `deleted` and the certificate
     still ACTIVE in the account, it is a certificate outside both sets: status fails on it."""
     twin = with_keys(built.copy(tmp_path / "twin"), ecr=False)
     build_phase6(twin)
@@ -6663,7 +6703,7 @@ def test_a_pull_certificate_whose_step_is_recorded_deleted_is_no_longer_in_the_p
     assert "FAIL: 1 ACTIVE certificate(s) of the account are outside the twin's set: the breaker does not act on them" in ran.err
 
 
-# --- the operator policy (D8)
+# --- the operator policy
 
 def operator_doc(rig: Rig) -> Any:
     rig.run("plan", "--no-cli", expect=0)
@@ -6723,7 +6763,7 @@ def test_the_wildcard_exceptions_gain_the_twins_repositories_and_the_pull_tokens
     assert all(k in got and got[k] == v for k, v in base.items())
 
 
-# --- exit-checks (item 6)
+# --- exit-checks
 
 def test_exit_checks_with_the_new_keys_adds_the_ecr_and_pull_reads_and_each_passes_on_the_made_steps(p6: Rig, tmp_path: Path) -> None:
     capture = tmp_path / "capture"
@@ -6740,7 +6780,7 @@ def test_exit_checks_with_the_new_keys_adds_the_ecr_and_pull_reads_and_each_pass
     assert results["ECR: no replication rule and no pull-through cache rule"]["shape"] == {"replication_rules": 0, "pull_through_cache_rules": 0,
                                                                                           "scan_type": "BASIC"}
     assert results["ECR: the repositories are exactly the expected ones, IMMUTABLE, AES256"]["shape"] == {
-        "expected": 1, "listed": 1, "immutable": 1, "aes256": 1}
+        "expected": 3, "listed": 3, "immutable": 3, "aes256": 3}
     public = [e["argv"] for e in p6.log()[since:] if e["argv"][:2] == ["ecr-public", "describe-repositories"]]
     assert len(public) == 1 and public[0][public[0].index("--region") + 1] == "us-east-1" and public[0].count("--region") == 1
 
@@ -6764,7 +6804,7 @@ def test_exit_checks_with_the_new_keys_adds_the_ecr_and_pull_reads_and_each_pass
         {"Sid": "x", "Effect": "Allow", "Action": "iot:*", "Resource": "*"}]})), "the pull policy as rendered"),
     (lambda a: [c["policies"].append(PREFIX + "-device") for c in a["certs"].values()],
      "the pull certificate carries the pull policy and no other"),
-    # verify#10 and #23: the alias names the pull role; the repositories are AES256
+    # the alias names the pull role; the repositories are AES256
     (lambda a: a["role_aliases"][ALIAS].update(roleArn="arn:aws:iam::%s:role/another-role-zz" % ACCOUNT),
      "the role alias: the pull role, 3600 s"),
     (lambda a: a["repositories"][REPOSITORY].update(encryption={"encryptionType": "KMS"}),
@@ -6781,7 +6821,7 @@ def test_exit_checks_fails_on_each_ecr_and_pull_finding(p6: Rig, tmp_path: Path,
 
 
 def test_exit_checks_say_a_scan_type_out_of_its_form_by_that_and_never_by_its_text(p6: Rig, tmp_path: Path) -> None:
-    """verify#24: the registry's scan type is printed (it is a closed word of ECR's) only when it is in that form; a reply that holds
+    """the registry's scan type is printed (it is a closed word of ECR's) only when it is in that form; a reply that holds
     other text is said as `(not in its form)`, in the table and in the capture."""
     p6.edit(lambda a: a.update(scan_type="a free text 123"))
     ran = p6.run("exit-checks", "--capture", tmp_path / "capture", expect=1)
@@ -6792,7 +6832,7 @@ def test_exit_checks_say_a_scan_type_out_of_its_form_by_that_and_never_by_its_te
     assert "free text" not in text and "free text" not in ran.text
 
 
-# --- push (item 7)
+# --- push
 
 def stub_image(arch: str = "arm64", index: bool = False, os_name: str = "linux") -> Tuple[str, str, Dict[str, str]]:
     """An image as the docker stand-in's `save` gives it: (its store ID, its config digest, its blobs in base64 by digest). With
@@ -6896,8 +6936,8 @@ def test_push_proves_the_config_digest_logs_in_by_stdin_pushes_reads_the_digest_
                                           ("registry", "pushed-digest-differs"), ("two-details", "pushed-digest-differs")])
 def test_push_refuses_an_index_another_config_digest_and_a_digest_the_registry_does_not_give_back(rig: Rig, case: str, refusal: str) -> None:
     """The refusals of the proof (an index, another config digest, another architecture or operating system, a blob that does not hash
-    to the digest it is filed under: verify#13, #16) leave docker's log at `save` alone; the read-back's (another digest, or two
-    images under the tag: verify#14) come after the push and stay on record as `unverified`."""
+    to the digest it is filed under) leave docker's log at `save` alone; the read-back's (another digest, or two
+    images under the tag) come after the push and stay on record as `unverified`."""
     store, cfg, blobs = stub_image(arch="amd64" if case == "arch" else "arm64", index=case == "index",
                                    os_name="windows" if case == "os" else "linux")
     _other_store, other_cfg, _blobs = stub_image(arch="riscv64")
@@ -6924,13 +6964,13 @@ def test_push_refuses_an_index_another_config_digest_and_a_digest_the_registry_d
     else:                                                           # the tag stands in the registry (immutable), and is said so
         assert "the tag 1.1.0-arm64 stands in the repository with another digest" in ran.err and "nothing is recorded" not in ran.err
         assert rig.account()["docker_tags"] == {}
-        # the push was on record before it was sent, and stays there: unverified (fable#4)
+        # the push was on record before it was sent, and stays there: unverified
         assert state["pushes"] == {REPOSITORY + ":1.1.0-arm64": {"tag": "1.1.0-arm64", "store_id": store, "config_digest": cfg,
                                                                   "status": "unverified", "at": state["pushes"][REPOSITORY + ":1.1.0-arm64"]["at"]}}
 
 
 def test_a_push_is_on_record_before_it_is_sent_and_stays_there_however_it_ended(rig: Rig) -> None:
-    """fable#4: a push is recorded (`sending`) before `docker push` is sent, as every create is: one whose docker push failed stays
+    """a push is recorded (`sending`) before `docker push` is sent, as every create is: one whose docker push failed stays
     `sending` (a push that ended in an error may still have put the image), one whose read-back fails or does not give the store ID
     stays `unverified`, and `status` lists each push that is not `pushed`. A login that failed sent no push: nothing is recorded."""
     store, cfg, blobs = stub_image()
@@ -6972,7 +7012,7 @@ def test_a_push_is_on_record_before_it_is_sent_and_stays_there_however_it_ended(
 
 @pytest.mark.parametrize("names", [[], [REGISTRY + "/" + REPOSITORY + ":1.1.0-arm64"]], ids=["no-name", "the-registrys-reference-only"])
 def test_push_refuses_an_image_with_no_other_name_before_anything_is_tagged(rig: Rig, names: List[str]) -> None:
-    """fable#8: the local tag goes by `docker rmi <the registry's reference>`, which removes an image whose only name it was. An image
+    """the local tag goes by `docker rmi <the registry's reference>`, which removes an image whose only name it was. An image
     with no other name (docker image inspect's RepoTags) is refused before anything is tagged, logged in or pushed: the rmi only ever
     untags."""
     store, cfg, blobs = stub_image()
@@ -6991,7 +7031,7 @@ def test_push_refuses_an_image_with_no_other_name_before_anything_is_tagged(rig:
 @pytest.mark.parametrize("case,refusal", [("index", "store-id-names-an-index"), ("config", "config-digest-differs"),
                                           ("arch", "image-not-the-arch"), ("unnamed", "push-image-unnamed")])
 def test_a_push_refused_before_anything_is_tagged_does_not_spend_its_approval(rig: Rig, case: str, refusal: str) -> None:
-    """fable#5: an approval is spent by the first thing done under it, as `apply` spends after its reads. A push that the proof of the
+    """an approval is spent by the first thing done under it, as `apply` spends after its reads. A push that the proof of the
     save stream or the image's names refused tagged, logged in and sent nothing: the same printing still stands, and the retry meets
     the same refusal (not `approval-spent`). One whose cause is taken away goes through under it, once."""
     store, cfg, blobs = stub_image(arch="amd64" if case == "arch" else "arm64", index=case == "index")
@@ -7015,7 +7055,7 @@ def test_a_push_refused_before_anything_is_tagged_does_not_spend_its_approval(ri
 
 def test_push_refuses_a_temporary_docker_directory_inside_a_work_tree_and_leaves_nothing_tagged(rig: Rig, tmp_path: Path,
                                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    """verify#15: the directory docker's login would be written to is made under the temporary directory (TMPDIR), and one that lies
+    """the directory docker's login would be written to is made under the temporary directory (TMPDIR), and one that lies
     inside a work tree is refused after the tag and before the login: the tag goes again, the directory is removed, nothing is sent."""
     store, cfg, blobs = stub_image()
     with_keys(rig, pull=False)
@@ -7054,7 +7094,7 @@ def test_push_refuses_an_argument_out_of_its_form_before_anything_is_sent(rig: R
     assert "refused: %s:" % refusal in ran.err and rig.log()[since:] == [] and docker_log(rig) == [] and not clean6(ran.text)
 
 
-# c01: push holds the repository's step to `created` (made and proven), not to any record of it
+# push holds the repository's step to `created` (made and proven), not to any record of it
 @pytest.mark.parametrize("status", ["creating", "unverified", "deleting"])
 def test_push_is_refused_while_the_repository_is_recorded_but_not_made_and_proven(rig: Rig, status: str) -> None:
     store, cfg, blobs = stub_image()
@@ -7067,7 +7107,7 @@ def test_push_is_refused_while_the_repository_is_recorded_but_not_made_and_prove
     assert "refused: push-needs-repository:" in ran.err and docker_log(rig) == [] and rig.log()[since:] == []
 
 
-# c03: an approved push reads the caller first, and runs no docker under another identity
+# an approved push reads the caller first, and runs no docker under another identity
 def test_an_approved_push_under_another_identity_is_refused_before_docker_runs(rig: Rig) -> None:
     store, cfg, blobs = stub_image()
     with_keys(rig, pull=False)
@@ -7081,7 +7121,7 @@ def test_an_approved_push_under_another_identity_is_refused_before_docker_runs(r
     assert rig.account()["repositories"][REPOSITORY]["images"] == []
 
 
-# c16: a store ID whose blob is a manifest of another media type (an artifact's) is refused before anything is tagged
+# a store ID whose blob is a manifest of another media type (an artifact's) is refused before anything is tagged
 def test_push_refuses_a_manifest_of_another_media_type(rig: Rig) -> None:
     config = json.dumps({"architecture": "arm64", "os": "linux", "config": {}, "rootfs": {"type": "layers", "diff_ids": []}}).encode()
     cfg = "sha256:" + hashlib.sha256(config).hexdigest()
@@ -7111,7 +7151,7 @@ def test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and
     assert TW.docker_path(["docker"], Path("C:/Users/x")) == os.path.abspath("C:/Users/x")
 
 
-# --- ecr-config (item 8)
+# --- ecr-config
 
 def test_ecr_config_writes_the_pulling_hosts_file_mode_0600_and_prints_nothing_of_it(p6: Rig, tmp_path: Path) -> None:
     out = tmp_path / "board" / "ecr.json"
@@ -7129,7 +7169,7 @@ def test_ecr_config_writes_the_pulling_hosts_file_mode_0600_and_prints_nothing_o
     assert "its content is not printed" in ran.out
     assert "refused: inside-a-work-tree:" in p6.run("ecr-config", "--out", REPO / "ecr.json", expect=1).err
     assert not (REPO / "ecr.json").exists()
-    # verify#17: a reply that names the DATA endpoint (a host not of the credential provider's form) is no credential endpoint
+    # a reply that names the DATA endpoint (a host not of the credential provider's form) is no credential endpoint
     p6.edit(lambda a: a.update(credential_endpoint=ENDPOINT))
     again = tmp_path / "board" / "data-endpoint.json"
     ran = p6.run("ecr-config", "--out", again, expect=1)
@@ -7142,7 +7182,7 @@ def test_ecr_config_writes_the_pulling_hosts_file_mode_0600_and_prints_nothing_o
     assert "refused: ecr-config-needs-role-alias:" in p6.run("ecr-config", "--out", tmp_path / "again.json", expect=1).err
 
 
-# c02: ecr-config holds the role alias's step to `created`
+# ecr-config holds the role alias's step to `created`
 @pytest.mark.parametrize("status", ["creating", "unverified", "deleting"])
 def test_ecr_config_is_refused_while_the_role_alias_is_recorded_but_not_made_and_proven(p6: Rig, tmp_path: Path, status: str) -> None:
     set_status(p6, "role-alias", status)
@@ -7165,7 +7205,8 @@ def test_every_call_of_the_new_steps_and_commands_is_one_plan_lists_and_the_oper
     p6.go("apply", "pull-active")
     p6.go("apply", "pull-inactive")
     p6.edit(lambda a: a["repositories"][REPOSITORY]["images"].clear())
-    for step in ("pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ecr-lifecycle", "ecr-repository"):
+    for step in ("pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories", "ecr-lifecycle",
+                 "ecr-repository"):
         p6.go("teardown", step)
     p6.run("verify-gone", expect=0)
     p6.run("plan", "--no-cli", expect=0)
@@ -7187,14 +7228,14 @@ def test_the_names_keys_hold_phase6s_keys_and_the_pull_role_and_the_pull_thing_a
     for key, pattern in (("TWIN_ECR", r"[01]"), ("TWIN_PULL_ROLE", r"[A-Za-z0-9_.-]{8,64}"), ("TWIN_PULL_THING", r"[A-Za-z0-9_-]{8,128}")):
         assert TW.NAME_KEYS[key] == (False, pattern), key
     assert {"TWIN_ORIN_CSR", "TWIN_ORIN_CERTIFICATE_OUT"} <= set(TW.PATH_KEYS)
-    # each late key with the steps whose record binds it and holds it (fable#3: the pull thing by its own step)
+    # each late key with the steps whose record binds it and holds it (the pull thing by its own step)
     assert TW.LATE_BOUND == {"TWIN_PULL_ROLE": TW.PULL_STEPS, "TWIN_PULL_THING": ("pull-thing",)}
     assert not set(TW.LATE_BOUND) & set(TW.BOUND_NAMES + TW.STOP_NAMES)
 
 
 def test_the_docstring_the_readme_and_the_names_template_say_what_phase6_wp4_added() -> None:
-    """The sentences Phase 6 WP4's additions are written down in stand in the driver's docstring, in the README and in the names
-    template (white space and code marks aside): each said something else before, or nothing."""
+    """The sentences the image transport is written down in stand in the driver's docstring, in the README and in the names
+    template (white space and code marks aside)."""
     def fold(text: str) -> str:
         return " ".join(text.replace("`", "").split())
 
@@ -7206,7 +7247,7 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_phase6_wp4_add
                  "The pull role is BOUND ONCE RECORDED (LATE_BOUND), not with a state's first write",
                  "the password on no argv, in no reply file and in no file but that directory's, which is removed in a finally with the tag",
                  "Refused while the step role-alias is not recorded as made and proven.",
-                 # the review's fixes (p6-wp4-fix): the late bindings' reach (verify#3, fable#3), TWIN_ECR (fable#2), push (fable#4, #8)
+                 # the late bindings' reach, TWIN_ECR, push
                  "held while any pull step is on record, the owner's read of the role and a record taken back as stale among them: twinctl "
                  "never deletes the owner's pull role, so once apply pull-role has read it the binding stays for good, as "
                  "TWIN_OPERATOR_ROLE's does",
@@ -7223,11 +7264,11 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_phase6_wp4_add
                  "TWIN_ECR=0 takes effect only once no ECR step stands",
                  "held while any pull step is on record: once apply pull-role has read the role, for good (twinctl never deletes it)",
                  "Its tag is made and not read back by the step, as no step of the twin reads its tag back",
-                 "Whether ECR answers that listing to this policy is first seen at B2, under the remade policy",
+                 "Whether ECR answers that listing to this policy is first seen at the repository step, under the remade policy",
                  "The push is on record before it is sent (sending), and stays there however it ended",
                  "An image with no other name than the registry's reference is refused before anything is tagged (push-image-unnamed), so "
                  "that the rmi only ever untags",
-                 # the fixes of p6-wp4-fix-exact: logout (verify#2), the approval of a push refused before anything is tagged (fable#5)
+                 # logout, the approval of a push refused before anything is tagged
                  "removes the file whatever docker answered: a logout that docker refused is said (exit 1), and the file with the token is "
                  "gone all the same",
                  "A push refused by the proof of the image, or for its want of a name, tagged nothing and spends no approval"):
@@ -7240,8 +7281,331 @@ def test_the_docstring_the_readme_and_the_names_template_say_what_phase6_wp4_add
                  "Bound once pull-thing is recorded, and held while that step is on record.",
                  "Only if a certificate attached to no thing gets no credentials"):
         assert said in example, said
-    # what the texts said before the fix, and no longer may (verify#3: wider than the code)
+    # what the texts may not say: it is wider than the code
     assert "while one stands, every command but trip is refused" not in example
+
+
+# ================================================================================================= the cockpit keys in `config`
+
+COCKPIT = _load("sdv_aaos_cockpit_table_under_test", REPO / "sdv" / "aaos" / "cockpit_table.py")
+TEMP_L = "0x15600503:0x1"
+
+
+def test_the_device_policy_is_held_under_the_iot_policy_quota_with_white_space_not_counted(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard, at every render: the device policy's length without white space at most IOT_POLICY_MAX_CHARS (AWS's
+    quota page: 2048 characters, white space not counted). The fixture's render is under it; a quota one character
+    short of the render refuses the step, and one equal to it (the white space the template's indentation adds aside)
+    takes it."""
+    assert TW.IOT_POLICY_MAX_CHARS == 2048
+    twin.run("plan", "--no-cli", expect=0)
+    text = (twin.render / "policy" / "device-policy.json").read_text(encoding="ascii")
+    size = len("".join(text.split()))
+    assert size <= TW.IOT_POLICY_MAX_CHARS and len(text) > size
+    monkeypatch.setattr(TW, "IOT_POLICY_MAX_CHARS", size)
+    twin.run("plan", "--no-cli", expect=0)
+    monkeypatch.setattr(TW, "IOT_POLICY_MAX_CHARS", size - 1)
+    ran = twin.run("plan", "--no-cli", expect=1)
+    line = [x for x in ran.out.split("\n") if x.split()[:1] == ["policy"]]
+    assert len(line) == 1 and "REFUSED document-refused:device-policy" in line[0], ran.out
+    err = twin.run("apply", "policy", expect=1).err
+    assert "refused: document-refused:device-policy: " in err and "over the IoT policy quota" in err and str(size) not in err
+
+
+def test_policy_chars_counts_the_compact_json_with_white_space_inside_a_string() -> None:
+    """The quota's count is the compact JSON's: no white space outside the strings, and any inside one counted (the device
+    policy holds none, so its count is the same either way)."""
+    doc = {"Version": "2012-10-17", "Statement": [{"Sid": "A b", "Effect": "Allow", "Action": ["iot:Connect"]}]}
+    compact = json.dumps(doc, separators=(",", ":"))
+    assert TW.policy_chars(doc) == len(compact) and TW.policy_chars({"a": [1, 2], "b": "x"}) == len('{"a":[1,2],"b":"x"}')
+    assert TW.policy_chars(json.loads(json.dumps(doc, indent=2))) == len(compact)          # the render's indentation is not counted
+
+
+def _s11(twin: Rig, tmp_path: Path, name: str, reported: Dict[str, Any]) -> Dict[str, Any]:
+    twin.edit(lambda a: a["things"][THING]["shadows"]["config"]["state"]["reported"].update(reported))
+    capture = tmp_path / name
+    ran = twin.run("exit-checks", "--capture", capture, expect=1)          # S11's Athena half is not run here: never met
+    assert not clean(ran.text)
+    rows = {c["check"]: c for c in json.loads((capture / "exit-checks.json").read_text(encoding="utf-8"))["checks"]}
+    return dict(rows["S11: the shadows' keys"])
+
+
+def test_s11_holds_configs_other_reported_keys_to_the_twelve_cockpit_keys_and_the_link(twin: Rig, tmp_path: Path) -> None:
+    live(twin)
+    keys = {e.key: 1 for e in COCKPIT.ENTRIES}
+    row = _s11(twin, tmp_path, "c1", dict(keys, cockpit_link="up", image_id="sha256:" + "1" * 64, scenario="a-b", result="applied"))
+    assert row["result"] == "pass" and row["shape"]["config_keys_outside_the_cockpit"] == 0
+    row = _s11(twin, tmp_path, "c2", {"0x15600503:0x2": 17.0, "Vehicle.Speed": 3})
+    assert row["result"] == "FAIL" and row["shape"]["config_keys_outside_the_cockpit"] == 2
+    assert "0x15600503:0x2" not in json.dumps(row) and "Vehicle.Speed" not in json.dumps(row)          # counts only
+
+
+def test_s11_holds_each_fleet_cars_config_keys_to_the_cockpit_too(twin: Rig, tmp_path: Path) -> None:
+    cars = {2: j(PREFIX, "-car-b"), 3: j(PREFIX, "-car-c")}
+    twin.extra.update({"TWIN_FLEET_THING_%d" % k: thing for k, thing in cars.items()})
+    twin.run("literals", expect=0)
+    live(twin)
+    twin.edit(lambda a: a["things"].update({thing: {"shadows": {"config": {"state": {"reported": {TEMP_L: 17.0, "cockpit_link": "up"}}}},
+                                                    "principals": {}} for thing in cars.values()}))
+    state = state_of(twin)
+    state["steps"].update({"fleet-thing-2": {"status": "created"}, "fleet-thing-3": {"status": "created"}})
+    (twin.state / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    def rows(name: str) -> Dict[str, Dict[str, Any]]:
+        capture = tmp_path / name
+        twin.run("exit-checks", "--capture", capture)
+        found = json.loads((capture / "exit-checks.json").read_text(encoding="utf-8"))["checks"]
+        return {c["check"]: c for c in found if c["check"].startswith("S11: the shadows' keys")}
+    first = rows("a")
+    assert [first["S11: the shadows' keys of fleet car %d" % k]["shape"]["config_keys_outside_the_cockpit"] for k in (2, 3)] == [0, 0]
+    assert first["S11: the shadows' keys of fleet car 3"]["result"] == "pass"
+    twin.edit(lambda a: a["things"][cars[3]]["shadows"]["config"]["state"]["reported"].update({"Vehicle.Speed": 3}))
+    second = rows("b")
+    row = second["S11: the shadows' keys of fleet car 3"]
+    assert row["result"] == "FAIL" and row["shape"]["config_keys_outside_the_cockpit"] == 1 and "Vehicle.Speed" not in json.dumps(row)
+    assert second["S11: the shadows' keys of fleet car 2"]["result"] == "pass" and second["S11: the shadows' keys"]["result"] == "pass"
+
+
+REASONS = ("superseded_local", "not_allowed", "out_of_range", "expired", "apply_failed", "busy_scenario")
+
+
+def test_s11_admits_cockpit_last_with_settable_keys_and_reasons_only(twin: Rig, tmp_path: Path) -> None:
+    """The connector's clear writes `cockpit_last` beside the cockpit keys: an object of the eight
+    settable keys, each a reason. Anything else counts into the same counter, and only counts are printed."""
+    live(twin)
+    settable = [e.key for e in COCKPIT.ENTRIES if e.settable]
+    assert len(settable) == 8
+    row = _s11(twin, tmp_path, "c1", {"cockpit_last": {k: REASONS[i % 6] for i, k in enumerate(settable)}})
+    assert row["result"] == "pass" and row["shape"]["config_keys_outside_the_cockpit"] == 0
+    row = _s11(twin, tmp_path, "c2", {"cockpit_last": {}})                    # the last reason deleted: an empty object
+    assert row["result"] == "pass" and row["shape"]["config_keys_outside_the_cockpit"] == 0
+    speed = [e.key for e in COCKPIT.ENTRIES if not e.settable][0]
+    bad = {speed: "expired", "0x15600503:0x2": "expired", settable[0]: "applied", settable[1]: 3, settable[2]: None}
+    row = _s11(twin, tmp_path, "c3", {"cockpit_last": bad})
+    assert row["result"] == "FAIL" and row["shape"]["config_keys_outside_the_cockpit"] == 5
+    text = json.dumps(row)
+    assert speed not in text and "0x15600503:0x2" not in text and "applied" not in text and "expired" not in text
+    for i, odd in enumerate(("expired", ["expired"], None, 3)):               # a cockpit_last that is no object counts one
+        row = _s11(twin, tmp_path, "c4-%d" % i, {"cockpit_last": odd})
+        assert row["result"] == "FAIL" and row["shape"]["config_keys_outside_the_cockpit"] == 1, odd
+    assert TW.config_outside({"cockpit_last": {settable[0]: "expired"}, "rate_hz": 1}) == 0
+    assert TW.config_outside({"cockpit_last": {settable[0]: "expired", speed: "expired"}, "x": 1}) == 2
+    assert TW.config_outside({"cockpit_last": "expired", "x": 1}) == 2
+
+
+def test_s11_holds_each_fleet_cars_cockpit_last_too(twin: Rig, tmp_path: Path) -> None:
+    cars = {2: j(PREFIX, "-car-b")}
+    twin.extra.update({"TWIN_FLEET_THING_%d" % k: thing for k, thing in cars.items()})
+    twin.run("literals", expect=0)
+    live(twin)
+    twin.edit(lambda a: a["things"].update({thing: {"shadows": {"config": {"state": {"reported": {
+        TEMP_L: 17.0, "cockpit_last": {TEMP_L: "expired"}}}}}, "principals": {}} for thing in cars.values()}))
+    state = state_of(twin)
+    state["steps"].update({"fleet-thing-2": {"status": "created"}})
+    (twin.state / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    def row(name: str) -> Dict[str, Any]:
+        capture = tmp_path / name
+        twin.run("exit-checks", "--capture", capture)
+        found = json.loads((capture / "exit-checks.json").read_text(encoding="utf-8"))["checks"]
+        return {c["check"]: c for c in found}["S11: the shadows' keys of fleet car 2"]
+    first = row("a")
+    assert first["result"] == "pass" and first["shape"]["config_keys_outside_the_cockpit"] == 0
+    twin.edit(lambda a: a["things"][cars[2]]["shadows"]["config"]["state"]["reported"].update({"cockpit_last": {TEMP_L: "done"}}))
+    second = row("b")
+    assert second["result"] == "FAIL" and second["shape"]["config_keys_outside_the_cockpit"] == 1 and "done" not in json.dumps(second)
+
+
+def test_twinctls_reasons_equal_cockpit_rules() -> None:
+    """Twinctl's own literal of the six reasons, held to cockpit_rule's outcome words (which twinctl cannot load by
+    file: it imports cockpit_table by module name)."""
+    aaos = str(REPO / "sdv" / "aaos")
+    if aaos not in sys.path:
+        sys.path.insert(0, aaos)
+    import cockpit_rule as cr
+    assert TW.COCKPIT_REASONS == tuple(o for o in cr.OUTCOMES if o not in ("applied", "same", "would_apply")) == REASONS
+
+
+def test_the_policy_guard_holds_each_fleet_cars_document_too(twin: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A quota between the twin's policy and a car's, whose thing has the longer name: the car's document alone is refused."""
+    long_name = j(PREFIX, "-car-" + "x" * 40)
+    csr = twin.inputs / "device-2.csr"
+    csr.write_bytes(b"car 2's placeholder, not a signing request\n")
+    twin.extra.update({"TWIN_FLEET_THING_2": long_name, "TWIN_FLEET_CSR_2": str(csr),
+                       "TWIN_FLEET_CERTIFICATE_OUT_2": str(twin.inputs / "device-2.crt")})
+    twin.run("literals", expect=0)
+    monkeypatch.setattr(TW, "IOT_POLICY_MAX_CHARS", 10 ** 6)          # first the two documents' lengths, under no quota
+    twin.run("plan", "--no-cli", expect=0)
+    mine = TW.policy_chars(json.loads((twin.render / "policy" / "device-policy.json").read_text(encoding="ascii")))
+    found = sorted((twin.render / "fleet-policy-2").glob("*device-policy*.json"))
+    assert len(found) == 1, found
+    theirs = TW.policy_chars(json.loads(found[0].read_text(encoding="ascii")))
+    assert mine < theirs
+    monkeypatch.setattr(TW, "IOT_POLICY_MAX_CHARS", theirs - 1)
+    ran = twin.run("plan", "--no-cli", expect=1)
+    refused = [x for x in ran.out.split("\n") if "REFUSED document-refused:" in x]
+    assert len(refused) == 1 and "fleet-device-policy-2" in refused[0] and "document-refused:device-policy" not in refused[0], ran.out
+    monkeypatch.setattr(TW, "IOT_POLICY_MAX_CHARS", theirs)
+    twin.run("plan", "--no-cli", expect=0)
+
+
+@pytest.mark.parametrize("args,refusal", [
+    (["--key", "0x15600503:0x2", "--value", "20.0"], "cockpit-key-unknown"),
+    (["--key", "cockpit_link", "--value", "up"], "cockpit-key-unknown"),
+    (["--key", "result", "--clear"], "cockpit-key-unknown"),
+    (["--key", "rate_hz", "--value", "10"], "cockpit-key-is-config"),
+    (["--key", "paths", "--clear"], "cockpit-key-is-config"),
+    (["--key", "image_id", "--clear"], "cockpit-key-is-config"),
+    (["--key", "scenario", "--value", "x"], "cockpit-key-is-config"),
+    (["--key", "0x11400605", "--value", "0x90"], "cockpit-not-settable"),           # speed display units: report only
+    (["--key", "0x15600503:0x10", "--value", "20.0"], "cockpit-not-settable"),      # a rear area
+    (["--key", "0x15600503:0x20", "--clear"], "cockpit-not-settable"),
+    (["--key", TEMP_L, "--value", "21.25"], "cockpit-value-refused"),               # off the grid: never rounded
+    (["--key", TEMP_L, "--value", "21.50000000000000001"], "cockpit-value-refused"),
+    (["--key", TEMP_L, "--value", "33.0"], "cockpit-value-refused"),                # just above the Pi 5's top, 32.5
+    (["--key", TEMP_L, "--value", "17.0"], "cockpit-value-refused"),                # just below its bottom, 17.5
+    (["--key", TEMP_L, "--value", "32.75"], "cockpit-value-refused"),
+    (["--key", TEMP_L, "--value", "16"], "cockpit-value-refused"),
+    (["--key", TEMP_L, "--value", "true"], "cockpit-value-refused"),
+    (["--key", TEMP_L, "--value", "nan"], "cockpit-value-refused"),
+    (["--key", "0x11400600", "--value", "true"], "cockpit-value-refused"),          # a bool as a code
+    (["--key", "0x11400600", "--value", "0x25"], "cockpit-value-refused"),          # a code outside the configArray
+    (["--key", "0x11400600", "--value", "36.0"], "cockpit-value-refused"),
+    (["--key", "0x11400601", "--value", "0x43"], "cockpit-value-refused"),
+    (["--key", "0x11200604", "--value", "1"], "cockpit-value-refused"),             # a code as a bool
+    (["--key", "0x11200604", "--value", "True"], "cockpit-value-refused"),
+])
+def test_cockpit_desired_refuses_a_key_or_value_off_the_table_before_anything_is_printed(twin: Rig, args: List[str], refusal: str) -> None:
+    before = len(twin.log())
+    ran = twin.run("cockpit-desired", *args, expect=1)
+    assert ran.out == "" and ran.err.startswith("twinctl: refused: %s: " % refusal) and len(twin.log()) == before
+    said = twin.state / "approvals.jsonl"
+    assert not said.exists() or "cockpit-desired" not in said.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("key,value,want", [
+    ("0x11400600", "0x23", 0x23), ("0x11400600", "36", 0x24), ("0x1140050e", "0x30", 0x30), ("0x11400602", "0x71", 0x71),
+    ("0x11200604", "false", False), ("0x11200604", "true", True), (TEMP_L, "21.5", 21.5), ("0x15600503:0x4", "18", 18.0),
+    ("0x15600503:0x4", "17.5", 17.5), ("0x15600503:0x4", "32.5", 32.5), (TEMP_L, "28.0", 28.0), (TEMP_L, None, None),
+])
+def test_cockpit_desireds_payload_is_one_key_of_its_kind(key: str, value: Optional[str], want: Any) -> None:
+    got = TW.cockpit_desired_payload(key, value, value is None)
+    assert got == {"state": {"desired": {key: want}}} and type(got["state"]["desired"][key]) is type(want)
+
+
+def _cd(twin: Rig, *more: str, expect: int) -> Ran:
+    return twin.run("cockpit-desired", "--key", TEMP_L, "--value", "21.5", *more, expect=expect)
+
+
+def test_cockpit_desired_is_printed_and_written_only_with_its_own_approval_after_the_operators_identity(twin: Rig) -> None:
+    since = calls = len(twin.log())
+    ran = _cd(twin, expect=3)
+    found = HASH.search(ran.out)
+    assert found and len(twin.log()) == calls and not clean(ran.text)
+    digest = found.group(1)
+    assert "update-thing-shadow" in ran.out and "--shadow-name config" in ran.out and TEMP_L in ran.out
+    assert "a first write makes the thing's `config` named shadow when it is not there yet; the teardown of the step shadows deletes it" in ran.out
+    assert "twinctl cockpit-desired --key %s --value 21.5 --approve cockpit-desired:%s" % (TEMP_L, digest) in ran.out
+    assert "approval-for-another-render" in _cd(twin, "--approve", "cockpit-desired:" + "0" * 64, expect=1).err
+    assert "approval-for-another-step" in _cd(twin, "--approve", "push:" + digest, expect=1).err
+    other = twin.run("cockpit-desired", "--key", TEMP_L, "--value", "22.0", expect=3)
+    assert HASH.search(other.out).group(1) != digest                                       # type: ignore[union-attr]
+    assert len(twin.log()) == calls                                                        # nothing sent, not even the caller's read
+    twin.edit(lambda a: a.update(identity={"UserId": "AIDAEXAMPLE", "Arn": "arn:aws:iam::%s:user/someone" % ACCOUNT}))
+    assert "identity-not-the-operator-role" in _cd(twin, "--approve", "cockpit-desired:" + digest, expect=1).err
+    assert twin.writes(since) == []
+    twin.edit(lambda a: a.update(identity=new_account()["identity"]))
+    done = _cd(twin, "--approve", "cockpit-desired:" + digest, expect=0)
+    payload = twin.state / "replies" / "cockpit-desired.json"
+    reply = twin.state / "replies" / "cockpit-desired-reply.json"
+    assert twin.writes(since) == [["iot-data", "update-thing-shadow", "--thing-name", THING, "--shadow-name", "config", "--cli-binary-format",
+                                   "raw-in-base64-out", "--payload", "file://" + payload.as_posix(), reply.as_posix()]]
+    assert json.loads(payload.read_text(encoding="ascii")) == {"state": {"desired": {TEMP_L: 21.5}}}
+    assert twin.account()["things"][THING]["shadows"]["config"] == {"state": {"desired": {TEMP_L: 21.5}}}
+    assert not clean(done.text) and "cockpit-desired: written" in done.out
+    record = json.loads((twin.state / "state.json").read_text(encoding="utf-8"))["cockpit_desired"]
+    assert [(r["key"], r["value"], r["car"], r["status"]) for r in record] == [(TEMP_L, 21.5, None, "written")] and record[0]["at"]
+    assert "approval-spent" in _cd(twin, "--approve", "cockpit-desired:" + digest, expect=1).err
+    assert len(twin.writes(since)) == 1
+
+
+def test_cockpit_desired_for_a_fleet_car_writes_that_cars_thing_and_nothing_else(twin: Rig) -> None:
+    cars = {2: j(PREFIX, "-car-b"), 3: j(PREFIX, "-car-c")}
+    twin.extra.update({"TWIN_FLEET_THING_%d" % k: thing for k, thing in cars.items()})
+    twin.run("literals", expect=0)
+    twin.edit(lambda a: a["things"].update({thing: {"shadows": {}, "principals": {}} for thing in cars.values()}))
+    since = len(twin.log())
+    ran = twin.run("cockpit-desired", "--key", TEMP_L, "--clear", "--car", "3", expect=1)          # car 3's thing is not on record
+    assert ran.out == "" and ran.err.startswith("twinctl: refused: cockpit-needs-thing: ") and "fleet-thing-3" in ran.err
+    state = state_of(twin)
+    state["steps"]["fleet-thing-3"] = {"status": "created"}
+    (twin.state / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    mine = HASH.search(twin.run("cockpit-desired", "--key", TEMP_L, "--clear", expect=3).out)
+    ran = twin.run("cockpit-desired", "--key", TEMP_L, "--clear", "--car", "3", expect=3)
+    assert "the teardown of the step fleet-shadows-3 deletes it" in ran.out
+    found = HASH.search(ran.out)
+    assert found and mine and found.group(1) != mine.group(1) and not clean(ran.text) and cars[3] not in ran.text
+    twin.run("cockpit-desired", "--key", TEMP_L, "--clear", "--car", "3", "--approve", "cockpit-desired:" + found.group(1), expect=0)
+    writes = twin.writes(since)
+    assert len(writes) == 1 and writes[0][2:4] == ["--thing-name", cars[3]] and writes[0][4:6] == ["--shadow-name", "config"]
+    shadows = twin.account()["things"]
+    assert shadows[cars[3]]["shadows"]["config"] == {"state": {"desired": {TEMP_L: None}}} and shadows[cars[2]]["shadows"] == {}
+    record = json.loads((twin.state / "state.json").read_text(encoding="utf-8"))["cockpit_desired"]
+    assert [(r["key"], r["value"], r["car"]) for r in record] == [(TEMP_L, None, 3)]
+    twin.run("cockpit-desired", "--key", TEMP_L, "--clear", "--car", "4", expect=2)          # no such car: the command line is refused
+
+
+def test_cockpit_desired_that_the_service_refused_is_recorded_as_failed_and_said_so(twin: Rig) -> None:
+    """The record is made before the call and holds `failed` after it; the refusal is cockpit-desired-failed, exit 1."""
+    digest = HASH.search(_cd(twin, expect=3).out).group(1)                                  # type: ignore[union-attr]
+    twin.edit(lambda a: a["things"].pop(THING))                                           # the stand-in has no such thing: its update fails
+    ran = _cd(twin, "--approve", "cockpit-desired:" + digest, expect=1)
+    assert ran.err.startswith("twinctl: refused: cockpit-desired-failed: ") and "written" not in ran.out
+    record = json.loads((twin.state / "state.json").read_text(encoding="utf-8"))["cockpit_desired"]
+    assert [(r["key"], r["value"], r["car"], r["status"]) for r in record] == [(TEMP_L, 21.5, None, "failed")]
+    assert not clean(ran.text)
+
+
+WRAPPER = """import json, subprocess, sys
+done = subprocess.run([sys.executable, @STUB@] + sys.argv[1:])
+if done.returncode == 0 and "update-thing-shadow" in sys.argv and "config" in sys.argv:
+    reply = [a for a in sys.argv if a.endswith("cockpit-desired-reply.json")][0]
+    open(reply, "w", encoding="utf-8").write(json.dumps({"state": {"desired": {}}, "thingName": @THING@}))
+sys.exit(done.returncode)
+"""
+
+
+def test_cockpit_desireds_reply_is_printed_through_the_redactor(twin: Rig, tmp_path: Path) -> None:
+    """A reply that holds a names literal (the thing's name) is printed with it masked."""
+    wrapper = tmp_path / "reply_with_the_thing.py"
+    wrapper.write_text(WRAPPER.replace("@STUB@", repr(str(STUB))).replace("@THING@", repr(THING)), encoding="utf-8")
+    twin.extra["TWIN_AWS"] = str(wrapper)
+    digest = HASH.search(_cd(twin, expect=3).out).group(1)                                  # type: ignore[union-attr]
+    done = _cd(twin, "--approve", "cockpit-desired:" + digest, expect=0)
+    reply = json.loads((twin.state / "replies" / "cockpit-desired-reply.json").read_text(encoding="utf-8"))
+    assert reply["thingName"] == THING and "cockpit-desired: written" in done.out          # the file holds it, the print does not
+    assert THING not in done.out and THING not in done.err and not clean(done.text)
+
+
+def test_cockpit_desired_is_refused_under_the_rehearsal_before_anything_is_read_or_printed(twin: Rig) -> None:
+    before = len(twin.log())
+    ran = twin.run("--rehearsal", "cockpit-desired", "--key", TEMP_L, "--value", "21.5", expect=1)
+    assert ran.out == "" and ran.err.startswith("twinctl: refused: cockpit-desired-rehearsal: ") and len(twin.log()) == before
+
+
+def test_cockpit_desired_needs_the_things_step_on_record_before_anything_is_printed(rig: Rig) -> None:
+    before = len(rig.log())
+    ran = rig.run("cockpit-desired", "--key", TEMP_L, "--value", "21.5", expect=1)          # literals and a baseline, nothing made
+    assert ran.out == "" and ran.err.startswith("twinctl: refused: cockpit-needs-thing: ") and len(rig.log()) == before
+    assert rig.writes() == [] and "cockpit_desired" not in state_of(rig)
+
+
+def test_the_readme_and_the_docstring_name_cockpit_desired_and_the_policy_quota() -> None:
+    text = (REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8")
+    assert "## The cockpit keys in `config`" in text and text.index("## The cockpit keys") < text.index("## What it is not")
+    for word in ("cockpit-desired", "IOT_POLICY_MAX_CHARS", "cockpit-key-unknown", "cockpit-key-is-config", "cockpit-not-settable",
+                 "cockpit-value-refused", "config_keys_outside_the_cockpit", "cockpit-desired-rehearsal", "cockpit-needs-thing"):
+        assert word in text, word
+    assert "cockpit-desired" in (TW.__doc__ or "") and "IOT_POLICY_MAX_CHARS" in (TW.__doc__ or "")
 
 
 # ================================================================================================= the real CLI, offline (opt-in)

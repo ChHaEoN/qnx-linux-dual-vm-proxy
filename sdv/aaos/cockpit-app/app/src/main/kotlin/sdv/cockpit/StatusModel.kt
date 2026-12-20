@@ -1,0 +1,134 @@
+package sdv.cockpit
+
+// The pure half of the Orin's status on the screen: the broadcast's extras in, an accepted status and its display text
+// out. No Android import, no clock, no I/O, so the JVM tests on the PC hold all of it. StatusReceiver feeds it and
+// keeps what it accepts; MainActivity shows what it returns.
+
+/** The status channel's contract, equal to sdv/aaos/app_status.py's (tests/test_sdv_aaos_app_status.py holds them
+ *  equal): the action, the four allowlisted keys, and the value rules of the OTA status file and the cockpit agent. */
+object StatusChannel {
+    const val ACTION = "sdv.cockpit.action.STATUS"
+    const val IMAGE_ID = "image_id"
+    const val SCENARIO = "scenario"
+    const val RESULT = "result"
+    const val COCKPIT_LINK = "cockpit_link"
+    val KEYS: List<String> = listOf(IMAGE_ID, SCENARIO, RESULT, COCKPIT_LINK)
+    val OTA_KEYS: List<String> = listOf(IMAGE_ID, SCENARIO, RESULT)
+    val RESULTS: List<String> = listOf("applied", "rolled-back", "refused")
+    val LINKS: List<String> = listOf("up", "down")
+    val IMAGE_ID_RE = Regex("sha256:[0-9a-f]{64}")
+    val SCENARIO_RE = Regex("[a-z0-9][a-z0-9-]{0,47}")
+
+    /** The receiver's result codes, which `am broadcast` prints and the sender reads (app_status.py's TAKEN and
+     *  REFUSED): taken only once the status is kept; refused when the receiver ran and did not keep it. */
+    const val TAKEN = 1
+    const val REFUSED = 2
+}
+
+/** The OTA part of a status: the image id and the scenario are null when the Orin's status file holds null. */
+data class OtaStatus(val imageId: String?, val scenario: String?, val result: String)
+
+/** One accepted status: each part null when the Orin sent none (it had no such file). */
+data class OrinStatus(val ota: OtaStatus?, val link: String?)
+
+/** The status's age in sessions, a session being one boot of the device: a label, never a count or a time. */
+enum class StatusAge { THIS_SESSION, EARLIER_SESSION, UNKNOWN, NONE }
+
+/** What the screen shows of the status: each value as sent but the image id, shortened to fit (see
+ *  [StatusModel.shownImage]); [StatusModel.NONE] for a null, NO DATA for a part not sent. */
+data class StatusScreen(
+    val imageId: String,
+    val scenario: String,
+    val result: String,
+    val link: String,
+    val age: StatusAge,
+)
+
+object StatusModel {
+    /** In place of the status file's null image id or scenario: no value of either token form, nor NO DATA. */
+    const val NONE = "(none)"
+
+    /** How many hex digits of the image id the screen shows after `sha256:`, then `...`: a design value, so that the
+     *  row fits the Pi 5's display on one line. */
+    const val IMAGE_SHOWN_HEX = 12
+
+    private const val VALUE = "v"
+    private const val NULL = "n"
+
+    /** The status a broadcast's extras carry, or null to refuse it whole (the last status is kept). Only the four
+     *  allowlisted keys are read; every other key is dropped unshown. The OTA part needs all three of its keys, each by
+     *  its rule; the link is `up` or `down`; a broadcast with neither part is refused. */
+    fun accept(extras: Map<String, String?>): OrinStatus? {
+        val taken = extras.filterKeys { it in StatusChannel.KEYS }
+        val otaKeys = StatusChannel.OTA_KEYS.filter { it in taken }
+        var ota: OtaStatus? = null
+        if (otaKeys.isNotEmpty()) {
+            if (otaKeys.size != StatusChannel.OTA_KEYS.size) return null
+            val image = taken[StatusChannel.IMAGE_ID]
+            val scenario = taken[StatusChannel.SCENARIO]
+            val result = taken[StatusChannel.RESULT]
+            if (image != null && !StatusChannel.IMAGE_ID_RE.matches(image)) return null
+            if (scenario != null && !StatusChannel.SCENARIO_RE.matches(scenario)) return null
+            if (result == null || result !in StatusChannel.RESULTS) return null
+            ota = OtaStatus(image, scenario, result)
+        }
+        var link: String? = null
+        if (StatusChannel.COCKPIT_LINK in taken) {
+            link = taken[StatusChannel.COCKPIT_LINK]
+            if (link == null || link !in StatusChannel.LINKS) return null
+        }
+        if (ota == null && link == null) return null
+        return OrinStatus(ota, link)
+    }
+
+    /** The status as the store keeps it: each key sent, "v" and its value, or "n" for a null. */
+    fun encode(s: OrinStatus): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        s.ota?.let {
+            out[StatusChannel.IMAGE_ID] = it.imageId?.let { v -> VALUE + v } ?: NULL
+            out[StatusChannel.SCENARIO] = it.scenario?.let { v -> VALUE + v } ?: NULL
+            out[StatusChannel.RESULT] = VALUE + it.result
+        }
+        s.link?.let { out[StatusChannel.COCKPIT_LINK] = VALUE + it }
+        return out
+    }
+
+    /** A stored status back, judged again by [accept]; null when the store holds nothing of its form. */
+    fun decode(stored: Map<String, *>): OrinStatus? {
+        val extras = HashMap<String, String?>()
+        for (k in StatusChannel.KEYS) {
+            if (k !in stored) continue
+            val s = stored[k] as? String ?: return null
+            extras[k] = when {
+                s == NULL -> null
+                s.startsWith(VALUE) -> s.substring(VALUE.length)
+                else -> return null
+            }
+        }
+        return accept(extras)
+    }
+
+    /** The age of a status received in session [received], seen in session [current]; either null when not known. */
+    fun age(status: OrinStatus?, received: Int?, current: Int?): StatusAge = when {
+        status == null -> StatusAge.NONE
+        received == null || current == null -> StatusAge.UNKNOWN
+        received == current -> StatusAge.THIS_SESSION
+        else -> StatusAge.EARLIER_SESSION
+    }
+
+    /** An accepted image id as the screen shows it: `sha256:`, its first [IMAGE_SHOWN_HEX] hex digits, `...`. */
+    fun shownImage(id: String): String = id.substring(0, IMAGE_PREFIX.length + IMAGE_SHOWN_HEX) + "..."
+
+    private const val IMAGE_PREFIX = "sha256:"
+
+    fun screen(status: OrinStatus?, received: Int?, current: Int?): StatusScreen {
+        val ota = status?.ota
+        return StatusScreen(
+            imageId = if (ota == null) CockpitModel.NO_DATA else ota.imageId?.let { shownImage(it) } ?: NONE,
+            scenario = if (ota == null) CockpitModel.NO_DATA else ota.scenario ?: NONE,
+            result = ota?.result ?: CockpitModel.NO_DATA,
+            link = status?.link ?: CockpitModel.NO_DATA,
+            age = age(status, received, current),
+        )
+    }
+}

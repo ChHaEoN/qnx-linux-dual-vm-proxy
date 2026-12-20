@@ -1,9 +1,9 @@
-"""AAOS emulator bridge: the tap, file mode, launcher and CLI (sdv/aaos; the bridge specification, the
-project's local design notes, sections 6, 8, 10 and 11.1; not in this tree).
+"""AAOS emulator bridge: the tap, file mode, launcher and CLI (sdv/aaos; the bridge specification is in the
+project's design notes).
 
 What is tested, and how:
 
-- The tap (6.2, 6.3), vhal_tap.py, driven by fake grpc and kuksa.val.v2 modules handed in as sdv/connector/source.py's
+- The tap, vhal_tap.py, driven by fake grpc and kuksa.val.v2 modules handed in as sdv/connector/source.py's
   GrpcStream takes them: one Subscribe on exactly the map's five source paths, buffer_size 500 and wait_for_ready; one
   JSON line per value on stdout, in the witness's value record shape; the first response of every stream written first
   and marked initial; a datapoint with no value and a path not asked for dropped; a stream that ends, fails with an
@@ -11,12 +11,12 @@ What is tested, and how:
   the call ends it without an error line; a closed stdout ends it; a stop signal that lands while the tap holds its lock
   still ends it (in a child process, bounded); its usage; its imports (the standard library at the top, grpc and kuksa
   only inside main, nothing of sdv/aaos: it runs alone in the recorder image).
-- The live mode (6.2, 8): vhal_sink.run_live on a fake sink and a scripted stdin on a fake clock: each value offered,
+- The live mode: vhal_sink.run_live on a fake sink and a scripted stdin on a fake clock: each value offered,
   ticks on time, a stream-ended or subscription-error line reported as the source lost, the end of stdin the
   same and the end of the run, lines that are not records counted and skipped; the same end to end on the real Sink
   over a fake adb that answers every command with its success line; the stdin reader cutting lines alike on a pipe's
   descriptor (read with os.read) and on a stream, and giving the end whatever ends its read.
-- The file mode (6.4): a small witness log written here, paced by its records' t on a fake clock; records that are
+- The file mode: a small witness log written here, paced by its records' t on a fake clock; records that are
   not value events, lines that are not JSON, values of paths that are not sources and malformed records skipped and
   counted; R6 reported as having no source and never written; a missing file or one with no source value refused
   before any adb call; the last values written before it ends; a stop ending it early.
@@ -27,7 +27,7 @@ What is tested, and how:
 - The real adb: AdbDevice's calls, argument for argument, on an injected runner (adb itself is never run);
   AdbShell over a child Python process that stands for `adb shell` (lines both ways, a timeout, the EOF, a send after
   it, close); the per-tick fallback shell on an injected runner.
-- The launcher (6.2, 10; D21), vhal_launch.py: the tap's docker run line to the word (the recorder image by its ID,
+- The launcher, vhal_launch.py: the tap's docker run line to the word (the recorder image by its ID,
   --network host, the stack's own flags read from stack.py, a read-only root, the host user, the tap file mounted
   read-only); the recorder's tag read from images.json; the port of a fleet instance; the refusals, each before
   anything starts: not Linux, root, an unnamed or refused --beside, no docker, a Carla process on Windows (and a
@@ -1440,7 +1440,8 @@ def test_benign_processes_and_the_launchers_own_are_not_found(tmp_path):
                                 13: ["python3", "sdv/aaos/vhal_launch.py", "--record"],
                                 14: ["vim", "step3.py.notes"],
                                 15: ["python3", "sdv/stack/stack.py", "replay", "--feed", "dumpfile"],
-                                16: ["bash", "-c", "echo --recorder"]})
+                                16: ["bash", "-c", "echo --recorder"],
+                                17: ["python3", "sdv/stack/stack.py", "down", "--exit-code-file", "x"]})   # another subcommand
     assert vl.scan_processes(root, own_pid=13) == []
 
 
@@ -1464,7 +1465,7 @@ def test_no_carla_process_passes():
 @pytest.mark.parametrize("answer", [(1, "ERROR: Access denied\r\n"), (0, ""), (0, "INFO: nothing\r\n"),
                                     (0, '"a","b"\r\n')])
 def test_a_tasklist_read_that_fails_refuses(answer):
-    with pytest.raises(vl.LaunchRefused, match="D21"):
+    with pytest.raises(vl.LaunchRefused, match="the CARLA check"):
         vl.check_windows(lambda argv, timeout: answer, "/t/tasklist.exe")
 
 
@@ -1525,7 +1526,7 @@ def test_a_negative_instance_is_a_usage_error(tmp_path):
     ({"system": "Windows"}, "WSL"),
     ({"uid": 0}, "root"),
     ({"which": {"docker": None}}, "docker not found"),
-    ({"which": {"tasklist.exe": None}}, "D21"),
+    ({"which": {"tasklist.exe": None}}, "the CARLA check"),
     ({"procs": {40: ["python3", "sdv/stack/step3.py"]}}, "step-3 run"),
     ({"docker": Docker(ps=(0, "other\nsdv-aaos-tap\n"))}, "sdv-aaos-tap"),
     ({"docker": Docker(net=(0, "container:abc\n"))}, "dumpfile"),
@@ -1897,9 +1898,152 @@ def test_the_readme_says_where_the_rules_checks_run_and_what_print_is_for():
     synopsis = lines[at[0]] + " " + lines[at[0] + 1].strip()        # the synopsis and its one continuation line
     assert "[--instance K] [--per-tick-shell] [--print]" in synopsis, synopsis
     flat = " ".join(text.split())
-    for words in ("the file mode and a sink run by hand make no check: there the rule, D21 included, is the operator's",
+    for words in ("the file mode and a sink run by hand make no check: there the rule, the CARLA check included, is the operator's",
                   "once, at its start", "for reading, not for running by hand", "by its own label",
                   "The sink starts first", "0 or more"):
         assert words in flat, words
     file_mode = text[text.index("## The file mode"):text.index("## The launcher")]
-    assert "the rule of where the bridge runs, D21 included, is the operator's" in " ".join(file_mode.split())
+    assert "the rule of where the bridge runs, the CARLA check included, is the operator's" in " ".join(file_mode.split())
+
+
+# --- the reader's ends, the file mode's pace, the launcher's stop and order, the ready byte, the tap's stop -----------
+
+class Chunks:
+    """A stream without a descriptor whose read1 gives the parts in turn, then the end."""
+
+    def __init__(self, parts):
+        self.parts = list(parts)
+
+    def read1(self, n=-1):
+        return self.parts.pop(0) if self.parts else b""
+
+
+def test_the_tail_of_a_too_long_line_pending_at_the_end_gives_no_fragment():
+    # LINE_MAX bytes with no LF, then 10 more with none, then the end: the tail is part of the long line
+    assert read_all(vs.stdin_reader(Chunks([b"q" * vs.LINE_MAX, b"0123456789"]))) == [vs.TOO_LONG, vs.EOF]
+
+
+def test_a_last_line_of_exactly_line_max_bytes_with_no_lf_is_too_long():
+    # the boundary for a last line with no LF is that of a line with its LF: LINE_MAX bytes and the LF it
+    # lacks are longer than LINE_MAX, so it is too long; one byte less is given
+    assert read_all(vs.stdin_reader(Chunks([b"z" * vs.LINE_MAX]))) == [vs.TOO_LONG, vs.EOF]
+    short = b"z" * (vs.LINE_MAX - 1)
+    assert read_all(vs.stdin_reader(Chunks([short]))) == [short, vs.EOF]
+
+
+def test_a_read_that_raises_valueerror_gives_the_end_and_no_thread_error(monkeypatch):
+    # a read of a closed stream raises ValueError; the reader takes it as the end, no thread error
+    raised = []
+    monkeypatch.setattr(threading, "excepthook", lambda a: raised.append(a.exc_type))
+
+    class Closed:
+        def __init__(self):
+            self.reads = 0
+
+        def read1(self, n=-1):
+            self.reads += 1
+            if self.reads == 1:
+                return b'{"a": 1}\n'
+            raise ValueError("read of closed file")
+    assert read_all(vs.stdin_reader(Closed())) == [b'{"a": 1}\n', vs.EOF]
+    time.sleep(0.2)
+    assert raised == []
+
+
+def test_the_file_mode_wakes_at_a_records_due_time_before_poll_s(tmp_path):
+    # two records 0.005 s apart; the wait between them is that, not POLL_S
+    w = vs.load_witness(witness_log(tmp_path / "w.jsonl", [w_value(SPEED, 1.0, 10.0), w_value(SPEED, 2.0, 10.005)]))
+    clock = FakeClock()
+    sink = RecSink(clock)
+    t0 = clock.t
+    assert vs.run_file(sink, w, clock, lambda: False, lambda m: None) == 0
+    assert abs(clock.slept[0] - 0.005) < 1e-6, clock.slept
+    offers = [e[1] - t0 for e in sink.events if e[0] == "offer"]
+    assert len(offers) == 2 and abs(offers[1] - 0.005) < 1e-6, offers
+
+
+def test_a_tap_that_ignores_sigterm_is_killed_after_stop_wait_s():
+    log = []
+
+    class Stubborn:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            log.append("terminate")
+
+        def wait(self, timeout=None):
+            log.append(("wait", timeout))
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("tap", timeout)
+            return -9
+
+        def kill(self):
+            log.append("kill")
+    vl._stop(Stubborn())
+    assert log == ["terminate", ("wait", vl.STOP_WAIT_S), "kill", ("wait", None)], log
+
+
+class CarlaDocker(Docker):
+    """Docker whose tasklist read lists a CARLA server."""
+
+    def __call__(self, argv, timeout):
+        if argv[0].endswith("tasklist.exe"):
+            self.calls.append(list(argv))
+            return 0, TASKLIST_NONE + '"CarlaUnreal.exe","4242","Console","1","1,000 K"\r\n'
+        return super().__call__(argv, timeout)
+
+
+def test_the_windows_check_comes_before_the_process_check(tmp_path):
+    # the docstring's order; a CARLA server and a step-3 run at once give the CARLA refusal
+    rc, docker, out, err = launch(tmp_path, ["--beside", "demo", "--print"], docker=CarlaDocker(),
+                                  procs={40: ["python3", "sdv/stack/step3.py"]})
+    assert rc == 1 and "CARLA" in err and "step-3" not in err, err
+
+
+def test_a_container_whose_name_only_starts_with_the_taps_is_not_refused(tmp_path):
+    rc, docker, out, err = launch(tmp_path, ["--beside", "demo", "--print"],
+                                  docker=Docker(ps=(0, "sdv-aaos-tap-old\nx-sdv-aaos-tap\n")))
+    assert rc == 0, err
+
+
+class StopInStart(OkDevice):
+    """A device whose start is passed at once (boot complete, no wait), with a stop signal landing during it."""
+
+    def boot_completed(self):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return super().boot_completed()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a signal sent to the process itself: POSIX only")
+def test_a_stop_during_a_start_that_never_waits_closes_the_ready_fd_unwritten(tmp_path, caught):
+    r, w = os.pipe()
+    try:
+        rc, dev, out, err = main_file(tmp_path, SMALL, dev=StopInStart(FakeClock()), ready_fd=w, install_signals=True)
+        assert rc == 0 and is_closed(w) and os.read(r, 1) == b"", err
+    finally:
+        os.close(r)
+    assert caught[0] == []
+
+
+def test_a_stop_line_of_the_tap_logs_no_source_lost():
+    calls, logs = [], []
+    sink = types.SimpleNamespace(source_lost=lambda: calls.append("source_lost"), offer=lambda p, v: calls.append(p))
+    vs.Feed(sink, logs.append).line(b'{"event": "stop", "counts": {}, "signal": 15}\n')
+    assert calls == [] and logs == ["tap: stopped"], (calls, logs)
+
+
+def test_a_stop_before_the_call_is_registered_still_cancels_it():
+    # the stop lands while Subscribe has not returned, so stop() sees no call to cancel
+    call = FakeCall([all_five()])
+
+    class Early(Grpc):
+        def Subscribe(self, request, wait_for_ready=False):
+            tap.stop()
+            return super().Subscribe(request, wait_for_ready)
+    g = Early([call])
+    out = io.StringIO()
+    tap = vt.Tap("127.0.0.1:55555", g.modules, out, sleep=lambda s: None)
+    assert tap.run() == 0
+    assert call.cancelled
+    assert [json.loads(x)["event"] for x in out.getvalue().splitlines()] == ["stop"]

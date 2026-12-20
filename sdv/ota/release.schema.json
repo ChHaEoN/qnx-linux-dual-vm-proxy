@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sdv-local:schema:ota-release:1",
+  "title": "Release statement, version 1",
+  "description": "One app-class image's release, signed by the owner's Ed25519 key on the PC. It is signed and verified in its canonical encoding only (sdv/ota/release.py canonical: sorted keys, compact, ASCII, no float). A statement with no `test` is a release, names the cloud gate whose record holds a PASS for its image_id, and carries no companions (the Pi 5 payload has no cloud gate yet); one with `test: true` is a mechanism test's, names no gate and is refused wherever no test statement is allowed. The gate record's format is $defs/gate_record. Does not demonstrate: that the image runs, on the board or anywhere, or any secure OTA property beyond a signature check.",
+  "$comment": "The choices made beyond the field names are: `statement` names the format (and keeps a signature over another document of the same key from verifying as a release), compat's three keys are l4t, vss_generation_digest and ota_lite_min, companions is a list of sha256 digests, not_after is a UTC time to the second, and sequence is an integer from 1 to 2^53-1 (the largest integer every JSON reader holds exactly). A release's companions are empty (`else` below): the gate record names one image_id, the app's, so a companion digest in a release would be signed with no gate of its own; a payload joins a release only once its own gate exists and this format gains a gate per companion. A test statement may carry companions. arch and host_role name the target, never the host a rehearsal runs on: a rehearsal's stand-ins answer arm64 and orin. Checks the schema cannot express are release.py's: not_after a real date and time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["statement", "app", "version", "image_id", "manifest_digest", "arch", "host_role", "compat", "allowed_scenarios",
+               "sequence", "companions", "not_after"],
+  "properties": {
+    "statement": { "const": "sdv-ota-release/1" },
+    "test": { "const": true },
+    "app": { "$ref": "#/$defs/name" },
+    "version": { "$ref": "#/$defs/version" },
+    "image_id": { "$ref": "#/$defs/sha256" },
+    "manifest_digest": { "$ref": "#/$defs/sha256" },
+    "arch": { "enum": ["arm64"] },
+    "host_role": { "enum": ["orin"] },
+    "compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["l4t", "vss_generation_digest", "ota_lite_min"],
+      "properties": {
+        "l4t": { "type": "string", "pattern": "^R[1-9][0-9]{0,2}[.](0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})$" },
+        "vss_generation_digest": { "$ref": "#/$defs/sha256" },
+        "ota_lite_min": { "$ref": "#/$defs/version" }
+      }
+    },
+    "allowed_scenarios": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+                           "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" } },
+    "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "cloud_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record", "run_id"],
+      "properties": { "record": { "$ref": "#/$defs/record_name" }, "run_id": { "$ref": "#/$defs/record_name" } }
+    },
+    "companions": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "$ref": "#/$defs/sha256" } },
+    "not_after": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+  },
+  "if": { "required": ["test"] },
+  "then": { "not": { "required": ["cloud_gate"] } },
+  "else": { "required": ["cloud_gate"],
+            "properties": { "companions": { "maxItems": 0 } } },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "name": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})$" },
+    "record_name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "gate_record": {
+      "description": "The cloud gate's record: the session's record name, its run id, the image_id it tested and its verdict. The signer signs a release only when this record says PASS for exactly the statement's image_id, record name and run id. Written by the cloud gate's run; this package only reads it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate", "record", "run_id", "image_id", "verdict"],
+      "properties": {
+        "gate": { "const": "sdv-ota-gate/1" },
+        "record": { "$ref": "#/$defs/record_name" },
+        "run_id": { "$ref": "#/$defs/record_name" },
+        "image_id": { "$ref": "#/$defs/sha256" },
+        "verdict": { "enum": ["PASS", "FAIL"] }
+      }
+    }
+  }
+}

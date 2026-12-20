@@ -45,6 +45,13 @@
 # gpu-facts, gpu-install (LADDER_ENV="MODE=plan", then "MODE=apply"), llama-build, launch-svc and vlm, and `run stop`
 # between its two boots. A g5g.metal session has no vss host role: a vss harness is refused on it.
 #
+# A C7G-VM SESSION (README.md, "A c7g-vm session"). METAL_TYPE set to a non-metal c7g size (cloud_gate_type) launches
+# the OTA cloud gate's host, role c7g-vm: no /dev/kvm. `launch` sends user-data with KVM=0 (no QEMU, no kvm group);
+# it refuses METAL_QEMU_PKG. `upload` refuses METAL_IFS,
+# METAL_DISK_GZ, METAL_IFS_EXTRA and a METAL_FILES name of an image's or the disk's form, and sends no image; `run` takes
+# setup, quiesce, harness, wait-run, capture and stop, and of the harnesses run-gate-setup.sh and run-ota-drill.sh
+# (CLOUD_GATE_HARNESS), with VSS_HOST=c7g-vm, the drill with GATE=1 and RECORDING=<name>; wait-run passes HARNESS= alone.
+#
 # SESSION STATE (instance id, volume id, address, known_hosts) lives in METAL_STATE, by
 # default outside the repo, and the script refuses a state or fetch directory inside
 # the repo. Everything printed, stderr included, goes through red().
@@ -167,11 +174,35 @@ session_min_ok() {
 # The one line that is exactly MIN=<the default> becomes MIN=$2 and every other byte stays as it is, so the default
 # sends $1's own bytes. Fails, and writes nothing, unless exactly one line of $1 is that line: the minutes go there.
 # Binary mode, both: Git Bash's grep and sed drop the CR of a CRLF line unless told not to (-U, -b; no-ops on Linux).
+# $4 no-kvm (the cloud gate's host, cloud_gate_type) also makes the one line that is exactly KVM=1 KVM=0, and fails,
+# writing nothing, unless exactly one line of $1 is that line. Without $4 the KVM line stays as it is.
 render_userdata() {
 	local n
 	n="$(grep -U -c "^MIN=$SESSION_MIN_DEFAULT\$" "$1" || true)"
 	[ "$n" = 1 ] || return 1
+	if [ "${4:-}" = no-kvm ]; then
+		n="$(grep -U -c '^KVM=1$' "$1" || true)"
+		[ "$n" = 1 ] || return 1
+		sed -b -e "s/^MIN=$SESSION_MIN_DEFAULT\$/MIN=$2/" -e 's/^KVM=1$/KVM=0/' "$1" > "$3"
+		return
+	fi
 	sed -b "s/^MIN=$SESSION_MIN_DEFAULT\$/MIN=$2/" "$1" > "$3"
+}
+
+# THE CLOUD GATE'S HOST (README.md, "A c7g-vm session"). A non-metal c7g size is the OTA cloud gate's host, role
+# c7g-vm (sdv/stack/stack.py, HOST ROLE): no /dev/kvm, so no guest, no QEMU and no GPU. Its sizes are named one by one;
+# c7g.metal is not one of them, and no other family is. Pure.
+CLOUD_GATE_ROLE=c7g-vm
+CLOUD_GATE_PHASES="setup quiesce harness wait-run capture stop"   # the drill's; every other phase needs a guest, KVM or a GPU
+CLOUD_GATE_HARNESS="run-gate-setup.sh run-ota-drill.sh"           # the two harnesses it takes: the others boot a guest
+# The line remote-ladder.sh holds, whole, once the instance side takes a c7g-vm session: its setup takes an inputs.env with
+# GUEST=none, run-gate-setup.sh is its setup and run-ota-drill.sh takes VSS_HOST=c7g-vm with GATE=1. Without it `launch`
+# refuses a cloud gate size, before the lock and any aws call: such a session could pass no run phase. The match is a whole
+# line (grep -qxF): a comment holding it is no line.
+CLOUD_GATE_READY="CLOUD_GATE_SESSION=$CLOUD_GATE_ROLE"
+cloud_gate_type() {
+	case "$1" in c7g.medium|c7g.large|c7g.xlarge|c7g.2xlarge|c7g.4xlarge|c7g.8xlarge|c7g.12xlarge|c7g.16xlarge) return 0 ;; esac
+	return 1
 }
 
 # The session's minutes as `launch` recorded them in the state (session_min, one line, the number), for every later
@@ -425,6 +456,41 @@ main() {
 			printf '%s' "$words"
 		fi
 	}
+	# The harness's words on the cloud gate's host ($2, the type this session launched): one HARNESS word, one of
+	# CLOUD_GATE_HARNESS's, and VSS_HOST=c7g-vm, added when no VSS_HOST word is given; the drill's GATE=1 and
+	# RECORDING=<name>, each once and both required, and neither for run-gate-setup.sh. Any other word (a guest harness's
+	# IMAGE= or PLAN=), a second VSS_HOST word, or one that is not c7g-vm (an empty one included) is refused, as
+	# vss_host_words refuses one that is not the type's. Prints the words to send.
+	cloud_gate_words() {
+		local words="$1" given="" w n=0 h=0 g=0 rc=0 gate="" harness=""
+		for w in $words; do
+			case "$w" in
+				HARNESS=*) n=$((n + 1)); harness="${w#HARNESS=}" ;;
+				VSS_HOST=*) h=$((h + 1)); given="${w#VSS_HOST=}" ;;
+				GATE=*) g=$((g + 1)); gate="${w#GATE=}" ;;
+				RECORDING=*) rc=$((rc + 1)) ;;
+				*) die "the cloud gate's host ($CLOUD_GATE_ROLE) takes HARNESS= (one of $CLOUD_GATE_HARNESS), VSS_HOST=$CLOUD_GATE_ROLE and the drill's GATE=1 and RECORDING= alone: '$w' is not one of them (a guest harness's word)" ;;
+			esac
+		done
+		[ "$n" = 1 ] || die "the cloud gate's host ($CLOUD_GATE_ROLE) takes one HARNESS word, one of $CLOUD_GATE_HARNESS; these words hold $n"
+		[ "$h" -le 1 ] || die "the cloud gate's host ($CLOUD_GATE_ROLE) takes one VSS_HOST word, VSS_HOST=$CLOUD_GATE_ROLE; these words hold $h"
+		[ "$g" -le 1 ] || die "the cloud gate's host ($CLOUD_GATE_ROLE) takes one GATE word, GATE=1; these words hold $g"
+		[ "$rc" -le 1 ] || die "the cloud gate's host ($CLOUD_GATE_ROLE) takes one RECORDING word; these words hold $rc"
+		if [ "$harness" = run-ota-drill.sh ]; then
+			[ "$g" = 1 ] && [ "$rc" = 1 ] || die "the drill on the cloud gate's host needs GATE=1 and RECORDING=<name> (the bundle's extra recording)"
+			[ "$gate" = 1 ] || die "GATE=$gate: the gate's word is GATE=1"
+		elif [ "$g" != 0 ] || [ "$rc" != 0 ]; then
+			die "$harness takes no GATE or RECORDING word (only run-ota-drill.sh does)"
+		fi
+		if [ "$h" = 0 ]; then
+			say "the drill gets VSS_HOST=$CLOUD_GATE_ROLE, the host mode of $2, which this session launched" >&2
+			printf '%s' "$words VSS_HOST=$CLOUD_GATE_ROLE"
+		elif [ "$given" != "$CLOUD_GATE_ROLE" ]; then
+			die "VSS_HOST=$given, but this session launched $2, the cloud gate's host (VSS_HOST=$CLOUD_GATE_ROLE): its records would name another host"
+		else
+			printf '%s' "$words"
+		fi
+	}
 	SSHO=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts"
 	      -o ConnectTimeout=8 -o ServerAliveInterval=20 -o LogLevel=ERROR)
 	[ -n "${METAL_PEM:-}" ] && SSHO=(-i "$(posix_path "$METAL_PEM")" "${SSHO[@]}")
@@ -451,6 +517,16 @@ main() {
 		fi
 		need METAL_KEY_NAME METAL_SG_NAME
 		qemu_pkg_shape
+		# A cloud gate size (c7g-vm) gets user-data with KVM=0, and no QEMU package is expected of it; refused here,
+		# before any aws call, as the size and the minutes are.
+		local ud_kind=""
+		if cloud_gate_type "$TYPE"; then
+			[ -z "${METAL_QEMU_PKG:-}" ] \
+				|| die "METAL_QEMU_PKG is set, but $TYPE is the cloud gate's host ($CLOUD_GATE_ROLE), which installs no QEMU: unset it"
+			grep -qxF "$CLOUD_GATE_READY" "$HERE/remote-ladder.sh" 2>/dev/null \
+				|| die "$TYPE is the cloud gate's host ($CLOUD_GATE_ROLE), and remote-ladder.sh holds no line $CLOUD_GATE_READY: the instance side does not take that session yet, so it could pass no run phase and is not launched; the OTA drill session on c7g.metal is the form that runs"
+			ud_kind=no-kvm
+		fi
 		mkdir "$STATE/lock" 2>/dev/null || die "another launch holds $STATE/lock (or a stale one; remove it after checking)"
 		trap '[ -z "$USERDATA_SENT" ] || rm -f "$USERDATA_SENT"; rmdir "$STATE/lock" 2>/dev/null || true' EXIT
 		local f
@@ -461,8 +537,8 @@ main() {
 		# of the session state, which outside_repo holds outside the repository. It goes as soon as run-instances returns,
 		# and with the lock on any earlier exit. A userdata.sh without exactly that one line is refused here.
 		USERDATA_SENT="$(mktemp "$STATE/userdata.sh.XXXXXX")"
-		render_userdata "$HERE/userdata.sh" "$smin" "$USERDATA_SENT" \
-			|| die "userdata.sh must hold exactly one line MIN=$SESSION_MIN_DEFAULT, the line the session's minutes go into: not launching"
+		render_userdata "$HERE/userdata.sh" "$smin" "$USERDATA_SENT" ${ud_kind:+"$ud_kind"} \
+			|| die "userdata.sh must hold exactly one line MIN=$SESSION_MIN_DEFAULT, the line the session's minutes go into${ud_kind:+, and exactly one line KVM=1, the line a $CLOUD_GATE_ROLE session makes KVM=0}: not launching"
 		local n m token sent=0
 		n="$(aws_ ec2 describe-instances --region "$REGION" --filters Name=instance-state-name,Values=running,pending \
 			--query 'length(Reservations[].Instances[])' --output text)"
@@ -625,16 +701,30 @@ main() {
 		# part-way never wrote `uploaded`, and may be run again.
 		[ ! -e "$STATE/uploaded" ] \
 			|| die "this session already uploaded (its state holds uploaded): setup verified that upload and does not run again, so a changed input needs a new session"
-		need METAL_REPO_TAR METAL_IFS METAL_DISK_GZ
-		local ip tar ifs disk ifs_name ifs_sha disk_sha rl_sha cap_sha
+		# The cloud gate's host (c7g-vm) boots no guest, so no image and no disk go to it: each of the three is refused
+		# while it is set, before anything is sent, and the tarball is all it needs besides METAL_FILES.
+		local gate=0 v
+		if cloud_gate_type "$(cat "$STATE/type" 2>/dev/null || true)"; then
+			gate=1
+			for v in METAL_IFS METAL_DISK_GZ METAL_IFS_EXTRA; do
+				[ -z "${!v:-}" ] || die "$v is set, but this session's host is the cloud gate's ($CLOUD_GATE_ROLE), which boots no guest: no image goes to it, so unset $v"
+			done
+			need METAL_REPO_TAR
+		else
+			need METAL_REPO_TAR METAL_IFS METAL_DISK_GZ
+		fi
+		local ip tar ifs="" disk="" ifs_name="" ifs_sha="" disk_sha="" rl_sha cap_sha
 		ip="$(cat "$STATE/ip")"
-		tar="$(posix_path "$METAL_REPO_TAR")"; ifs="$(posix_path "$METAL_IFS")"; disk="$(posix_path "$METAL_DISK_GZ")"
-		case "$(basename "$disk")" in disk-qemu.gz) ;; *) die "METAL_DISK_GZ must be named disk-qemu.gz" ;; esac
-		ifs_name="$(basename "$ifs")"
-		case "$ifs_name" in ''|*[!A-Za-z0-9._-]*) die "image name '$ifs_name' has characters this script will not pass on" ;; esac
-		ifs_sha="$(sha256_hex "$ifs")"
-		disk_sha="$(gunzip -c "$disk" | sha256sum | cut -c1-64)"
-		case "$disk_sha" in *[!0-9a-f]*|'') die "could not hash the disk" ;; esac
+		tar="$(posix_path "$METAL_REPO_TAR")"
+		if [ "$gate" = 0 ]; then
+			ifs="$(posix_path "$METAL_IFS")"; disk="$(posix_path "$METAL_DISK_GZ")"
+			case "$(basename "$disk")" in disk-qemu.gz) ;; *) die "METAL_DISK_GZ must be named disk-qemu.gz" ;; esac
+			ifs_name="$(basename "$ifs")"
+			case "$ifs_name" in ''|*[!A-Za-z0-9._-]*) die "image name '$ifs_name' has characters this script will not pass on" ;; esac
+			ifs_sha="$(sha256_hex "$ifs")"
+			disk_sha="$(gunzip -c "$disk" | sha256sum | cut -c1-64)"
+			case "$disk_sha" in *[!0-9a-f]*|'') die "could not hash the disk" ;; esac
+		fi
 		# 2026-09-27: METAL_IFS_EXTRA, more images for a harness session, space-separated paths.
 		local x xn extra="" extra_paths=()
 		for x in ${METAL_IFS_EXTRA:-}; do
@@ -655,6 +745,13 @@ main() {
 			fp="$(posix_path "$fp")"
 			fn="$(basename "$fp")"
 			case "$fn" in ''|.|..|*[!A-Za-z0-9._-]*) die "file name '$fn' has characters this script will not pass on" ;; esac
+			# The cloud gate's session has no image of its own to compare with, so a QNX image's or the disk's name
+			# is refused by its form (by name only: check by hand, before the launch, that no file is a QNX image or disk).
+			if [ "$gate" = 1 ]; then
+				case "$fn" in ifs-*|*.ifs|disk-qemu.gz|disk-qemu)
+					die "METAL_FILES names $fn, a QNX image's or the disk's name, but this session's host is the cloud gate's ($CLOUD_GATE_ROLE), which boots no guest: no image goes to it" ;;
+				esac
+			fi
 			case "$fn" in "$ifs_name"|disk-qemu.gz|disk-qemu) die "METAL_FILES names $fn, which is an image or the disk" ;; esac
 			for x in $extra; do [ "$fn" != "${x%%:*}" ] || die "METAL_FILES names $fn, which is an image or the disk"; done
 			for x in $files; do [ "$fn" != "${x%%:*}" ] || die "METAL_FILES names $fn twice"; done
@@ -683,20 +780,27 @@ main() {
 		  echo "repo.tar $(sha256_hex "$tar")"
 		  echo "remote-ladder.sh $rl_sha"
 		  echo "capture.py $cap_sha"
-		  echo "ifs $ifs_name $ifs_sha"
+		  [ "$gate" = 1 ] || echo "ifs $ifs_name $ifs_sha"
 		  for x in $extra; do echo "ifs ${x%%:*} ${x#*:}"; done
-		  echo "disk $disk_sha"
+		  [ "$gate" = 1 ] || echo "disk $disk_sha"
 		  for x in $files; do echo "file ${x%%:*} ${x#*:}"; done; } > "$STATE/inputs.txt"
-		rsh 'mkdir -p ~/a1/img ~/a1/in'
+		if [ "$gate" = 1 ]; then rsh 'mkdir -p ~/a1/in'; else rsh 'mkdir -p ~/a1/img ~/a1/in'; fi
 		scp "${SSHO[@]}" "$tar" "ubuntu@$ip:a1/repo.tar" 2>&1 | red
 		scp "${SSHO[@]}" "$HERE/remote-ladder.sh" "$HERE/capture.py" "ubuntu@$ip:a1/" 2>&1 | red
-		scp "${SSHO[@]}" "$ifs" "$disk" "${extra_paths[@]}" "ubuntu@$ip:a1/img/" 2>&1 | red
+		if [ "$gate" = 0 ]; then
+			scp "${SSHO[@]}" "$ifs" "$disk" "${extra_paths[@]}" "ubuntu@$ip:a1/img/" 2>&1 | red
+		fi
 		if [ "${#file_paths[@]}" -gt 0 ]; then
 			scp "${SSHO[@]}" "${file_paths[@]}" "ubuntu@$ip:a1/in/" 2>&1 | red
 		fi
 		# The instance checks everything against these before using it, and copies
-		# them into the record, so the record names what actually ran.
-		rsh "printf 'IFS_NAME=%s\nIFS_SHA256=%s\nDISK_SHA256=%s\nREMOTE_LADDER_SHA256=%s\nCAPTURE_SHA256=%s\nREPO_COMMIT=%s\n' '$ifs_name' '$ifs_sha' '$disk_sha' '$rl_sha' '$cap_sha' '$commit' > ~/a1/inputs.env"
+		# them into the record, so the record names what actually ran. The cloud gate's host gets GUEST=none in
+		# place of the image's and the disk's three lines.
+		if [ "$gate" = 1 ]; then
+			rsh "printf 'GUEST=none\nREMOTE_LADDER_SHA256=%s\nCAPTURE_SHA256=%s\nREPO_COMMIT=%s\n' '$rl_sha' '$cap_sha' '$commit' > ~/a1/inputs.env"
+		else
+			rsh "printf 'IFS_NAME=%s\nIFS_SHA256=%s\nDISK_SHA256=%s\nREMOTE_LADDER_SHA256=%s\nCAPTURE_SHA256=%s\nREPO_COMMIT=%s\n' '$ifs_name' '$ifs_sha' '$disk_sha' '$rl_sha' '$cap_sha' '$commit' > ~/a1/inputs.env"
+		fi
 		[ -z "$extra" ] || rsh "printf 'IFS_EXTRA=%s\n' '$extra' >> ~/a1/inputs.env"
 		[ -z "$files" ] || rsh "printf 'FILES=%s\n' '$files' >> ~/a1/inputs.env"
 		red < "$STATE/inputs.txt"
@@ -707,12 +811,40 @@ main() {
 		armed
 		local phase="${2:?phase: $PHASES}" envs=() w
 		case " $PHASES " in *" $phase "*) ;; *) die "unknown phase '$phase' (one of: $PHASES)" ;; esac
+		# On the cloud gate's host (the type this session launched, cloud_gate_type) only the drill's phases, and
+		# of the harnesses its two alone; a QEMU package is never expected there. Each refused before anything is sent.
+		local st_type gate=0
+		st_type="$(cat "$STATE/type" 2>/dev/null || true)"
+		if cloud_gate_type "$st_type"; then
+			gate=1
+			case " $CLOUD_GATE_PHASES " in *" $phase "*) ;;
+				*) die "phase '$phase' needs a guest, KVM or a GPU, and this session launched $st_type, the cloud gate's host ($CLOUD_GATE_ROLE): it takes $CLOUD_GATE_PHASES" ;;
+			esac
+			if [ "$phase" = harness ]; then   # at least one word naming one of its harnesses (cloud_gate_words counts them)
+				local ok=0 hw
+				for hw in $CLOUD_GATE_HARNESS; do
+					case " ${LADDER_ENV:-} " in *" HARNESS=$hw "*) ok=1 ;; esac
+				done
+				[ "$ok" = 1 ] || die "this session launched $st_type, the cloud gate's host ($CLOUD_GATE_ROLE): its harnesses are HARNESS=run-gate-setup.sh and HARNESS=run-ota-drill.sh (every other boots a guest)"
+			fi
+			if [ "$phase" = wait-run ]; then   # one word, HARNESS= one of its harnesses, and nothing else crosses
+				local wok=0 ww
+				for ww in $CLOUD_GATE_HARNESS; do
+					case "${LADDER_ENV:-}" in "HARNESS=$ww") wok=1 ;; esac
+				done
+				[ "$wok" = 1 ] \
+					|| die "wait-run on the cloud gate's host takes one word, HARNESS= one of $CLOUD_GATE_HARNESS: LADDER_ENV='${LADDER_ENV:-}'"
+			fi
+			[ "$phase" != setup ] || [ -z "${METAL_QEMU_PKG:-}" ] \
+				|| die "METAL_QEMU_PKG is set, but this session launched $st_type, the cloud gate's host ($CLOUD_GATE_ROLE), which installs no QEMU: unset it"
+		fi
 		# Only validated NAME=value words cross to the instance, quoted.
 		if [ -n "${K:-}" ]; then case "$K" in *[!0-9]*|0*) die "K='$K' is not a round count (digits, no leading zero)" ;; esac; envs+=("K=$K"); fi
 		if [ -n "${LADDER_ENV:-}" ]; then
 			for w in $LADDER_ENV; do
 				[[ "$w" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/-]*$ ]] || die "LADDER_ENV word '$w' is not NAME=value"
 			done
+			if [ "$phase" = harness ] && [ "$gate" = 1 ]; then LADDER_ENV="$(cloud_gate_words "$LADDER_ENV" "$st_type")" || exit 1; fi
 			if [ "$phase" = harness ]; then LADDER_ENV="$(vss_host_words "$LADDER_ENV")" || exit 1; fi
 			envs+=("LADDER_ENV=$LADDER_ENV")
 		fi

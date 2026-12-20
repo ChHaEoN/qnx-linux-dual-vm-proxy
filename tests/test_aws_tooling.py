@@ -1458,6 +1458,302 @@ def test_the_readme_says_whether_run_harness_adds_the_drills_vss_host_word_as_dr
     assert (by_itself, by_hand) == (adds, not adds), (adds, by_itself, by_hand)
 
 
+# --------------------------------------------------------------------------
+# The c7g-vm session, the OTA cloud gate's host (README.md, "A c7g-vm session"). A non-metal c7g size has no
+# /dev/kvm: its user-data installs no QEMU, its upload sends no image, and `run` takes the drill's phases alone.
+
+_GATE_SIZES = ["c7g.medium", "c7g.large", "c7g.xlarge", "c7g.2xlarge", "c7g.4xlarge", "c7g.8xlarge", "c7g.12xlarge", "c7g.16xlarge"]
+_GUEST_PHASES = ["launch", "ladder", "launch-live", "liveness", "launch-stamp", "stamp", "metal", "someip"]
+_GPU_PHASES = ["gpu-facts", "gpu-install", "llama-build", "launch-svc", "vlm"]
+_DRILL_W = "HARNESS=run-ota-drill.sh"
+_GATE_DRILL_W = _DRILL_W + " GATE=1 RECORDING=20261210-hazard-v2-1"     # the drill on the gate's host (a made-up name)
+_GATE_SETUP_W = "HARNESS=run-gate-setup.sh"
+
+
+@needs_bash
+@pytest.mark.parametrize("typ,gate", [(t, True) for t in _GATE_SIZES] + [
+    ("c7g.metal", False), ("a1.metal", False), ("g5g.metal", False), ("c7g.24xlarge", False), ("c7gn.large", False),
+    ("m7g.large", False), ("c7g", False), ("C7G.LARGE", False), ("c7g.large ", False), ("c7g.large c7g.xlarge", False),
+    ("", False)])
+def test_the_cloud_gate_types_are_the_non_metal_c7g_sizes_alone(typ, gate):
+    r = subprocess.run([BASH, "-c", '. "$1"; cloud_gate_type "$2" && echo gate || echo other', "_", DRIVER, typ],
+                       capture_output=True, text=True, env=dict(os.environ, METAL_NO_ENV_LOCAL="1", PATH=_path_with()), timeout=60)
+    assert r.stdout.strip() == ("gate" if gate else "other"), (typ, r.stdout, r.stderr)
+
+
+def _render_gate(tmp_path, minutes="90", how=None, src=USERDATA):
+    out = tmp_path / ("ud-%s-%s" % (minutes, how or "kvm"))
+    args = [src, minutes, str(out)] + ([how] if how else [])
+    r = subprocess.run([BASH, "-c", '. "$1"; shift; render_userdata "$@"', "_", DRIVER] + args, capture_output=True,
+                       text=True, env=dict(os.environ, METAL_NO_ENV_LOCAL="1", PATH=_path_with()), timeout=60)
+    return r, out
+
+
+@needs_bash
+def test_the_cloud_gates_user_data_is_userdata_sh_with_its_minutes_and_kvm_0_and_no_other_byte(tmp_path):
+    """userdata.sh holds ONE line KVM=1, which only the cloud gate's rendering makes KVM=0, beside the minutes; every other
+    byte stays as it is. A metal session's rendering leaves the line as it is (its bytes are userdata.sh's own at 90)."""
+    src = open(USERDATA, "rb").read()
+    assert re.findall(rb"^KVM=(\d)$", src, re.M) == [b"1"]
+    r, out = _render_gate(tmp_path, "120", "no-kvm")
+    assert r.returncode == 0, r.stderr
+    want = re.sub(rb"^MIN=90$", b"MIN=120", re.sub(rb"^KVM=1$", b"KVM=0", src, flags=re.M), flags=re.M)
+    assert out.read_bytes() == want
+    r, out = _render_gate(tmp_path, "90")
+    assert r.returncode == 0 and out.read_bytes() == src
+    for body in (src.replace(b"\nKVM=1\n", b"\n"), src.replace(b"\nKVM=1\n", b"\nKVM=1\nKVM=1\n")):
+        bad = tmp_path / "bad.sh"
+        bad.write_bytes(body)
+        r, out = _render_gate(tmp_path, "90", "no-kvm", src=str(bad))
+        assert r.returncode != 0 and not out.exists(), "no single KVM=1 line: nothing written"
+
+
+def _install_tail(tmp_path, kvm):
+    """userdata.sh from its `set -e` to its end, run with KVM as given, M a directory of the test's and stub apt-get and
+    usermod that log their arguments: what the install does on each kind of host."""
+    body = open(USERDATA, encoding="utf-8").read()
+    tail = body[body.index("\nset -e\n") + 1:]
+    stub = tmp_path / ("bin-%s" % kvm)
+    stub.mkdir()
+    for name in ("apt-get", "usermod"):
+        _write(stub / name, '#!/bin/bash\necho "%s $*" >> "$LOG"' % name)
+        os.chmod(str(stub / name), 0o755)
+    m = tmp_path / ("m-%s" % kvm)
+    m.mkdir()
+    log = tmp_path / ("log-%s" % kvm)
+    script = tmp_path / ("tail-%s.sh" % kvm)
+    _write(script, "M=%s\nKVM=%s\n%s" % (_posix(m), kvm, tail))
+    r = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, LOG=str(log), PATH=_path_with(stub)))
+    return r, m, (log.read_text(encoding="utf-8") if log.exists() else "")
+
+
+@needs_bash
+def test_the_install_takes_qemu_and_the_kvm_group_on_a_metal_host_and_neither_on_the_cloud_gate(tmp_path):
+    qemu = ("qemu-system-arm", "qemu-utils", "ipxe-qemu")
+    r, m, log = _install_tail(tmp_path, "1")
+    assert r.returncode == 0 and (m / "PROVISIONED").exists(), r.stderr
+    inst = [ln for ln in log.splitlines() if ln.startswith("apt-get ") and " install " in ln]
+    assert len(inst) == 1 and all(" %s " % p in inst[0] + " " for p in qemu), inst
+    inst1 = inst[0]
+    assert "usermod -aG kvm ubuntu" in log
+    r, m, log = _install_tail(tmp_path, "0")
+    assert r.returncode == 0 and (m / "PROVISIONED").exists(), r.stderr
+    inst = [ln for ln in log.splitlines() if ln.startswith("apt-get ") and " install " in ln]
+    assert len(inst) == 1 and not any(p in inst[0] for p in qemu), inst
+    assert all(" %s " % p in inst[0] + " " for p in ("python3", "build-essential", "gawk")), inst
+    # the rest of the list is the metal host's, word for word
+    assert inst[0].split() == [w for w in inst1.split() if w not in qemu], (inst1, inst[0])
+    assert "bridge-utils iproute2 build-essential python3 net-tools gawk" in inst[0], inst
+    assert "usermod" not in log
+
+
+_GATE_READY_LINE = "CLOUD_GATE_SESSION=c7g-vm"
+
+
+def _gate_ready_driver(tmp_path, tail=_GATE_READY_LINE + "\n"):
+    """A copy of scripts/aws outside the repository whose remote-ladder.sh holds no whole line CLOUD_GATE_SESSION=c7g-vm
+    (drive-metal.sh, CLOUD_GATE_READY) but what `tail` appends: the line itself (the form in which `launch` starts a c7g-vm
+    session), or the line in a comment, which is not the line."""
+    d = tmp_path / "ready-aws"
+    d.mkdir(exist_ok=True)
+    for name in ("drive-metal.sh", "userdata.sh", "remote-ladder.sh", "capture.py"):
+        shutil.copyfile(os.path.join(AWSDIR, name), str(d / name))
+    body = (d / "remote-ladder.sh").read_bytes()
+    body = re.sub(rb"(?m)^%s\n" % re.escape(_GATE_READY_LINE.encode()), b"", body)
+    (d / "remote-ladder.sh").write_bytes(body + tail.encode())
+    return str(d / "drive-metal.sh")
+
+
+@needs_bash
+@pytest.mark.parametrize("typ,kvm,ready", [("c7g.large", "0", True), ("c7g.2xlarge", "0", True), ("c7g.metal", "1", False),
+                                           ("a1.metal", "1", False), ("c7g.large", "0", False), ("c7g.16xlarge", "0", False),
+                                           ("c7g.large", None, None), ("c7g.large", None, "comment"),
+                                           ("c7g.large", None, "indented"), ("c7g.large", None, "suffixed")],
+                         ids=["gate-ready", "gate-2xl-ready", "c7g-metal", "a1-metal", "gate-tree", "gate-16xl-tree",
+                              "gate-no-line", "comment", "indented", "suffixed"])
+def test_launch_sends_kvm_0_for_a_cloud_gate_size_and_userdata_sh_as_it_was_otherwise(rig, tmp_path, typ, kvm, ready):
+    """A cloud gate size is refused before the lock and any aws call unless remote-ladder.sh holds the whole line
+    CLOUD_GATE_SESSION=c7g-vm, since its session could pass no run phase; from the tree as it
+    stands (gate-tree) it launches with KVM=0. The guard is a whole-line match (grep -qxF): the line in a comment,
+    indented or with more after it is no line, and is refused as a copy without it is."""
+    run, state, stub = rig
+    if kvm is None:
+        tails = {None: "", "comment": "# %s\n" % _GATE_READY_LINE, "indented": "  %s\n" % _GATE_READY_LINE,
+                 "suffixed": "%s  # ready\n" % _GATE_READY_LINE}
+        r, log = run("launch", METAL_TYPE=typ, driver=_gate_ready_driver(tmp_path, tails[ready]))
+        out = r.stdout + r.stderr
+        assert r.returncode != 0 and _GATE_READY_LINE in out and "c7g.metal" in out and "c7g-vm" in out, out
+        assert log == "" and not (state / "lock").exists() and not (state / "type").exists(), log
+        assert not (stub / "userdata.sent").exists()
+        return
+    r, log = run("launch", METAL_TYPE=typ, **({"driver": _gate_ready_driver(tmp_path)} if ready else {}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    if typ.startswith("c7g.") and typ != "c7g.metal" and not ready:
+        assert open(os.path.join(AWSDIR, "remote-ladder.sh"), encoding="utf-8").read().splitlines()[-1] == _GATE_READY_LINE
+    assert re.search(r"--instance-type %s( |$)" % re.escape(typ), log) and (state / "type").read_text() == typ + "\n"
+    sent = (stub / "userdata.sent").read_bytes()
+    assert re.findall(rb"^KVM=(\d)$", sent, re.M) == [kvm.encode()]
+    if kvm == "1":
+        assert sent == open(USERDATA, "rb").read()
+
+
+@needs_bash
+def test_launch_refuses_a_qemu_package_for_a_cloud_gate_size_before_any_aws_call(rig, tmp_path):
+    run, state, _ = rig
+    r, log = run("launch", METAL_TYPE="c7g.large", METAL_QEMU_PKG="1:8.2.2+ds-0ubuntu1.4", driver=_gate_ready_driver(tmp_path))
+    assert r.returncode != 0 and "METAL_QEMU_PKG" in r.stdout + r.stderr and "c7g-vm" in r.stdout + r.stderr
+    assert log == "" and not (state / "type").exists() and not (state / "session_min").exists()
+    r, log = run("launch", METAL_TYPE="c7g.metal", METAL_QEMU_PKG="1:8.2.2+ds-0ubuntu1.4")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize("phase", _GUEST_PHASES + _GPU_PHASES)
+def test_run_refuses_every_guest_kvm_and_gpu_phase_on_a_cloud_gate_session_before_anything_reaches_it(rig, phase):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.large\n")
+    r, _ = run("run", phase)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "c7g-vm" in out and phase in out, out
+    assert not (stub / "ssh.log").exists(), "nothing may reach the instance"
+    (state / "type").write_text("c7g.metal\n")
+    r, _ = run("run", phase)
+    assert r.returncode == 0 and "remote-ladder.sh %s" % phase in (stub / "ssh.log").read_text(), r.stdout + r.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize("phase,words", [("setup", None), ("quiesce", None), ("wait-run", _DRILL_W), ("wait-run", _GATE_SETUP_W),
+                                         ("capture", None), ("stop", None)])
+def test_run_takes_the_drills_other_phases_on_a_cloud_gate_session(rig, phase, words):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.xlarge\n")
+    r, _ = run("run", phase, **({"LADDER_ENV": words} if words else {}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    line = [ln for ln in (stub / "ssh.log").read_text().splitlines() if "remote-ladder.sh %s" % phase in ln]
+    assert len(line) == 1 and "VSS_HOST=" not in line[0], line
+
+
+@needs_bash
+@pytest.mark.parametrize("typ,words,sent,refused", [
+    ("c7g.large", _GATE_DRILL_W, "VSS_HOST=c7g-vm", None),
+    ("c7g.large", _GATE_DRILL_W + " VSS_HOST=c7g-vm", "VSS_HOST=c7g-vm", None),
+    ("c7g.large", _GATE_DRILL_W + " VSS_HOST=c7g-metal", None, "VSS_HOST=c7g-metal, but this session launched c7g.large"),
+    ("c7g.large", _GATE_DRILL_W + " VSS_HOST=a1-metal", None, "VSS_HOST=a1-metal, but this session launched c7g.large"),
+    ("c7g.large", _VSS_SETUP_W, None, "c7g-vm"),
+    ("c7g.large", _VSS_SUITE_W, None, "c7g-vm"),
+    ("c7g.large", "HARNESS=run-aw-setup.sh IMAGE=ifs-ctl.bin", None, "c7g-vm"),
+    ("c7g.large", "HARNESS=run-bell.sh IMAGE=ifs-bell.bin", None, "c7g-vm"),
+    ("c7g.large", None, None, "c7g-vm"),
+    ("c7g.large", _GATE_DRILL_W + " HARNESS=run-bell.sh", None, "takes one HARNESS word"),
+    # the drill's words alone; a guest harness's word, or a second VSS_HOST word, never reaches the instance
+    ("c7g.large", _GATE_DRILL_W + " IMAGE=ifs-vss.bin PLAN=v2", None, "'IMAGE=ifs-vss.bin' is not one of them"),
+    ("c7g.large", "PLAN=v2 " + _GATE_DRILL_W, None, "'PLAN=v2' is not one of them"),
+    ("c7g.large", _GATE_DRILL_W + " VSS_HOST=c7g-metal VSS_HOST=c7g-vm", None, "takes one VSS_HOST word"),
+    ("c7g.large", "VSS_HOST=a1-metal " + _GATE_DRILL_W + " VSS_HOST=c7g-vm", None, "takes one VSS_HOST word"),
+    ("c7g.large", _GATE_DRILL_W + " VSS_HOST=", None, "VSS_HOST=, but this session launched c7g.large"),
+    ("c7g.large", "HARNESS=run-vss-setup.sh", None, "its harnesses are HARNESS=run-gate-setup.sh and HARNESS=run-ota-drill.sh"),
+    # a name that only contains the harness word is not the word
+    ("c7g.large", "NOTHARNESS=run-ota-drill.sh HARNESS=run-vss-setup.sh", None,
+     "its harnesses are HARNESS=run-gate-setup.sh and HARNESS=run-ota-drill.sh"),
+    ("c7g.metal", _DRILL_W, "", None),                        # a metal session: the drill's word is given by hand, as before
+    ("c7g.metal", _DRILL_W + " VSS_HOST=c7g-metal", "VSS_HOST=c7g-metal", None),
+    # the gate's setup, and the drill's GATE and RECORDING words
+    ("c7g.large", _GATE_SETUP_W, "VSS_HOST=c7g-vm", None),
+    ("c7g.large", _GATE_SETUP_W + " VSS_HOST=c7g-vm", "VSS_HOST=c7g-vm", None),
+    ("c7g.large", _GATE_SETUP_W + " GATE=1", None, "run-gate-setup.sh takes no GATE or RECORDING word"),
+    ("c7g.large", _GATE_SETUP_W + " RECORDING=x", None, "run-gate-setup.sh takes no GATE or RECORDING word"),
+    ("c7g.large", _DRILL_W, None, "the drill on the cloud gate's host needs GATE=1 and RECORDING=<name>"),
+    ("c7g.large", _DRILL_W + " GATE=1", None, "the drill on the cloud gate's host needs GATE=1 and RECORDING=<name>"),
+    ("c7g.large", _DRILL_W + " RECORDING=x", None, "the drill on the cloud gate's host needs GATE=1 and RECORDING=<name>"),
+    ("c7g.large", _GATE_DRILL_W.replace("GATE=1", "GATE=yes"), None, "GATE=yes: the gate's word is GATE=1"),
+    ("c7g.large", _GATE_DRILL_W + " GATE=1", None, "takes one GATE word"),
+    ("c7g.large", _GATE_DRILL_W + " RECORDING=y", None, "takes one RECORDING word"),
+    ("c7g.large", _GATE_SETUP_W + " " + _DRILL_W, None, "takes one HARNESS word"),
+    ("c7g.metal", _GATE_DRILL_W + " VSS_HOST=c7g-metal", "GATE=1", None),   # the fallback: passed as given
+], ids=["gate-drill", "gate-given", "gate-c7g-metal-word", "gate-a1-word", "gate-vss-setup", "gate-vss-suite", "gate-aw",
+        "gate-a6", "gate-no-words", "gate-two-harnesses", "gate-image-word", "gate-plan-word-first", "gate-two-host-words",
+        "gate-a1-then-vm-words", "gate-empty-host-word", "gate-other-harness-alone", "gate-name-contains-word", "metal-drill",
+        "metal-drill-given", "gate-setup", "gate-setup-given", "gate-setup-gate-word", "gate-setup-recording-word",
+        "gate-drill-no-gate", "gate-drill-no-recording", "gate-drill-no-gate-word", "gate-not-1", "gate-two-gate-words",
+        "gate-two-recording-words", "gate-setup-and-drill", "metal-gate-fallback"])
+def test_run_harness_on_a_cloud_gate_session_takes_the_drill_alone_with_the_c7g_vm_word(rig, typ, words, sent, refused):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text(typ + "\n")
+    r, _ = run("run", "harness", **({"LADDER_ENV": words} if words else {}))
+    out = r.stdout + r.stderr
+    log = (stub / "ssh.log").read_text() if (stub / "ssh.log").exists() else ""
+    if refused:
+        assert r.returncode != 0 and refused in out and log == "", out + log
+        return
+    assert r.returncode == 0, out
+    line = [ln for ln in log.splitlines() if "remote-ladder.sh harness" in ln]
+    want_host = 1 if sent and sent.startswith("VSS_HOST=") else 1 if "VSS_HOST=" in (words or "") else 0
+    assert len(line) == 1 and line[0].count("VSS_HOST=") == want_host and (not sent or sent in line[0]), line
+
+
+@needs_bash
+def test_run_setup_refuses_a_qemu_package_on_a_cloud_gate_session(rig):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.large\n")
+    r, _ = run("run", "setup", METAL_QEMU_PKG="1:8.2.2+ds-0ubuntu1.4")
+    assert r.returncode != 0 and "METAL_QEMU_PKG" in r.stdout + r.stderr and not (stub / "ssh.log").exists()
+
+
+@needs_bash
+@pytest.mark.parametrize("given,name", [("METAL_IFS", "ifs-vss.bin"), ("METAL_DISK_GZ", "disk-qemu.gz"),
+                                        ("METAL_IFS_EXTRA", "ifs-trace.bin"), ("METAL_FILES", "ifs-vss.bin"),
+                                        ("METAL_FILES", "ifs-cluster.bin"), ("METAL_FILES", "cluster.ifs"),
+                                        ("METAL_FILES", "disk-qemu.gz"), ("METAL_FILES", "disk-qemu"),
+                                        ("METAL_REPO_TAR", "repo.tar")])
+def test_upload_on_a_cloud_gate_session_refuses_any_image_before_anything_is_sent(rig, tmp_path, given, name):
+    """METAL_FILES is checked by name on the gate's session too: a QNX image's or the disk's name is refused."""
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.large\n")
+    d = _upload_dir(tmp_path)
+    path = d / name
+    if not path.exists():
+        path.write_bytes(name.encode())
+    if given == "METAL_REPO_TAR":   # the gate's upload still needs the tarball
+        r, _ = run("upload", METAL_REPO_TAR="")
+        out = r.stdout + r.stderr
+        assert r.returncode != 0 and "set METAL_REPO_TAR" in out, out
+        assert not (stub / "scp.log").exists() and not (stub / "ssh.log").exists() and not (state / "uploaded").exists()
+        return
+    r, _ = run("upload", METAL_REPO_TAR=d / "repo.tar", **{given: path})
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and given in out and "c7g-vm" in out and (given != "METAL_FILES" or name in out), out
+    assert not (stub / "scp.log").exists() and not (stub / "ssh.log").exists() and not (state / "uploaded").exists()
+
+
+@needs_bash
+def test_upload_on_a_cloud_gate_session_sends_the_tarball_and_the_files_and_no_image(rig, tmp_path):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.large\n")
+    d = _upload_dir(tmp_path)
+    _tar_with_commit(d / "repo.tar", "e" * 40)
+    f = tmp_path / "files" / "sdv-drill.tar"
+    f.parent.mkdir()
+    f.write_bytes(b"a drill tar stand-in")
+    r, _ = run("upload", METAL_REPO_TAR=d / "repo.tar", METAL_FILES=f)
+    assert r.returncode == 0, r.stdout + r.stderr
+    scp = (stub / "scp.log").read_text()
+    ssh = (stub / "ssh.log").read_text()
+    inputs = (state / "inputs.txt").read_text().splitlines()
+    assert "a1/img" not in scp and "a1/img" not in ssh and "ifs-vss.bin" not in scp and "disk-qemu" not in scp, scp + ssh
+    assert "a1/repo.tar" in scp and "a1/in/" in scp and "mkdir -p ~/a1/in" in ssh
+    assert "GUEST=none" in ssh and "IFS_NAME" not in ssh and "DISK_SHA256" not in ssh, ssh
+    assert not [ln for ln in inputs if ln.startswith(("ifs ", "disk "))], inputs
+    assert "file sdv-drill.tar %s" % hashlib.sha256(b"a drill tar stand-in").hexdigest() in inputs
+    assert (state / "uploaded").exists()
+
+
 # b. METAL_FILES: the instance's side
 
 @needs_bash
@@ -1729,9 +2025,9 @@ def _env_of(d):
     ("HARNESS=run-vss-setup.sh IMAGE=ifs-nope.bin", None, "image 'ifs-nope.bin' was not uploaded in this session"),
     ("HARNESS=run-vss-other.sh IMAGE=ifs-vss.bin", None, "is not one the harness phase runs"),
     # 2026-10-17: VSS_HOST=, a vss harness's bare-metal AWS host mode (a1-metal or c7g-metal)
-    (_SETUP + " VSS_HOST=orin", None, "VSS_HOST=orin is not a bare-metal AWS host: a1-metal or c7g-metal"),
-    (_SETUP + " VSS_HOST=c7g.metal", None, "VSS_HOST=c7g.metal is not a bare-metal AWS host: a1-metal or c7g-metal"),
-    (_SUITE + " VSS_HOST=C7G-METAL", None, "VSS_HOST=C7G-METAL is not a bare-metal AWS host: a1-metal or c7g-metal"),
+    (_SETUP + " VSS_HOST=orin", None, "VSS_HOST=orin is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
+    (_SETUP + " VSS_HOST=c7g.metal", None, "VSS_HOST=c7g.metal is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
+    (_SUITE + " VSS_HOST=C7G-METAL", None, "VSS_HOST=C7G-METAL is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
     (_SETUP + " VSS_HOST=", None, "LADDER_ENV word 'VSS_HOST=' has no value"),
     (_SETUP + " VSS_HOST=c7g-metal VSS_HOST=c7g-metal", None, "LADDER_ENV names VSS_HOST twice"),
     ("HARNESS=run-bell.sh IMAGE=ifs-bell.bin VSS_HOST=c7g-metal", None, "run-bell.sh takes no VSS_HOST word (only the vss harnesses do)"),
@@ -1957,7 +2253,7 @@ _SUITE_PLAN = "HARNESS=run-vss-suite.sh IMAGE=ifs-vss.bin PLAN=%s"
     ("setup-failed", _SUITE_PLAN, None, "run-vss-suite.sh needs a finished run-vss-setup.sh"),
     ("another-vss-host", _SUITE_PLAN + " VSS_HOST=c7g-metal", None,
      "run-vss-suite.sh needs the VSS_HOST run-vss-setup.sh ran with (a1-metal), not VSS_HOST=c7g-metal"),
-    ("a-host-that-is-not-bare-metal", _SUITE_PLAN + " VSS_HOST=orin", None, "VSS_HOST=orin is not a bare-metal AWS host"),
+    ("a-host-that-is-not-bare-metal", _SUITE_PLAN + " VSS_HOST=orin", None, "VSS_HOST=orin is not an AWS host role"),
     ("another-uploaded-image", _SUITE_PLAN.replace("IMAGE=ifs-vss.bin", "IMAGE=ifs-bell.bin"), None,
      "run-vss-suite.sh boots the session's METAL_IFS, ifs-vss.bin, not ifs-bell.bin"),
     ("suite-already-run", _SUITE_PLAN, None, "exists: one vss-suite run per session"),
@@ -3740,8 +4036,8 @@ def _drill_w(tmp_path, harness_body=_STUB_VSS, drill=True, **kw):
     (_DRILL + " IMG_B=ifs-vss.bin", None, "run-ota-drill.sh takes no IMG_B word (it boots no image)"),
     (_DRILL + " IMG_UA=ifs-bell.bin", None, "run-ota-drill.sh takes no IMG_UA word (it boots no image)"),
     (_DRILL + " IMG_S=ifs-vss.bin", None, "the harness phase passes only IMG_B, IMG_R, IMG_UA and IMG_UB"),
-    (_DRILL + " VSS_HOST=orin", None, "VSS_HOST=orin is not a bare-metal AWS host: a1-metal or c7g-metal"),
-    (_DRILL + " VSS_HOST=c7g.metal", None, "VSS_HOST=c7g.metal is not a bare-metal AWS host: a1-metal or c7g-metal"),
+    (_DRILL + " VSS_HOST=orin", None, "VSS_HOST=orin is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
+    (_DRILL + " VSS_HOST=c7g.metal", None, "VSS_HOST=c7g.metal is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
     (_DRILL + " VSS_HOST=c7g-metal VSS_HOST=c7g-metal", None, "LADDER_ENV names VSS_HOST twice"),
     (_DRILL + " SHM=1", None, "is not one the harness phase reads"),
     (_DRILL + " " + _DRILL, None, "LADDER_ENV names HARNESS twice"),
@@ -4566,7 +4862,7 @@ def _c7g_setup_done(w):
     (_AW_SETUP.replace("c7g-metal", "a1-metal"), None, "run-aw-setup.sh takes VSS_HOST=c7g-metal only (given: a1-metal)"),
     (_AW_SUITE.replace("c7g-metal", "a1-metal"), None, "run-aw-suite.sh takes VSS_HOST=c7g-metal only (given: a1-metal)"),
     ("HARNESS=run-aw-suite.sh IMAGE=ifs-vss.bin PLAN=b2", None, "run-aw-suite.sh takes VSS_HOST=c7g-metal only (given: none)"),
-    (_AW_SETUP.replace("c7g-metal", "orin"), None, "VSS_HOST=orin is not a bare-metal AWS host: a1-metal or c7g-metal"),
+    (_AW_SETUP.replace("c7g-metal", "orin"), None, "VSS_HOST=orin is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
     (_AW_SETUP, "4", "run-aw-setup.sh takes no K"),
     (_AW_SUITE, "12", "run-aw-suite.sh takes no K"),
     (_AW_SETUP + " IMG_B=ifs-vss.bin", None, "run-aw-setup.sh takes no IMG_B word (its image is IMAGE=)"),
@@ -4578,7 +4874,7 @@ def _c7g_setup_done(w):
     (_AW_SETUP + " " + _AW_SETUP, None, "LADDER_ENV names HARNESS twice"),
     (_AW_SUITE.replace("PLAN=a1", "PLAN="), None, "LADDER_ENV word 'PLAN=' has no value"),
     (_AW_SETUP.replace("c7g-metal", "c7g.metal"), None,
-     "VSS_HOST=c7g.metal is not a bare-metal AWS host: a1-metal or c7g-metal"),
+     "VSS_HOST=c7g.metal is not an AWS host role: a1-metal, c7g-metal or c7g-vm"),
     (_AW_SUITE + " IMG_UA=ifs-bell.bin", None, "run-aw-suite.sh takes no IMG_UA word (its image is IMAGE=)"),
     (_AW_SETUP + " SHM=1", None, "is not one the harness phase reads"),
 ])
@@ -4690,7 +4986,7 @@ _AW_G1_P6A = _AW_G1.replace("PLAN=rehearsal", "PLAN=p6a")
     (_AW_G1.replace("PLAN=rehearsal", "PLAN=P6A"), _G1_PLANS),
     (_AW_G1.replace("PLAN=rehearsal", "PLAN=p6a-x"), _G1_PLANS),
     (_AW_G1.replace("c7g-metal", "a1-metal"), "run-aw-g1.sh takes VSS_HOST=c7g-metal only (given: a1-metal)"),
-    (_AW_G1.replace("VSS_HOST=c7g-metal", "VSS_HOST=orin"), "VSS_HOST=orin is not a bare-metal AWS host"),
+    (_AW_G1.replace("VSS_HOST=c7g-metal", "VSS_HOST=orin"), "VSS_HOST=orin is not an AWS host role"),
     (_AW_G1_P6A.replace("c7g-metal", "a1-metal"), "run-aw-g1.sh takes VSS_HOST=c7g-metal only (given: a1-metal)"),
     (_AW_G1_P6A + " G1_FORM=B", "LADDER_ENV word 'G1_FORM=B' is not one the harness phase reads"),
     (_AW_G1_P6A + " G1_CONT_CORES=0-3", "LADDER_ENV word 'G1_CONT_CORES=0-3' is not one the harness phase reads"),
@@ -5173,3 +5469,332 @@ def test_no_vss_harness_starts_while_aw_suite_still_runs(tmp_path, then):
     assert r.returncode != 0 and "%s is refused while aw-suite still runs" % h in out, out
     assert not (w / "rec" / h[len("run-"):-len(".sh")]).exists() and h not in marker, marker
     assert _wait_for(w / "rec" / "aw-suite" / "done")
+
+
+# --------------------------------------------------------------------------
+# The cloud gate's session on the instance side. inputs.env's GUEST=none (setup and the
+# harness phase alone), setup without a guest, run-gate-setup.sh into rec/gate-setup, the drill's GATE and RECORDING
+# words, capture's gate.json and gate-setup stem, and the driver's wait-run allowlist. Documentation values only.
+
+def _gate_inputs(w, **over):
+    v = {"REMOTE_LADDER_SHA256": "c" * 64, "CAPTURE_SHA256": "d" * 64, "REPO_COMMIT": "e" * 40}
+    v.update(over)
+    _write(w / "inputs.env", "GUEST=none\nREMOTE_LADDER_SHA256=%s\nCAPTURE_SHA256=%s\nREPO_COMMIT=%s"
+           % (v["REMOTE_LADDER_SHA256"], v["CAPTURE_SHA256"], v["REPO_COMMIT"]))
+
+
+@needs_bash
+@pytest.mark.parametrize("phase", ["launch", "launch-live", "launch-stamp", "metal", "someip"])   # launch-svc: g5g's checks first
+def test_a_phase_that_needs_a_guest_refuses_a_guest_none_session(tmp_path, phase):
+    _gate_inputs(tmp_path)
+    (tmp_path / "rec").mkdir()   # launch-svc reads rec/ before inputs.env
+    r = _remote(tmp_path, phase)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "boots no guest (inputs.env GUEST=none" in out and phase in out, out
+
+
+@needs_bash
+@pytest.mark.parametrize("extra", ["IFS_NAME=ifs-vss.bin\n", "DISK_SHA256=%s\n" % ("b" * 64), "IFS_EXTRA=x.bin:%s\n" % ("f" * 64)])
+def test_a_guest_none_inputs_file_with_an_images_line_is_malformed(tmp_path, extra):
+    _gate_inputs(tmp_path)
+    with open(tmp_path / "inputs.env", "a", encoding="utf-8", newline="\n") as f:
+        f.write(extra)
+    r = _remote(tmp_path, "setup")
+    assert r.returncode != 0 and "inputs.env is malformed" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+def _gate_setup_run(tmp_path, qemu_pkg=None):
+    """remote-ladder.sh setup on a cloud gate session's W (GUEST=none, no image, no disk): no kvm group, and stubs of ip and
+    sudo that fail, so any guest step would stop it."""
+    def sha(b):
+        return hashlib.sha256(b).hexdigest()
+    w = tmp_path / "w"
+    w.mkdir()
+    with tarfile.open(str(w / "repo.tar"), "w") as t:
+        _write(tmp_path / "x" / "README.md", "stand-in")
+        t.add(str(tmp_path / "x" / "README.md"), arcname="orin-native/gpu-concurrency/README.md")
+    shutil.copy(REMOTE, str(w / "remote-ladder.sh"))
+    shutil.copy(CAPTURE, str(w / "capture.py"))
+    _gate_inputs(w, REMOTE_LADDER_SHA256=sha((w / "remote-ladder.sh").read_bytes()),
+                 CAPTURE_SHA256=sha((w / "capture.py").read_bytes()))
+    (w / "in").mkdir()
+    (w / "in" / "sdv-drill.tar").write_bytes(b"drill")
+    (w / "in" / "bundle.json").write_bytes(b'{"format": 1}\n')
+    with open(w / "inputs.env", "a", encoding="utf-8", newline="\n") as f:
+        f.write("\nFILES=bundle.json:%s sdv-drill.tar:%s\n" % (sha(b'{"format": 1}\n'), sha(b"drill")))
+    stub = _stubs(tmp_path / "bin", {"id": 'echo "ubuntu adm"', "ip": 'echo "ip $*" >> "%s"; exit 1' % _posix(tmp_path / "guest.log"),
+                                     "sudo": 'echo "sudo $*" >> "%s"; exit 1' % _posix(tmp_path / "guest.log")})
+    env = dict(os.environ, W=_posix(w), REHEARSAL="1", PATH=_path_with(stub))
+    if qemu_pkg:
+        env["METAL_QEMU_PKG"] = qemu_pkg
+    r = subprocess.run([BASH, REMOTE, "setup"], capture_output=True, text=True, timeout=120, env=env)
+    return w, r
+
+
+@needs_bash
+def test_setup_on_a_guest_none_session_checks_the_tooling_and_the_files_and_runs_no_guest_step(tmp_path):
+    w, r = _gate_setup_run(tmp_path)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "artefacts verified: no guest (GUEST=none); files in/: bundle.json sdv-drill.tar" in out, out
+    assert "setup done (no guest, GUEST=none)" in out, out
+    assert not (tmp_path / "guest.log").exists(), "no bridge, no debugfs, no KVM counter, no sudo"
+    assert (w / "drill-in" / "sdv-drill.tar").exists() and (w / "rec" / "tooling" / "bundle.json").exists()
+    assert not (w / "img").exists()
+
+
+@needs_bash
+def test_setup_on_a_guest_none_session_refuses_a_qemu_package_before_the_record(tmp_path):
+    w, r = _gate_setup_run(tmp_path, qemu_pkg="1:8.2.2+ds-0ubuntu1.4")
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "METAL_QEMU_PKG is set, but this session's host boots no guest" in out, out
+    assert not (w / "rec").exists()
+
+
+_GATE_STUB = _STUB_VSS.replace('"DRILL_IN=${DRILL_IN-<unset>}"', '"DRILL_IN=${DRILL_IN-<unset>}" "GATE=${GATE-<unset>}" '
+                               '"RECORDING=${RECORDING-<unset>}"')
+
+
+def _gate_w(tmp_path):
+    """W as setup and quiesce leave it on a cloud gate session: GUEST=none, no image, the two gate harnesses' stubs, the
+    tarball's drill.py and release.py's files."""
+    w, stub = _vss_w(tmp_path, harness_body=_GATE_STUB)
+    _gate_inputs(w)
+    g = w / "repo" / "orin-native" / "gpu-concurrency"
+    for h in ("run-gate-setup.sh", "run-ota-drill.sh"):
+        _write(g / h, _GATE_STUB, newline=False)
+    for f in ("sdv/drill/drill.py", "sdv/ota/release.py", "sdv/ota/release.schema.json", "sdv/ota/ota_manifest.py"):
+        _write(w / "repo" / f, "# stand-in")
+    return w, stub
+
+
+_GS = "HARNESS=run-gate-setup.sh VSS_HOST=c7g-vm"
+_GD = "HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm GATE=1 RECORDING=20261210-hazard-v2-1"
+
+
+@needs_bash
+@needs_proc_interrupts
+def test_the_gate_setup_then_the_gate_drill_run_detached_with_their_words_on_a_guest_none_session(tmp_path):
+    w, stub = _gate_w(tmp_path)
+    r = _vss_phase(w, stub, "harness", _GS, STUB_STATUS_LINE="status=DONE")
+    d = w / "rec" / "gate-setup"
+    assert r.returncode == 0 and _wait_for(d / "done"), r.stdout + r.stderr
+    env = _env_of(d)
+    assert (env["VSS_HOST"], env["IFS_BIN"], env["GATE"], env["RECORDING"]) == ("c7g-vm", "none", "<unset>", "<unset>"), env
+    assert (w / "vss-host").read_text().strip() == "c7g-vm"
+    r = _vss_phase(w, stub, "harness", _GD, STUB_STATUS_LINE="status=DONE")
+    d = w / "rec" / "ota-drill"
+    assert r.returncode == 0 and _wait_for(d / "done"), r.stdout + r.stderr
+    env = _env_of(d)
+    assert (env["VSS_HOST"], env["GATE"], env["RECORDING"]) == ("c7g-vm", "1", "20261210-hazard-v2-1"), env
+    assert env["DRILL_IN"] == str(w / "drill-in")
+    log = (stub / "setsid.log").read_text()
+    assert re.search(r"_detached gate-setup run-gate-setup\.sh$", log, re.M), log
+
+
+@needs_bash
+@pytest.mark.parametrize("words,msg", [
+    ("HARNESS=run-vss-setup.sh IMAGE=ifs-vss.bin VSS_HOST=c7g-vm", "this session's host boots no guest (GUEST=none): its harnesses are"),
+    ("HARNESS=run-vss-setup.sh IMAGE=ifs-vss.bin", "this session's host boots no guest (GUEST=none): its harnesses are"),
+    ("HARNESS=run-gate-setup.sh", "needs VSS_HOST=c7g-vm"),
+    ("HARNESS=run-gate-setup.sh VSS_HOST=c7g-metal", "VSS_HOST=c7g-metal on a session whose host boots no guest"),
+    (_GS + " IMAGE=ifs-vss.bin", "run-gate-setup.sh takes no IMAGE word: it boots no image"),
+    (_GS + " GATE=1", "run-gate-setup.sh takes no GATE or RECORDING word"),
+    ("HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm", "needs GATE=1 and RECORDING=<name>"),
+    ("HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm GATE=1", "GATE=1 needs RECORDING=<the bundle's extra recording>"),
+    (_GD.replace("GATE=1", "GATE=2"), "GATE=2: the gate's word is GATE=1"),
+    (_GD.replace("hazard-v2-1", "hazard v2"), "is not one the harness phase reads"),
+    (_GD + " GATE=1", "LADDER_ENV names GATE twice"),
+    ("HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm GATE=1 RECORDING=../x", "RECORDING=../x is not a recording's name"),
+])
+def test_the_harness_phase_holds_a_guest_none_session_to_the_gates_words_before_making_anything(tmp_path, words, msg):
+    w, stub = _gate_w(tmp_path)
+    r = _vss_phase(w, stub, "harness", words)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and msg in out, out
+    assert sorted(os.listdir(str(w / "rec"))) == ["quiesce.txt"] and not (w / "vss-session").exists(), out
+
+
+@needs_bash
+@pytest.mark.parametrize("words,msg", [
+    ("HARNESS=run-gate-setup.sh VSS_HOST=c7g-vm", "run-gate-setup.sh is the cloud gate's: it needs a GUEST=none session"),
+    ("HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm GATE=1 RECORDING=x", "VSS_HOST=c7g-vm on a session that uploaded a guest image"),
+    ("HARNESS=run-ota-drill.sh GATE=1 RECORDING=x", "GATE=1 is refused on a1-metal"),
+    ("HARNESS=run-ota-drill.sh VSS_HOST=c7g-metal RECORDING=x", "RECORDING= is the gate's word: it needs GATE=1"),
+    ("HARNESS=run-vss-suite.sh IMAGE=ifs-vss.bin PLAN=v1 GATE=1", "run-vss-suite.sh takes no GATE or RECORDING word"),
+])
+def test_a_metal_session_refuses_the_gates_setup_and_the_gates_words_where_they_do_not_belong(tmp_path, words, msg):
+    w, stub = _drill_w(tmp_path)
+    _write(w / "repo" / "orin-native" / "gpu-concurrency" / "run-gate-setup.sh", _STUB_VSS, newline=False)
+    _setup_done(w)
+    r = _vss_phase(w, stub, "harness", words)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and msg in out, out
+    assert not (w / "vss-session").exists()
+
+
+@needs_bash
+@pytest.mark.parametrize("setup", [None, dict(lines=["status=FAILED at=load"], done=True), "vss-setup"],
+                         ids=["no-setup", "failed", "a-vss-setup-only"])
+def test_the_gate_drill_needs_a_finished_gate_setup(tmp_path, setup):
+    w, stub = _gate_w(tmp_path)
+    if setup == "vss-setup":
+        _setup_done(w)
+    elif setup is not None:
+        _laid(w, stem="gate-setup", **setup)
+    r = _vss_phase(w, stub, "harness", _GD)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "run-ota-drill.sh needs a finished run-gate-setup.sh: %s/rec/gate-setup" % w in out, out
+    assert not (w / "rec" / "ota-drill").exists()
+
+
+@needs_bash
+@pytest.mark.parametrize("missing", ["release.py", "release.schema.json", "ota_manifest.py"])
+def test_the_gate_drill_needs_release_pys_files_in_the_tarball(tmp_path, missing):
+    w, stub = _gate_w(tmp_path)
+    _laid(w, stem="gate-setup", lines=["status=DONE"], done=True)
+    (w / "vss-host").write_text("c7g-vm\n")
+    (w / "repo" / "sdv" / "ota" / missing).unlink()
+    r = _vss_phase(w, stub, "harness", _GD)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "the repo tarball lacks sdv/ota/%s" % missing in out, out
+
+
+def test_the_instance_copy_holds_what_drill_py_gate_reads():
+    """The vss form of the repo tarball (scripts/aws/README.md's git archive line) carries sdv/, so sdv/ota/release.py,
+    release.schema.json, ota_manifest.py and sdv/drill/drill-images.json, which drill.py gate and the drill read; the drill
+    harness's preflight and the harness phase check the three of sdv/ota by name. What it reads is the README's pathspec,
+    not a built tarball: a tarball built with another pathspec is caught on the instance (the harness phase, the drill's
+    preflight) and by a check of the tarball's file list."""
+    text = " ".join(open(os.path.join(AWSDIR, "README.md"), encoding="utf-8").read().split())
+    m = re.search(r"`git archive <commit> -- ([^`]+)`", text)
+    assert m is not None, "the README's vss form"
+    specs = m.group(1).split()
+    need = ["sdv/ota/release.py", "sdv/ota/release.schema.json", "sdv/ota/ota_manifest.py", "sdv/drill/drill-images.json",
+            "orin-native/gpu-concurrency/run-gate-setup.sh"]
+    for f in need:
+        assert os.path.isfile(os.path.join(REPO, f)), f
+        assert any(f == s or f.startswith(s.rstrip("/") + "/") for s in specs), (f, specs)
+    drill = open(os.path.join(REPO, "orin-native", "gpu-concurrency", "run-ota-drill.sh"), encoding="utf-8").read()
+    assert "GATE_FILES=(release.py release.schema.json ota_manifest.py)" in drill
+    assert "release.py release.schema.json ota_manifest.py" in open(REMOTE, encoding="utf-8").read()
+
+
+def _capture_consts():
+    """capture.py's RESULT_FILE and VSS_WHITELIST's literal part, read from its source (capture.py runs on import). The
+    whitelist's computed tail is vss-suite's step-3 run files alone."""
+    import ast
+    tree = ast.parse(open(CAPTURE, encoding="utf-8").read())
+    got = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+            if name == "VSS_WHITELIST" and isinstance(value, ast.BinOp):
+                assert "vss-suite/raw/runs/" in ast.unparse(value.right), ast.unparse(value.right)
+                value = value.left
+            if name in ("VSS_WHITELIST", "RESULT_FILE"):
+                got[name] = ast.literal_eval(value)
+    return got
+
+
+def test_capture_takes_gate_json_and_the_gate_setups_files_and_nothing_wider():
+    c = _capture_consts()
+    wl = c["VSS_WHITELIST"]
+    assert "ota-drill/raw/gate.json" in wl
+    gs = sorted(p for p in wl if p.startswith("gate-setup/"))
+    assert gs == sorted(["gate-setup/host-before.txt", "gate-setup/host-after.txt", "gate-setup/run.log", "gate-setup/status",
+                         "gate-setup/raw/setup.json", "gate-setup/raw/docker-facts.txt", "gate-setup/raw/apt.log",
+                         "gate-setup/raw/venv.txt"]), gs
+    assert not [p for p in wl if p.startswith(("ota-drill/", "gate-setup/")) and p.rsplit("/", 1)[1].startswith("*")], wl
+    assert not [p for p in wl if p.startswith("*") and p not in ("*",)], "no stem-wide pattern"
+    assert c["RESULT_FILE"]["gate-setup"] == "setup.json"
+    src = open(CAPTURE, encoding="utf-8").read()
+    stem = re.search(r'^VSS_STEM = re\.compile\(r"(.*)"\)$', src, re.M).group(1)
+    assert re.match(stem, "gate-setup") and not re.match(stem, "gate-setupx") and not re.match(stem, "gate")
+
+
+@needs_bash
+def test_capture_publishes_a_gate_sessions_two_stems_by_their_whitelists(tmp_path):
+    rec = _small_vss(tmp_path, {"vss-setup": {}})
+    shutil.rmtree(str(rec / "vss-setup"))
+    d = _drill_stem(rec)
+    _write(d / "raw" / "gate.json", json.dumps({"gate": "sdv-ota-gate/1", "record": "ota-gate-eeeeeeeeeeee",
+                                                 "run_id": "20261211T000000Z-c7g-vm", "image_id": "sha256:" + "2a" * 32,
+                                                 "verdict": "PASS"}), newline=False)
+    _write(d / "raw" / "gate-other.json", "{}", newline=False)
+    g = rec / "gate-setup"
+    _write(g / "host-before.txt", _QUIESCE_REC + "2026-10-20T04:00:00Z")
+    _write(g / "run.log", "[04:00:01] step 2/7 docker: start")
+    _write(g / "status", "status=DONE")
+    _write(g / "detach.log", "the runner's")
+    _write(g / "host-after.txt", "2026-10-20T04:30:00Z")
+    _write(g / "raw" / "setup.json", json.dumps({"harness": "run-gate-setup.sh", "status": "DONE", "host_mode": "c7g-vm"}),
+           newline=False)
+    _write(g / "raw" / "docker-facts.txt", "Server: Docker Engine")
+    _write(g / "raw" / "probes.json", "{}", newline=False)
+    (g / "done").touch()
+    pub = tmp_path / "pub"
+    r = _vss_capture(rec, pub)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    got = _published(pub)
+    assert "ota-drill/raw/gate.json" in got and "ota-drill/raw/gate-other.json" not in got, got
+    assert sorted(p for p in got if p.startswith("gate-setup/")) == sorted(
+        "gate-setup/" + n for n in ("host-before.txt", "host-after.txt", "run.log", "status", "raw/setup.json",
+                                    "raw/docker-facts.txt")), got
+    report = (pub / "capture.log").read_text(encoding="utf-8")
+    assert "gate-setup: DONE (status=DONE, with raw/setup.json)" in report, report
+
+
+@needs_bash
+@pytest.mark.parametrize("words,msg", [
+    (_DRILL_W + " VSS_HOST=c7g-vm", "wait-run on the cloud gate's host takes one word, HARNESS="),
+    (_DRILL_W + " " + _GATE_SETUP_W, "wait-run on the cloud gate's host takes one word, HARNESS="),
+    ("HARNESS=run-vss-setup.sh", "wait-run on the cloud gate's host takes one word, HARNESS="),
+    ("GATE=1", "wait-run on the cloud gate's host takes one word, HARNESS="),
+    (None, "wait-run on the cloud gate's host takes one word, HARNESS="),
+])
+def test_wait_run_on_a_cloud_gate_session_passes_one_harness_word_of_the_gates_and_nothing_else(rig, words, msg):
+    run, state, stub = rig
+    _armed(state)
+    (state / "type").write_text("c7g.large\n")
+    r, _ = run("run", "wait-run", **({"LADDER_ENV": words} if words else {}))
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and msg in out, out
+    assert not (stub / "ssh.log").exists(), "nothing reaches the instance"
+
+
+def _gate_setup_stem(rec, status, done):
+    """rec/gate-setup as a run-gate-setup.sh that stopped leaves it: no host-after.txt (the runner writes it only after a
+    harness that finished), its record when it wrote one."""
+    g = rec / "gate-setup"
+    _write(g / "host-before.txt", _QUIESCE_REC + "2026-10-20T04:00:00Z")
+    _write(g / "run.log", "[04:00:01] step 4/7 load: start")
+    _write(g / "detach.log", "[04:00:00] _detached: run-gate-setup.sh starts")
+    if status:
+        _write(g / "status", "\n".join(status))
+        _write(g / "raw" / "setup.json", json.dumps({"harness": "run-gate-setup.sh", "status": "FAILED",
+                                                      "host_mode": "c7g-vm"}), newline=False)
+    if done:
+        (g / "done").touch()
+    return g
+
+
+@needs_bash
+@pytest.mark.parametrize("done", [True, False], ids=["done", "no-done"])
+def test_the_capture_phase_reads_gate_setup_as_a_vss_stem(tmp_path, done):
+    """On a GUEST=none session whose only stem is gate-setup: a FAILED one with done and no host-after.txt is packed and
+    marked FAILED (its diagnostics leave with the record before the instance goes); one with no done holds the capture
+    back until wait-run's give-up point, as any vss stem does."""
+    w, stub = _capture_w(tmp_path)
+    _gate_inputs(w)
+    _gate_setup_stem(w / "rec", ("status=FAILED at=load", "status=FAILED rc=1") if done else (), done)
+    r = _gate(w, stub)
+    out = r.stdout + r.stderr
+    if done:
+        assert r.returncode == 0 and "captured" in out, out
+        assert "gate-setup: FAILED" in (w / "capture.log").read_text(encoding="utf-8")
+        assert (w / "pub" / "gate-setup" / "raw" / "setup.json").exists() and (w / "pub.tgz").exists()
+    else:
+        assert r.returncode != 0 and "gate-setup has no done" in out, out
+        assert not (w / "pub.tgz").exists() and not (w / "capture.log").exists(), "refused before capture.py ran"

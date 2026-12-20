@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cockpit app: a screen of the VHAL's values and the Orin's status, and a settings screen that writes the cockpit
+     table's settable rows. It asks only for the car permissions its reads and writes need (tests/test_sdv_aaos_app.py
+     holds the list), none for the network, and requires no hardware feature. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- R2, the speed -->
+    <uses-permission android:name="android.car.permission.CAR_SPEED" />
+    <!-- R4 and R5, the gear -->
+    <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />
+    <!-- R6, the hazard light: expected to be a system permission; held by the priv-app allowlist if so -->
+    <uses-permission android:name="android.car.permission.CAR_EXTERIOR_LIGHTS" />
+    <!-- the display units -->
+    <uses-permission android:name="android.car.permission.READ_CAR_DISPLAY_UNITS" />
+    <!-- HVAC_TEMPERATURE_SET and HVAC_TEMPERATURE_DISPLAY_UNITS, read and written: expected to be a system
+         permission; held by the priv-app allowlist if so -->
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+    <!-- writing every display unit but the temperature's: both, from memory of the platform's property table (not read
+         on an image); expected to be system permissions, held by the priv-app allowlist if so -->
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_DISPLAY_UNITS" />
+    <uses-permission android:name="android.car.permission.CAR_VENDOR_EXTENSION" />
+    <!-- held for later versions: a privileged permission reaches an update only if the version in the image asked for it -->
+    <uses-permission android:name="android.car.permission.CAR_MILEAGE" />
+    <uses-permission android:name="android.car.permission.CAR_TIRES" />
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_DOORS" />
+    <uses-permission android:name="android.car.permission.CAR_DRIVING_STATE" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <uses-library android:name="android.car" android:required="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- shown while the car moves: the screen shows values; its one button opens the settings screen -->
+            <meta-data android:name="distractionOptimized" android:value="true" />
+        </activity>
+
+        <!-- the settings screen, opened from the main screen only: not distraction optimised, so CarService is expected
+             to keep it closed while the car moves (not read on an image) -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false" />
+
+        <!-- the Orin's status (sdv/aaos/app_status.py): an explicit broadcast to this component only, so no intent
+             filter; not exported, so only the app's own uid, the system or root (the Orin's root adb) reaches it -->
+        <receiver
+            android:name=".StatusReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

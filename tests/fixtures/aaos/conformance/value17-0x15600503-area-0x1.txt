@@ -1,0 +1,1 @@
+HalPropValue{Property ID: HVAC_TEMPERATURE_SET(0x15600503), Area ID: ROW_1_LEFT(0x1), ElapsedRealtimeNanos: 0, SystemStatus: AVAILABLE(0x0), VendorStatus: 0, Value: 18.5 CELSIUS}

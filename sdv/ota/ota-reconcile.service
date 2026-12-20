@@ -1,0 +1,47 @@
+# ota-reconcile.service -- ota-lite's reconcile at boot (sdv/ota).
+#
+# The app container runs with --restart no, so after a reboot none runs. This unit runs `ota_lite.py reconcile` once
+# per boot, after Docker: it reads ota-lite's journal and starts the recorded current image, or the rollback target
+# when that one fails its health check, never pulling. It runs reconcile only: no spool is read and no record is
+# processed (the transient unit ota-lite does that, started by hand, and reconciles again at its start).
+# It never starts the stack: the databroker is started by hand after boot, so reconcile first waits for it
+# (--wait-databroker, the installer's bound) and, when it does not answer in time, ends deferred, touching nothing.
+# Past --valid-until (the day's end) it ends expired, touching nothing; it takes ota-lite's reconcile lock, so it
+# never runs beside another reconcile.
+#
+# Type=exec, not oneshot: the boot (multi-user.target, the desktop) is not held while it waits. RuntimeMaxSec bounds
+# it (the wait, two health checks and Docker's calls; design values). No Restart=: one attempt per boot. Read the
+# result after it exits: `systemctl show -p ActiveState,Result,ExecMainStatus` (inactive, success, 0; a deferred,
+# expired or busy exit 1 reads failed).
+#
+# Docker: Requisite=, not Requires=, so the unit never starts Docker itself (a board where Docker is not started
+# keeps it so). Where docker.service does not start in the boot's own transaction the unit fails, and reconcile waits
+# for `unit start` by hand. The may-run gate does not apply at boot (/run holds no ota-armed marker and
+# the databroker may not answer the speed); only an `ota` manifest's measurement marker stops a reconcile.
+# Placement: install-reconcile.sh writes the drop-in ota-reconcile.service.d/cpus.conf with AllowedCPUs= the --cpuset it
+# requires on the orin, so ota-lite, its health check and the app container all run on that list.
+#
+# Installed and removed by install-reconcile.sh beside this file, which writes /etc/sdv-local/ota-reconcile.env:
+#   OTA_PYTHON          the Python ota-lite runs under (the venv with kuksa-client)
+#   OTA_LITE            the absolute path of ota_lite.py
+#   OTA_RECONCILE_ARGS  reconcile's arguments, words without white space (run's, without --once, with
+#                       --wait-databroker and --valid-until)
+# Installing it on a board is a board deployment, by its own approval, for a board day and removed at its end.
+#
+# Does not demonstrate: that a board reboots into a running app with no one at it (the stack is started by hand; the
+# unit waits for it), that it starts at boot on a board, or any timing.
+
+[Unit]
+Description=ota-lite's reconcile of the app container after a reboot (sdv/ota)
+After=docker.service
+Requisite=docker.service
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/sdv-local/ota-reconcile.env
+ExecStart=/usr/bin/env ${OTA_PYTHON} -B ${OTA_LITE} reconcile $OTA_RECONCILE_ARGS
+NoNewPrivileges=yes
+RuntimeMaxSec=1200
+
+[Install]
+WantedBy=multi-user.target

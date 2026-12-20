@@ -1,21 +1,23 @@
-"""ota_manifest.py -- the per-host manifest's loader for the updater ota-lite (sdv/ota; SDV Phase 6 WP1).
+"""ota_manifest.py -- the per-host manifest's loader for the updater ota-lite (sdv/ota).
 
 Standard library only, so the updater runs on a host's Python with no package beyond
 the health check's kuksa-client.
 
-WHAT IT CHECKS (spec section 2.5, section 3 item 2; manifest-classes.md sections 3, 4 and 9)
+WHAT IT CHECKS
   load(path, host_role, arch) refuses, before anything else, a manifest whose real path lies inside the repo (the
   manifest never enters the repo), then a file over MAX_BYTES, one that is not UTF-8 JSON, or that holds a duplicate
   key (the spool's rule: a parser that keeps the last duplicate would let a second value past a reader's eye). Then:
-    schema   manifest.schema.json beside this file: manifest-classes section 9 with the spec's changes (the local-build
+    schema   manifest.schema.json beside this file: the design notes' manifest form with a few changes (the local-build
              pull carries store_id; the ecr ref names the placeholder <registry> and sdv-twin/<name>);
-    cross    the checks the schema cannot express (manifest-classes:73-76): (name, image_id) unique; an image_id never
+    cross    the checks the schema cannot express: (name, image_id) unique; an image_id never
              in both classes; every allowed_scenarios name defined; at most one replay_source; host_role and arch the
              given ones; every source.rtf min <= mean <= max. And the loader's own, each because the updater selects
              or builds by them: an image_id names one container entry only (a spool record selects by image_id
              alone); scenario names unique (the hand-off maps a name to one recording); an ecr ref's repository is
-             sdv-twin/<the entry's name> and its digest the entry's manifest_digest (spec 2.2); a path starting with
-             '~' starts with '~/' ('~user' would name another account's home).
+             sdv-twin/<the entry's name> and its digest the entry's manifest_digest; a path starting with
+             '~' starts with '~/' ('~user' would name another account's home); in the optional `ota` section
+             the release key and the test key never share a pin or a public key file, so the one pin under which
+             ota-lite allows test statements is never the release pin.
   Every finding names a place in the file and a rule, never a value from it.
 
 validate(schema, instance) is a draft 2020-12 validator for the keywords that schema uses ($ref to #/$defs, type,
@@ -38,7 +40,7 @@ from typing import Any, Dict, List, Mapping, Optional
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA_FILE = Path(__file__).resolve().with_name("manifest.schema.json")
 MAX_BYTES = 1 << 20                 # a design bound: 64 components and 64 scenarios fit in a small fraction of it
-ECR_REPO_PREFIX = "sdv-twin/"       # spec 2.2: a constant namespace with no names-file value in it
+ECR_REPO_PREFIX = "sdv-twin/"       # a constant namespace with no names-file value in it
 
 _DIGEST = re.compile(r"@(sha256:[0-9a-f]{64})\Z")
 
@@ -226,6 +228,11 @@ def _paths(m: Mapping[str, Any]) -> List[str]:
         out += [f["path"] for f in c.get("files", [])]
     for s in m["scenarios"]:
         out += [s["recording"]["path"], s["ownership"]["file"]]
+    ota = m.get("ota") or {}
+    out += [ota[k]["pub"] for k in ("release_key", "test_key") if k in ota]
+    if "path" in ota.get("statements", {}):
+        out.append(ota["statements"]["path"])
+    out += [v for k, v in sorted((m.get("pi5") or {}).items()) if k != "push_sha256"]   # push_sha256 is a digest, not a path
     return out
 
 
@@ -270,6 +277,17 @@ def cross_problems(m: Mapping[str, Any], host_role: str, arch: str) -> List[str]
             mt = _DIGEST.search(pull["ref"])
             if mt is None or mt.group(1) != pull["manifest_digest"]:
                 out.append("/components/%d/pull: manifest_digest is not the ref's digest" % i)
+    ota = m.get("ota") or {}
+    if "release_key" in ota and "test_key" in ota:
+        if ota["release_key"]["pin"] == ota["test_key"]["pin"]:
+            out.append("/ota: the release key and the test key carry one pin (a test statement would pass under the release pin)")
+        if ota["release_key"]["pub"] == ota["test_key"]["pub"]:
+            out.append("/ota: the release key and the test key name one public key file")
+    if "pi5" in m:
+        if "test_key" not in ota:
+            out.append("/pi5: no test key pinned (only a test statement carries the Pi 5's payload)")
+        if m["host_role"] != "orin":
+            out.append("/pi5: only the orin has adb to the Pi 5, and host_role is %s" % m["host_role"])
     if any(p.startswith("~") and not p.startswith("~/") for p in _paths(m)):
         out.append("a path starts with '~' but not with '~/' (another account's home)")
     return out

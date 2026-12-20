@@ -10,11 +10,14 @@ writer (sdv/connector/spool.py, standard library itself), whose bytes the drill'
     drill.py run      --manifest FILE --state DIR --record DIR --stack-run DIR --sim-python PY --ota-python PY
                       [--via spool|twin] [--cpuset LIST] [--registry-file F] [--docker-config D] [--home D]
                       [--spool-dir D] [--status-dir D] [--sudo PREFIX] [--docker PREFIX] [--step-timeout-s N]
+                      [--hazard-check]
     drill.py compare  --host ROLE=DIR [--host ROLE=DIR ...] --out DIR
+    drill.py gate     --result R --record NAME --run-id ID --image-id ID --out FILE
 
-EXIT STATUS  0: the run's own verdict is ok (compare: the sequences are equal). 1: it ran and the verdict is not ok
-  (compare: they differ). 2: a refusal: nothing started, or what started was undone. `manifest` ends with the status
-  of `ota_lite.py check` on what it wrote (2 when the drill refused before writing).
+EXIT STATUS  0: the run's own verdict is ok, and with --hazard-check the hazard verdict too (compare: the sequences are
+  equal; gate: a PASS written). 1: it ran and a verdict is not ok (compare: they differ; gate: a FAIL written). 2: a
+  refusal: nothing started, or what started was undone (gate: nothing written). `manifest` ends with the status of
+  `ota_lite.py check` on what it wrote (2 when the drill refused before writing).
 
 MANIFEST  One host's manifest (Phase 6 spec 2.5: manifest-classes section 9 with its changes) for the drill: the three
   versions of hard-brake-hazard (class app: v1 1.0.0, v2 1.1.0, v3 1.2.0, each allowed the drill's one scenario only),
@@ -26,7 +29,7 @@ MANIFEST  One host's manifest (Phase 6 spec 2.5: manifest-classes section 9 with
   --transport gives each app entry its pull: local-build its store ID; tar its own tar; ecr
   `<registry>/sdv-twin/hard-brake-hazard@<manifest digest>`, the placeholder and never a registry host (D7), the digest
   being the pin's ecr_manifest_digest where the pins file holds one (the registry's own, read back after `twinctl
-  push` and added by the orchestrator) and its store ID otherwise. --tar is the save of the three arm64 IDs
+  push` and added by the orchestrator) and its store ID otherwise. --tar is the save of the pinned arm64 IDs
   `build_drill.py save` writes (sdv-drill.tar): its index.json must list exactly the pins, each image proved there (a
   manifest, never an index; its config digest the pin's; every layer of its digest), and since the updater's tar
   transport takes a tar of one image (sdv/ota/ota_docker.py, tar_manifest_digest), it is split into one tar per version
@@ -37,6 +40,11 @@ MANIFEST  One host's manifest (Phase 6 spec 2.5: manifest-classes section 9 with
   own check is the judge of the manifest. --recording, the sigsim recording directory the stack staged from, is a
   cross-check: its sigsim.log must hash to the staged copy's sha256, and its manifest line must name the scenario and
   that sha256.
+  RELEASE (2.0.0): when the pins (arm64) or the store IDs (amd64) also hold hazard v2's release image, a fourth
+  app entry follows the three: app_version 2.0.0, allowed the same one scenario, pulled as they are (its own tar in
+  drill-tars/ with tar transport), and the --tar must then list the four. Without it the manifest is the three
+  versions' alone, as it was. `run`'s six steps never ask for 2.0.0: `run` takes a manifest of the three, or of the
+  three and 2.0.0, and runs the same six steps on either; --hazard-check needs the four.
 
 RUN  The six steps against a stack already up (`stack.py up --feed vcan --app external`, the caller's: never started or
   stopped here) and a manifest already checked. Refused before anything starts: a stack run that is not up by stack.py's
@@ -65,6 +73,24 @@ RUN  The six steps against a stack already up (`stack.py up --feed vcan --app ex
   the updater's log and state (root's, mode 0600) copied into the record through --sudo. It never logs in to a
   registry and never reads a names file or the registry file (whose path it passes to the unit).
 
+HAZARD CHECK (--hazard-check)  After the six, two more steps of the same kind (a spool record, the updater's
+  answer judged against its row): 7, image v1, expected 1.0.0, null, applied; 8, image 2.0.0 (the manifest's RELEASE
+  entry), expected 2.0.0, null, applied. Each applied step is held until the looped replay has played through once in
+  full after its answer (a start of the player that began after the hold began and exited 0), at most hold_bound_s: two
+  plays of the staged log (its candump stamps' span: the play in flight, then one whole one) and PLAYER_RESTART_S and
+  HOLD_MARGIN_S (a design value), a design bound and never a timing. Then two logs are read through --docker: the mock
+  provider's own (`docker logs -t sdv-stack-mock-provider`), its 'Feeding' lines for the hazard light whose dockerd
+  stamp is later than the last line it had when the step began (replaycheck's reading: each is a write the mock was
+  about to make, so every line in that span must be an INFO record, and a line with no stamp, an empty one too, is not;
+  step 7's span runs on to step 8's first read, so a line v1 wrote after step 7's read is v1's), and the app container's
+  (`docker logs sdv-ota-app`, the container the updater started for the step), its IsHazardRequested as its `decision`
+  records and heartbeats publish it, collapsed, every heartbeat naming the step's image. drill-result.json gains
+  `hazard`: {v1, v2, verdict, why}, verdict ok only when both steps applied, played through, their logs were read and
+  clean and every heartbeat was the step's, v1's light and requests held no True, and 2.0.0's light and requests each
+  went True and later False. Refused before anything starts, beside the run's refusals: a manifest without the 2.0.0
+  entry, a stack whose mock provider is not running, a staged log with no candump stamp. Steps 7 and 8 enter the run's
+  verdict as the six do; the light enters only `hazard`.
+
 THE STEPS (spec-2 section 2.2)                                   expected status after it         refusal step (log)
   1  image v1                                                    1.0.0, null, applied             none
   2  image v2                                                    1.1.0, null, applied             none
@@ -83,16 +109,29 @@ THE RECORD (--record)  drill-result.json (format 1): host_role, arch, transport,
   host path; the updater's log is the updater's own.
 
 COMPARE  Each --host directory's drill-result.json (its host_role ROLE's, its steps drill.py run's: steps 1 to k in
-  order, k at most six, or it is refused) into DIR/compare.json: the sequence of (asks, app_version, scenario, result,
-  refused_step) per step on every host, equal or the first difference with why (the hosts differ, a step missing on a
-  host, or a step with no answer: result null). Equal means 2.2's six steps, each answered, the same on every host:
-  records that lack the same step (runs refused or cut short alike), or whose same step got no answer, differ there.
-  Image IDs differ by architecture and never enter the key. Exit 0 only when equal. An existing compare.json in --out,
-  or an --out that exists and is not a directory, is refused (2).
+  order, k at most eight, or it is refused; the hazard check's steps 7 and 8 are never compared, so the six-step
+  records stay comparable) into DIR/compare.json: the sequence of (asks, app_version, scenario, result, refused_step) per step on
+  every host, equal or the first difference with why (the hosts differ, a step missing on a host, or a step with no
+  answer: result null). Equal means 2.2's six steps, each answered, the same on every host: records that lack the same
+  step (runs refused or cut short alike), or whose same step got no answer, differ there. Image IDs differ by
+  architecture and never enter the key. Exit 0 only when equal. An existing compare.json in --out, or an --out that
+  exists and is not a directory, is refused (2).
+
+GATE  The cloud gate's record (sdv-ota-gate/1, sdv/ota/release.schema.json's gate_record) from a run's drill-result.json
+  (--result: the file, or the record directory holding it): {gate, record, run_id, image_id, verdict}, PASS only when
+  the run's verdict is ok, its hazard verdict is ok with its v2 on the image_id --image-id names, its one step 8 is
+  `applied` with that image_id, and --image-id is the pins' 2.0.0 config digest (drill-images.json); FAIL otherwise,
+  each reason printed. It is checked with release.gate_record_problems (sdv/ota/release.py, loaded read-only) before it
+  is written, created new: an existing --out, an --out inside the repo, a missing --out directory, a result that is not
+  a drill record, an --image-id that is not a digest, a record name or run id outside the format, pins that cannot be
+  read, a release.py (or its schema, or ota_manifest.py) that cannot be loaded, or a write that fails are refused (2)
+  and nothing is written (a part-written --out is removed). The record says nothing a signer could not check again but
+  the verdict: the signer reads it, never re-runs it.
 
 Does not demonstrate: secure OTA; anything about the app beyond its own heartbeat (the updater's health check); that
 v2's change shows on the bus or in the twin; with --via twin, anything about the twin but that the connector wrote
-the record; any timing (waited_s is information only).
+the record; any timing (waited_s is information only, and the hold is a design bound); with --hazard-check, more than
+what two containers' own logs say (the mock's lines are writes it was about to make; the databroker is not asked).
 """
 from __future__ import annotations
 
@@ -100,6 +139,7 @@ import argparse
 import ast
 import datetime
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -117,7 +157,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 STACK_FILE = REPO / "sdv" / "stack" / "stack.py"
 IMAGES_FILE = REPO / "sdv" / "stack" / "images.json"
-OTA_LITE = REPO / "sdv" / "ota" / "ota_lite.py"
+OTA_DIR = REPO / "sdv" / "ota"
+OTA_LITE = OTA_DIR / "ota_lite.py"
 CONNECTOR_DIR = REPO / "sdv" / "connector"
 PINS_FILE = HERE / "drill-images.json"
 
@@ -129,6 +170,7 @@ import spool  # noqa: E402  -- the connector's spool writer: the drill's records
 APP = "hard-brake-hazard"
 BRIDGE = "vss-claim-bridge"
 VERSIONS = ("1.0.0", "1.1.0", "1.2.0")          # v1, v2 and v3 (v3 never publishes one: its entry says 1.2.0)
+RELEASE = "2.0.0"               # hazard v2's release image: pinned beside the three when built, never a step of the six
 ARCHES = ("amd64", "arm64")
 TRANSPORTS = ("local-build", "tar", "ecr")
 VIAS = ("spool", "twin")
@@ -178,6 +220,18 @@ EXPECTED: Dict[int, Tuple[Optional[str], Optional[str], str, Optional[str], bool
     3: ("1.1.0", None, "rolled-back", None, True), 4: ("1.1.0", None, "refused", "5", False),
     5: ("1.1.0", None, "refused", "4", False), 6: ("1.1.0", None, "refused", "8", False)}
 JUDGED = ("app_version", "scenario", "result", "refused_step", "rollback")
+# the hazard check's two steps after the six: (n, asks, what the record asks for, the hazard record's key)
+HAZARD_STEPS: Tuple[Tuple[int, str, str, str], ...] = (
+    (7, "image v1 (hazard check)", "1.0.0", "v1"), (8, "image 2.0.0 (hazard check)", RELEASE, "v2"))
+HAZARD_EXPECTED: Dict[int, Tuple[Optional[str], Optional[str], str, Optional[str], bool]] = {
+    7: ("1.0.0", None, "applied", None, False), 8: (RELEASE, None, "applied", None, False)}
+HOLD_MARGIN_S = 30.0            # a design value: the hold's room beyond two plays of the staged log
+MOCK_CONTAINER = "sdv-stack-mock-provider"
+# stack.py's reading of the light from the mock provider's own log, and replaycheck's of its stamps and INFO records
+FEEDING = re.compile(r"Feeding 'Vehicle\.Body\.Lights\.Hazard\.IsSignaling' with value (True|False)")
+INFO_RECORD = re.compile(r"^INFO:[\w.\-]+:")
+DOCKER_STAMPED = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z (.*)$")
+_CANDUMP_TS = re.compile(r"^\((\d+(?:\.\d+)?)\) ")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -413,12 +467,13 @@ class OciTar:
 
 
 def check_save(tar: OciTar, pins: Dict[str, Dict[str, str]], arch: str) -> Dict[str, Tuple[Dict[str, Any], Dict[str, Any], str]]:
-    """The save against the pins: index.json lists exactly the pins' IDs, each once and as an image manifest (never an
-    index); each image proved (image_of), its config digest the pin's, of `arch`, every layer present and of its digest.
-    Per version: (its index descriptor, its manifest, its config digest)."""
+    """The save against the pins: index.json lists exactly the pins' IDs (the three, or the four with 2.0.0 pinned),
+    each once and as an image manifest (never an index); each image proved (image_of), its config digest the pin's, of
+    `arch`, every layer present and of its digest. Per version: (its index descriptor, its manifest, its config digest)."""
     _idx, listed = tar.index()
     if sorted(str(d.get("digest")) for d in listed) != sorted(p["id"] for p in pins.values()):
-        raise DrillError("%s's index.json lists other images than the pins' three" % tar.path.name)
+        raise DrillError("%s's index.json lists other images than the pins' %s"
+                         % (tar.path.name, {3: "three", 4: "four"}.get(len(pins), str(len(pins)))))
     out: Dict[str, Tuple[Dict[str, Any], Dict[str, Any], str]] = {}
     for version, pin in pins.items():
         desc = next(d for d in listed if d.get("digest") == pin["id"])
@@ -450,9 +505,9 @@ def split_tar(out_dir: Path, version: str, arch: str) -> Path:
 
 
 def split_save(src: Path, pins: Dict[str, Dict[str, str]], arch: str, out_dir: Path) -> Dict[str, Tuple[Path, str]]:
-    """The three-image save as one tar per version in out_dir, each holding what `docker save <that ID>` holds: its
-    blobs, oci-layout, an index.json listing its one manifest (the save's own descriptor) and the legacy manifest.json's
-    entry for it. Per version: (the tar, its sha256). Nothing is written before the save is checked (check_save)."""
+    """The save of the pins (three images, or four) as one tar per version in out_dir, each holding what `docker save
+    <that ID>` holds: its blobs, oci-layout, an index.json listing its one manifest (the save's own descriptor) and the
+    legacy manifest.json's entry for it. Per version: (the tar, its sha256). Nothing is written before the save is checked (check_save)."""
     made: Dict[str, Tuple[Path, str]] = {}
     with OciTar(src) as tar:
         images = check_save(tar, pins, arch)
@@ -513,18 +568,19 @@ def _distinct(pairs: Dict[str, Dict[str, str]], what: str) -> None:
 
 
 def read_pins(path: Any) -> Dict[str, Dict[str, str]]:
-    """The arm64 pins of the three versions: drill-images.json's arm64.<version> {id, config_digest}, and its optional
-    ecr_manifest_digest (the digest the registry reports after `twinctl push`, which the orchestrator adds when it is
-    not the store's ID): the ecr pull's digest when it stands, the store ID otherwise. Every digest distinct, but a
-    version's ecr_manifest_digest may be its own ID."""
+    """The arm64 pins of the three versions, and of RELEASE (2.0.0) when the file holds it, in that order:
+    drill-images.json's arm64.<version> {id, config_digest}, and its optional ecr_manifest_digest (the digest the
+    registry reports after `twinctl push`, which the orchestrator adds when it is not the store's ID): the ecr pull's
+    digest when it stands, the store ID otherwise. Every digest distinct, but a version's ecr_manifest_digest may be its
+    own ID."""
     doc = read_json(path, "the pins file")
     arm = doc.get("arm64") if isinstance(doc, dict) else None
     if not isinstance(arm, dict):
         raise DrillError("the pins file has no arm64 pins")
-    out = {v: _pair(arm.get(v), "id", "the pins file's arm64 %s" % v) for v in VERSIONS}
+    out = {v: _pair(arm.get(v), "id", "the pins file's arm64 %s" % v) for v in VERSIONS + ((RELEASE,) if RELEASE in arm else ())}
     _distinct(out, "the pins file")
     extra = []
-    for v in VERSIONS:
+    for v in out:
         ecr = arm[v].get("ecr_manifest_digest")
         if ecr is None:
             continue
@@ -540,12 +596,13 @@ def read_pins(path: Any) -> Dict[str, Dict[str, str]]:
 
 
 def read_store_ids(path: Any) -> Tuple[Dict[str, Dict[str, str]], Dict[str, str]]:
-    """The PC's amd64 store IDs and config digests (build_drill.py build --arch amd64): the three versions and the
-    bridge."""
+    """The PC's amd64 store IDs and config digests (build_drill.py build --arch amd64): the three versions, RELEASE
+    (2.0.0) when the file holds it (a file written before it was built does not), and the bridge."""
     doc = read_json(path, "the store IDs file")
     if not isinstance(doc, dict) or doc.get("format") != 1 or doc.get("arch") != "amd64" or not isinstance(doc.get("images"), dict):
         raise DrillError("the store IDs file is not build_drill.py's amd64 file (format 1)")
-    apps = {v: _pair(doc["images"].get(v), "store_id", "the store IDs file's %s" % v) for v in VERSIONS}
+    versions = VERSIONS + ((RELEASE,) if RELEASE in doc["images"] else ())
+    apps = {v: _pair(doc["images"].get(v), "store_id", "the store IDs file's %s" % v) for v in versions}
     bridge = _pair(doc.get("bridge"), "store_id", "the store IDs file's bridge")
     _distinct(dict(apps, bridge=bridge), "the store IDs file")
     return apps, bridge
@@ -600,7 +657,7 @@ def build_manifest(host_role: str, arch: str, transport: str, apps: Dict[str, Di
                    scenario: Dict[str, Any], tars: Optional[Dict[str, Tuple[Path, str]]]) -> Dict[str, Any]:
     written = today()
     comps: List[Dict[str, Any]] = []
-    for v in VERSIONS:
+    for v in apps:                  # the three, then RELEASE when the pins or store IDs hold it
         pin = apps[v]
         if transport == "local-build":
             pull: Dict[str, Any] = {"via": "local-build", "store_id": pin["id"]}
@@ -653,8 +710,10 @@ def cmd_manifest(a: argparse.Namespace, runner: Runner) -> int:
             apps, bridge = read_store_ids(a.store_ids)
         if (a.transport == "tar") != (a.tar is not None):
             raise DrillError("--tar goes with --transport tar, and only with it")
+        if a.transport == "tar" and RELEASE in apps and os.path.lexists(str(split_tar(out.parent / TAR_DIR, RELEASE, a.arch))):
+            raise DrillError("a drill tar exists in --out's %s/: a session's tars are never overwritten" % TAR_DIR)
         if a.transport == "tar":
-            for v in VERSIONS:             # the manifest names the split tars by path: refused here, before any is written
+            for v in apps:                 # the manifest names the split tars by path: refused here, before any is written
                 schema_path(split_tar(out.parent / TAR_DIR, v, a.arch), "a drill tar")
         recording = abspath(a.recording) if a.recording is not None else None
         scenario = scenario_entry(stack_run, recording)
@@ -698,14 +757,17 @@ def app_versions(m: Dict[str, Any]) -> Dict[str, str]:
 
 def drill_ids(m: Any) -> Dict[str, Any]:
     """What the six steps ask for, from a drill manifest: the three versions' and the bridge's image IDs, the scenario,
-    the transport. DrillError for a manifest that is not a drill's."""
+    the transport. The app entries are the three versions, or the three and RELEASE (2.0.0 pinned beside them): the six
+    steps never ask for RELEASE, so its ID is not returned, but it is held to the three's checks. DrillError for a
+    manifest that is not a drill's."""
     if not isinstance(m, dict) or not isinstance(m.get("components"), list) or not isinstance(m.get("scenarios"), list):
         raise DrillError("the manifest is not a host manifest")
     comps = [c for c in m["components"] if isinstance(c, dict)]
     apps = [c for c in comps if c.get("class") == "app"]
     platform = [c for c in comps if c.get("class") == "platform" and c.get("form") == "container"]
-    if sorted(str(c.get("app_version")) for c in apps) != list(VERSIONS) or any(c.get("name") != APP for c in apps):
-        raise DrillError("the manifest's app entries are not the drill's three versions of %s" % APP)
+    if sorted(str(c.get("app_version")) for c in apps) not in (list(VERSIONS), list(VERSIONS) + [RELEASE]) \
+            or any(c.get("name") != APP for c in apps):
+        raise DrillError("the manifest's app entries are not the drill's three versions of %s, or the three and %s" % (APP, RELEASE))
     if len(platform) != 1 or platform[0].get("name") != BRIDGE:
         raise DrillError("the manifest has not the one platform entry, the bridge")
     if len(m["scenarios"]) != 1 or not isinstance(m["scenarios"][0], dict):
@@ -713,13 +775,155 @@ def drill_ids(m: Any) -> Dict[str, Any]:
     vias = {str((c.get("pull") or {}).get("via")) for c in apps}
     if len(vias) != 1 or not vias <= set(TRANSPORTS):
         raise DrillError("the manifest's app entries do not share one transport")
-    out: Dict[str, Any] = {c["app_version"]: c.get("image_id") for c in apps}
-    out.update(bridge=platform[0].get("image_id"), scenario=m["scenarios"][0].get("name"), transport=vias.pop())
-    if not all(digest_ok(out[k]) for k in VERSIONS + ("bridge",)) or UNKNOWN_IMAGE_ID in [out[k] for k in VERSIONS + ("bridge",)]:
+    every = [c.get("image_id") for c in apps] + [platform[0].get("image_id")]      # RELEASE's too, when it is there
+    if not all(digest_ok(i) for i in every) or UNKNOWN_IMAGE_ID in every:
         raise DrillError("the manifest's image IDs are not config digests, or one is the drill's unknown one")
+    if len(set(every)) != len(every):
+        raise DrillError("two of the manifest's entries name one image ID: a status could not tell their versions apart")
+    out: Dict[str, Any] = {c["app_version"]: c.get("image_id") for c in apps if c["app_version"] in VERSIONS}
+    out.update(bridge=platform[0].get("image_id"), scenario=m["scenarios"][0].get("name"), transport=vias.pop())
     if m.get("host_role") is None or m.get("arch") not in ARCHES:
         raise DrillError("the manifest names no host role or architecture")
     return out
+
+
+def release_id(m: Dict[str, Any]) -> Optional[str]:
+    """The image ID of the manifest's RELEASE (2.0.0) app entry, None when it has none: drill_ids returns the three only,
+    and only the hazard check's step 8 asks for 2.0.0. Call it on a manifest drill_ids took."""
+    for c in m.get("components") or []:
+        if isinstance(c, dict) and c.get("class") == "app" and c.get("app_version") == RELEASE:
+            return str(c.get("image_id"))
+    return None
+
+
+# --- the hazard check: the staged log's span, the mock's and the app's logs -------------------------------------------
+
+def log_span_s(path: Path) -> float:
+    """The span of a candump log's stamps (its last minus its first), read line by line; DrillError when none stands."""
+    first: Optional[float] = None
+    last: Optional[float] = None
+    try:
+        with open(str(path), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = _CANDUMP_TS.match(line)
+                if m is None:
+                    continue
+                t = float(m.group(1))
+                first = t if first is None else first
+                last = t
+    except OSError as exc:
+        raise DrillError("the staged recording cannot be read (%s)" % (exc.strerror or type(exc).__name__)) from None
+    if first is None or last is None:
+        raise DrillError("the staged recording has no candump stamp: the hold of the hazard steps cannot be bound")
+    return max(0.0, last - first)
+
+
+def hold_bound_s(path: Path) -> float:
+    """The most a hazard step is held for (a design bound): the play in flight, one whole play, a restart, the margin."""
+    return 2 * log_span_s(path) + PLAYER_RESTART_S + HOLD_MARGIN_S
+
+
+def _stamped(text: str) -> Tuple[List[Tuple[Tuple[str, int], str]], int]:
+    """The `docker logs -t` lines of `text` as ((second, nanoseconds), body) in dockerd's stamp order (stdout and stderr
+    come concatenated; the stamp orders them, its fraction read as a number since docker cuts its trailing zeros), and
+    the number of lines with no stamp (an empty line too, as replaycheck.mock_log_offending counts it; the text's last
+    newline ends a line, it does not start one)."""
+    lines: List[Tuple[Tuple[str, int], str]] = []
+    unstamped = 0
+    raw = text.split("\n")
+    if raw and raw[-1] == "":
+        raw.pop()
+    for line in raw:
+        line = line.rstrip("\r")
+        m = DOCKER_STAMPED.match(line)
+        if m is None:
+            unstamped += 1
+            continue
+        lines.append(((m.group(1), int((m.group(2) or "").ljust(9, "0")[:9])), m.group(3)))
+    lines.sort(key=lambda x: x[0])
+    return lines, unstamped
+
+
+def mock_mark(text: str) -> Tuple[Optional[Tuple[str, int]], int]:
+    """Where the mock's log stood: its latest stamp (None when it is empty) and its count of lines with no stamp."""
+    lines, unstamped = _stamped(text)
+    return (lines[-1][0] if lines else None), unstamped
+
+
+def mock_writes_since(text: str, mark: Tuple[Optional[Tuple[str, int]], int]) -> Tuple[List[bool], int]:
+    """The light as the mock wrote it after `mark` (its 'Feeding' lines, in order), and how many lines after it are not
+    INFO records (a line with no stamp counts too): a write the databroker refused leaves its Feeding line and then
+    such lines."""
+    lines, unstamped = _stamped(text)
+    after = [body for key, body in lines if mark[0] is None or key > mark[0]]
+    values = [m.group(1) == "True" for m in (FEEDING.search(b) for b in after) if m is not None]
+    offending = sum(1 for b in after if INFO_RECORD.match(b) is None) + max(0, unstamped - mark[1])
+    return values, offending
+
+
+def collapse(values: Sequence[bool]) -> List[bool]:
+    return [v for i, v in enumerate(values) if i == 0 or v != values[i - 1]]
+
+
+def app_requested(text: str, image_id: str) -> Tuple[List[bool], bool]:
+    """The app's IsHazardRequested from its container's log, collapsed: each `decision` record's hazard and each
+    heartbeat's hazard_requested, in log order; and whether a heartbeat named another image than `image_id` (then that
+    heartbeat is not read)."""
+    seq: List[bool] = []
+    other = False
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if e.get("event") == "decision" and isinstance(e.get("hazard"), bool):
+            seq.append(e["hazard"])
+        elif e.get("event") == "heartbeat" and isinstance(e.get("record"), dict):
+            rec = e["record"]
+            if rec.get("image_id") != image_id:
+                other = True
+            elif isinstance(rec.get("hazard_requested"), bool):
+                seq.append(rec["hazard_requested"])
+    return collapse(seq), other
+
+
+def true_then_false(values: Sequence[bool]) -> bool:
+    return True in values and False in values[values.index(True) + 1:]
+
+
+def hazard_verdict(v1: Optional[Dict[str, Any]], v2: Optional[Dict[str, Any]]) -> Tuple[str, List[str]]:
+    """ok only when both hazard steps ran and were read, v1 wrote no True and 2.0.0 wrote True then False (the light as
+    the mock wrote it, and the app's requests); the reasons otherwise."""
+    why: List[str] = []
+    for key, h in (("v1", v1), ("v2", v2)):
+        if h is None:
+            why.append("%s: the step did not run" % key)
+            continue
+        if not h["applied"]:
+            why.append("%s: the step did not apply its image" % key)
+            continue
+        if not h["played_through"]:
+            why.append("%s: the replay did not play through in full within %d s" % (key, h["hold_bound_s"]))
+        if not h["logs_read"]:
+            why.append("%s: the containers' logs could not be read" % key)
+            continue
+        if h["mock_offending"]:
+            why.append("%s: the mock provider's log holds %d line(s) that are not INFO records" % (key, h["mock_offending"]))
+        if h["app_log_other_image"]:
+            why.append("%s: the app's log holds a heartbeat of another image" % key)
+        if key == "v1":
+            if True in h["lights"]:
+                why.append("v1: the mock provider wrote the light True")
+            if True in h["requested"]:
+                why.append("v1: the app requested the hazard lights")
+        else:
+            if not true_then_false(h["lights"]):
+                why.append("v2: the mock provider did not write the light True then False")
+            if not true_then_false(h["requested"]):
+                why.append("v2: the app did not request the hazard lights and then release them")
+    return ("ok" if not why else "not ok"), why
 
 
 def qemu_pids() -> List[int]:
@@ -773,6 +977,7 @@ class Player:
         self.nonzero = 0
         self.last = 0.0
         self.stopped = False
+        self.full: List[int] = []           # the starts (by number) seen to end with exit 0: whole plays
 
     def start(self) -> None:
         self.proc = self.popen(self.cmd)
@@ -788,6 +993,8 @@ class Player:
                 return
             if rc != 0:
                 self.nonzero += 1
+            else:
+                self.full.append(self.starts)
             self.proc = None
         if self.clock() - self.last >= PLAYER_RESTART_S:
             self.start()
@@ -810,6 +1017,10 @@ class Player:
             p.kill()
             p.wait(timeout=PLAYER_STOP_S)
         return p.poll() is not None
+
+    def played_since(self, starts: int) -> bool:
+        """A start after the first `starts` ended with exit 0: the recording played through in full after that point."""
+        return any(n > starts for n in self.full)
 
     def never_played(self) -> bool:
         """Every start exited non-zero (no python-can in the sim venv, no access to vcan0): the recording never played."""
@@ -844,6 +1055,11 @@ class Run:
         self.player: Optional[Player] = None
         self.unit_started = False
         self.end_record: Dict[str, Any] = {}
+        self.hazard_check = bool(getattr(a, "hazard_check", False))
+        self.release: Optional[str] = None         # 2.0.0's image ID, the hazard check's step 8
+        self.hold_s = 0.0
+        self.hazard: Dict[str, Dict[str, Any]] = {}
+        self.mock_end: Optional[Tuple[Dict[str, Any], str]] = None    # the last hazard step read and its mock log at the end
 
     def ota(self, args: Sequence[str]) -> Any:
         return self.runner([self.a.ota_python, "-B", str(OTA_LITE)] + list(args))
@@ -881,6 +1097,15 @@ class Run:
             out.append("the stack run has no up/ directory: stack.py up has not run in it")
         if not (self.stack_run / "in" / "sigsim.log").is_file():
             out.append("the stack run has no staged recording in/sigsim.log")
+        elif self.hazard_check:
+            try:
+                self.hold_s = hold_bound_s(self.stack_run / "in" / "sigsim.log")
+            except DrillError as exc:
+                out.append(str(exc))
+        if self.hazard_check and self.ids:
+            self.release = release_id(self.m)
+            if self.release is None:
+                out.append("--hazard-check needs the manifest's %s entry (its step 8 applies it): pin %s beside the three" % (RELEASE, RELEASE))
         for opt, prog in (("--sim-python", self.a.sim_python), ("--ota-python", self.a.ota_python)):
             if not (os.path.isfile(prog) and os.access(prog, os.X_OK)):
                 out.append("%s is not an executable file" % opt)
@@ -919,6 +1144,8 @@ class Run:
         elif CAN_PROVIDER_CONTAINER not in (r.stdout or "").split():
             out.append("the stack run's CAN provider is not running: the recording played on vcan0 reaches the databroker only "
                        "through it, and without fresh inputs the app is degraded and no health check can pass")
+        elif self.hazard_check and MOCK_CONTAINER not in (r.stdout or "").split():
+            out.append("the stack run's mock provider is not running: --hazard-check reads the hazard light from its log")
         r = self.runner(self.docker + ["ps", "-a", "--filter", "name=^%s$" % APP_CONTAINER, "--format", "{{.Names}}"])
         if r.returncode != 0:
             out.append("docker ps (an %s container) exited %d" % (APP_CONTAINER, r.returncode))
@@ -983,6 +1210,11 @@ class Run:
             out.append((n, asks, rec))
         return out
 
+    def hazard_records(self) -> List[Tuple[int, str, Dict[str, Optional[str]], str]]:
+        """Steps 7 and 8 (--hazard-check): image v1, then image 2.0.0, each by its image ID, no scenario."""
+        ids = {"1.0.0": self.ids.get("1.0.0"), RELEASE: self.release}
+        return [(n, asks, {"image_id": ids[what], "scenario": None}, key) for n, asks, what, key in HAZARD_STEPS]
+
     def tick(self) -> None:
         if self.player is not None:
             self.player.tick()
@@ -1026,6 +1258,54 @@ class Run:
                 return None
             self.sleep(POLL_S)
 
+    def docker_log(self, args: Sequence[str]) -> Optional[str]:
+        """`docker logs ARGS`, stdout and stderr together (a container's log has both), or None when it cannot be read."""
+        r = self.runner(self.docker + ["logs"] + list(args))
+        return (r.stdout or "") + (r.stderr or "") if r.returncode == 0 else None
+
+    def hold(self) -> bool:
+        """Held until the looped replay has played through once in full after now (a start after now that ended with exit
+        0), at most hold_s; whether it did."""
+        assert self.player is not None
+        since = self.player.starts
+        deadline = self.clock() + self.hold_s
+        while True:
+            self.tick()
+            if self.player.played_since(since):
+                return True
+            if self.clock() >= deadline:
+                return False
+            self.sleep(POLL_S)
+
+    def hazard_step(self, n: int, asks: str, rec: Dict[str, Optional[str]], key: str) -> None:
+        """One hazard step: the mock's log marked, the step run as the six are, then (when it applied its image) held while
+        the replay plays through, and the light and the app's requests read from the two containers' own logs."""
+        h: Dict[str, Any] = {"n": n, "image_id": rec["image_id"], "applied": False, "played_through": False, "hold_bound_s": self.hold_s,
+                             "logs_read": False, "lights": [], "mock_offending": 0, "requested": [], "app_log_other_image": False}
+        self.hazard[key] = h
+        before = self.docker_log(["-t", MOCK_CONTAINER])
+        if before is not None and self.mock_end is not None:       # what the mock wrote since step 7's read is still v1's
+            prev, prev_text = self.mock_end
+            late, late_offending = mock_writes_since(before, mock_mark(prev_text))
+            prev["lights"] = prev["lights"] + late
+            prev["mock_offending"] += late_offending
+        self.mock_end = None
+        self.step(n, asks, rec)
+        st = self.steps[-1]
+        if st["result"] != "applied" or st["image_id"] != rec["image_id"]:
+            return
+        h["applied"] = True
+        h["played_through"] = self.hold()
+        mock = self.docker_log(["-t", MOCK_CONTAINER])
+        app = self.docker_log([APP_CONTAINER])
+        if before is None or mock is None or app is None:
+            return
+        h["logs_read"] = True
+        self.mock_end = (h, mock)
+        h["lights"], h["mock_offending"] = mock_writes_since(mock, mock_mark(before))
+        h["requested"], h["app_log_other_image"] = app_requested(app, str(rec["image_id"]))
+        print("drill.py run: step %d's light %s, the app's requests %s" % (n, h["lights"], h["requested"]), flush=True)
+
     def step(self, n: int, asks: str, rec: Dict[str, Optional[str]]) -> None:
         data = spool.encode(rec)
         mark = sha256_bytes(data)
@@ -1064,7 +1344,7 @@ class Run:
                    rollback=bool(found.get("rollback")), app_version=self.versions.get(img) if img is not None else None)
         if img is not None and img not in self.versions:
             self.problems.append("step %d (%s): the status names an image that is no app entry of the manifest" % (n, asks))
-        for field, want in zip(JUDGED, EXPECTED[n]):
+        for field, want in zip(JUDGED, EXPECTED[n] if n in EXPECTED else HAZARD_EXPECTED[n]):
             if out[field] != want:
                 self.problems.append("step %d (%s): %s is %r, the table's is %r" % (n, asks, field, out[field], want))
         print("drill.py run: step %d (%s): %s %s %s%s" % (n, asks, out["app_version"], out["scenario"], out["result"],
@@ -1120,11 +1400,15 @@ class Run:
                 self.problems.append("the end: the updater's %s could not be copied into the record" % name)
 
     def result(self) -> Dict[str, Any]:
-        ok = not self.problems and len(self.steps) == len(STEPS)
-        return {"format": 1, "host_role": self.m.get("host_role"), "arch": self.m.get("arch"), "transport": self.ids.get("transport"),
-                "via": self.via, "repo_commit": self.commit, "manifest_sha256": self.manifest_sha, "steps": self.steps,
-                "player": self.player.record() if self.player is not None else {"starts": 0, "nonzero_exits": 0},
-                "end": self.end_record, "verdict": "ok" if ok else "not ok", "problems": self.problems}
+        ok = not self.problems and len(self.steps) == len(STEPS) + (len(HAZARD_STEPS) if self.hazard_check else 0)
+        out = {"format": 1, "host_role": self.m.get("host_role"), "arch": self.m.get("arch"), "transport": self.ids.get("transport"),
+               "via": self.via, "repo_commit": self.commit, "manifest_sha256": self.manifest_sha, "steps": self.steps,
+               "player": self.player.record() if self.player is not None else {"starts": 0, "nonzero_exits": 0},
+               "end": self.end_record, "verdict": "ok" if ok else "not ok", "problems": self.problems}
+        if self.hazard_check:
+            verdict, why = hazard_verdict(self.hazard.get("v1"), self.hazard.get("v2"))
+            out["hazard"] = {"v1": self.hazard.get("v1"), "v2": self.hazard.get("v2"), "verdict": verdict, "why": why}
+        return out
 
 
 def exc_text(exc: BaseException) -> str:
@@ -1159,6 +1443,11 @@ def cmd_run(a: argparse.Namespace, runner: Runner, popen: Callable[[Sequence[str
                     r.step(n, asks, rec)
                 except Exception as exc:  # noqa: BLE001 -- a step that broke is a problem; the next one runs
                     r.problems.append("step %d (%s): %s" % (n, asks, exc_text(exc)))
+            for n, asks, rec, key in (r.hazard_records() if r.hazard_check else []):
+                try:
+                    r.hazard_step(n, asks, rec, key)
+                except Exception as exc:  # noqa: BLE001 -- as the six: a problem, and the next one runs
+                    r.problems.append("step %d (%s): %s" % (n, asks, exc_text(exc)))
     except Stopped as exc:
         r.problems.append("stopped by signal %d before the steps ended" % exc.signum)
     finally:
@@ -1169,9 +1458,11 @@ def cmd_run(a: argparse.Namespace, runner: Runner, popen: Callable[[Sequence[str
         except OSError as exc:
             print("drill.py run: the record could not be written (%s)" % (exc.strerror or type(exc).__name__), file=sys.stderr)
     print("drill.py run: verdict %s%s" % (res["verdict"], "".join("\n  " + p for p in res["problems"])), flush=True)
+    if "hazard" in res:
+        print("drill.py run: hazard %s%s" % (res["hazard"]["verdict"], "".join("\n  " + w for w in res["hazard"]["why"])), flush=True)
     if undone:
         return 2
-    return 0 if res["verdict"] == "ok" else 1
+    return 0 if res["verdict"] == "ok" and res.get("hazard", {"verdict": "ok"})["verdict"] == "ok" else 1
 
 
 # --- compare ---------------------------------------------------------------------------------------------------------
@@ -1194,8 +1485,9 @@ def cmd_compare(a: argparse.Namespace) -> int:
             if doc.get("host_role") != role:
                 raise DrillError("%s's drill-result.json is %s's" % (role, doc.get("host_role")))
             steps = doc["steps"]
-            if len(steps) > len(STEPS) or any(not isinstance(s, dict) or s.get("n") != i + 1 for i, s in enumerate(steps)):
-                raise DrillError("%s's drill-result.json does not hold steps 1 to %d in order (drill.py run's)" % (role, len(STEPS)))
+            most = len(STEPS) + len(HAZARD_STEPS)
+            if len(steps) > most or any(not isinstance(s, dict) or s.get("n") != i + 1 for i, s in enumerate(steps)):
+                raise DrillError("%s's drill-result.json does not hold steps 1 to %d in order (drill.py run's)" % (role, most))
             hosts.append((role, doc))
         out = abspath(a.out)
         if out.exists() and not out.is_dir():
@@ -1207,7 +1499,8 @@ def cmd_compare(a: argparse.Namespace) -> int:
         return 2
     # equal means 2.2's six steps, each answered, the same on every host: a step missing (a run refused or cut short) or
     # without an answer (no status) on any host is a difference at that step, even when every host lacks it alike
-    seqs = [[tuple(s.get(k) for k in KEY) for s in doc["steps"]] for _role, doc in hosts]
+    # (the hazard check's steps 7 and 8 are never compared: the six-step records hold six)
+    seqs = [[tuple(s.get(k) for k in KEY) for s in doc["steps"][:len(STEPS)]] for _role, doc in hosts]
     first: Optional[Dict[str, Any]] = None
     for i in range(len(STEPS)):
         vals = [s[i] if i < len(s) else None for s in seqs]
@@ -1231,6 +1524,93 @@ def cmd_compare(a: argparse.Namespace) -> int:
     return 0 if first is None else 1
 
 
+# --- gate ------------------------------------------------------------------------------------------------------------
+
+def release_module() -> Any:
+    """sdv/ota/release.py (read and never changed), imported by name from its directory as its own tests import
+    it: the gate record's format is its schema's."""
+    if str(OTA_DIR) not in sys.path:
+        sys.path.insert(1, str(OTA_DIR))
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True                  # no __pycache__ in sdv/ota, whether or not python ran with -B
+    try:
+        return importlib.import_module("release")
+    finally:
+        sys.dont_write_bytecode = saved
+
+
+def gate_problems(res: Dict[str, Any], pins: Dict[str, Dict[str, str]], image_id: str) -> List[str]:
+    """Why a run's drill-result.json is no PASS for `image_id`: [] only when its verdict and its hazard verdict are ok,
+    its hazard v2 and its one step 8 applied exactly that image, and that image is the pins' 2.0.0 config digest."""
+    why = []
+    if res.get("verdict") != "ok":
+        why.append("the drill's verdict is not ok")
+    hazard = res.get("hazard")
+    if not isinstance(hazard, dict):
+        why.append("the run had no --hazard-check: its record holds no hazard verdict")
+    else:
+        if hazard.get("verdict") != "ok":
+            why.append("the hazard check's verdict is not ok")
+        v2 = hazard.get("v2")
+        if not isinstance(v2, dict) or v2.get("image_id") != image_id:
+            why.append("the hazard check's v2 is not the image_id --image-id names")
+    step8 = [s for s in res["steps"] if isinstance(s, dict) and s.get("n") == HAZARD_STEPS[-1][0]]
+    if len(step8) != 1 or step8[0].get("result") != "applied" or step8[0].get("image_id") != image_id:
+        why.append("step 8 did not apply the image_id --image-id names")
+    if RELEASE not in pins or pins[RELEASE]["config_digest"] != image_id:
+        why.append("--image-id is not the pins' %s config digest" % RELEASE)
+    return why
+
+
+def cmd_gate(a: argparse.Namespace) -> int:
+    try:
+        out = abspath(a.out)
+        if os.path.lexists(str(out)):
+            raise DrillError("--out exists: a gate record is never written over")
+        if inside_repo(out):
+            raise DrillError("--out is inside the repo: a gate record is a session's result")
+        if not out.parent.is_dir():
+            raise DrillError("--out's directory does not exist")
+        if not digest_ok(a.image_id):
+            raise DrillError("--image-id is not sha256:<64 hex>")
+        src = abspath(a.result)
+        res = read_json(src / RESULT_FILE if src.is_dir() else src, "the drill's %s" % RESULT_FILE)
+        if not isinstance(res, dict) or res.get("format") != 1 or not isinstance(res.get("steps"), list):
+            raise DrillError("--result is not a drill record (format 1)")
+        why = gate_problems(res, read_pins(PINS_FILE), a.image_id)
+        try:
+            rel = release_module()
+            record = {"gate": rel.GATE_ID, "record": a.record, "run_id": a.run_id, "image_id": a.image_id,
+                      "verdict": "FAIL" if why else rel.PASS}
+            problems = rel.gate_record_problems(record)
+        except Exception as exc:  # noqa: BLE001 -- release.py, its schema or ota_manifest.py missing or broken: a refusal
+            raise DrillError("the gate record's format cannot be loaded (%s)" % type(exc).__name__) from None
+        if problems:
+            raise DrillError("the gate record would be outside its format: " + ", ".join(problems))
+        try:
+            fd = os.open(str(out), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except OSError as exc:
+            raise DrillError("--out cannot be created new (%s)" % (exc.strerror or type(exc).__name__)) from None
+        written = False
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(record, indent=1) + "\n")
+            written = True
+        except OSError as exc:
+            raise DrillError("--out could not be written (%s)" % (exc.strerror or type(exc).__name__)) from None
+        finally:
+            if not written:                         # no part-written record is left behind
+                try:
+                    os.unlink(str(out))
+                except OSError:
+                    pass
+    except DrillError as exc:
+        print("drill.py gate: refused: %s" % exc, file=sys.stderr)
+        return 2
+    print("drill.py gate: %s%s" % (record["verdict"], "".join("\n  " + w for w in why)))
+    return 0 if not why else 1
+
+
 # --- command line ----------------------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1244,9 +1624,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--out", required=True, help="the manifest, outside the repo")
     m.add_argument("--pins", default=None, help="the arm64 pins (default sdv/drill/drill-images.json)")
     m.add_argument("--store-ids", default=None, help="the amd64 store IDs (build_drill.py build --arch amd64)")
-    m.add_argument("--tar", default=None, help="--transport tar: the save of the three arm64 IDs (build_drill.py save)")
+    m.add_argument("--tar", default=None, help="--transport tar: the save of the pinned arm64 IDs (build_drill.py save)")
     m.add_argument("--recording", default=None, help="the recording directory the stack staged from (a cross-check)")
-    r = sub.add_parser("run", help="the six steps against a running stack and the updater")
+    r = sub.add_parser("run", help="the six steps (and with --hazard-check two more) against a running stack and the updater")
     r.add_argument("--manifest", required=True)
     r.add_argument("--state", required=True, help="the updater's state directory: empty or absent (made here)")
     r.add_argument("--record", required=True, help="the run's record directory: absent (made here)")
@@ -1263,9 +1643,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--sudo", default="sudo -n", help="the prefix that reads the updater's root-only log and state")
     r.add_argument("--docker", default="docker", help="the Docker command, shlex-split")
     r.add_argument("--step-timeout-s", type=int, default=STEP_TIMEOUT_S)
+    r.add_argument("--hazard-check", action="store_true",
+                   help="steps 7 (image v1) and 8 (image 2.0.0) after the six, the light read from the mock's and the app's logs")
     c = sub.add_parser("compare", help="the six steps' sequences of several hosts")
     c.add_argument("--host", action="append", required=True, help="ROLE=DIR: a run's record directory")
     c.add_argument("--out", required=True)
+    g = sub.add_parser("gate", help="the sdv-ota-gate/1 record from a hazard-check run's drill-result.json")
+    g.add_argument("--result", required=True, help="the run's drill-result.json, or its record directory")
+    g.add_argument("--record", required=True, help="the session's record name")
+    g.add_argument("--run-id", required=True, help="the session's run id")
+    g.add_argument("--image-id", required=True, help="the image under test: the pins' 2.0.0 config digest")
+    g.add_argument("--out", required=True, help="the gate record, created new")
     return p
 
 
@@ -1277,6 +1665,8 @@ def main(argv: Optional[Sequence[str]] = None, runner: Optional[Runner] = None, 
         return cmd_manifest(a, run_cmd)
     if a.cmd == "compare":
         return cmd_compare(a)
+    if a.cmd == "gate":
+        return cmd_gate(a)
     return cmd_run(a, run_cmd, popen or default_popen, clock or time.monotonic, sleep or time.sleep)
 
 

@@ -46,11 +46,13 @@ cost bound for a host whose kernel stops running the termination timers.
 Why bare metal: non-metal Graviton instances expose no `/dev/kvm`
 ([ADR-002](../../docs/phase2-topology-decision.md)), and the ladder needs KVM.
 This is a test bed for one measurement session, never a runtime host.
+The one session that needs no KVM is the OTA cloud gate's on a non-metal c7g size, which runs CPU
+containers only ("A c7g-vm session", below).
 
 | file | runs on | job |
 |---|---|---|
 | `drive-metal.sh` | the operator's machine (Git Bash or Linux; GNU sed, `git`, Python 3, `aws`) | launch, wait, upload, run each phase, fetch, terminate, verify, clear |
-| `userdata.sh` | the instance, at first boot | arm both self-termination nets (reboot-safe), install QEMU, the compiler and Python |
+| `userdata.sh` | the instance, at first boot | arm both self-termination nets (reboot-safe), install QEMU (not on a c7g-vm host), the compiler and Python |
 | `remote-ladder.sh` | the instance | setup, quiesce, launch the guest, the ladder, capture |
 | `capture.py` | the instance | the publishable copy, redacted on the host that produced it |
 | `leakscan.py` | the operator's machine | refuse a fetched capture that still identifies anything |
@@ -433,6 +435,8 @@ session:
   `run-vss-setup.sh`'s call by itself, but not to the drill's, so give it there by hand. The phase
   refuses a drill whose word is not setup's (no word is `a1-metal` on either side), before it makes
   anything.
+- **The gate's fallback**: on c7g.metal the drill also takes `GATE=1 RECORDING=<name>`, the cloud gate's run
+  (`sdv/drill/README.md`, "The gate on an instance"); a1.metal refuses `GATE=1`, and `RECORDING` needs `GATE=1`.
 - **`METAL_IFS=ifs-vss.bin`**: setup boots it for its smokes; the drill boots no image.
 - **The tarball** is the vss form (above), from a commit that has `sdv/drill`: the phase refuses the
   drill when the tarball lacks `sdv/drill/drill.py`.
@@ -684,6 +688,58 @@ says that a session has done any of it. What differs from an A6 session:
 the phases and the capture against stubs of every command they call. A session of this kind shows no timing, no GPU
 partitioning or pass-through (the GPU is the Linux host's), nothing about the Orin's stack, no QNX-supported
 configuration and nothing certified.
+
+### A c7g-vm session (the OTA cloud gate)
+
+The OTA cloud gate runs the drill and the hazard check in CPU containers only. So its host is a non-metal c7g
+size, role `c7g-vm`, with c7g.metal as the fallback (the OTA drill session above). A non-metal size has no
+`/dev/kvm`, so the session boots no guest, runs no QEMU and has no GPU. A session of this
+kind has run its setup, the drill, the hazard check and the gate, functionally. What differs from a metal session:
+
+- **`METAL_TYPE`** is one of the non-metal c7g sizes: `c7g.medium`, `c7g.large`, `c7g.xlarge`, `c7g.2xlarge`,
+  `c7g.4xlarge`, `c7g.8xlarge`, `c7g.12xlarge` or `c7g.16xlarge`. Any other type launches as before.
+- **`launch`** refuses such a size, before the lock and any `aws` call, unless `remote-ladder.sh` holds the whole line
+  `CLOUD_GATE_SESSION=c7g-vm` (`grep -qxF`: the line in a comment, indented or with more after it is no line). With the line
+  it sends `userdata.sh` with its one line `KVM=1` made `KVM=0`, beside the minutes. That user-data installs the same
+  packages less the three QEMU ones, and adds the login to no kvm group. Both self-termination nets are armed and proven as for every session. `METAL_QEMU_PKG` is refused before
+  any `aws` call.
+- **`upload`** refuses `METAL_IFS`, `METAL_DISK_GZ` and `METAL_IFS_EXTRA` while any is set, before anything is sent, and
+  a `METAL_FILES` name of the form `ifs-*`, `*.ifs`, `disk-qemu` or `disk-qemu.gz`. The session has no image of its own;
+  `METAL_FILES` is checked by name only, so check before the launch that none of its files is a QNX image or disk.
+  It sends the tarball, the two instance scripts and `METAL_FILES` (the drill's three files among them), and makes no
+  `~/a1/img`. `inputs.env` holds `GUEST=none` in place of the image's and the disk's three lines, and `inputs.txt` has no
+  `ifs` or `disk` line.
+- **`run`** takes `setup`, `quiesce`, `harness`, `wait-run`, `capture` and `stop`. Every phase that boots a guest or
+  needs KVM (`launch`, `ladder`, `launch-live`, `liveness`, `launch-stamp`, `stamp`, `metal`, `someip`) and every GPU
+  phase (`gpu-facts`, `gpu-install`, `llama-build`, `launch-svc`, `vlm`) is refused before anything reaches the
+  instance. So is `METAL_QEMU_PKG` at `run setup`.
+- **`run harness`** takes one `HARNESS` word, `HARNESS=run-gate-setup.sh` or `HARNESS=run-ota-drill.sh`: every other
+  harness boots a guest. It adds `VSS_HOST=c7g-vm` when no `VSS_HOST` word is given. The drill needs `GATE=1` and
+  `RECORDING=<name>`, each once; `run-gate-setup.sh` takes neither. It refuses a second `VSS_HOST` word, one that is not
+  `c7g-vm` (an empty one included) and every other word (a guest harness's `IMAGE=` or `PLAN=`), before anything
+  reaches the instance.
+- **`run wait-run`** passes one word and nothing else: `HARNESS=` one of the two.
+- **The stack** runs as `SDV_HOST_ROLE=c7g-vm` (`sdv/stack/README.md`, "The cloud gate's host").
+- **The instance side.** `remote-ladder.sh` takes the `GUEST=none` `inputs.env` in `setup` and `harness`
+  alone; every other phase that reads it refuses it, and an image's line beside it is malformed. `setup` checks the
+  tooling and the files, moves the drill's files, and runs no guest step: no kvm group, image, disk, bridge, monitor
+  build, debugfs or KVM counter. The harness phase runs, in order:
+  - `LADDER_ENV="HARNESS=run-gate-setup.sh VSS_HOST=c7g-vm"`: the no-guest setup into `rec/gate-setup`
+    (`orin-native/gpu-concurrency/README.md`);
+  - `LADDER_ENV="HARNESS=run-ota-drill.sh VSS_HOST=c7g-vm GATE=1 RECORDING=<name>"`, once `rec/gate-setup` is DONE: the
+    drill with the hazard check, then `drill.py gate`, which writes `ota-drill/raw/gate.json`.
+
+  `VSS_HOST=c7g-vm` is taken on a `GUEST=none` session only, and such a session takes no other harness. `GATE=1` is also
+  taken by the drill on c7g.metal (the fallback, beside its `run-vss-setup.sh`) and refused on a1.metal. The capture's
+  whitelist gains `ota-drill/raw/gate.json` and the `gate-setup` stem's files, nothing wider. The repo tarball's vss form
+  (`sdv` whole) carries `sdv/ota/release.py`, `release.schema.json`, `ota_manifest.py` and `sdv/drill/drill-images.json`,
+  which the drill's gate reads; the harness phase checks the three of `sdv/ota` before the drill starts.
+- **The budget** is checked before launch against the session's minutes and the chosen size's rate.
+
+`tests/test_aws_tooling.py` runs the driver against stub `aws`, `ssh` and `scp` programs, and the user-data's install
+against stub `apt-get` and `usermod`, and `remote-ladder.sh` and `capture.py` against stub harnesses. It shows nothing
+about an instance: not that a non-metal size provisions with this user-data, nor that the setup, the drill or the gate
+passes there, nor any cost or timing.
 
 ## What bounds the cost
 

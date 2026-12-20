@@ -11,7 +11,7 @@ recording, a mock provider serving the hazard-light actuator, a VSS-layer record
 |---|---|
 | `stack.py` | Prepares a run (reads a sigsim or a CARLA recording by the log its manifest line names, checks the recording against its manifest line and summary, pulls the upstream images by digest and checks their revision labels, builds the local images, or with `--images loaded` only inspects the images an aarch64 host pulled and loaded before the run, stages the exact inputs and the run type's catalogue and vehicle layer (the section "A CARLA recording", below), derives the expected windows, writes and checks the scenario table), starts and stops the stack, replays the recording, checks what happened, and runs the exit test and the catalogue load check. |
 | `dbc-sources.json` | For each DBC a recording names by sha256, the commit, path and git blob id it was committed with: what a missing cached DBC is exported from. |
-| `images.json` | Every image the stack uses: the upstream images as repo and index digest with their per-arch manifests and revisions, the Python base by digest with its amd64 and arm64 manifests, the pinned source of the recorder, the two local builds, and the arm64 pins (SDV Phase 3 WP0: each local image's `arm64` entry and the top-level `bridge` entry, written by `sdv/arm64/arm64.py build --write-pins`). Its top-level `test_only` entry (SDV Phase 4 WP0) is not the stack's: it pins the local MQTT broker that only the twin connector's opt-in tests run (`sdv/connector/README.md`), and nothing here pulls, starts, loads, bundles or scans it. Its top-level `connector` entry (SDV Phase 4 WP3) pins the twin connector's amd64 and arm64 images in the `bridge` entry's shape, with the labels they were built with (`sdv/connector/build_image.py build --arch all --write-pins`); the stack starts the amd64 one, by the ID `SDV_CONNECTOR_IMAGE` names, only when a run asks for a connector, and no bundle or deploy set holds either. Its top-level `autoware` and `rosvss` entries (SDV Phase 8 WP3d) pin Autoware's image and the ROS->VSS feeder's (the section "The ros feed", below). |
+| `images.json` | Every image the stack uses: the upstream images as repo and index digest with their per-arch manifests and revisions, the Python base by digest with its amd64 and arm64 manifests, the pinned source of the recorder, the two local builds, and the arm64 pins (each local image's `arm64` entry and the top-level `bridge` entry, written by `sdv/arm64/arm64.py build --write-pins`). Its top-level `test_only` entry is not the stack's: it pins the local MQTT broker that only the twin connector's opt-in tests run (`sdv/connector/README.md`), and nothing here pulls, starts, loads, bundles or scans it. Its top-level `connector` entry pins the twin connector's amd64 and arm64 images in the `bridge` entry's shape, with the labels they were built with (`sdv/connector/build_image.py build --arch all --write-pins`); the stack starts the amd64 one, by the ID `SDV_CONNECTOR_IMAGE` names, only when a run asks for a connector, and on `SDV_HOST_ROLE=orin` with `--images loaded` the arm64 one, which the Orin's deploy set carries (`bundle.py build --connector`); no other bundle or deploy set holds either. Its top-level `autoware` and `rosvss` entries pin Autoware's image and the ROS->VSS feeder's (the section "The ros feed", below). Its top-level `bridgecpp` entry pins the C++ claim bridge's amd64 and arm64 images, each with the binary it carries (`sdv/cpp/bridge/build_bridge.py pin`; `--bridge-impl cpp`, below, and the bundle's `sdv-bridgecpp-arm64.tar`). |
 | `attribution.py` | The signal attribution table (writers by name, then by image ID, under a run header) generated from the components' own configurations, and the design's checks on it; and the planning-sim table of a ros run (below). |
 | `replaycheck.py` | What a replay is checked against: the windows from the recording's own trip summary, the app's decision function applied to the decoded recording, the recorder's CSV against the decoded recording, the witness's log compared exactly, the app's log mapped onto recording time, the mock provider's writes as the light's gate, the behaviour key (lossless sources only) and the recorder's hazard rows as a reported view. |
 | `witness.py` | The value witness: a kuksa.val.v2 subscription with the databroker's largest buffer on the six paths the CAN provider writes, logging every value it receives. Runs in the recorder image. |
@@ -45,6 +45,43 @@ and `SDV_SIM_VENV` move the other inputs. No `--seed` is needed: the seed is the
 `--seed` that disagrees with it is refused. `SDV_HOST_ROLE` names the host in the run manifest, the run header and
 its `run_id`: `pc` (the default), `a1-metal`, `c7g-metal` (AWS c7g.metal, held to what `a1-metal` is held to) or `orin`,
 a role and never a hostname; any other value is refused before anything is written.
+
+## The cloud gate's host: `c7g-vm`
+
+`SDV_HOST_ROLE=c7g-vm` is the OTA cloud gate's host: a non-metal c7g instance, which has no `/dev/kvm`
+(`scripts/aws/README.md`, "A c7g-vm session"). The gate runs there in CPU containers only, each by its pinned ID.
+- It takes `--images loaded` alone: the upstream images pulled by index digest and the local ones loaded from the
+  upload bundle before the run. `--images build` pulls and builds, and is refused.
+- It refuses a guest: `--monitor guest`, and each of the guest's host, console and image given alone.
+- It refuses a bridge in any mode, so no vss monitor of either kind runs, and it refuses `--connector`.
+- It refuses `SDV_AFTER_START`, which re-pins QEMU's threads: the host runs no QEMU.
+- `live`, the ros feed and a fleet stay the PC's, as on every other host.
+
+Each refusal comes before anything is pulled or written. The role is one of `HOST_ROLES` in
+`stack.py`, the set that `sdv/drill` reads and `sdv/ota` copies, so the drill and the updater take it too.
+The tests show the refusals against stand-ins. They show nothing about an instance.
+
+## The cloud ADAS host: `g5g-vm`
+
+`SDV_HOST_ROLE=g5g-vm` is the ADAS host when the three roles run on AWS together: a non-metal g5g instance, which has
+no `/dev/kvm`. It is one of `HOST_ROLES` and of `REMOTE_ROLES`.
+- It takes native mode, the stack's own monitor on `127.0.0.1` with no route rule (the ADAS leg alone), and remote
+  mode, a monitor on another host across the VPC route.
+- It refuses a guest: `--monitor guest`, and each of the guest's host, console and image beside any mode. It refuses
+  `--connector`. Each refusal is in the role's own words and comes before anything is written; on the command line it
+  comes before `stack.py`'s own argument checks.
+- Its route rule (`routecheck.py`): the route leaves by an ENA device (its `device/driver` link names `ena`) that is
+  not wireless and stands on nothing wireless. It is on-link, or goes through one gateway: the subnet's router. That is
+  the first host address of the device's one on-link IPv4 prefix (a /16 to a /28; listed twice, it counts once) in
+  `ip -j -4 route show dev DEV`, the address AWS reserves for the VPC router. Any other gateway, and `via`, are
+  refused. `pc` and `orin` keep the remote mode's rule.
+- The check-only entry, `python3 sdv/stack/routecheck.py --role g5g-vm --file PATH`, reads `REMOTE_MONITOR_ADDR` from
+  `PATH` as the stack reads its file. It prints one line, `routecheck: PASS ...` (exit 0) or `routecheck: REFUSED ...`
+  (exit 1), which never holds the address. It sends nothing and starts no container. `--role` also takes `pc` and `orin`.
+
+The OTA drill's harness does not run on this host, so its host arm keeps its three roles. The tests show the rule and
+the refusals against stand-ins (a stub `ip`, a fake `/sys/class/net`, a stub `docker`). They show nothing about an
+instance, an ENA device beyond its driver's name, or a VPC's route tables.
 
 ## Placement on the Orin (SDV Phase 5 WP1)
 
@@ -88,13 +125,31 @@ member its name, role, bytes and sha256):
 | `rec-<name>.tar` | The four recordings of every plan the suite runs (read, never written): the sigsim pair `20260930-sigsim-1b` and `20261002-sigsim-1b-inj4`, and the CARLA pair `20261019-carla-1` and `20261019-carla-1-inj` (below). Each is checked by the log its manifest line names. |
 | `<sha256>.dbc` | The DBC, from `~/sdv-cache/dbc/`. |
 | `cpython-3.12-aarch64-install_only.tar.gz` | The host Python pinned in `sdv/sim/python-aarch64.json`, under this name because the asset's own name carries a `+`. |
+| `sdv-connector-arm64.tar` | With `build --connector` only, the Orin's deploy set (for the cloud twin): `docker save` of the twin connector's arm64 image by its pinned ID alone (`images.json` `connector.arm64`), found first in the daemon by that ID as linux/arm64 with the entry's three labels, listed last with its bytes, its sha256, the pin and the labels, and checked as the image tar is. Without the flag the bundle is as before. |
+| `sdv-bridgecpp-arm64.tar` | Present when `images.json` pins `bridgecpp.arm64` (the C++ claim bridge, `sdv/cpp/bridge`), and then required by `verify`: `docker save` of that pin by its ID alone, found first in the daemon by that ID as linux/arm64 with the bridge's three kind 4 labels and the binary's two `sdv.cpp` labels the pin names, listed after the connector's with its bytes, its sha256, the pin and the labels, and checked as the image tar is. Without the pin the bundle is as before. |
+| `rec-<NAME>.tar` (extra) | With `build --extra-recording NAME` only (repeatable): one more recording beside the four, from `--recordings/NAME`, NAME one directory there by a name the upload accepts, of at most 100 characters, neither one of the four nor given twice. It is checked as the four are, before anything is written: its log by its manifest line (a sigsim line marked `source.params.hazard_window "none"`, the section "Where the expectations come from", is taken), its DBC the generation's. It is listed after the four, in the order given. Without the flag the bundle is as before, member for member and in `bundle.json`, whatever else lies under `--recordings`. |
 
 In WSL, with the commit read in Git Bash (git never runs in WSL on this checkout):
 
-    python3 sdv/stack/bundle.py build --out ~/sdv-bundle/<name> --commit <source commit>
+    python3 sdv/stack/bundle.py build --out ~/sdv-bundle/<name> --commit <source commit> [--connector] [--extra-recording NAME]
     python3 sdv/stack/bundle.py verify --in ~/sdv-bundle/<name>                       # every member, then each against the pins
     python3 sdv/stack/bundle.py verify --in <dir> --loaded --docker 'sudo -n docker'  # after docker load
+    python3 sdv/stack/bundle.py verify --in <dir> --loaded --connector                # the Orin's: the connector's pin loaded too
+    python3 sdv/stack/bundle.py verify --in <dir> --loaded --bridgecpp                # the Orin's: the C++ bridge's pin loaded too
     python3 sdv/stack/bundle.py verify-upstream --docker 'sudo -n docker'             # after the four pulls; never pulls
+
+`verify` checks the connector's member whenever `bundle.json` lists it; `--connector` requires it listed, and with
+`--loaded` also finds the connector's pin in the daemon. `--loaded` alone never looks for the connector, so the setup
+harness, which loads `sdv-arm64-images.tar` only, is unchanged. The C++ bridge's member likewise: while `images.json`
+pins `bridgecpp.arm64` it is required and its tar checked, but only `verify --loaded --bridgecpp` finds that pin in the
+daemon (on the Orin, after `sdv-bridgecpp-arm64.tar` is loaded too); `--loaded` alone never looks for it, so the setup
+harnesses stay as they are. An extra recording's member is checked the same way:
+whenever `bundle.json` lists it, as the four are; `verify --extra-recording NAME` requires it listed, and one on disk that
+`bundle.json` does not list is refused as any extra file is. The OTA drill's moderate-stop replay reaches the Orin's deploy set
+and the gate's upload bundle by this flag (`--extra-recording` with and without `--connector`), so `PLAN_RECORDINGS`,
+the suite's table and every bundle built without the flag are unchanged.
+That the extra member reaches the board intact, or that anything there replays it, is not shown here: that is a
+step for a run on the board.
 
 `verify` also names a bundle built from other pin files than the repo's (`bundle.json`'s `pins`: the sha256 of
 `images.json` and `python-aarch64.json` at build). It opens each member once and reads its content through the handle
@@ -105,7 +160,8 @@ refused.
 upstream images pulled before the run and the local arm64 images loaded from the bundle are only inspected, by the same
 rules: an upstream image's ID is its index digest, its revision label the pinned commit, repo@index-digest is among its
 RepoDigests, and it is linux/arm64; each local image is present by its arm64 pin's ID as linux/arm64; the bridge is its
-arm64 pin. A missing image is refused, never pulled or built. `--images build`, the default, is the PC's path and is
+arm64 pin; and on `SDV_HOST_ROLE=orin` a connector is its arm64 pin (the section on the twin connector, below). A missing
+image is refused, never pulled or built. `--images build`, the default, is the PC's path and is
 unchanged. `tests/test_sdv_bundle.py` runs on Python 3.10 as well as CI's Python. Its opt-in part (`SDV_BUNDLE=1`,
 `SDV_BUNDLE_COMMIT`) carries the three images through save, remove, load and `verify --loaded` on this PC's own store.
 It does not show the carry to the instance's Docker.
@@ -162,6 +218,16 @@ ends; a step-3 run keeps it ticking.
 - **Without a bridge** `time_sync.age_clock` is null, as `profile_id`, `profile_source` and `age_max_ms` are:
   nothing reads an age. That is this stack's reading; attribution-table 3.1 defines `age_clock` only as the
   clock the bridge reads on.
+- **Which bridge** (`--bridge-impl py|cpp`, prepare and replay). `py`, the default, is the Python bridge above.
+  `cpp` is the C++ bridge `sdv-claim-bridge` (`sdv/cpp/bridge`): its image by the ID `SDV_BRIDGECPP_IMAGE`
+  names (`sdv/cpp/bridge/build_bridge.py image` prints it), the same three labels checked, and with `--images
+  loaded` its own arm64 pin (`images.json` `bridgecpp.arm64`: its ID, config digest and tag, and the binary's
+  `sources_sha256` and `binary_sha256`, which the image's `sdv.cpp.` labels must equal). The two images are told
+  apart and never taken one for the other: the C++ one has the binary as its entrypoint and an
+  `sdv.cpp.sources_sha256` label, and `py` refuses an image with that label. It takes the same command line,
+  mounts and run header. `cpp` is refused before anything is written without `--bridge broker`, and in bridge mode `can` or
+  `replay` (the C++ bridge runs broker mode only). A `cpp` run's manifest `bridge` record names the impl and
+  the image ID; a `py` run's is as before. `live`, `up --feed ros` and `step3.py` start the Python bridge only.
 
 ## Phase 2 step 3 (WP10): `step3.py`
 
@@ -258,6 +324,51 @@ A functional mode: judged by the guest over br0, no timing.
   not compared); the guest's boot, io-sock or the image beyond its sha256. On the PC, nothing about the guest at all:
   the stand-in is the native build, and WSL's eth0 is not br0.
 
+### Remote mode: `--monitor remote`
+
+    SDV_REMOTE_MONITOR_FILE=FILE stack.py replay --feed vcan --bridge broker --monitor remote \
+        --remote-image-name NAME --remote-image-sha256 HEX
+
+The run is judged by a vss monitor on another machine, which its own image starts as `7160 svc 500`. Broker mode
+only, on `SDV_HOST_ROLE` `pc`, `orin` or `g5g-vm` (`REMOTE_ROLES`). `prepare` takes the same options. A functional mode: no
+timing.
+
+- **The address** is `REMOTE_MONITOR_ADDR` in the file `SDV_REMOTE_MONITOR_FILE` names (`KEY=VALUE` lines, `#`
+  comments), never typed and never read from the environment. It is refused when it is not IPv4, is loopback,
+  unspecified, multicast or link-local, or is one of this host's own addresses, and when this host's own addresses
+  cannot be read. No refusal names it. The bridge's `--host` is that address, its `--port` 7160; no stamp port.
+- **The route** (`routecheck.py`): `ip -j route get` must answer one unicast route through an interface
+  `/sys/class/net` knows that is not wireless and stands on none (`lower_*`, `brif/*`, eight levels down). A gateway is
+  allowed on `pc` only (on `g5g-vm` the subnet's router alone, above), `via` on no role. The rule is `sdv/aaos/vhal_orin.py`'s for the Pi 5, copied; a test holds the
+  two equal on `orin`. It is checked when the context is made, again right before the bridge starts, and after the
+  bridge stops.
+- **Refused before anything is written**, in this order: another role; another bridge mode; `--connector`; the
+  guest's options; a missing or malformed declared image; no file or no key; the address; the route. `replay
+  --monitor guest` is refused in `replay_once`'s words (guest mode is `step3.py`'s).
+- **The monitor.** Nothing is built or started, and the listener check allows nothing. The run manifest's component
+  `vss-monitor-remote` names the host by its key (`remote (SDV_REMOTE_MONITOR_FILE REMOTE_MONITOR_ADDR)`), keeps of
+  the route only `dev_wired` and `on_link`, and records port 7160, `7160 svc 500` and the image's name and sha256 as
+  declared, not read. `result.json`'s `setup.monitor` is `{"form": "remote", "port": 7160}`.
+- **The gates** are the native replay's, with C12b in its remote form (`attribution.check_close_remote`: the connect
+  records as `check_close` reads them, and at least one ACCEPT in the reply log under the header's digest and profile;
+  `console: remote, not on this host`), `bridge_result`'s `monitor` null, and two more:
+  - `remote_verdicts`: at least one ACCEPT and one REJECT while the player played, every reason one of
+    `rules.REASON_NAMES`; for an injected recording (its manifest line's `rewrite_of`) an `events.json` that passes
+    `step3.py`'s `check_events`, and each of its intended reasons among those REJECTs. `step3.py` is imported inside the
+    gate, with `stack` bound to the running script; an import that fails fails the gate, naming the exception's class.
+  - `remote_route`: the route after the bridge equal to the one before it (wired, on-link or not, the same device) and
+    the bridge's `connects` 1. No device name is kept.
+- **The address in files.** No file the stack writes holds it; the bridge's own `bridge/bridge.jsonl` does, in its
+  connect record's target. `listeners.json` holds this host's listening sockets as `ss` gives them, its own addresses
+  included (the listener gate needs them, as in native mode). So a run directory leaves the host only through a
+  redacting copy. The run manifest's `stack_files` does not hash `routecheck.py`.
+- **Does not demonstrate** any timing; anything of the remote machine (its image is declared, never read; its console
+  is judged where it runs); that the monitor is another machine (an address behind a bridge, namespace or tap of this
+  host passes the checks); that the monitor saw every frame; that a REJECT stops anything (nothing in the stack acts on
+  a verdict); that every frame left by the route checked (the route is read three times, not watched); on `pc`, that a
+  route through a gateway stays off the Wi-Fi beyond this host's own interface; or when an injected reason came
+  (presence only, never windows).
+
 ## The twin connector (SDV Phase 4 WP3): `--connector`
 
     SDV_CONNECTOR_IMAGE=<image ID> SDV_DEVICE_DIR=<directory> ~/sdv-sim-venv/bin/python sdv/stack/stack.py replay --feed vcan --connector
@@ -272,19 +383,29 @@ a member of `CONTAINERS` and not of the six of Phase 1, so the listener rule cov
   user must not be root. `SDV_DEVICE_DIR`, an absolute path outside the repo holding the device's key,
   certificate and CA file and `connector.env` (`SDV_TWIN_ENDPOINT`, `SDV_TWIN_THING`, `SDV_TWIN_RULE`, one
   `NAME=value` a line).
+- **On the Orin** (for the cloud twin): `SDV_HOST_ROLE=orin` with `--images loaded` and `--bridge none` only.
+  `SDV_CONNECTOR_IMAGE` must be the arm64 pin's ID (`images.json` `connector.arm64`), loaded from the Orin's deploy
+  set (`bundle.py build --connector`); the image must be present by that ID as linux/arm64 with the entry's labels,
+  and then pass the rule above. The device directory is checked as on the PC. Every other role refuses a connector
+  on loaded images, and the guest monitor mode stays refused on every role. `SDV_CONTAINER_CPUSET` and
+  `SDV_AFTER_START` are required on `orin` for this run too (the section "Placement on the Orin"), though no guest
+  is booted: the hook must then be a command that exits 0 without a QEMU. The board's `vss-repin.sh` exits 3 when
+  no QEMU runs, which stops the run at its first container start, with containers already started.
 - **How it runs.** A read-only root, every capability dropped, the host user (the stack refuses to start it as
   root), restart policy `no`, the host's network namespace, no published port, and three mounts and no other:
   the spool read-write at `/run/sdv-local/spool/v1`, the status (the updater's record) read-only at
   `/run/sdv-local/status/v1`, the device directory read-only at `/run/sdv-local/device`. The spool and the status
-  are the replay's own `spool/` and `status/`, or the host's (`SDV_SPOOL_DIR`, `SDV_STATUS_DIR`, below). The
+  are the replay's own `spool/` and `status/`, or the host's (`SDV_SPOOL_DIR`, `SDV_STATUS_DIR`, below); the
+  cockpit agent's directories, when given, are mounted beside the three (`SDV_COCKPIT_REPORT_DIR`, below). The
   endpoint and the two names reach it through `--env-file`; none is on the argument vector, and the stack writes
   none of them, nor the device directory's path, into a run directory.
 - **When.** Started after the app (and the bridge), before the listener snapshot; it counts as started once its
   log holds its start line. Stopped with SIGTERM after the app and before the databroker, with a grace of 30 s,
   so its last read and its last flush run.
 - **What is refused,** before anything is started or written: a feed other than vcan (the dumpfile feed's
-  namespace has loopback only); the guest monitor mode (owner decision S11: nothing the QNX monitor produces
-  goes to the cloud; Phase 5 lifts this with its own evidence); `--images loaded`; a missing image, device
+  namespace has loopback only); the guest monitor mode (nothing the QNX monitor produces
+  goes to the cloud); `--images loaded` on any host role but `orin`, and on
+  `orin` beside a bridge; a missing image, device
   directory or `connector.env`; and a start within 120 s of the previous connector start this host's stack
   made. That last rule is the start spacing (`sdv/connector/limits.py`): each start costs shadow publishes
   whatever the run's length, and each run has a limiter of its own. The connector's own stamp lies in its spool
@@ -361,6 +482,17 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
   launcher has made the directories, refuses nothing there (`exit-test`, `step3.py`, a replay or an `up` without
   `--connector`). Refusals name the variable and never its value; `twin.spool_status` in the run manifest says
   which pair a run had and holds no path.
+- **`SDV_COCKPIT_REPORT_DIR`, `SDV_COCKPIT_DESIRED_DIR` and `SDV_COCKPIT_DOWNLINK`**, all optional: the directories the
+  cockpit agent (`sdv/aaos`) shares with the connector, made by its launcher, never by the stack. The report directory
+  is mounted read-only at `/run/sdv-local/cockpit/report`, with `SDV_TWIN_COCKPIT_REPORT` naming that path; the desired
+  one read-write at `/run/sdv-local/cockpit/desired`, with `SDV_TWIN_COCKPIT_DESIRED`, and it needs the report
+  directory. `SDV_COCKPIT_DOWNLINK` unset, empty or `0` is off; `1` needs both directories and passes
+  `SDV_TWIN_COCKPIT_DOWNLINK=1`; any other value is refused. The directories keep the spool's rules (an absolute path,
+  an existing directory, outside the repo), a path with a comma, a quote or a line break (`--mount` splits its value
+  there) is refused, and one that is, holds or lies inside the spool, the status, the device directory or the other is
+  refused. Taken only by `up --app external --connector`; a run with no connector does not read them. With none set the
+  connector's command line is exactly the one of the three mounts. Refusals name the variable and never its value;
+  `twin.cockpit` in the run manifest says which parts a run had and holds no path.
 - **The twin-control marker** (`SDV_TWIN_CONTROL_MARKER`, by default `/run/sdv-local/twin-control`; owner decision
   D11). Its existence is the mode: while any entry is at that path (or the path cannot be looked at) no bridge
   starts, so the updater may take scenario requests. `replay --bridge` and `prepare --bridge` are refused before
@@ -595,6 +727,19 @@ Only from the recording directory, which the stack reads and never writes:
   `expected.windows` says `judged: false`. See the section
   `A carla-autoware recording (SDV Phase 8 WP9 P4)`. A carla10-autoware recording (`sdv/carla10/encode10.py`'s) is read
   the same way (its own section).
+- A marked sigsim recording is the OTA drill's moderate-stop replay, which
+  `tests/fixtures/ota5-replay/make_replay.py record OUT` writes outside the repo: sigsim's seed-1 drive with its hard brake
+  made a moderate stop, so its trip has no hard brake. The stack reads it only when its manifest line carries the marker
+  `source.params.hazard_window: "none"`; without the marker it is refused as before. It stays a sigsim recording
+  (`sigsim.log`): its seed, its name, its frame counts and its DBC are checked as for any other. No window is derived, and
+  the run manifest's `expected.windows` says `judged: false`. A replay's decisions and light are reported, not judged, and
+  the verdict's `lights_in_window` reads `not judged`, with the marked recording's own note. A marker with any other value,
+  a marker on a line that is not sigsim's, and a marked trip that does hold a hard brake are refused: the marker cannot
+  hide one. Nor can it hide one in the data: a marked recording on whose decoded log the stack's own decision function (the
+  app's thresholds) switches the light at all is refused too, whatever its segments are called. This shows only that the
+  stack reads the replay. It does not show which app version switches the lights in it
+  (the drill's hazard steps do that), that the replay is a real drive, or anything on a board or an instance. It gives no
+  timing.
 - The DBC is staged only from `~/sdv-cache/dbc/<sha256>.dbc`, checked against the line's sha256 and
   the git blob id in `dbc-sources.json`. The working copy of `slice.dbc` is never staged: others edit
   it, and its hash and comment-free body are only reported. When the cached copy is missing, the run
@@ -664,8 +809,8 @@ already account for). That check is reported, and the verdict only counts it
 (`recorder_lights_consistent_replays`); it is not a gate.
 
 **What the mock provider's log says, and what the gate does with it.** The gate reads the mock's
-`Feeding '<path>' with value X` lines, and they are written *before* the write they name. This is the
-r4 critic's reading of the pinned image's source (`/mock/mockservice.py` and `kuksa_client/grpc/` in
+`Feeding '<path>' with value X` lines, and they are written *before* the write they name. This was
+read from the pinned image's source (`/mock/mockservice.py` and `kuksa_client/grpc/` in
 the mock image `bc61857a...`; not re-read for this README): the mock logs the line, then
 calls the databroker; the image's kuksa-client turns every failed call into an exception that the
 mock's own handler for gRPC errors never catches. So a failed write leaves its `Feeding` line and then

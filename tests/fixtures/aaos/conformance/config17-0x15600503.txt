@@ -1,0 +1,7 @@
+Property:HVAC_TEMPERATURE_SET(0x15600503), group:SYSTEM(0x10000000), areaType:SEAT(0x5000000), valueType:FLOAT(0x600000),
+    access:READ_WRITE(0x3), changeMode:ON_CHANGE(0x1), configArray:[175, 325, 5, 600, 900, 10], minSampleRateHz:0.000000, maxSampleRateHz:0.000000
+        areaId:ROW_1_LEFT(0x1), access:READ_WRITE(0x3), f min:17.500000, f max:32.500000, i min:0, i max:0, i64 min:0, i64 max:0
+        areaId:ROW_1_RIGHT(0x4), access:READ_WRITE(0x3), f min:17.500000, f max:32.500000, i min:0, i max:0, i64 min:0, i64 max:0
+        areaId:ROW_2_LEFT(0x10), access:READ_WRITE(0x3), f min:17.500000, f max:32.500000, i min:0, i max:0, i64 min:0, i64 max:0
+        areaId:ROW_2_RIGHT(0x40), access:READ_WRITE(0x3), f min:17.500000, f max:32.500000, i min:0, i max:0, i64 min:0, i64 max:0
+        areaId:ROW_2_CENTER(0x20), access:READ_WRITE(0x3), f min:17.500000, f max:32.500000, i min:0, i max:0, i64 min:0, i64 max:0

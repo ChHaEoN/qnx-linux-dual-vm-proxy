@@ -11,10 +11,10 @@
 #
 # What belongs here: design parameters, configured and default values, vendor
 # and datasheet figures, and the pre-registered windows a harness tests. What
-# never belongs here: anything a run of this project measured. Name its record
-# instead ("record 20260924T-a6-orin-rate, held locally").
+# never belongs here: anything a run of this project measured. That goes
+# in a record, not here.
 #
-# The figures the tree carried when the guard was introduced (2026-09-28) are
+# The figures the tree carried when the guard was introduced are
 # its reviewed baseline and need no entry: only a figure a change adds is checked.
 
 # Batch SDV design values, checked against the working tree.
@@ -28,7 +28,7 @@ sdv/aw/README.md	left. A topic still silent after 5 s is accepted (it	aw_scenari
 sdv/aw/README.md	(within 10 s of asking), since a run starts	aw_scenario.py CLAIM_NODE_WAIT_S bounds discovery of the claim node.
 sdv/aw/README.md	are design values: `localize` 60 s and `route` 60 s, what WP4a's	sample-lanelet-102.json timeouts_s.localize and timeouts_s.route configure the two service waits.
 sdv/aw/README.md	service calls; `engage` 60 s, for the wait for autonomous to	sample-lanelet-102.json timeouts_s.engage configures the wait for autonomous mode.
-sdv/aw/README.md	the call (WP4a's script allowed it 30 s)	The earlier engage budget is the configured WP4a script timeout.
+sdv/aw/README.md	the call (WP4a's script allowed it 30 s)	The earlier engage budget is a configured script timeout.
 sdv/aw/README.md	up after its `transition_timeout` of 10.0 s (W4 P10); `arrive`	Autoware's transition_timeout setting is the upstream transition manager's configured deadline.
 sdv/aw/README.md	120 s, about six times the drive at	sample-lanelet-102.json timeouts_s.arrive is the configured arrival budget. The drive-duration estimate uses the route distance and the cited planner speed and acceleration settings.
 sdv/aw/README.md	m/s^2: about 20 s, W4 P8). The driver's own: 30 s	The drive-duration estimate uses the route distance and the cited planner speed and acceleration settings. aw_scenario.py CLEAR_TIMEOUT_S bounds route clearing.
@@ -47,7 +47,7 @@ sdv/bridge/README.md	tick, doubling, to 2 s. A non-blocking `recv(MSG_PEEK)`	vss
 sdv/bridge/README.md	connection drops, or for 500 ms (the reply timeout, design	vss_claim_bridge.py REPLY_TIMEOUT_NS bounds the reply wait.
 sdv/bridge/README.md	none generated: the 10 Hz tick, the 500 ms reply timeout, the backoff,	vss_claim_bridge.py TICK_HZ and REPLY_TIMEOUT_NS set the tick rate and reply deadline.
 sdv/bridge/README.md	reply timeouts) and the signal poll (50 ms: a SIGTERM or SIGINT	vss_claim_bridge.py END_POLL_S is the configured signal poll interval.
-sdv/carla/README.md	refuses below `FREE_MIB_MIN` (9,500 MiB free: the owner's value of	gpucheck.py FREE_MIB_MIN is the owner's configured free-memory floor.
+sdv/carla/README.md	refuses below `FREE_MIB_MIN` (9,500 MiB free: the owner's value of	gpucheck.py FREE_MIB_MIN is the configured free-memory floor.
 sdv/carlaif/README.md	0.05 s (the generated contract's	CARLA_STEP_MS from the generated contract sets the launch's fixed_delta_seconds.
 sdv/carlaif/README.md	read, at attach, synchronous at 0.05 s (the substep is recorded in the	pubcheck.py TAKE_STEP_S checks the attached world's fixed_delta_seconds against the launch.
 sdv/cloud/README.md	the pull role, credentials of 3600 s.	twinctl.py ROLE_ALIAS_SECONDS sets the pull role alias credential duration.
@@ -165,3 +165,51 @@ sdv/cluster/README.md	400 x 150	test_sdv_cluster_render.py parametrized size is 
 sdv/cluster/README.md	300 ms	cl_step.h CL_NEEDLE_EASE_MS defines easing; this is its deterministic settling bound within CL_SPEED_KMH10_MAX, not a run measurement.
 sdv/cluster/README.md	16384 x 16384	cl_render.h CL_CANVAS_MAX bounds canvas dimensions.
 sdv/cluster/README.md	100 ms	feed.py TICK_MS is the configured sending tick.
+
+# sdv/display: the pages' configured limits, quoted in its README.
+sdv/display/README.md	more than 0.2 s ahead of the reader's clock	telemetry.py FUTURE_TOLERANCE_S, the configured tolerance for a timestamp ahead of the reader.
+sdv/display/README.md	returns the fields younger than 1.5 s with	telemetry.py MAX_AGE_S, the configured freshness limit of a field.
+sdv/display/README.md	heartbeat as `ok` (younger than 3 s)	telemetry.py HEARTBEAT_MAX_AGE_S, the configured heartbeat limit.
+sdv/display/README.md	1.5 s − `a` after its request went out	display.js MAX_AGE_MS, the page's copy of telemetry.py MAX_AGE_S.
+sdv/display/README.md	and a 2 s watchdog clears the page	display.js WATCHDOG_MS, the page's configured watchdog.
+sdv/display/README.md	clock is behind by more than 0.2 s every record	telemetry.py FUTURE_TOLERANCE_S, the configured tolerance for a timestamp ahead of the reader.
+sdv/display/README.md	if it is ahead by 1.5 s or more everything is stale	telemetry.py MAX_AGE_S, the configured freshness limit of a field.
+
+# The three boards' software: configured limits and periods quoted in its READMEs.
+sdv/apps/vehicle-view/README.md	a 16 MB tmpfs	ota_lite.py OUT_TMPFS, the configured size of the container's /out.
+sdv/cloud/README.md	a decimal or 0x code	The prefix of a hexadecimal code, not a factor.
+sdv/cluster/README.md	at most 250 ms old	cl_feed.h and clbackup.py AGE_MAX_MS, the configured age limit of a sent value.
+sdv/cluster/README.md	60 s of frames at the 40 ms period	The length of the budget check's run and cl_budget.h CL_BUDGET_PERIOD_MS, both configured.
+sdv/cluster/README.md	a late step over 500 ms	cl_step.h CL_STALE_MS, the configured limit after which a slot is not fresh.
+sdv/cluster/README.md	blocks for 500 ms or more	cl_step.h CL_STALE_MS, the configured limit after which a slot is not fresh.
+sdv/cluster/README.md	Leave at least 2 s between	An instruction to the operator about the spacing of dumps.
+sdv/cluster/README.md	(2 s), the first look	CL_APP_SCORE_START_S, the configured limit of a start.
+sdv/cluster/README.md	A block of 500 ms or more	cl_step.h CL_STALE_MS, the configured limit after which a slot is not fresh.
+sdv/connector/README.md	asked again 60 s later	The configured wait before a lost get is asked again.
+sdv/connector/README.md	no closer than 60 s to the previous one	cockpit.py MIN_INTERVAL_S, the configured spacing of reports.
+sdv/connector/README.md	the 4 KB shadow cap	limits.py SHADOW_MAX_BYTES, the configured size limit.
+sdv/cpp/README.md	at most 1 MiB, where the Python	lib/vhal.cpp max_bytes, the configured limit of an answer.
+sdv/cpp/carstate/README.md	every 50 ms and	carstate.hpp STEP_NS, the configured read period.
+sdv/cpp/carstate/README.md	at most 200 ms old	carstate.hpp INPUT_AGE_MAX_NS, the configured age limit of an input.
+sdv/cpp/carstate/README.md	within 100 ms of each other	carstate.hpp STAMP_SKEW_MAX_NS, the configured skew limit.
+sdv/cpp/carstate/README.md	A step longer than 500 ms	carstate.hpp GAP_MAX_NS, the configured limit of a speed step.
+sdv/cpp/carstate/README.md	every 10 s while the distance changed	carstate.hpp SAVE_EVERY_NS, the configured save period.
+sdv/cpp/scene/README.md	datagram every 50 ms	sdv_scene_send.cpp TICK_NS, the configured sending period.
+sdv/cpp/scene/README.md	the 50 ms tick	sdv_scene_send.cpp TICK_NS, the configured sending period.
+sdv/cpp/scene/README.md	One datagram per 50 ms tick	sdv_scene_send.cpp TICK_NS, the configured sending period.
+sdv/cpp/scene/README.md	at most 500 ms old	scene_core.cpp POSE_MAX_AGE_NS, the configured age limit of a pose.
+sdv/mappack/README.md	the file is over 128 MiB	The converter's MAX_XML_BYTES, the configured size limit.
+sdv/ota/README.md	It probes again every 5 s	ota_lite.py PROBE_EVERY_S, the configured probe period.
+sdv/ota/README.md	(900 s of wait, two 30 s checks	install-reconcile.sh WAIT_MAX, the configured longest wait.
+sdv/ota/README.md	`vhal 0x<8 hex>`	The prefix of a hexadecimal property id, not a factor.
+sdv/ota/README.md	16 files, 1 MiB each	pi5_payload.py MAX_FILE_BYTES, the configured size limit.
+sdv/ota/README.md	polled (every 2 s, within	ota_pi5.py CONFIRM_POLL_S, the configured poll period.
+sdv/ota/README.md	60 s) until the launcher names	ota_pi5.py CONFIRM_S, the configured limit of the wait.
+sdv/ota/README.md	confirmation within 60 s (a design value; polled every 2 s)	ota_pi5.py CONFIRM_S and CONFIRM_POLL_S, both configured.
+sdv/ota/README.md	Any timing: 60 s is a design bound.	ota_pi5.py CONFIRM_S, the configured limit of the wait.
+sdv/ota/README.md	`REQUEST_WAIT_S` (600 s)	The configured wait for an answer to a push.
+sdv/ota/README.md	The data disk is 6 GiB	The size the guest's data disk is made with.
+sdv/ota/README.md	not retried every 100 ms	systemd's default RestartSec, from its manual.
+sdv/score/README.md	100 ms it reads the eleven signals	sdv/cpp/clfeed/main.cpp TICK_NS, the configured sending period.
+sdv/timesync/README.md	Waits for a source (90 s, 60 s)	sdv-time-gate.sh, the configured number of tries times their spacing.
+sdv/timesync/README.md	its gate ends within 90 s	sdv-time-gate.sh, the configured number of tries times their spacing.

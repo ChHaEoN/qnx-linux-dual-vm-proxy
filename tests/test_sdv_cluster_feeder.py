@@ -1,5 +1,5 @@
-"""Instrument cluster feeder: the feeder, `feed.py play FILE` and `feed.py broker`, and its deploy set for the Orin (sdv/cluster; the
-cluster specification, the project's local design notes, sections 4.4 and 4.5, with its tests in 6.2; not in this tree).
+"""Instrument cluster feeder: the feeder, `feed.py play FILE` and `feed.py broker`, and its deploy set for the Orin
+(sdv/cluster).
 
 What is tested, and how:
 
@@ -39,7 +39,7 @@ What is tested, and how:
   kuksa only inside the reader), deployset.py the standard library only; no module name CI's mypy would see twice; the
   six paths in every run type's generated catalogue with the slot's datatype; the README's section; LF only.
 
-Nothing here is a result: every value is the specification's, a design value of sdv/cluster or a hand case.
+Nothing here is a result: every value is the design's, a design value of sdv/cluster or a hand case.
 
 What this does NOT show: the feeder on the Orin, or against the stack's own databroker (the gRPC tests use a stub that
 serves GetValues); any timing (the gRPC tests are
@@ -105,7 +105,7 @@ SLOTS = ("v", "a_x", "steer", "gear", "hazard", "ctl_v")          # by flag bit,
 PERIODIC = ("v", "a_x", "steer", "gear", "ctl_v")
 FLAG = {"v": 0x01, "a_x": 0x02, "steer": 0x04, "gear": 0x08, "hazard": 0x10, "ctl_v": 0x20}
 SPAN = {"v": (24, 28), "a_x": (28, 32), "steer": (32, 36), "ctl_v": (36, 40), "gear": (40, 41), "hazard": (41, 42)}
-# The specification's six paths, in slot order, with the typed field kuksa.val.v2 serves each in and the datatype
+# The design's six paths, in slot order, with the typed field kuksa.val.v2 serves each in and the datatype
 # the generated catalogue gives it.
 PATHS = ("Vehicle.DualVm.Motion.LongitudinalVelocity", "Vehicle.Acceleration.Longitudinal",
          "Vehicle.Chassis.Axle.Row1.SteeringAngle", "Vehicle.Powertrain.Transmission.CurrentGear",
@@ -792,6 +792,8 @@ def test_play_takes_crlf_lines_and_an_age_over_the_bound_which_exercises_the_rec
     p = fd.Player(states, sent.append)
     p.tick()
     assert cf.decode(sent[0]).age_ms == 501
+    blanks = '{"hold_ms": 100, "v": 1.0}\r\n\r\n \t\r\n{"hold_ms": 200, "hazard": 1}\r\n'
+    assert [s.hold_ms for s in fd.parse_play(blanks)] == [100, 200]
 
 
 # ============================================================ the command line
@@ -1156,7 +1158,10 @@ def test_verify_refuses_a_wheel_whose_manifest_sha256_is_not_the_wheelhouse_s(tm
     assert ds.verify_dir(d, text) == ["manifest's sha256 is not wheelhouse.txt's: %s" % WHEEL_A]
 
 
-@pytest.mark.parametrize("body", [None, b"a\t1.0\ta-1.0-py3-none-any.whl\n", b"a\t1.0\t../a-1.0-py3-none-any.whl\t%s\trecorder\n" % (b"0" * 64)])
+@pytest.mark.parametrize("body", [
+    None, b"a\t1.0\ta-1.0-py3-none-any.whl\n", b"a\t1.0\t../a-1.0-py3-none-any.whl\t%s\trecorder\n" % (b"0" * 64),
+    (b"a\t1.0\ta-1.0-py3-none-any.whl\t%s\trecorder\n" % hashlib.sha256(b"stand-in wheel\n").hexdigest().encode()) * 2,
+    b"a\t1.0\ta-1.0-py3-none-any.whl\t%s\trecorder\n" % (b"z" * 64)])
 def test_verify_refuses_a_set_whose_wheelhouse_cannot_be_read_as_deployset_writes_it(tmp_path, body):
     d, _text = _layout(tmp_path)
     if body is None:
@@ -1204,7 +1209,7 @@ def _start_rig(tmp_path):
                     encoding="ascii")
     stub.chmod(0o755)
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "FEED_VENV": str(venv), "FEED_BIND": "192.0.2.1",
-           "FEED_TO": "192.0.2.2", "STUB_OUT": str(tmp_path / "argv.txt")}
+           "FEED_TO": "192.0.2.2", "STUB_OUT": str(tmp_path / "argv.txt"), "HOME": str(tmp_path)}      # the lock's
     return env, tmp_path / "argv.txt"
 
 
@@ -1240,7 +1245,7 @@ def test_the_start_line_refuses_the_cpuset_as_the_stack_does_and_starts_nothing(
     assert "192.0.2" not in r.stderr
 
 
-@pytest.mark.parametrize("var", ["FEED_VENV", "FEED_BIND", "FEED_TO", "SDV_CONTAINER_CPUSET"])
+@pytest.mark.parametrize("var", ["HOME", "FEED_VENV", "FEED_BIND", "FEED_TO", "SDV_CONTAINER_CPUSET"])
 def test_the_start_line_refuses_a_missing_variable_and_starts_nothing(tmp_path, var):
     if shutil.which("sh") is None:
         pytest.skip("needs sh")

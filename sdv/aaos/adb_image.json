@@ -1,0 +1,20 @@
+{
+ "format": 1,
+ "about": "The adb tool image's pins (sdv/aaos/adb_image.py): the AAOS bridge's sink reaches the Pi 5 through this image's adb server on the Orin, so no adb package is installed on L4T. The recipe adb.Dockerfile is rendered from this file and images.json's base (base.python, its arm64_manifest), read only. The Debian snapshot and adb's version are the recipe's design pins; the image was built from this recipe on the PC, and the snapshot held that version (apt refuses a version the snapshot does not hold). image.id and image.config_digest are that build's, written by hand; a value unset (null) still refuses every command that needs it, naming the field.",
+ "image": {
+  "tag": "sdv-local/aaos-adb:0.1.0-arm64",
+  "id": "sha256:50fad8aa15b7e9c6d0fbe79b993e3c68b21d32d69ae4c5b5e07a2fefaedb7992",
+  "config_digest": "sha256:3ee5a1b71e7f3fbdc747994a7bc843c972f981918c8a65ccb81ed9891cdd42cb"
+ },
+ "debian": {
+  "snapshot": "20261201T000000Z",
+  "suite": "trixie",
+  "version": "1:34.0.5-12"
+ },
+ "user": {
+  "name": "adb",
+  "uid": 10001,
+  "gid": 10001,
+  "home": "/home/adb"
+ }
+}
