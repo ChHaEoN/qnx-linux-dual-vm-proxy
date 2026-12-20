@@ -11,6 +11,7 @@ guest, and a Raspberry Pi 5 runs Android Automotive. Nothing here is certified, 
 ![Phase](https://img.shields.io/badge/Phase-6-blue)
 [![tooling](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/tooling.yml/badge.svg)](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/tooling.yml)
 [![claims-gate](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/claims-gate.yml/badge.svg)](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/claims-gate.yml)
+[![score-build](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/score-build.yml/badge.svg)](https://github.com/ChHaEoN/qnx-linux-dual-vm-proxy/actions/workflows/score-build.yml)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Arch](https://img.shields.io/badge/arch-aarch64-lightgrey)
 

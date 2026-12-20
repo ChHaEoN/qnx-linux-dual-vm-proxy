@@ -1,0 +1,87 @@
+name: score-build
+
+# Builds the S-CORE path of sdv/score with Bazel and runs the tests that need its binaries, which
+# the tooling workflow skips. Linux on x86 only: the QNX build needs the QNX SDP, whose licence
+# keeps it off public runners, so nothing of QNX is fetched, built or run here. The Arm build is
+# made outside CI too.
+# The build is upstream's own: communication at the commit build_score.py pins, with its Bazel
+# version, lock file and toolchains. A push takes Bazel's output from a cache, and Bazel compiles
+# again what changed; the weekly run takes no cache and builds everything. The finished binaries are
+# never cached: build_score.py skips a finished build, so Bazel would not run at all.
+
+on:
+  push:
+  pull_request:
+  # Upstream's archives are fetched from outside this repo, so a build can break with no commit here.
+  schedule:
+    - cron: '47 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86:
+    # Pinned like the tooling workflow's runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Pinned so a new release cannot turn a green PR red without a commit.
+      - name: Install tooling
+        run: python -m pip install --disable-pip-version-check pytest==9.1.1
+
+      - name: Read the pin of S-CORE's communication
+        id: score
+        run: |
+          set -euo pipefail
+          python -B sdv/score/build_score.py check > "$RUNNER_TEMP/score.txt"
+          sed -n 's/^pin \([0-9a-f]\{40\}\)$/pin=\1/p' "$RUNNER_TEMP/score.txt" | tee -a "$GITHUB_OUTPUT" | grep -q .
+
+      - name: Check out S-CORE's communication at the pin
+        uses: actions/checkout@v4
+        with:
+          repository: eclipse-score/communication
+          ref: ${{ steps.score.outputs.pin }}
+          path: score-communication
+          persist-credentials: false
+
+      # One entry per pin and build script: a change of our sources alone restores it and rebuilds only them.
+      # Not on the weekly run, which has to fetch upstream's archives to notice that one is gone.
+      - name: Cache Bazel's output
+        if: ${{ github.event_name != 'schedule' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            ~/.cache/bazelisk
+          key: score-linux-x86-${{ steps.score.outputs.pin }}-${{ hashFiles('sdv/score/build_score.py') }}
+          restore-keys: score-linux-x86-${{ steps.score.outputs.pin }}-
+
+      - name: Build with Bazel
+        run: python -B sdv/score/build_score.py build --clone "$GITHUB_WORKSPACE/score-communication"
+
+      # The tests run in a user namespace of their own, which Ubuntu 24.04 refuses an ordinary user by default.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run the tests that need the binaries
+        # Under SDV_SCORE_REQUIRED=1 such a test fails without them; it does not skip.
+        env:
+          SDV_SCORE_REQUIRED: '1'
+        run: |
+          pytest -q -rfEs -o addopts= -p no:cacheprovider \
+            tests/test_sdv_score.py tests/test_sdv_score_qnx.py tests/test_sdv_cluster_score.py
+
+      # A running Bazel server would keep writing to the directory that is saved next.
+      - name: Stop Bazel
+        if: ${{ always() && steps.score.outputs.pin != '' }}
+        working-directory: score-communication
+        run: bazel --nohome_rc --nosystem_rc shutdown

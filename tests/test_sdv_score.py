@@ -1905,6 +1905,19 @@ def test_licences_md_has_a_row_for_each_project_the_binaries_hold():
     assert "| Eclipse S-CORE " not in (SCORE / "README.md").read_text(encoding="utf-8"), "one place"
 
 
+def test_the_hosted_build_takes_the_builders_pin_builds_every_time_and_never_for_qnx():
+    """score-build.yml, read as text: what it must not do is skip the build or the tests, or bring in QNX."""
+    text = (REPO / ".github" / "workflows" / "score-build.yml").read_text(encoding="ascii")
+    steps = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    assert bs.PIN not in steps and "ref: ${{ steps.score.outputs.pin }}" in steps, "one place holds the pin"
+    assert "build_score.py build --clone" in steps and "SDV_SCORE_REQUIRED: '1'" in steps
+    assert "sdvscore" not in steps, "a cached result would pass for a build"
+    assert "if: ${{ github.event_name != 'schedule' }}\n        uses: actions/cache@" in steps, "the weekly run starts from nothing"
+    assert "--arch" not in steps and "--sdp" not in steps, "x86 Linux only"
+    assert "contents: read" in steps and "continue-on-error" not in steps
+    assert "upload-artifact" not in steps, "the binaries stay on the runner"
+
+
 def test_the_files_have_unix_line_ends():
     for p in [*SCORE.iterdir(), Path(__file__)]:
         if p.is_file():

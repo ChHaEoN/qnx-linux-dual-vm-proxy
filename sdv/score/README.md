@@ -106,6 +106,8 @@ made by hand.
 `tests/test_sdv_score.py`. The pin, the configurations, the builder and `cl_late.h` are tested without S-CORE, in hosted
 CI too. The tests of both hops need the binaries of the sources as they are: they skip without them, and fail under
 `SDV_SCORE_REQUIRED=1`. They run as an ordinary user in a user namespace with a `/dev/shm` and `/tmp` of its own.
+The [score-build](../../.github/workflows/score-build.yml) workflow builds the x86 Linux binaries with Bazel on a hosted
+runner and runs these tests there. The Arm and QNX builds are not made in CI.
 `tests/test_sdv_score_qnx.py` holds the builder's QNX arguments and `cl_load.c`, both on Linux.
 
 When a provider ends while a reader still maps its memory, LoLa leaves the files in `/dev/shm` and makes them anew at the
