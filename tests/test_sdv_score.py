@@ -1918,6 +1918,22 @@ def test_the_hosted_build_takes_the_builders_pin_builds_every_time_and_never_for
     assert "upload-artifact" not in steps, "the binaries stay on the runner"
 
 
+def test_the_hosted_build_starts_on_every_file_its_tests_read():
+    """score-build.yml's two lists of paths: the same, with both directories, the tests it runs and what those import."""
+    text = (REPO / ".github" / "workflows" / "score-build.yml").read_text(encoding="ascii")
+    lists = [re.findall(r"- '(.+)'", block) for block in re.findall(r"    paths:\n((?:      - .*\n)+)", text)]
+    assert len(lists) == 2 and lists[0] == lists[1], "push and pull_request"
+    tests, todo = set(), set(re.findall(r"tests/(test_\w+)\.py(?!')", text))
+    assert Path(__file__).stem in todo
+    while todo:
+        name = todo.pop()
+        tests.add(name)
+        source = (HERE / (name + ".py")).read_text(encoding="utf-8")
+        todo |= set(re.findall(r"^(?:import|from) (test_\w+)", source, re.M)) - tests
+    want = {"sdv/score/**", "sdv/cluster/**", "tests/fixtures/cluster/**", "tests/conftest.py", ".github/workflows/score-build.yml"}
+    assert set(lists[0]) == want | {"tests/%s.py" % name for name in tests}
+
+
 def test_the_files_have_unix_line_ends():
     for p in [*SCORE.iterdir(), Path(__file__)]:
         if p.is_file():
