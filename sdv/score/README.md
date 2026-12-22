@@ -49,8 +49,8 @@ process paused between its last clock read and its send can still send that one 
 
 A reader takes the newest 3 samples at most at each look; older ones are skipped, uncounted. LoLa knows an application by
 its user, so two processes of one user that read the same instance each need a configuration with an `applicationID` of
-its own: without one the second reader is not refused, and S-CORE ends one of the two (abort) when it closes, as a rule
-the one that closes last. `pi4.json` and `orin.json` name none, since each instance has one reader today.
+its own: without one the second reader is not refused, and S-CORE ends one of them (abort), when it closes or while it
+still takes samples. `pi4.json` and `orin.json` name none, since each instance has one reader today.
 
 LoLa's files are open to every user of the host: `/dev/shm/lola-ctl-*` has mode 0666, and `/tmp/mw_com_lola` and the
 directories in it 0777, whatever the umask; `/dev/shm/lola-data-*` follows the umask. So any local user can write the control
@@ -104,10 +104,12 @@ made by hand.
 ## The tests
 
 `tests/test_sdv_score.py`. The pin, the configurations, the builder and `cl_late.h` are tested without S-CORE, in hosted
-CI too. The tests of both hops need the binaries of the sources as they are: they skip without them, and fail under
-`SDV_SCORE_REQUIRED=1`. They run as an ordinary user in a user namespace with a `/dev/shm` and `/tmp` of its own.
-The [score-build](../../.github/workflows/score-build.yml) workflow builds the x86 Linux binaries with Bazel on a hosted
-runner and runs these tests there. The Arm and QNX builds are not made in CI.
+CI too. The tests of both hops need the binaries of the sources as they are, and run as an ordinary user in a user
+namespace with a `/dev/shm` and `/tmp` of its own. Hosted CI runs them in the
+[score-build](../../.github/workflows/score-build.yml) workflow, which builds the x86 Linux binaries with Bazel and sets
+`SDV_SCORE_REQUIRED=1`, so a missing binary is a failure. It starts on a change of this directory, of `sdv/cluster` or of
+those tests, once a week, and by hand. The tooling workflow has no binaries and skips them. The Arm and QNX builds are not
+made in CI.
 `tests/test_sdv_score_qnx.py` holds the builder's QNX arguments and `cl_load.c`, both on Linux.
 
 When a provider ends while a reader still maps its memory, LoLa leaves the files in `/dev/shm` and makes them anew at the

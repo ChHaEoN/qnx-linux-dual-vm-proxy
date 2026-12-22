@@ -94,7 +94,7 @@ and writer to json.loads and json.dumps, sha256 to hashlib, serial_kind to vhal_
 listeners and server_argv to vhal_orin's on one fixture set (a stub `ip` and `docker`, a fake /sys/class/net and
 /proc/net/tcp), the kuksa client to a fake databroker on loopback, and the runner, read, flock, log and clock rules on
 their own cases. It runs the binaries in WSL when the cache holds this tree's; it skips otherwise, and
-`SDVCPP_REQUIRED=1` turns a skip into a failure. Hosted CI builds no C++ and skips those tests.
+`SDVCPP_REQUIRED=1` turns a skip into a failure. Hosted CI builds none of these binaries and skips those tests.
 
 Where the C++ is stricter than the Python it says so in its header: the JSON reader refuses a duplicate key, NaN, an int
 outside int64 and a lone surrogate, which json.loads takes; serial_kind's refusal never echoes the serial; route_device
