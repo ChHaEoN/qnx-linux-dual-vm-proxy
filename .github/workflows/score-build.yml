@@ -10,8 +10,29 @@ name: score-build
 # never cached: build_score.py skips a finished build, so Bazel would not run at all.
 
 on:
+  # Only where the build or one of the tests below reads the change; the two lists are the same.
   push:
+    paths:
+      - '.github/workflows/score-build.yml'
+      - 'sdv/cluster/**'
+      - 'sdv/score/**'
+      - 'tests/conftest.py'
+      - 'tests/fixtures/cluster/**'
+      - 'tests/test_sdv_cluster_score.py'
+      - 'tests/test_sdv_cluster_show.py'
+      - 'tests/test_sdv_score.py'
+      - 'tests/test_sdv_score_qnx.py'
   pull_request:
+    paths:
+      - '.github/workflows/score-build.yml'
+      - 'sdv/cluster/**'
+      - 'sdv/score/**'
+      - 'tests/conftest.py'
+      - 'tests/fixtures/cluster/**'
+      - 'tests/test_sdv_cluster_score.py'
+      - 'tests/test_sdv_cluster_show.py'
+      - 'tests/test_sdv_score.py'
+      - 'tests/test_sdv_score_qnx.py'
   # Upstream's archives are fetched from outside this repo, so a build can break with no commit here.
   schedule:
     - cron: '47 5 * * 1'
@@ -24,7 +45,7 @@ jobs:
   linux-x86:
     # Pinned like the tooling workflow's runner.
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 60
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
