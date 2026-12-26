@@ -1,0 +1,19 @@
+# {"name": "zenoh-bridge-ros2dds 1.10.2 image, amd64", "use": "image", "of": "sha256:2b9334911f293cff196735280bbc1f3333ec7d64f509d6d88b944e55bd10bbb6"}
+pkg:apk/alpine/alpine-baselayout-data@3.7.2-r1?arch=x86_64&distro=alpine-3.24.3&upstream=alpine-baselayout	GPL-2.0-only
+pkg:apk/alpine/alpine-baselayout@3.7.2-r1?arch=x86_64&distro=alpine-3.24.3	GPL-2.0-only
+pkg:apk/alpine/alpine-keys@2.6-r0?arch=x86_64&distro=alpine-3.24.3	MIT
+pkg:apk/alpine/alpine-release@3.24.3-r0?arch=x86_64&distro=alpine-3.24.3&upstream=alpine-base	MIT
+pkg:apk/alpine/apk-tools@3.0.8-r0?arch=x86_64&distro=alpine-3.24.3	GPL-2.0-only
+pkg:apk/alpine/busybox-binsh@1.37.0-r31?arch=x86_64&distro=alpine-3.24.3&upstream=busybox	GPL-2.0-only
+pkg:apk/alpine/busybox@1.37.0-r31?arch=x86_64&distro=alpine-3.24.3	GPL-2.0-only
+pkg:apk/alpine/ca-certificates-bundle@20261020-r0?arch=x86_64&distro=alpine-3.24.3&upstream=ca-certificates	MPL-2.0 AND MIT
+pkg:apk/alpine/libapk@3.0.8-r0?arch=x86_64&distro=alpine-3.24.3&upstream=apk-tools	GPL-2.0-only
+pkg:apk/alpine/libcrypto3@3.5.9-r0?arch=x86_64&distro=alpine-3.24.3&upstream=openssl	Apache-2.0
+pkg:apk/alpine/libgcc@15.2.0-r5?arch=x86_64&distro=alpine-3.24.3&upstream=gcc	GPL-2.0-or-later AND LGPL-2.1-or-later
+pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=alpine-3.24.3&upstream=openssl	Apache-2.0
+pkg:apk/alpine/libstdc%2B%2B@15.2.0-r5?arch=x86_64&distro=alpine-3.24.3&upstream=gcc	GPL-2.0-or-later AND LGPL-2.1-or-later
+pkg:apk/alpine/musl-utils@1.2.6-r3?arch=x86_64&distro=alpine-3.24.3&upstream=musl	MIT AND BSD-2-Clause AND GPL-2.0-or-later
+pkg:apk/alpine/musl@1.2.6-r3?arch=x86_64&distro=alpine-3.24.3	MIT
+pkg:apk/alpine/scanelf@1.3.9-r1?arch=x86_64&distro=alpine-3.24.3&upstream=pax-utils	GPL-2.0-only
+pkg:apk/alpine/ssl_client@1.37.0-r31?arch=x86_64&distro=alpine-3.24.3&upstream=busybox	GPL-2.0-only
+pkg:apk/alpine/zlib@1.3.2-r1?arch=x86_64&distro=alpine-3.24.3	Zlib

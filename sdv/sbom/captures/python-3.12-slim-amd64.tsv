@@ -1,0 +1,90 @@
+# {"name": "python 3.12-slim image, amd64", "use": "image", "of": "sha256:44ff437bba879d4941b710a369a8f19266aea34b29002807f0c487fabc9eec9b"}
+pkg:deb/debian/adduser@3.152?arch=all&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/apt@3.0.3?arch=amd64&distro=debian-13.7	BSD-3-Clause AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND curl
+pkg:deb/debian/base-files@13.8%2Bdeb13u7?arch=amd64&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later AND verbatim
+pkg:deb/debian/base-passwd@3.6.7?arch=amd64&distro=debian-13.7	GPL-2.0-only AND public-domain
+pkg:deb/debian/bash@5.2.37-2%2Bb10?arch=amd64&distro=debian-13.7&upstream=bash%405.2.37-2	BSD-4-Clause-UC AND GFDL-1.3-only AND GFDL-NIV-1.3 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND Latex2e AND MIT-like AND permissive
+pkg:deb/debian/bsdutils@1%3A2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux%402.41.5-0%2Bdeb13u1	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/ca-certificates@20250419?arch=all&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later AND MPL-2.0
+pkg:deb/debian/coreutils@9.7-3?arch=amd64&distro=debian-13.7	BSD-4-Clause-UC AND FSFULLR AND GFDL-1.3-only AND GFDL-NIV-1.3 AND GPL-3.0-only AND GPL-3.0-or-later AND ISC
+pkg:deb/debian/dash@0.5.12-12?arch=amd64&distro=debian-13.7	BSD-3-Clause AND GPL-2.0-only AND GPL-2.0-or-later AND public-domain
+pkg:deb/debian/debconf@1.5.91?arch=all&distro=debian-13.7	BSD-2-Clause
+pkg:deb/debian/debian-archive-keyring@2025.1?arch=all&distro=debian-13.7	
+pkg:deb/debian/debianutils@5.23.2?arch=amd64&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later AND SMAIL-GPL AND public-domain
+pkg:deb/debian/diffutils@1%3A3.10-4?arch=amd64&distro=debian-13.7	FSFAP AND FSFULLR AND GFDL-1.3-only AND GFDL-NIV-1.3 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND X11 AND public-domain
+pkg:deb/debian/dpkg@1.22.22?arch=amd64&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later AND public-domain-s-s-d
+pkg:deb/debian/findutils@4.10.0-3?arch=amd64&distro=debian-13.7	BSD-3-Clause AND FSFAP AND FSFULLR AND GFDL-1.3-only AND GFDL-NIV-1.3+ AND GPL AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND X11 AND public-domain
+pkg:deb/debian/gcc-14-base@14.2.0-19?arch=amd64&distro=debian-13.7&upstream=gcc-14	
+pkg:deb/debian/grep@3.11-4?arch=amd64&distro=debian-13.7	GPL-3.0-only AND GPL-3.0-or-later
+pkg:deb/debian/gzip@1.13-1%2Bdeb13u1?arch=amd64&distro=debian-13.7	FSF-manpages AND GFDL-1.3+-no-invariant AND GFDL-3 AND GPL-3.0-only AND GPL-3.0-or-later
+pkg:deb/debian/hostname@3.25?arch=amd64&distro=debian-13.7	GPL-2.0-only
+pkg:deb/debian/init-system-helpers@1.69~deb13u1?arch=all&distro=debian-13.7	BSD-3-Clause AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/libacl1@2.3.2-2%2Bb1?arch=amd64&distro=debian-13.7&upstream=acl%402.3.2-2	GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.0-or-later AND LGPL-2.1-only
+pkg:deb/debian/libapt-pkg7.0@3.0.3?arch=amd64&distro=debian-13.7&upstream=apt	BSD-3-Clause AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND curl
+pkg:deb/debian/libattr1@1%3A2.5.2-3?arch=amd64&distro=debian-13.7&upstream=attr	GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.0-or-later AND LGPL-2.1-only
+pkg:deb/debian/libaudit-common@1%3A4.0.2-2%2Bdeb13u1?arch=all&distro=debian-13.7&upstream=audit	GPL-1.0-only AND GPL-2.0-only AND LGPL-2.1-only
+pkg:deb/debian/libaudit1@1%3A4.0.2-2%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=audit	GPL-1.0-only AND GPL-2.0-only AND LGPL-2.1-only
+pkg:deb/debian/libblkid1@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/libbsd0@0.12.2-2?arch=amd64&distro=debian-13.7&upstream=libbsd	BSD-2-Clause AND BSD-2-clause-author AND BSD-2-clause-verbatim AND BSD-3-Clause AND BSD-3-clause-John-Birrell AND BSD-3-clause-Regents AND BSD-3-clause-author AND BSD-5-clause-Peter-Wemm AND Beerware AND Expat AND ISC AND ISC-Original AND public-domain
+pkg:deb/debian/libbz2-1.0@1.0.8-6?arch=amd64&distro=debian-13.7&upstream=bzip2	BSD-variant AND GPL-2.0-only
+pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7&upstream=glibc	BSD-2-Clause AND BSD-3-clause-Berkeley AND BSD-3-clause-Carnegie AND BSD-3-clause-Oracle AND BSD-3-clause-WIDE AND BSD-like-Spencer AND BSL-1.0 AND CORE-MATH AND Carnegie AND DEC AND FSFAP AND GPL-2+-with-link-exception AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND IBM AND ISC AND Inner-Net AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1+-with-link-exception AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND MIT-like-Lord AND PCRE AND SunPro AND Unicode-DFS-2016 AND Univ-Coimbra AND public-domain
+pkg:deb/debian/libc6@2.41-12%2Bdeb13u4?arch=amd64&distro=debian-13.7&upstream=glibc	BSD-2-Clause AND BSD-3-clause-Berkeley AND BSD-3-clause-Carnegie AND BSD-3-clause-Oracle AND BSD-3-clause-WIDE AND BSD-like-Spencer AND BSL-1.0 AND CORE-MATH AND Carnegie AND DEC AND FSFAP AND GPL-2+-with-link-exception AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND IBM AND ISC AND Inner-Net AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1+-with-link-exception AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND MIT-like-Lord AND PCRE AND SunPro AND Unicode-DFS-2016 AND Univ-Coimbra AND public-domain
+pkg:deb/debian/libcap-ng0@0.8.5-4%2Bb1?arch=amd64&distro=debian-13.7&upstream=libcap-ng%400.8.5-4	GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND LGPL-2.1-only AND LGPL-2.1-or-later
+pkg:deb/debian/libcap2@1%3A2.75-10%2Bdeb13u1%2Bb3?arch=amd64&distro=debian-13.7&upstream=libcap2%401%3A2.75-10%2Bdeb13u1	BSD-3-Clause AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/libcrypt1@1%3A4.4.38-1?arch=amd64&distro=debian-13.7&upstream=libxcrypt	
+pkg:deb/debian/libdb5.3t64@5.3.28%2Bdfsg2-9?arch=amd64&distro=debian-13.7&upstream=db5.3	Artistic AND BSD-3-Clause AND BSD-3-clause-fjord AND GPL AND GPL-3.0-only AND MIT-old AND MS-PL AND Sleepycat AND TCL-like AND X11 AND Zlib
+pkg:deb/debian/libdebconfclient0@0.280?arch=amd64&distro=debian-13.7&upstream=cdebconf	BSD-2-Clause AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/libffi8@3.4.8-2?arch=amd64&distro=debian-13.7&upstream=libffi	Expat AND GPL AND GPL-2.0-or-later AND GPL-3.0-or-later AND MPL-1.1 AND X11 AND public-domain
+pkg:deb/debian/libgcc-s1@14.2.0-19?arch=amd64&distro=debian-13.7&upstream=gcc-14	
+pkg:deb/debian/libgdbm6t64@1.24-2?arch=amd64&distro=debian-13.7&upstream=gdbm	GFDL-NIV-1.3+ AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later
+pkg:deb/debian/libgmp10@2%3A6.3.0%2Bdfsg-3?arch=amd64&distro=debian-13.7&upstream=gmp	GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later
+pkg:deb/debian/libhogweed6t64@3.10.1-1?arch=amd64&distro=debian-13.7&upstream=nettle	Expat AND GAP AND GPL AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-or-later AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/liblastlog2-2@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/liblz4-1@1.10.0-4?arch=amd64&distro=debian-13.7&upstream=lz4	BSD-2-Clause AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/liblzma5@5.8.1-1%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=xz-utils	0BSD AND FSFUL AND FSFULLR AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later-WITH-Autoconf-exception-macro AND LGPL-2.1-only AND LGPL-2.1-or-later AND PD AND PD-debian AND noderivs AND permissive-nowarranty
+pkg:deb/debian/libmd0@1.1.0-2%2Bb1?arch=amd64&distro=debian-13.7&upstream=libmd%401.1.0-2	BSD-2-Clause AND BSD-3-Clause AND BSD-3-clause-Aaron-D-Gifford AND Beerware AND ISC AND public-domain-md4 AND public-domain-md5 AND public-domain-sha1
+pkg:deb/debian/libmount1@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/libncursesw6@6.5%2B20250216-2?arch=amd64&distro=debian-13.7&upstream=ncurses	BSD-3-Clause AND MIT/X11 AND X11
+pkg:deb/debian/libnettle8t64@3.10.1-1?arch=amd64&distro=debian-13.7&upstream=nettle	Expat AND GAP AND GPL AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-or-later AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/libpam-modules-bin@1.7.0-5?arch=amd64&distro=debian-13.7&upstream=pam	BSD-3-Clause AND BSD-tcp_wrappers AND Beerware AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND public-domain
+pkg:deb/debian/libpam-modules@1.7.0-5?arch=amd64&distro=debian-13.7&upstream=pam	BSD-3-Clause AND BSD-tcp_wrappers AND Beerware AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND public-domain
+pkg:deb/debian/libpam-runtime@1.7.0-5?arch=all&distro=debian-13.7&upstream=pam	BSD-3-Clause AND BSD-tcp_wrappers AND Beerware AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND public-domain
+pkg:deb/debian/libpam0g@1.7.0-5?arch=amd64&distro=debian-13.7&upstream=pam	BSD-3-Clause AND BSD-tcp_wrappers AND Beerware AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND public-domain
+pkg:deb/debian/libpcre2-8-0@10.46-1~deb13u2?arch=amd64&distro=debian-13.7&upstream=pcre2	BSD-2-Clause AND BSD-3-Clause AND BSD-3-clause-Cambridge AND X11 AND public-domain
+pkg:deb/debian/libreadline8t64@8.2-6?arch=amd64&distro=debian-13.7&upstream=readline	GFDL AND GFDL-NIV-1.3+ AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC-no-attribution
+pkg:deb/debian/libseccomp2@2.6.0-2?arch=amd64&distro=debian-13.7&upstream=libseccomp	LGPL-2.1-only
+pkg:deb/debian/libselinux1@3.8.1-1?arch=amd64&distro=debian-13.7&upstream=libselinux	GPL-2.0-only AND public-domain
+pkg:deb/debian/libsemanage-common@3.8.1-1?arch=all&distro=debian-13.7&upstream=libsemanage	GPL-2.0-only AND LGPL-2.1-only AND LGPL-2.1-or-later
+pkg:deb/debian/libsemanage2@3.8.1-1?arch=amd64&distro=debian-13.7&upstream=libsemanage	GPL-2.0-only AND LGPL-2.1-only AND LGPL-2.1-or-later
+pkg:deb/debian/libsepol2@3.8.1-1?arch=amd64&distro=debian-13.7&upstream=libsepol	GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND Zlib
+pkg:deb/debian/libsmartcols1@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/libsqlite3-0@3.46.1-7%2Bdeb13u2?arch=amd64&distro=debian-13.7&upstream=sqlite3	GPL-2.0-only AND GPL-2.0-or-later AND public-domain
+pkg:deb/debian/libssl3t64@3.5.7-1~deb13u2?arch=amd64&distro=debian-13.7&upstream=openssl	Apache-2.0 AND Artistic AND GPL-1.0-only AND GPL-1.0-or-later
+pkg:deb/debian/libstdc%2B%2B6@14.2.0-19?arch=amd64&distro=debian-13.7&upstream=gcc-14	
+pkg:deb/debian/libsystemd0@257.13-1~deb13u1?arch=amd64&distro=debian-13.7&upstream=systemd	CC0-1.0 AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND public-domain
+pkg:deb/debian/libtinfo6@6.5%2B20250216-2?arch=amd64&distro=debian-13.7&upstream=ncurses	BSD-3-Clause AND MIT/X11 AND X11
+pkg:deb/debian/libudev1@257.13-1~deb13u1?arch=amd64&distro=debian-13.7&upstream=systemd	CC0-1.0 AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND public-domain
+pkg:deb/debian/libuuid1@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/libxxhash0@0.8.3-2?arch=amd64&distro=debian-13.7&upstream=xxhash	BSD-2-Clause AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/libzstd1@1.5.7%2Bdfsg-1?arch=amd64&distro=debian-13.7&upstream=libzstd	BSD-3-Clause AND Expat AND GPL-2.0-only AND Zlib
+pkg:deb/debian/login.defs@1%3A4.17.4-2?arch=all&distro=debian-13.7&upstream=shadow	BSD-3-Clause AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/login@1%3A4.16.0-2%2Breally2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux%402.41.5-0%2Bdeb13u1	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/mawk@1.3.4.20250131-1?arch=amd64&distro=debian-13.7	CC-BY-3.0 AND GPL-2.0-only AND X11
+pkg:deb/debian/mount@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=util-linux	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/ncurses-base@6.5%2B20250216-2?arch=all&distro=debian-13.7&upstream=ncurses	BSD-3-Clause AND MIT/X11 AND X11
+pkg:deb/debian/ncurses-bin@6.5%2B20250216-2?arch=amd64&distro=debian-13.7&upstream=ncurses	BSD-3-Clause AND MIT/X11 AND X11
+pkg:deb/debian/netbase@6.5?arch=all&distro=debian-13.7	GPL-2.0-only
+pkg:deb/debian/openssl-provider-legacy@3.5.7-1~deb13u2?arch=amd64&distro=debian-13.7&upstream=openssl	Apache-2.0 AND Artistic AND GPL-1.0-only AND GPL-1.0-or-later
+pkg:deb/debian/openssl@3.5.7-1~deb13u2?arch=amd64&distro=debian-13.7	Apache-2.0 AND Artistic AND GPL-1.0-only AND GPL-1.0-or-later
+pkg:deb/debian/passwd@1%3A4.17.4-2?arch=amd64&distro=debian-13.7&upstream=shadow	BSD-3-Clause AND GPL-1.0-only AND GPL-2.0-only AND GPL-2.0-or-later
+pkg:deb/debian/perl-base@5.40.1-6%2Bdeb13u1?arch=amd64&distro=debian-13.7&upstream=perl	Artistic AND Artistic-2.0 AND Artistic-dist AND BSD-3-Clause AND BSD-3-clause-GENERIC AND BSD-3-clause-with-weird-numbering AND BSD-4-clause-POWERDOG AND BZIP AND DONT-CHANGE-THE-GPL AND Expat AND FSFAP AND GPL-1.0-only AND GPL-1.0-or-later AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3+-WITH-BISON-EXCEPTION AND LGPL-2.1-only AND REGCOMP AND REGCOMP, AND SDBM-PUBLIC-DOMAIN AND TEXT-TABS AND Unicode AND Zlib
+pkg:deb/debian/readline-common@8.2-6?arch=all&distro=debian-13.7&upstream=readline	GFDL AND GFDL-NIV-1.3+ AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC-no-attribution
+pkg:deb/debian/sed@4.9-2%2Bdeb13u1?arch=amd64&distro=debian-13.7	BSD-4-Clause-UC AND BSL-1.0 AND GFDL-1.3-only AND GFDL-NIV-1.3+ AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND X11 AND pcre
+pkg:deb/debian/sqv@1.3.0-3%2Bb2?arch=amd64&distro=debian-13.7&upstream=rust-sequoia-sqv%401.3.0-3	LGPL-2.0-only AND LGPL-2.0-or-later
+pkg:deb/debian/sysvinit-utils@3.14-4?arch=amd64&distro=debian-13.7&upstream=sysvinit	GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND LGPL-2.1-only AND LGPL-2.1-or-later
+pkg:deb/debian/tar@1.35%2Bdfsg-3.1?arch=amd64&distro=debian-13.7	GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later
+pkg:deb/debian/tzdata@2026c-0%2Bdeb13u1?arch=all&distro=debian-13.7	public-domain
+pkg:deb/debian/util-linux@2.41.5-0%2Bdeb13u1?arch=amd64&distro=debian-13.7	BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND BSLA AND Expat AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND ISC AND LGPL AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND public-domain
+pkg:deb/debian/zlib1g@1%3A1.3.dfsg%2Breally1.3.1-1%2Bb1?arch=amd64&distro=debian-13.7&upstream=zlib%401%3A1.3.dfsg%2Breally1.3.1-1	Zlib
+pkg:generic/python@3.12.14	
+pkg:pypi/pip@25.0.1	MIT

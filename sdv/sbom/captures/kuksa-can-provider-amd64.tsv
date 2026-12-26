@@ -1,0 +1,11 @@
+# {"name": "kuksa-can-provider 0.5.0 image, amd64", "use": "image", "of": "sha256:27d575bcdc4e906069f2db17ffe314d61e8a5fb9248c2dd6f0eeb0e47c451487"}
+pkg:deb/debian/base-files@13.8%2Bdeb13u6?arch=amd64&distro=debian-13.6	GPL AND GPL-2.0-or-later AND verbatim
+pkg:deb/debian/ca-certificates@20250419?arch=all&distro=debian-13.6	GPL-2.0-only AND GPL-2.0-or-later AND MPL-2.0
+pkg:deb/debian/libc6@2.41-12%2Bdeb13u3?arch=amd64&distro=debian-13.6&upstream=glibc	BSD-2-Clause AND BSD-3-clause-Berkeley AND BSD-3-clause-Carnegie AND BSD-3-clause-Oracle AND BSD-3-clause-WIDE AND BSD-like-Spencer AND BSL-1.0 AND CORE-MATH AND Carnegie AND DEC AND FSFAP AND GPL-2+-with-link-exception AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND IBM AND ISC AND Inner-Net AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1+-with-link-exception AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND LGPL-3.0-or-later AND MIT-like-Lord AND PCRE AND SunPro AND Unicode-DFS-2016 AND Univ-Coimbra AND public-domain
+pkg:deb/debian/libssl3t64@3.5.7-1~deb13u2?arch=amd64&distro=debian-13.6&upstream=openssl	Apache-2.0 AND Artistic AND GPL-1.0-only AND GPL-1.0-or-later
+pkg:deb/debian/libzstd1@1.5.7%2Bdfsg-1?arch=amd64&distro=debian-13.6&upstream=libzstd	BSD-3-Clause AND Expat AND GPL-2.0-only AND Zlib
+pkg:deb/debian/media-types@13.0.0?arch=all&distro=debian-13.6	ad-hoc
+pkg:deb/debian/netbase@6.5?arch=all&distro=debian-13.6	GPL-2.0-only
+pkg:deb/debian/tzdata-legacy@2026b-0%2Bdeb13u1?arch=all&distro=debian-13.6&upstream=tzdata	public-domain
+pkg:deb/debian/tzdata@2026b-0%2Bdeb13u1?arch=all&distro=debian-13.6	public-domain
+pkg:deb/debian/zlib1g@1%3A1.3.dfsg%2Breally1.3.1-1%2Bb1?arch=amd64&distro=debian-13.6&upstream=zlib%401%3A1.3.dfsg%2Breally1.3.1-1	Zlib
