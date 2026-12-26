@@ -2,9 +2,11 @@
 #
 # Phase 3
 # launch-qnx-on-orin.sh — start the QNX guest under QEMU on Orin Nano L4T.
-# Defaults to TCG. -enable-kvm is used only with a startup-qemu-virt we rebuilt
-# (-fno-auto-inc-dec), never with the SDP's shipped one, and no timing is taken
-# under it here.
+# Always runs under KVM (-cpu host -enable-kvm); there is no switch. Use it only
+# with an ifs.bin whose startup-qemu-virt we rebuilt (-fno-auto-inc-dec): the
+# SDP's shipped one hangs under KVM. This is not a QNX-supported configuration. For an emulated boot use
+# launch-qnx-on-orin-tcg.sh. No timing is taken here.
+# -snapshot: the guest's disk writes are discarded, so SHA256SUMS keeps holding.
 #
 # Run on:  Orin Nano L4T, after:
 #   1. bash ./provision-orin-r39.sh apply     (and re-login for kvm group)
@@ -15,8 +17,8 @@
 #   4. sha256sum -c ~/output/SHA256SUMS       (twin-sync invariant; do NOT skip)
 #
 # This script intentionally mirrors scripts/launch-qnx-vm.sh almost
-# byte-for-byte. The QEMU args are identical; the only thing that
-# differs is the host (Orin Nano L4T; the Graviton runtime host was never built).
+# byte-for-byte. The QEMU args are identical but for -snapshot; the only
+# other thing that differs is the host (Orin Nano L4T; the Graviton runtime host was never built).
 # That is the load-bearing twin claim — same IFS, same QEMU args,
 # different host.
 
@@ -58,6 +60,7 @@ exec qemu-system-aarch64 \
   -enable-kvm \
   -smp 2 \
   -m 1G \
+  -snapshot \
   -drive file="${disk}",if=none,id=drv0 \
   -device virtio-blk-device,drive=drv0 \
   -netdev tap,id=n0,ifname=tap-qnx,script=no,downscript=no \

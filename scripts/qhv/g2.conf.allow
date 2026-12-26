@@ -1,7 +1,7 @@
 # g2.conf.allow — TCR-CFG-001 locked-down allow-list for the auto-generated
 # qvm guest config (g2.conf).
 #
-# Phase 1 (study-level). validate-g2conf.sh validates a g2.conf against this
+# Phase 1. validate-g2conf.sh validates a g2.conf against this
 # allow-list and fails CLOSED on any directive whose leading keyword is not
 # listed here. This is the implementable FLOOR (validate-against-locked-template).
 #
@@ -12,7 +12,7 @@
 # the Phase-1 gate verification exercised it directly
 # (docs/cyber/phase1-gate-verification.md).
 #
-#   study-only ceiling: in a real programme the config would additionally be
+#   Not done here: in a production programme the config would additionally be
 #   cryptographically SIGNED and the signature verified against a key in a
 #   hardware-backed store before qvm consumes it. No RoT exists on the TCG
 #   leg, so signing is NOT implemented here (see TCR-CFG-001 / TCR-SB-001).

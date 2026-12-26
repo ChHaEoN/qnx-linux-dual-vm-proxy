@@ -21,12 +21,13 @@
 #   step failed. 2, whatever else failed: a step was refused, or the call was; or the check
 #   after a step found an item of AFTER EVERY STEP wrong, also after the call's last step, whose
 #   own line then stands (the next call refuses by that item); or a line could not be written to
-#   the log. 64: no step, or an argument that is not exactly one step (several steps in one
+#   the log; or another call of this script is still running, and then nothing is run and no
+#   line is written. 64: no step, or an argument that is not exactly one step (several steps in one
 #   quoted argument are not a step: nothing is run and no line is written).
 #
 #   What the one who starts it may give, and nothing else is read:
-#     GATE2_GPU_OWNER_PRESENT=1    the owner's: he is at the board for the GPU tier
-#     PROVISION_ALLOW_REMOVABLE=1  the owner's: the installer-stick rule's one override
+#     GATE2_GPU_OWNER_PRESENT=1    somebody is at the board for the GPU tier
+#     PROVISION_ALLOW_REMOVABLE=1  the installer-stick rule's one override
 #     GATE2_NEW_BOOT=1             once, on the first call after a boot somebody chose
 #     GATE2_FRESH_CURSOR=1         once, after a stop on a kernel line has been dealt with
 #     GATE2_MANIFEST, GATE2_DEPLOY_MANIFEST   the two manifests' paths, when not the default
@@ -115,7 +116,7 @@
 #   and first_line, or the call ends (exit 1) before it has made, started or written anything.
 #
 # THE MANIFESTS are local files on the board, read by path. No hash of an image is in this
-# script: the images are QNX-derived and stay off the public repo, and so do their hashes.
+# script: the images are built with the QNX SDP, and the repository holds neither an image nor its hash.
 #   ~/gate2/images.sha256   (GATE2_MANIFEST)         "<sha256>  <path>" per line; a line is an
 #                           image's when its path is the image's file name, alone or below
 #                           output/ (a leading ./ is taken off); an image listed with two hashes
@@ -149,7 +150,7 @@
 #                    lines at err level are listed in kernel-err.log for a human and are not a
 #                    stop). The cursor then stays where it was: every later call refuses on the
 #                    same lines until one is started with GATE2_FRESH_CURSOR=1. The pattern is
-#                    the plan's, taken as it stands and unanchored: a line that only holds one
+#                    unanchored: a line that only holds one
 #                    of its words is a stop as well (DEBUG: holds BUG:). That errs to the safe
 #                    side: the line is read, then the fresh cursor is asked for. A cursor that
 #                    cannot be written past the lines that were read counts as this item too
@@ -199,7 +200,7 @@
 # WHAT A PASS DOES NOT SHOW: any timing, or that a figure on this release is comparable with one
 # on the release before; that a harness left out of the list works; isolation of any kind; that
 # the board survives a hang (nothing here hangs it on purpose, and a step that boots a guest is
-# run when the owner can reach the plug). G14 reads the scenario lines, which are also what its
+# run when somebody can reach the plug). G14 reads the scenario lines, which are also what its
 # report's predictions are about; a line that does not read pass fails the step without saying
 # which of the two it was. The wording this script takes for llama.cpp's offload line and its
 # device line was read in the source at the pinned commit, with the verbosity they are logged
@@ -867,7 +868,7 @@ step_G3() {
 	[ "$rung" = 1 ] || fail ring-echo
 }
 
-# Gap 4i. run-ladder.sh reads the monitor at a fixed path, so the build for G4 is at that path;
+# run-ladder.sh reads the monitor at a fixed path, so the build for G4 is at that path;
 # afterwards it is moved away, with the hash of the source it was built from, so that no later
 # ladder finds a binary it did not choose.
 move_monitor() {
@@ -1122,7 +1123,7 @@ step_G17() {
 	if file_has "$A/run.log" "queue may still be held"; then fail queue-warning; fi
 	if ! udev_idle; then
 		fail queue-released
-		say "  udev's queue is still held: releasing it once (udevadm control --start-exec-queue, then settle). A udevd restart is the owner's word"
+		say "  udev's queue is still held: releasing it once (udevadm control --start-exec-queue, then settle). This script never restarts udevd"
 		sudo -n udevadm control --start-exec-queue > /dev/null 2>&1 < /dev/null
 		if udev_idle; then say "  released and settled"; else say "  the queue is still held after the release"; fi
 	fi
@@ -1235,7 +1236,7 @@ llama_once() {  # one load of the small model; $1 = the workaround's assignment,
 step_G19() {
 	llama_once ""
 	[ "$WHY" = nvmap ] || return 0
-	# Gap 4o: the load failed with the NvMap error. Its line and its check first; then one more
+	# The load failed with the NvMap error. Its line and its check first; then one more
 	# load, with the workaround, in a directory of its own. Never a third.
 	record G19 "$WHY"
 	if [ "$RC" = 0 ]; then RC=1; fi
@@ -1243,7 +1244,7 @@ step_G19() {
 	# call's refusal, said and in its exit status as after any step.
 	after_check "$A"
 	if [ -n "$REFUSAL" ]; then NO_RECORD=1; return 0; fi
-	say "  the load failed with the NvMap error: once more, with GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 (gap 4o)"
+	say "  the load failed with the NvMap error: once more, with GGML_CUDA_ENABLE_UNIFIED_MEMORY=1"
 	new_attempt G19 || { turn_away G19 attempt-directory; NO_RECORD=1; return 0; }
 	llama_once GGML_CUDA_ENABLE_UNIFIED_MEMORY=1
 	if [ -z "$WHY" ]; then
@@ -1374,7 +1375,7 @@ step_refusal() {  # step_refusal <step>
 	case "$step" in G19) prev=G18 ;; G20) prev=G19 ;; G21) prev=G20 ;; esac
 	# The workaround first: it leaves G21 out for good, whatever passes before it.
 	if [ -e "$STATE/nvmap-workaround" ] && [ "$step" = G21 ]; then
-		say "  the NvMap workaround was needed: G21 is left out (gap 4o)"
+		say "  the NvMap workaround was needed: G21 is left out"
 		WHY_NOT=nvmap-workaround; return
 	fi
 	if [ -n "$prev" ] && ! last_passed "$prev"; then
@@ -1382,7 +1383,7 @@ step_refusal() {  # step_refusal <step>
 		WHY_NOT=gpu-order; return
 	fi
 	if [ -e "$STATE/nvmap-workaround" ] && [ "$step" = G20 ] && ! file_has "$E/vlm-demo.sh" GGML_CUDA_ENABLE_UNIFIED_MEMORY; then
-		say "  the NvMap workaround was needed, and the deployed vlm-demo.sh does not name GGML_CUDA_ENABLE_UNIFIED_MEMORY yet: the edge-LLM scripts gain the variable and stamp it first (gap 4o)"
+		say "  the NvMap workaround was needed, and the deployed vlm-demo.sh does not name GGML_CUDA_ENABLE_UNIFIED_MEMORY yet: the edge-LLM scripts gain the variable and stamp it first"
 		WHY_NOT=nvmap-workaround; return
 	fi
 	files_of "$step"
@@ -1491,8 +1492,16 @@ trap cleanup EXIT
 
 mkdir -p "$G" "$STATE" || { echo "FATAL: cannot make $G" >&2; exit 1; }
 
-# The GPU tier first, before any command is run: with the first GPU load on a new release the
-# owner is at the board, and says so.
+# One call at a time: the check for leftovers does not see a call that is between two loads. The
+# lock is on the directory itself, so it needs no file and holds where nothing can be written. It
+# ends with this script: what a step starts runs under "9<&-" and never holds it.
+if ! { exec 9< "$STATE" && flock -n 9; }; then
+	echo "gate2-smoke.sh: refused: another call of it is running (the lock on $STATE could not be taken). Nothing was run and nothing was logged." >&2
+	exit 2
+fi
+
+# The GPU tier first, before any command is run: with the first GPU load on a new release
+# somebody is at the board, and says so.
 todo=0
 for s in "$@"; do
 	if is_gpu_step "$s" && [ "${GATE2_GPU_OWNER_PRESENT:-}" != 1 ]; then continue; fi
@@ -1500,7 +1509,7 @@ for s in "$@"; do
 done
 if [ "$todo" = 0 ]; then
 	for s in "$@"; do turn_away "$s" gpu-owner-absent; done
-	say "The GPU tier runs with the owner at the board, a serial capture running and no camera: GATE2_GPU_OWNER_PRESENT=1 is the owner's to give."
+	say "The GPU tier runs with somebody at the board, a serial capture running and no camera: GATE2_GPU_OWNER_PRESENT=1 says that somebody is there."
 	exit 2
 fi
 
@@ -1527,7 +1536,7 @@ say "a row's command gets, of this session's environment:$passed -- and nothing 
 
 if new_attempt session; then
 	SESSION="$A"
-	opening
+	opening 9<&-
 else
 	say "no directory of its own could be made for this call under $O/session"
 	REFUSAL=attempt-directory
@@ -1592,6 +1601,6 @@ for ((i = 0; i < ${#steps[@]}; i++)); do
 		tidy
 	fi
 	after_check "$A" "$keep"
-done
+done 9<&-
 cleanup
 exit "$RC"

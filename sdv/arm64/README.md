@@ -1,12 +1,12 @@
 # sdv/arm64: the slice's arm64 images, and the static A72 scan
 
-SDV Phase 3 runs the slice on `a1.metal` (Cortex-A72 cores: ARMv8.0-A,
-no LSE atomics, no LDAPR). WP0 builds the three local images for `linux/arm64` on the PC, pins them, scans every
+The slice also runs on `a1.metal` (Cortex-A72 cores: ARMv8.0-A,
+no LSE atomics, no LDAPR). `arm64.py` builds the three local images for `linux/arm64` on the PC, pins them, scans every
 pinned arm64 image for instructions an ARMv8.0 core lacks, and smokes the local ones under emulation as an A72,
 before any of them reaches the instance.
 
-From 2026-10-17 the default bare-metal host is `c7g.metal` (Neoverse V1: ARMv8.4-A with SVE), and `a1.metal` stays
-one `METAL_TYPE` away. The scan stays the gate for every image all the same (the owner's decision): V1 is a
+The default bare-metal host is `c7g.metal` (Neoverse V1: ARMv8.4-A with SVE), and `a1.metal` stays
+one `METAL_TYPE` away. The scan stays the gate for every image all the same: V1 is a
 superset of the Orin's Cortex-A78AE (ARMv8.2-A, no SVE), so an image that runs on `c7g.metal` may still use an
 instruction the Orin lacks, which an A72 host would have refused at once. The scan holds every image to ARMv8.0,
 below both.
@@ -51,7 +51,10 @@ a time, each removed after it is read. Records are refused inside the repo.
   scanned and not gated: none of them runs as A64 code on the host's little-endian arm64 kernel.
 - **The reviewed exceptions (`scan`).** `arm64.py`'s `REVIEWED` lists three objects of the mock provider's base
   layer by sha256, path in the image and image, each with every flagged word it holds (address, class, word) and the
-  constant tables those words lie in, each table checked against its definition. Such an object
+  constant tables those words lie in, each table checked against its definition. A fourth entry is the overspeed app's
+  binary, which `sdv/drill/overspeed.py` scans (`scan` lists it under `reviewed_unused`); a new build of it needs a new
+  entry, which `python3 sdv/arm64/review_tables.py BINARY --image overspeed-warning --path app/bin/sdv-overspeed-warning`
+  proves and prints. Such an object
   is set aside only when its flagged words are exactly the listed ones: other bytes, another path or image, a word
   not listed, or a listed word no longer flagged, and it is gated like any other object. `scan.json` records what
   was set aside under `reviewed`, with its counts per class and the reason.
@@ -75,7 +78,7 @@ a time, each removed after it is read. Records are refused inside the repo.
 
 ## What it does not show
 
-That any image runs on the a1.metal host (Phase 3 V1 runs them there); that the crypto libraries' v8.2 SHA512 code is
+That any image runs on the a1.metal host; that the crypto libraries' v8.2 SHA512 code is
 dispatched by HWCAP; that a guarded word's flag is HWCAP_ATOMICS (the load's shape is matched, not its address); the
 post-v8.0 classes the scanner does not classify (FP16 arithmetic, SVE, non-hint PAC, JSCVT, LDAPUR); code generated
 or loaded at run time, or inside zip files, static archives or tar files nested in an image; that an ELF's section

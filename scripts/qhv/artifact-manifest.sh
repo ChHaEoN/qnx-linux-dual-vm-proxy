@@ -12,7 +12,7 @@
 # pre-launch verify catches a missing extent / corrupted-but-bootable image.
 #
 #   This is the FLOOR: a hash manifest is TAMPER-EVIDENT, not tamper-proof.
-#   study-only ceiling: a real programme signs the manifest against a key
+#   Not done here: a production programme signs the manifest against a key
 #   chained to a hardware root-of-trust (Tegra fuses / measured boot, Phase 3)
 #   so it becomes tamper-PROOF. No RoT exists on the TCG leg; this tool does
 #   NOT establish a signing trust root and must not pretend to (TCR-SB-001).
@@ -59,12 +59,13 @@ verify_manifest() {
   dir="$1"; manifest="$2"
   [ -d "$dir" ]      || { emit "ERROR: artifact dir not found: $dir" >&2; exit 2; }
   [ -f "$manifest" ] || { emit "ERROR: manifest not found: $manifest" >&2; exit 2; }
-  fail=0; checked=0
+  fail=0; checked=0; listed="|"
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     case "$line" in \#*) continue;; esac
     want=$(printf '%s' "$line" | awk '{print $1}')
     rel=$(printf '%s' "$line" | sed -e 's/^[0-9a-fA-F]*[[:space:]]*//')
+    listed="$listed$rel|"
     f="$dir/$rel"
     if [ ! -f "$f" ]; then
       emit "PKG-GATE: MISSING extent/artefact: $rel  (BLOCK launch)"
@@ -79,12 +80,24 @@ verify_manifest() {
       fail=$((fail + 1))
     fi
   done < "$manifest"
+  if [ "$listed" = "|" ]; then
+    emit "PKG-GATE: FAIL — the manifest lists no artefact; launch MUST be blocked."
+    exit 1
+  fi
+  # A manifest cut short: an artefact that is here but has no line was not checked.
+  for rel in $ARTIFACTS; do
+    [ -f "$dir/$rel" ] || continue
+    case "$listed" in
+      *"|$rel|"*) ;;
+      *) emit "PKG-GATE: UNLISTED artefact: $rel  (BLOCK launch)"; fail=$((fail + 1));;
+    esac
+  done
   if [ "$fail" -gt 0 ]; then
     emit "PKG-GATE: FAIL — $fail integrity failure(s) across $checked checked; launch MUST be blocked."
     exit 1
   fi
   emit "PKG-GATE: PASS — $checked artefact(s) verified (descriptor + extent integrity-bound)."
-  emit "PKG-GATE: NOTE manifest is tamper-evident only; RoT-rooted signing is study-only (TCR-SB-001)."
+  emit "PKG-GATE: NOTE manifest is tamper-evident only; RoT-rooted signing is not implemented (TCR-SB-001)."
   exit 0
 }
 

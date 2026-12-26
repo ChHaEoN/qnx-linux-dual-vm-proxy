@@ -25,7 +25,7 @@
 #
 # FAIL-SECURE: any inconclusive/error condition resolves to REFUSE, never ALLOW.
 #
-#   study-only ceiling: a real programme roots entropy in a hardware TRNG / RoT
+#   Not done here: a production programme roots entropy in a hardware TRNG / RoT
 #   (Tegra hardware RNG on Orin, Phase 3) and provisions sshd host keys from an
 #   HSM / fused key slot. This gate implements the IMPLEMENTABLE FLOOR only:
 #   refuse-when-unseeded. Wherever the precondition is UNMET (no usable random

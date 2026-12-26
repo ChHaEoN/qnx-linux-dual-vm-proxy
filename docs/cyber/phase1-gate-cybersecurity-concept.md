@@ -1,9 +1,5 @@
 # Phase-1 Gate — Cybersecurity Concept + Technical Cybersecurity Requirements (TCRs)
 
-> **Study-level only; not 21434 evidence. Mechanisms specified here are
-> illustrative; a real programme would have a far more developed
-> key-management story.**
-
 > Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
 > QNX-supported configuration, and no timing claim attaches to the boot.
 
@@ -21,7 +17,7 @@ Cyber-Analysis. It does **not** find new threats (that was the TARA's
 job) and it does **not** prove the mitigations work (that is
 Cyber-Verification's job — see §5 hand-off). Where a mechanism cannot be
 implemented on the as-built TCG leg, it is marked
-`study-only — would be implemented as <X> in a real programme`.
+`not implemented — would be implemented as <X> in a production programme`.
 
 ---
 
@@ -47,7 +43,7 @@ one or more TCRs against each:
 | **T32** | Tampered embedded guest image under `/data/hypervisor/` (A16) → qvm boots attacker-controlled partition | 4 | TCR-IMG-001 |
 | **T34** | qvm resource-manager-arm failure → loss of Safety-partition availability | 4 | TCR-AVL-001 |
 | **T30** | Guest→host escape across qvm vdev / EL2 boundary (A14/A15) | 3 | TCR-HYP-001 (hardening + honest residual) |
-| **OQ-15 / OQ-12** | Secure-/measured-boot boundary at the `qvm` host | — | TCR-SB-001 (framing + study-only chain) |
+| **OQ-15 / OQ-12** | Secure-/measured-boot boundary at the `qvm` host | — | TCR-SB-001 (framing; chain not implemented) |
 
 ### 1.2 Inputs consumed
 
@@ -63,7 +59,7 @@ one or more TCRs against each:
 - **T30 hardware-isolation residual.** The vdev/EL2 partition boundary
   can be *hardened in software* here (TCR-HYP-001), but it **cannot be
   demonstrated as a real isolation boundary on the TCG leg**: TCG
-  emulates EL2 on a laptop with no hardware root-of-trust, no fuse-backed
+  emulates EL2 on a PC with no hardware root-of-trust, no fuse-backed
   measured boot, no real hardware partitioning, and no timing fidelity. A
   guest→host escape found here is a finding about the *qvm software*; the
   *absence* of one proves nothing about silicon. The hardware-isolation
@@ -71,7 +67,7 @@ one or more TCRs against each:
 - **Trust-anchor location for image/config signing.** A no-RoT TCG leg
   has nowhere to root a hardware-backed signature chain. The verification
   *logic* (TCR-IMG-001, TCR-CFG-001, TCR-SB-001) is specifiable now; the
-  *anchor* (Tegra fuses / measured boot) is **study-only** until Phase 3.
+  *anchor* (Tegra fuses / measured boot) is **not implemented** before Phase 3.
 - **Remote-exploit latency of T31.** No network is configured in this
   leg, so the *remote* path of T31 is latent — but the threat goes live
   the instant networking comes up, so the entropy TCR is written as a
@@ -102,7 +98,7 @@ the guest memory map, vdev grants and image path, and is auto-generated
 at host boot — and the **embedded guest image under `/data/hypervisor/`
 (A16)** — which `qvm` boots *trustingly* today. The concept therefore
 puts a **validate-before-use gate** in front of both: `g2.conf` is
-schema-validated (and, study-only, signed) against a locked-down minimal
+schema-validated (signing is specified, not implemented) against a locked-down minimal
 template before `qvm` consumes it, and the guest image is
 signature-verified before launch, so a tampered config or image
 (T29/T32, riding the Windows build-host threats T22–T28) is **rejected,
@@ -195,7 +191,7 @@ unseeded PRNG.
   1. Provide a **working entropy source** before the gate — preferred:
      a virtio-rng / paravirtual RNG vdev presented by `qvm` to the
      guest, and a host-side RNG the QNX `random` driver accepts.
-     *(study-only on the TCG leg: a real programme roots this in a
+     *(not implemented on the TCG leg: a production design roots this in a
      hardware TRNG / RoT-seeded entropy; on Orin this becomes the Tegra
      hardware RNG — Phase 3.)*
   2. If (1) is unavailable, **block** key-using services (fail-secure) —
@@ -207,12 +203,12 @@ unseeded PRNG.
 - *Key-management story.* sshd host keys SHALL be **generated only after
   the gate passes**. Posture decision (OQ-13): **regenerate-per-boot from
   a properly-seeded PRNG is preferred over persisting a key** on this
-  study leg, because a key persisted from a *first* unseeded boot would
-  freeze a weak key into the image (worst case of T31). In a real
+  leg, because a key persisted from a *first* unseeded boot would
+  freeze a weak key into the image (worst case of T31). In a production
   programme the host key would be **provisioned from / wrapped by a
   hardware key store** (HSM / Tegra key slots) —
-  `study-only — would be implemented as HSM-backed/fused-key provisioning
-  in a real programme`. Until then: ephemeral, post-gate, full-entropy
+  `not implemented — would be implemented as HSM-backed/fused-key provisioning
+  in a production programme`. Until then: ephemeral, post-gate, full-entropy
   keys.
 - *Assumptions about environment.* Assumes the startup script ordering is
   under project control (it is — the guest auto-start is already injected
@@ -285,7 +281,7 @@ unvalidated config.
   **construction + schema validation** (the config is generated locally
   from a pinned template, then checked). Cryptographic **signing** of
   `g2.conf` (answers OQ-11) is specified as the stronger posture:
-  `study-only — would be implemented as a signed config validated against
+  `not implemented — would be implemented as a signed config validated against
   a key in a hardware-backed store before qvm consumes it`. On a no-RoT
   TCG leg there is no trustworthy anchor for the signature, so generate-
   time validation against a locked template is the implementable floor;
@@ -305,7 +301,7 @@ SHALL be writable only by the privileged build/boot identity, so that a
 non-privileged process cannot edit the directives `qvm` will execute.
 *(On the Windows build host this is an NTFS-ACL / `icacls` obligation —
 note it inherits the T26 "Win32-OpenSSH does not enforce 0600-equivalent"
-weakness; `study-only — a real programme would enforce this via a
+weakness; `not implemented — a production programme would enforce this via a
 hardened, single-purpose build identity, not a consumer Windows account`.)*
 
 ---
@@ -343,12 +339,12 @@ guest image.)
   with the private key on the build host. On the **TCG leg there is no
   RoT**, so the verification key is only as trustworthy as the host image
   carrying it — i.e. this demonstrates the *check*, not a *rooted* chain.
-  `study-only — in a real programme the verification key chains to a
+  `not implemented — in a production programme the verification key chains to a
   hardware root of trust (Tegra fuses) and the guest image is verified by
   a measured-boot chain; on Orin (Phase 3) the anchor moves into
   silicon`. The build-time **private signing key** SHALL be held off the
-  general-purpose Windows account in a real programme (HSM / fused key
-  slot); on this leg it is `study-only` file-based.
+  general-purpose Windows account in a production programme (HSM / fused key
+  slot); on this leg it is a plain file.
 - *Honest residual.* Because the anchor lives in the (mutable, on the
   build host) host image, an attacker who can rewrite the host image can
   also rewrite the embedded public key — so on the TCG leg this raises
@@ -428,12 +424,12 @@ Phase 3.
   attacker could target; it does **not** make the boundary unescapable.
 - *Honest residual (answers OQ-14).* T30 is **enumerated, not attempted**
   in the TARA (no fuzzing, no exploit attempt, no qvm source review —
-  closed-source/NCEULA). Under **TCG on a laptop the EL2 boundary is
+  closed-source/NCEULA). Under **TCG on a PC the EL2 boundary is
   emulated**, so even a clean run here proves nothing about silicon
   isolation. The honest posture: harden by minimisation now, and treat
   the *isolation guarantee* the way §1.2 of the original TARA accepted
   KVM-escape (T5/T10/T15) — as **residual TCB risk**, explicitly deferred.
-  `study-only — a real programme would harden this against silicon EL2
+  `not implemented — a production programme would harden this against silicon EL2
   with a hardware RoT in scope and a fuzzed/audited vdev backend`.
 - *Key-management story.* None.
 
@@ -447,7 +443,7 @@ strip a safety-relevant device. Joint review item.
 
 ### 3.6 Secure-/measured-boot boundary for the qvm host — **OQ-15** (Goal: name where the boot trust chain should anchor; close the §3 gap-table hypervisor row)
 
-#### TCR-SB-001 — Establish the qvm host as the cloud-leg secure-boot boundary (framing + study-only chain)
+#### TCR-SB-001 — Establish the qvm host as the cloud-leg secure-boot boundary (framing; chain not implemented)
 
 | Field | Value |
 |---|---|
@@ -472,7 +468,7 @@ host image **unsigned/unmeasured** on the TCG leg.
 - *Honest residual.* On the TCG leg there is **no hardware RoT, no
   fuse-backed first-stage, no measured boot** — QEMU UEFI is unsigned. So
   this TCR **documents the boundary and the gap**; it does not implement a
-  rooted chain. `study-only — would be implemented as a Tegra-fuse-rooted,
+  rooted chain. `not implemented — would be implemented as a Tegra-fuse-rooted,
   measured-boot chain that verifies the qvm host image, which then verifies
   g2.conf and the guest image; on Orin (Phase 3) the anchor is silicon`.
 - *Key-management story.* The verification keys for TCR-CFG-001/IMG-001
@@ -485,15 +481,15 @@ host image **unsigned/unmeasured** on the TCG leg.
 
 | Item | Residual | Why deferred | Re-activates |
 |---|---|---|---|
-| **T30 hardware isolation** | The vdev/EL2 partition boundary cannot be demonstrated as a *real* isolation boundary; TCG emulates EL2 on a laptop with no RoT, no measured boot, no hardware partitioning, no timing fidelity. TCR-HYP-001 hardens the *software* surface (least-vdev) but the isolation guarantee is **accepted residual TCB risk**. | A genuine isolation argument needs silicon EL2 + a hardware RoT in scope. Neither exists on this leg. | **Phase 3 (Orin / real silicon)** — fuzz/audit the vdev backend against real EL2. |
+| **T30 hardware isolation** | The vdev/EL2 partition boundary cannot be demonstrated as a *real* isolation boundary; TCG emulates EL2 on a PC with no RoT, no measured boot, no hardware partitioning, no timing fidelity. TCR-HYP-001 hardens the *software* surface (least-vdev) but the isolation guarantee is **accepted residual TCB risk**. | A genuine isolation argument needs silicon EL2 + a hardware RoT in scope. Neither exists on this leg. | **Phase 3 (Orin / real silicon)** — fuzz/audit the vdev backend against real EL2. |
 | **Trust anchor for signing** (TCR-CFG-001, TCR-IMG-001, TCR-SB-001) | The verification keys live in the (mutable) host image; no rooted chain. Defeats guest-only tampering, not a full build-host compromise (T28). | No-RoT TCG leg has nowhere to root a hardware-backed chain. | **Phase 3** — Tegra-fuse-rooted measured boot. |
-| **HSM-backed key custody** (sshd host key, config/image signing keys) | Keys are file-based / ephemeral on a consumer Windows account; inherits T26 ACL weakness. | No HSM / hardware key store on this leg. | Real programme — HSM / fused key slots. |
+| **HSM-backed key custody** (sshd host key, config/image signing keys) | Keys are file-based / ephemeral on a consumer Windows account; inherits T26 ACL weakness. | No HSM / hardware key store on this leg. | A production programme: HSM / fused key slots. |
 | **T31 remote-exploit path** | The *threat* (unseeded crypto at sshd start) is addressed **now** by TCR-ENT-001 — *not* deferred. Only the *remote reachability* is latent, because no network is configured. | No network is configured in this leg. | The instant networking comes up — hence the TCR is a Phase-1 requirement. |
 
 **Stated plainly:** T30's hardware-isolation claim is the one residual
 this concept cannot retire on the TCG leg. It is **assigned to Phase 3**.
 Everything else has an implementable software floor *now* with the
-cryptographic/rooted upgrade marked `study-only`.
+cryptographic/rooted upgrade marked `not implemented`.
 
 ---
 
@@ -528,13 +524,12 @@ FuSa-Analysis** (do not resolve unilaterally):
    HE-02/03/06.
 3. **TCR-HYP-001 / T30** — least-vdev minimisation must not strip a
    safety-relevant device; agree the vdev list with FuSa-Design.
-```
 
 ---
 
 ## 6. Three-board addendum (2026-12-20): goals only
 
-> **Study-level only; not 21434 evidence.** No TCR is written for these
+> No TCR is written for these
 > threats yet: this section names a goal per threat and the project mechanism
 > that stands against it, so the gap is visible.
 
@@ -549,13 +544,13 @@ the cloud link, the boards' time and S-CORE's files. The TCRs of §3 cover T29�
 | T38 | Only an authorised party writes the Pi 5's VHAL and payload slots | the bridge's refusals bound what the bridge writes | adb root on a development build (OQ-18) |
 | T39 | A compromise from the cloud link does not reach the switch | none | no filtering between the Orin's link and the switch (OQ-20) |
 | T40 | Only the owner can release an image | the release kind needs a cloud gate's PASS record; one ledger per key and kind | the key is a file on the build PC (OQ-19) |
-| T41 | No older or expired release runs | a sequence per kind; an expiry; test statements refused while a release is installed | a freeze within a statement's validity; the Pi 5's verifier checks neither sequence nor expiry |
-| T42 | Only an image the manifest lists or a statement names runs on the Orin | the digest in the manifest or the signed statement | the Pi 4's guest has no statement (T48) |
+| T41 | No older or expired release runs | a sequence per kind and an expiry, on the Orin and in the Pi 5's verifier; test statements refused while a release is installed | a freeze within a statement's validity; root over adb writes behind the Pi 5's record (T38) |
+| T42 | Only an image the manifest lists or a statement names runs on the Orin | the digest in the manifest or the signed statement | the Pi 4's guest has a statement in the code, not on the board (T48) |
 | T43 | An interrupted or failing update leaves a known app running | the Orin and the Pi 4's guest: journal, reconcile, rollback; the Pi 5: a trial start and two fallbacks | no OS image is updated or protected by slots |
-| T44 | The cloud cannot make the vehicle run or show what the owner did not release or allow | an image must still be listed in the manifest or named in a statement; allowlisted, range-checked cockpit keys; a local change wins; the cockpit part off by default | desired documents are unsigned (OQ-21) |
+| T44 | The cloud cannot make the vehicle run or show what the owner did not release or allow | an image must still be listed in the manifest or named in a statement; allowlisted, range-checked cockpit keys; a local change wins; the cockpit part off by default; in code: the orders in a shadow of their own | desired documents are unsigned (OQ-21) |
 | T45, T46 | The twin holds only what the vehicle sent, and only allowlisted signals | mutual TLS; the frozen allowlist | device credentials are files on the Orin |
 | T47 | One foothold does not reach all three boards | none | the build PC on the switch (OQ-22) |
-| T48 | Only the owner can change what the Pi 4's guest runs | SSH access by key; images named by digest in the manifest | the updates are not signed (OQ-23) |
+| T48 | Only the owner can change what the Pi 4's guest runs | SSH access by key; images named by digest in the manifest; in the code, not on the board: a signed statement under a pinned key | the holder of the SSH key is root and can change the pin; the first signed push chooses it (OQ-23) |
 | T49 | The boards' time cannot be set by another host | the clients take time from the Orin's address only | NTP has no authentication (OQ-24) |
 | T50 | Only the feed's own processes write the feed inside a board | none | S-CORE's files are open to every local user (OQ-25) |
 

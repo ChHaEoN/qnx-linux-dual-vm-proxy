@@ -1,25 +1,22 @@
 # Phase-1 Gate — Functional Safety Concept + Technical Safety Requirements
 
-> **Study-level only; not certification evidence. Safety Goals here would not
-> satisfy a real ISO 26262 audit.**
->
-> This document is a Phase-1 study artefact for the qnx-linux-dual-vm-proxy
+> This is the Phase-1 concept for the qnx-linux-dual-vm-proxy
 > Digital Twin project. It is modelled on ISO 26262 Part 3 (Functional Safety
 > Concept) and Part 4 (Technical Safety Concept / Technical Safety Requirements),
 > applied to a software-only, non-vehicle item that has no nominal driver, no
 > road exposure, and (in this leg) no hardware acceleration. It produces **no
 > safety case** and makes **no ASIL claim** about the deployed system. ASIL tags
 > are carried forward from the FuSa-Analysis worksheet purely so traceability
-> reads correctly; they are illustrative. Every mechanism below is paired with
+> reads correctly; they are notional. Every mechanism below is paired with
 > an explicit statement of what it does **not** demonstrate (the project's
 > honest-framing rule).
 
-- **Role:** FuSa-Design (ISO 26262 Part 3/4/5/6 architect, study-level)
+- **Role:** FuSa-Design (ISO 26262 Part 3/4/5/6 architect)
 - **Date:** 2026-06-11
 - **Input artefact:** [`phase1-cloud-bringup-fmea.md`](phase1-cloud-bringup-fmea.md) — **Phase-1 Gate Addendum (2026-06-11)**, failure modes NF-1…NF-9, Safety Goals SG-A1…SG-A7, DFA §A.4, hand-off §A.6 (OQ-A1…OQ-A7)
-- **As-built capture:** `qhv-tcg-host-and-guest-boot.log` (held locally under NC QDL v7 4.6(i); no outcome from it is cited here)
+- **As-built capture:** `qhv-tcg-host-and-guest-boot.log` (no outcome from it is cited here)
 - **Architecture context:** [`docs/findings.md`](../findings.md) 2026-06-11 (QHV/TCG) + 2026-06-10 (IFS build / split VMDK)
-- **Downstream consumers:** Implementation agent (briefs in §6), FuSa-Verification (evidence asks in §7), Cyber-Design (interaction items in §8)
+- **Downstream consumers:** Implementation (briefs in §6), FuSa-Verification (evidence asks in §7), Cyber-Design (interaction items in §8)
 
 ---
 
@@ -158,12 +155,12 @@ behind AoU-ENTROPY rather than claimed.
 ## 4. Technical Safety Requirements (TSR table + specs)
 
 > TSR IDs are unique and stable so FuSa-Verification can trace them. Parent SG
-> and (illustrative) ASIL are carried from the FuSa-Analysis worksheet. FTTI
-> values are **bring-up budgets** at the checkpoint, expressed in study-level
-> terms; on the TCG leg FTTI is wall-clock at bring-up, **not** a real-time
+> and (notional) ASIL are carried from the FuSa-Analysis worksheet. FTTI
+> values are **bring-up budgets** at the checkpoint; on
+> the TCG leg FTTI is wall-clock at bring-up, **not** a real-time
 > deadline (TCG cannot represent one — see TSR-TIM-001).
 
-| TSR ID | Parent SG | ASIL (illus.) | FTTI (study) | Mitigates | Allocated component | Allocated SafMech |
+| TSR ID | Parent SG | ASIL (notional) | FTTI (bring-up) | Mitigates | Allocated component | Allocated SafMech |
 |---|---|---|---|---|---|---|
 | **TSR-CFG-001** | SG-A1 | B | Pre-launch (block before guest start) | NF-1 | host launch wrapper + `g2.conf` | SM-CFG |
 | **TSR-VDEV-001** | SG-A2 | B | Guest-init checkpoint | NF-2 | `qvm` vdev model + host post-start check | SM-VDEV |
@@ -283,8 +280,8 @@ behind AoU-ENTROPY rather than claimed.
 - **Mitigates:** NF-8 (extends worksheet K2 / SG-10).
 - **SafMech (SM-PKG):** build-time completeness check (assert startup binary
   present before declaring build success) + per-extent `sha256sum` manifest
-  generated at build and re-verified at runtime, covering the 169-byte
-  `monolithicFlat` descriptor and the ~150 MB raw extent as **separate** checksum
+  generated at build and re-verified at runtime, covering the
+  `monolithicFlat` descriptor and the raw extent as **separate** checksum
   targets.
 - **When it triggers:** build-time (completeness) and pre-launch (integrity).
 - **DC assumption:** detection of incomplete/corrupt/mismatched artefacts at the
@@ -344,13 +341,13 @@ risk, carried as assumptions of use to Phase 3 (Orin, real EL2/KVM/SMMU):
 > under TCG. Phase 3b places native `qvm` on the Orin, with real EL2 and
 > stage-2 translation for one guest
 > ([orin-native-port-plan.md](../orin-native-port-plan.md), architecture
-> A4; its records are held locally under NC QDL v7 4.6(i)). That plan does
+> A4). That plan does
 > no SMMU work (its §7 item 3). When FFI or timing closure evidence will
 > exist is UNKNOWN. TSR-TIM-001's prohibition stays in force.
 >
-> **2026-09-18 update to that note.** A6 starts QNX under `-enable-kvm` on
+> **2026-09-18 update to that note.** A6 booted QNX under `-enable-kvm` on
 > the Orin with a `startup-qemu-virt` rebuilt from board source written in
-> this repo; its outcome is held locally. This **discharges nothing
+> this repo. This **discharges nothing
 > below**: no timing, no isolation or freedom-from-interference evidence,
 > and it is not a QNX-supported configuration. TSR-TIM-001's prohibition
 > stays in force.
@@ -369,13 +366,13 @@ TSR-FFI-001 and TSR-TIM-001 here documents *intent and discipline*; it does
 
 ---
 
-## 6. Implementation brief (hand-off to Implementation agent)
+## 6. Implementation brief (hand-off to implementation)
 
-Concrete asks for the Implementation agent. All paths absolute. These are
+Concrete asks for the implementation. Paths are from the repository's root. These are
 bring-up checkpoint gates that wrap the existing QHV launch path; none requires
 modifying QNX internals.
 
-1. **`E:\Project\qnx-linux-dual-vm-proxy\scripts\qhv\verify-bringup.sh`** (new)
+1. **`scripts/qhv/verify-bringup.sh`** (new)
    — single host-side bring-up verifier consuming the serial/boot log and
    emitting a structured bring-up status. Suggested signatures:
    - `assert_config_applied <g2_conf_path> <boot_log>` → TSR-CFG-001 (fail if any
@@ -388,15 +385,15 @@ modifying QNX internals.
    - Exit non-zero (block) on any TSR-CFG-001 / TSR-RMGR-001 / TSR-PKG-001
      failure; annunciate-and-continue (dev-twin policy) on TSR-NET-001 /
      TSR-VDEV-001 / TSR-PE-001, with the degraded flag recorded.
-2. **`E:\Project\qnx-linux-dual-vm-proxy\scripts\build-qnx-ifs.bat`** (extend) —
+2. **`scripts/build-qnx-ifs.bat`** (extend) —
    add a **package-completeness assertion** (startup binary present, e.g.
    `startup-qemu-virt`) before declaring build success → TSR-PKG-001(a).
-3. **`E:\Project\qnx-linux-dual-vm-proxy\scripts\qhv\artifact-manifest.sh`** (new)
+3. **`scripts/qhv/artifact-manifest.sh`** (new)
    — generate a per-extent `sha256` manifest covering **both** the `.vmdk`
    descriptor and the raw extent; re-verify pre-launch → TSR-PKG-001(b).
    `gen_manifest <artifact_dir> > manifest.sha256` /
    `verify_manifest <artifact_dir> <manifest.sha256>`.
-4. **Manifests** (new, under `E:\Project\qnx-linux-dual-vm-proxy\scripts\qhv\`):
+4. **Manifests** (new, under `scripts/qhv/`):
    `vdev.manifest`, `rmgr.manifest`, `rmgr-policy.table` — the expected-vdev /
    expected-RM / per-RM-policy inputs the verifier reads.
 5. **AoU-ENTROPY gate (stub):** any future integrity/freshness module must check

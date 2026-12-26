@@ -1,15 +1,15 @@
-"""fwcheck.py -- the firewall predicate that gates every CARLA server start (sdv/carla), Phase 7 spec 2.5.
+"""fwcheck.py -- the firewall predicate that gates every CARLA server start (sdv/carla).
 
 CARLA's server listens on every interface (0.0.0.0, ports 2000-2002) and has no bind
 option, and a Traffic Manager listens on 0.0.0.0:8000 inside the client that starts one, so the Windows firewall is what
-keeps the LAN out. The owner sets the rules by hand (plan decision D2); this module only reads them and says whether
+keeps the LAN out. The rules are set by hand; this module only reads them and says whether
 they are what the phase needs. It never writes a rule or a setting.
 
     usage: fwcheck.py --for windows-client|wsl [--no-tm] [--carla 0.9.16|0.10.0]     (also: carla_capture.py fwcheck --for ...,
                                                                                     follow010.py fwcheck --for ...)
 
-THE CARLA VERSION (--carla; Phase 8 spec-2 10.2, D17, D23): which server's exe the predicate judges and whose client venv's
-interpreters P4 reads, CARLA_TARGETS[--carla]. The default, 0.9.16, is Phase 7's: EXE_PATH, EXE_NAME and VENV below,
+THE CARLA VERSION (--carla): which server's exe the predicate judges and whose client venv's
+interpreters P4 reads, CARLA_TARGETS[--carla]. The default, 0.9.16, is EXE_PATH, EXE_NAME and VENV below,
 the behaviour and the output line as before the choice existed. 0.10.0 names 0.10.0's server exe, its file name and its
 client venv E:\\CARLA\\venv312-010, and
 its output lines say "CARLA 0.10.0" after the <for>. The read itself is the same for both.
@@ -18,7 +18,7 @@ THE READ (main only; the parsing and the predicate are pure functions): one Powe
 with -PolicyStore ActiveStore (without it they read the PersistentStore only, so a rule a policy adds would be missed):
 Get-NetFirewallProfile; Get-NetFirewallRule for the inbound rules, and each rule's application, service, port, address
 and interface filters read through the pipeline, rule by rule (a non-elevated shell is denied the port, address and
-interface filters in bulk, not per rule: WP0's read), joined to the rule by InstanceID; each rule's Owner and its
+interface filters in bulk, not per rule, as read), joined to the rule by InstanceID; each rule's Owner and its
 application filter's Package; a program's path with its environment variables expanded; and Get-NetIPAddress of the
 IPv4 addresses whose interface alias begins WSL_ALIAS_PREFIX. The output is one JSON document with every non-ASCII
 character escaped as \\uXXXX, so it reads the same whatever the console's code page; output that is not ASCII is a failed
@@ -34,16 +34,16 @@ THE PREDICATE
       elsewhere is the same server, and a rule for it may be meant for this one); or (b) is unbound -- it names no
       program, no service, no package and no Owner SID (a Store app's network-isolation rule admits only its own
       container) -- and its local ports meet 2000-2002 ("Any" meets them; the protocol is one that carries ports, or
-      Any); or (c) names another program and gives a local port or range overlapping 2000-2002 by number (spec section
-      11's case). (a) and (c) widen spec 2.5's judged set and can only add a FAIL: P3 counts only 2.5's own P2 rules
+      Any); or (c) names another program and gives a local port or range overlapping 2000-2002 by number.
+      (a) and (c) widen the judged set and can only add a FAIL: P3 counts only the P2 rules
       (the exe by its path, or an unbound rule). Block rules and disabled rules pass. With no WSL adapter up, an
       address-scoped rule fails, since its subnet cannot be read.
   P4  (unless --no-tm) every enabled inbound allow rule that names one of the client's interpreters (its path in any
-      letter case), or that is unbound and whose local ports meet 8000 ("Any" meets it; a widening of spec 2.5 that can
+      letter case), or that is unbound and whose local ports meet 8000 ("Any" meets it; a widening that can
       only add a FAIL: such a rule admits the interpreter too), is TCP, with every local port 8000 (the Traffic
       Manager's port), and scoped to the WSL adapter as P2 requires. --no-tm is for a client that starts no Traffic
       Manager, and the output line says P4 was not applied.
-  P3  (--for wsl only) at least one of 2.5's own P2 rules (the exe by its path, or an unbound rule) passes P2, and no
+  P3  (--for wsl only) at least one of the P2 rules (the exe by its path, or an unbound rule) passes P2, and no
       enabled block rule for the exe applies to the WSL adapter: an explicit block wins over an explicit allow
       (Microsoft's rule order); a rule P2 judges through (a)'s other path or (c) is not one. The adapter's own profile
       is not read (no cmdlet above reads it), so a block rule for the exe counts on every profile unless its interface
@@ -391,8 +391,13 @@ Runner = Callable[[List[str]], Tuple[int, str, str]]
 def _powershell(cmd: List[str]) -> Tuple[int, str, str]:
     """The command's exit code, stdout and stderr. The read escapes every non-ASCII character as \\uXXXX, so stdout is ASCII
     whatever the console's code page (a rule name in the code page's own letters once stopped the read); stdout that is not
-    ASCII is a failed read (exit code -1), never decoded by a guess."""
-    p = subprocess.run(cmd, capture_output=True, timeout=300)
+    ASCII is a failed read (exit code -1), never decoded by a guess, and so are a time-out and a command that cannot start."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired as e:
+        return -1, "", "no answer within %s s" % e.timeout
+    except OSError as e:
+        return -1, "", "could not start: %s" % e
     err = (p.stderr or b"").decode("utf-8", "replace")
     try:
         out = (p.stdout or b"").decode("ascii")

@@ -649,6 +649,23 @@ def test_osm_credit_and_odbl_note(with_osm):
     assert cm.decode(with_credit.pack).credit.decode("utf-8") == "\u00a9 OpenStreetMap contributors | (c) extra"
 
 
+def test_a_rerun_without_osm_removes_the_older_note(with_osm, junction, tmp_path):
+    osm, plain = with_osm[4], junction[4]
+    assert osm.file_name == plain.file_name                    # the name comes from the Lanelet2 file alone
+    lp.write_result(osm, str(tmp_path))
+    lp.write_result(plain, str(tmp_path))
+    assert os.listdir(tmp_path) == [plain.file_name] and (tmp_path / plain.file_name).read_bytes() == plain.pack
+
+
+def test_a_note_that_cannot_be_written_leaves_the_older_pack(with_osm, junction, tmp_path):
+    osm, plain = with_osm[4], junction[4]
+    lp.write_result(plain, str(tmp_path))
+    (tmp_path / (osm.file_name + ".odbl.txt")).mkdir()         # a directory in the note's place: its write fails
+    with pytest.raises(OSError):
+        lp.write_result(osm, str(tmp_path))
+    assert (tmp_path / plain.file_name).read_bytes() == plain.pack
+
+
 def test_no_note_without_osm(junction, tmp_path):
     res = junction[4]
     assert res.notice == ""

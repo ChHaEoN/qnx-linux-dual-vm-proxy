@@ -30,6 +30,8 @@ them. No AWS, no SSH, no board, no docker, systemd, sudo or QEMU of this machine
 Does not demonstrate: anything about an instance -- the drill there, Docker, the updater, vcan, the noble AMI; nor WP3's
 drill.py, whose stand-in here keeps only its command line.
 
+"WP3" is the drill, sdv/drill. "SDV Phase 6" and "WP6" name a phase and a package of the project's design notes.
+
 KVM here boots our startup-qemu-virt; this is not a QNX-supported
 configuration, and no timing claim attaches to the boot.
 """
@@ -83,7 +85,7 @@ def _image(version):
     """One platform's image as the containerd store keeps a loaded one: its config, and a manifest whose digest is the
     store's ID. Documentation values only."""
     config = json.dumps({"architecture": "arm64", "os": "linux",
-                         "config": {"Labels": {"org.opencontainers.image.version": version}}}, sort_keys=True).encode()
+                         "config": {"User": "10001:10001", "Labels": {"org.opencontainers.image.version": version}}}, sort_keys=True).encode()
     cfg = "sha256:" + _sha(config)
     manifest = json.dumps({"schemaVersion": 2, "mediaType": OCI_MANIFEST,
                            "config": {"mediaType": OCI_CONFIG, "digest": cfg, "size": len(config)}, "layers": []},
@@ -689,7 +691,7 @@ def test_the_stack_comes_up_without_the_app_by_its_loaded_images_on_the_hosts_ro
     w, home = done.rig.w, done.rig.vss_home
     assert [c["argv"] for c in done.stack] == [
         ["prepare", "--images", "loaded", "--name", "ota-drill-prepare"],
-        ["up", "--feed", "vcan", "--app", "external", "--images", "loaded", "--name", "ota-drill"],
+        ["up", "--feed", "vcan", "--app", "external", "--recorder", "on", "--images", "loaded", "--name", "ota-drill"],
         ["down"]], done.stack
     base = {"SDV_HOST_ROLE": "a1-metal", "SDV_GEN": str(home / "gen"), "SDV_CACHE": str(home / "cache"),
             "SDV_SIM_VENV": str(home / "venv"), "SDV_RUNS": str(home / "drill-work" / "runs"),
@@ -895,7 +897,8 @@ PREFLIGHT = [
                                  r.inputs()),
      {}, "holds a line that is neither its tar's sha256 nor its commit"),
     ("commit-mismatch", lambda r: (r.drill_files(commit="f" * 40), r.inputs()), {},
-     "sdv-drill.tar was built at commit %s and the repo tarball is %s" % ("f" * 40, COMMIT)),
+     "sdv-drill.tar was built at commit %s and the repo tarball is %s (the sum file's commit line, the tarball's git archive "
+     "header): build both from one commit" % ("f" * 40, COMMIT)),
     ("repo-tar-no-commit", lambda r: _repo_tar(r.w / "repo.tar", None), {}, "the repo tarball carries no commit"),
     # a pax comment that is no commit (not 40 hex) is no commit either
     ("repo-tar-bad-commit", lambda r: _repo_tar(r.w / "repo.tar", "not-a-commit"), {}, "the repo tarball carries no commit"),

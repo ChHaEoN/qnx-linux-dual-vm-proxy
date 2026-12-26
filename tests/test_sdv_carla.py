@@ -15,6 +15,8 @@ computed from them; none is a measurement. Two of the fake's own values are not 
 3's L as WP2 freezes it (a design value of the generation), so a take from the fake meets the encoder's wheelbase check
 against WP2's generation, and FAKE_MAX_STEER_DEG is CARLA's WheelPhysicsControl class default. Takes, frame sets and
 recordings are written under pytest's tmp_path only.
+
+"Phase 7", "WP1" and "spec 2.2" name a phase, packages and sections of the project's design notes.
 """
 import ast
 import dataclasses
@@ -448,7 +450,7 @@ def test_a_step_current_more_than_the_cap_after_the_previous_is_a_gap_and_at_the
 # =================================================================================================================
 
 def test_the_segments_and_their_gears_are_the_specifications():
-    """Spec 2.2's segments with the route drive of the owner's option (a) in place of the Traffic Manager's."""
+    """Spec 2.2's segments with the route drive of option (a) in place of the Traffic Manager's."""
     assert drive.SEGMENTS == ("start", "route drive", "hard brake", "stopped", "reverse", "reverse stop", "stopped in reverse")
     assert drive.SEGMENT_GEAR == {"start": 0, "route drive": 1, "hard brake": 1, "stopped": 0, "reverse": -1,
                                   "reverse stop": -1, "stopped in reverse": -1}
@@ -930,7 +932,7 @@ def test_the_reader_refuses_each_case_of_the_specification(tmp_path, fault):
     elif fault == "frames-not-list":
         _rewrite_json(d, lambda j: j.update(frames={}))
     elif fault == "file-not-its-i":
-        # frame-000000.png listed for step 20: a reader that names a step by the listed index would name the wrong one (fable#4)
+        # frame-000000.png listed for step 20: a reader that names a step by the listed index would name the wrong one
         _rewrite_json(d, lambda j: j["frames"][0].update(i=20))
     elif fault == "i-not-an-int":
         _rewrite_json(d, lambda j: j["frames"][0].update(i="0"))
@@ -1099,11 +1101,22 @@ def test_the_read_s_output_is_ascii_whatever_the_console_s_code_page(monkeypatch
 def test_a_read_that_fails_or_is_not_json_is_not_a_pass(capsys):
     assert fwcheck.main(["--for", "wsl"], runner=_Runner(rc=1, out="", err="denied"), windows=True, interpreters=_interp) == 2
     assert fwcheck.main(["--for", "wsl"], runner=_Runner(out="not json"), windows=True, interpreters=_interp) == 2
-    # a PowerShell that exited non-zero is a failed read even when it printed a document that would pass (verify#8)
+    # a PowerShell that exited non-zero is a failed read even when it printed a document that would pass
     scoped = next(c for c in FW_CASES["cases"] if c["name"] == "scoped")
     assert fwcheck.main(["--for", "windows-client"], runner=_Runner(rc=1, out=json.dumps(scoped["doc"]), err="partial"),
                         windows=True, interpreters=_interp) == 2
     assert "PASS" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("exc,said", [(subprocess.TimeoutExpired("powershell.exe", 300), "no answer within 300 s"),
+                                      (FileNotFoundError(2, "not found"), "could not start")], ids=["time-out", "missing"])
+def test_a_read_that_times_out_or_cannot_start_is_a_failed_read_not_a_fail(monkeypatch, capsys, exc, said):
+    def raising(*_a, **_kw):
+        raise exc
+    monkeypatch.setattr(fwcheck.subprocess, "run", raising)
+    assert fwcheck.main(["--for", "windows-client"], windows=True, interpreters=_interp) == 2
+    got = capsys.readouterr()
+    assert said in got.err + got.out and "FAIL" not in got.out + got.err
 
 
 def test_fwcheck_runs_on_windows_only(capsys):
@@ -1564,8 +1577,7 @@ def test_the_capture_asks_for_at_most_max_frames(tmp_path, monkeypatch):
 @NEEDS_CONTRACT
 def test_an_image_wanted_for_the_predicted_frame_moves_to_the_snapshot_s_when_a_frame_was_skipped(tmp_path):
     """The image wanted for a strided step is first the predicted next frame's; when the snapshot's frame is another (a skipped
-    frame), the want moves to the snapshot's, the frame the step's readings carry, and that image is the one written
-    (verify#9)."""
+    frame), the want moves to the snapshot's, the frame the step's readings carry, and that image is the one written."""
     jump = capture.SETTLE_TICKS + capture.STRIDE_STEPS + 1            # the tick of step STRIDE_STEPS: its frame number jumps by 2
     rc, carla, take = run_take(tmp_path, frames="on", image_lag=2, frame_jump_at=jump)
     steps = read_steps(take)
@@ -1582,7 +1594,7 @@ def test_images_still_on_their_way_after_the_last_step_are_waited_for(tmp_path):
     """A camera's thread delivers on its own: images of the strided steps can still be on their way when the last step is
     read. Here none arrives on a tick (a lag no take reaches), so each is missing without the wait; with the fake delivering
     every pending image when the client sleeps with no tick since its previous sleep -- the wait after the last step -- none
-    is missing (verify#16)."""
+    is missing."""
     rc, carla, take = run_take(tmp_path / "a", frames="on", image_lag=10 ** 6)
     strided = [s["i"] for s in read_steps(take) if s["i"] % capture.STRIDE_STEPS == 0]
     assert len(strided) > 1 and read_capture(take)["camera"]["frames_missing"] == strided          # the premise: nothing arrives
@@ -1595,7 +1607,7 @@ def test_images_still_on_their_way_after_the_last_step_are_waited_for(tmp_path):
 @NEEDS_CONTRACT
 def test_a_ctrl_c_ends_the_take_with_130_records_it_and_cleans_up_in_order(tmp_path):
     """Spec 4 item 5: also on Ctrl-C the cleanup runs in section 1's order, capture.json says what happened, take.sha256 and
-    (with frames on) frames.json are written, and the exit code is 130 (verify#10)."""
+    (with frames on) frames.json are written, and the exit code is 130."""
     hit = capture.SETTLE_TICKS + 30
     rc, carla, take = run_take(tmp_path, frames="on", interrupt_at_tick=hit)
     cap = read_capture(take)
@@ -1612,7 +1624,7 @@ def test_a_ctrl_c_ends_the_take_with_130_records_it_and_cleans_up_in_order(tmp_p
 @NEEDS_CONTRACT
 def test_a_cleanup_that_fails_is_recorded_and_fails_the_take(tmp_path):
     """A take that completed but whose cleanup raised (here a sensor that would not stop) exits 1, and capture.json says what
-    raised instead of 'ok' (verify#11)."""
+    raised instead of 'ok'."""
     rc, carla, take = run_take(tmp_path, frames="on", stop_raises=True)
     cap = read_capture(take)
     assert cap["completed"] is True and cap["errors"] == []
@@ -1621,8 +1633,88 @@ def test_a_cleanup_that_fails_is_recorded_and_fails_the_take(tmp_path):
 
 
 @NEEDS_CONTRACT
+def test_a_steps_file_that_fails_on_write_and_on_close_still_gets_the_whole_cleanup(tmp_path, monkeypatch):
+    """The disk fills during the drive: the write raises, and so does the close at the take's end. The world is still
+    cleaned up, the record is written and holds both errors, and the exit code is 1."""
+    class Full:
+        def write(self, _text):
+            raise OSError(28, "No space left on device (write)")
+
+        def close(self):
+            raise OSError(28, "No space left on device (close)")
+
+    def full_open(path, *a, **kw):
+        f = open(path, *a, **kw)
+        if Path(path).name != "steps.jsonl":
+            return f
+        f.close()
+        return Full()
+    monkeypatch.setattr(capture, "open", full_open, raising=False)
+    rc, carla, take = run_take(tmp_path, frames="on")
+    cap = read_capture(take)
+    assert rc == 1 and cap["completed"] is False and cap["cleanup"] == "ok"
+    assert ["(write)" in e or "(close)" in e for e in cap["errors"]] == [True, True]
+    assert carla.sim.calls[-4:] == ["tick", "destroy:vehicle.toyota.prius", "tick", "apply_settings:False"]
+    assert (take / "take.sha256").is_file()
+
+
+@NEEDS_CONTRACT
+def test_a_first_record_that_cannot_be_written_does_not_skip_the_cleanup(tmp_path, monkeypatch):
+    real, seen = capture._write_json, []
+
+    def once(path, doc):
+        seen.append(path.name)
+        if len(seen) == 1:
+            raise OSError(28, "No space left on device")
+        real(path, doc)
+    monkeypatch.setattr(capture, "_write_json", once)
+    rc, carla, take = run_take(tmp_path)
+    cap = read_capture(take)
+    assert rc == 1 and cap["cleanup"] == "ok" and len(cap["errors"]) == 1 and "No space left" in cap["errors"][0]
+    assert carla.sim.calls[-1] == "apply_settings:False"
+
+
+@NEEDS_CONTRACT
+def test_a_ctrl_c_while_the_record_is_written_still_gets_the_whole_cleanup_and_130(tmp_path, monkeypatch):
+    real, seen = capture._write_json, []
+
+    def once(path, doc):
+        seen.append(path.name)
+        if len(seen) == 1:
+            raise KeyboardInterrupt
+        real(path, doc)
+    monkeypatch.setattr(capture, "_write_json", once)
+    rc, carla, take = run_take(tmp_path)
+    assert rc == 130 and read_capture(take)["cleanup"] == "ok"
+    assert carla.sim.calls[-4:] == ["tick", "destroy:vehicle.toyota.prius", "tick", "apply_settings:False"]
+
+
+@NEEDS_CONTRACT
+def test_a_cleanup_step_that_fails_does_not_skip_the_ones_after_it(tmp_path, monkeypatch):
+    """A server that stalls: a tick of the drive raises and so does every later one. The sensors and the ego are still
+    destroyed, the settings restored last, and 'cleanup' holds each failure."""
+    real, ticks = fake.World.tick, []
+
+    def stalled(self, seconds=0.0):
+        ticks.append(seconds)
+        if len(ticks) >= 40:
+            self.sim.calls.append("tick:timeout")
+            raise RuntimeError("time-out of tick %d" % len(ticks))
+        return real(self, seconds)
+    monkeypatch.setattr(fake.World, "tick", stalled)
+    rc, carla, take = run_take(tmp_path, frames="on")
+    cap = read_capture(take)
+    assert rc == 1 and cap["completed"] is False
+    assert cap["cleanup"] == "RuntimeError: time-out of tick 41; RuntimeError: time-out of tick 42"
+    calls = carla.sim.calls
+    assert calls[calls.index("stop:sensor.camera.rgb"):] == [
+        "stop:sensor.camera.rgb", "destroy:sensor.camera.rgb", "stop:sensor.other.collision", "destroy:sensor.other.collision",
+        "tick:timeout", "destroy:vehicle.toyota.prius", "tick:timeout", "apply_settings:False"]
+
+
+@NEEDS_CONTRACT
 def test_a_server_in_town01_opt_is_in_another_map_and_town01_is_loaded(tmp_path):
-    """Town01 is matched as the map's whole last path component: Town01_Opt is not it (verify#16)."""
+    """Town01 is matched as the map's whole last path component: Town01_Opt is not it."""
     rc, carla, _take = run_take(tmp_path, map_name="Carla/Maps/Town01_Opt")
     assert rc == 0 and carla.sim.loads == ["Town01"]
 
@@ -2002,7 +2094,7 @@ def test_the_summary_keeps_sigsim_s_top_level_keys_and_the_trip_the_stack_reads(
     assert [g[1:] for g in trip["gear_changes"]] == [[0, 1], [1, 0], [0, -1]]
     steps = read_steps(take)
     changed = [k for k in range(1, len(steps)) if steps[k]["gear"] != steps[k - 1]["gear"]]
-    # the log's clock is the moment a step became current, not the moment its readings were complete (verify#15)
+    # the log's clock is the moment a step became current, not the moment its readings were complete
     assert [g[0] for g in trip["gear_changes"]] == [steps[k]["t_cur_ns"] // MS for k in changed]
     assert any(steps[k]["t_vals_ns"] // MS != steps[k]["t_cur_ns"] // MS for k in changed)          # the premise: the clocks differ
     assert trip["pending_probe"] == {}
@@ -2111,7 +2203,7 @@ def test_record_refuses_a_take_whose_capture_record_disqualifies_it(tmp_path, st
                                        ("max_substep_delta_time", 0.01), ("max_substeps", 10), ("max_substeps", 25.0),
                                        ("no_rendering_mode", None), ("world_settings", None)])
 def test_record_refuses_a_take_whose_world_tie_is_not_the_capture_s(tmp_path, stand_ins, key, value):
-    """The encoder does not take the take's world tie on trust (fable#6): capture.json's world_settings must be
+    """The encoder does not take the take's world tie on trust: capture.json's world_settings must be
     worldtie.py's tie of the generated step, every read-back key present (a missing key, None here, refused too)."""
     rc, take = make_take(tmp_path)
 
@@ -2220,7 +2312,7 @@ def test_a_take_whose_capture_json_holds_the_whole_ns_reading_s_rtf_is_refused(t
 @NEEDS_CONTRACT
 def test_record_refuses_a_take_whose_rtf_min_is_not_above_zero(tmp_path, stand_ins):
     """One step whose snapshot time did not advance (the later steps' times moved back by one step, so no RTF exceeds 1),
-    and capture.json recording the RTF that follows: only the RTF min rule refuses it (verify#12)."""
+    and capture.json recording the RTF that follows: only the RTF min rule refuses it."""
     rc, take = make_take(tmp_path)
     step_s = C.CARLA_STEP_MS / 1000
 
@@ -2243,7 +2335,7 @@ def test_record_refuses_steps_that_do_not_become_current_in_increasing_order(tmp
     """Step 10 made current at the very instant step 9 became current, or 1 ns before it, every later step moved back
     with it so no wall time exceeds the cap: no gap and no skipped frame, and step 10's RTF divides by a zero or negative
     wall time. The encoder refuses the take before the RTF, in schedule()'s words, as 'encode.py: refused' with exit 2
-    (verify#6: a zero wall time was a ZeroDivisionError's traceback)."""
+    (a zero wall time was a ZeroDivisionError's traceback)."""
     rc, take = make_take(tmp_path)
 
     def back(steps):
@@ -2299,7 +2391,7 @@ def test_record_refuses_a_value_outside_slice_dbc_s_range_and_names_the_step_nev
 @NEEDS_CONTRACT
 def test_record_names_the_step_of_a_reading_the_conversion_cannot_read(tmp_path, stand_ins):
     """A reading that is not a number is a refusal naming its step (the conversion's ValueError), not a traceback
-    (verify#12: the steer-out-of-range case it replaces no longer refuses, since the wheel source does not read steer)."""
+    (the steer-out-of-range case it replaces no longer refuses, since the wheel source does not read steer)."""
     rc, take = make_take(tmp_path)
     _retake(take, edit_steps=lambda steps: steps[12].update(w=[0.0, 0.0, "x"]))
     with pytest.raises(encode.EncodeError, match=r"step 12\b"):
@@ -2387,7 +2479,7 @@ def test_verify_fails_the_term_a_damaged_log_breaks(tmp_path, stand_ins, fault, 
     verify_terms tests give it booleans): a gear frame carrying another gear than its step's (within_half_lsb takes the
     gear exactly), a dynamics frame removed (no_period_errors: its neighbour is two periods away) and one line on another
     channel (python_can_reader), and the log's last frame removed (within_half_lsb: verify matches the frames to the steps
-    only when the log holds as many frames as the schedule) (verify#13)."""
+    only when the log holds as many frames as the schedule)."""
     rc, take = make_take(tmp_path)
     res, out = record(tmp_path, take)
     assert res["verify"]["ok"] is True
@@ -2415,7 +2507,7 @@ def test_verify_fails_the_term_a_damaged_log_breaks(tmp_path, stand_ins, fault, 
 @NEEDS_CONTRACT
 def test_main_refuses_an_existing_directory_and_a_missing_generation_with_exit_2_and_no_traceback(tmp_path, stand_ins, capsys):
     """Every refusal of encode.py ends 'encode.py: refused: ...' and exit 2, an existing directory (left alone) and a missing
-    generation included -- not a traceback and exit 1 (verify#19)."""
+    generation included -- not a traceback and exit 1."""
     rc, take = make_take(tmp_path)
     name = "20261017-carla-7"
     stand_ins.setattr(encode, "load_contract", synthetic_contract)

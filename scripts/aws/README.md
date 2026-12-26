@@ -7,7 +7,7 @@ Tooling for running the A6 ladder on an AWS bare-metal Graviton host, with the
 termination checks and redaction applied as the session runs.
 
 An earlier form of these files drove the billed session behind
-`20260922T-a6-a1metal-kick` (held locally under NC QDL v7 4.6(i)).
+`20260922T-a6-a1metal-kick`.
 A review then found several failure paths in that form that could have left an
 instance running, and a check the operator had done by hand. The committed
 versions differ in these ways:
@@ -17,9 +17,13 @@ versions differ in these ways:
 - **Reboot-safe self-termination.** The shutdown safety net now survives a
   reboot.
 - **Leak scan.** `fetch` refuses a capture in which `leakscan.py` still finds
-  something identifying. It is a named pattern list, not a proof: it does not
-  look inside a JSON string for a 12-digit account id, and it knows nothing of
-  any name it was not given. A certificate id or a canonical user id that
+  something identifying. It reads the names of files and folders too and opens
+  gzip files; a file it cannot read as UTF-8 text (UTF-16, another compression,
+  a binary) is a finding, so such a file is taken out by hand or the capture is
+  not stored. It is a named pattern list, not a proof: inside a JSON string it
+  takes a 12-digit account id only in front of a region's name or written
+  4-4-4, a 12-digit time (YYYYMMDDHHMM), a ROS listener's node name and a
+  shard id are passed, and it knows nothing of any name it was not given. A certificate id or a canonical user id that
   stands alone looks like a sha256 and is such a name. A secret access key and
   a session token have no shape either, and an IAM unique id is known by four
   prefixes only. The redactor on the instance has no rule for an IoT endpoint,
@@ -39,8 +43,8 @@ versions differ in these ways:
   the L2/L3 cache sharing, which the earlier form did not.
 
 `tests/test_aws_tooling.py` drives the code against stub `aws`, `ssh` and
-`scp` programs. The tooling has also driven billed sessions; their measured
-results are held locally. Neither the tests nor those sessions establish a
+`scp` programs. The tooling has also driven billed sessions.
+Neither the tests nor those sessions establish a
 cost bound for a host whose kernel stops running the termination timers.
 
 Why bare metal: non-metal Graviton instances expose no `/dev/kvm`
@@ -68,11 +72,13 @@ session's own `METAL_REPO_TAR` that way. `METAL_TYPE` (default `c7g.metal`) name
 the bare-metal instance type to launch.
 
 **Check these before `launch`, while nothing is billed yet.** `launch` validates only
-`METAL_KEY_NAME`, `METAL_SG_NAME`, the shape of `METAL_QEMU_PKG` and (SDV)
-`METAL_VOLUME_SIZE` and `METAL_SESSION_MIN`; the values below are
+`METAL_KEY_NAME`, `METAL_SG_NAME`, the shape of `METAL_QEMU_PKG` and
+`METAL_VOLUME_SIZE` and `METAL_SESSION_MIN`, and it refuses, before `run-instances`, a security group whose inbound is
+not exactly one tcp 22 rule from one /32; the values below are
 first read once the instance is up, so a stale one costs a launched bare-metal instance and the
 full 15-minute provisioning wait before `wait` aborts and terminates it.
-- The security group still admits **your current address** on 22. A home address moves,
+- The security group still admits **your current address** on 22: `launch` reads that it admits one address, not
+  whose it is. A home address moves,
   and an SSH that never connects is indistinguishable from a failed boot from here.
 - `METAL_PEM` is set, and is the private key matching `METAL_KEY_NAME`.
 - `METAL_REPO_TAR`, `METAL_IFS` and `METAL_DISK_GZ` all exist and `METAL_DISK_GZ` is
@@ -91,9 +97,7 @@ arm64 server image, pinned by id in `drive-metal.sh`). Those cost nothing: `laun
 EC2 by its client token whether anything started anyway, and when nothing did it removes
 the token and the minutes it had recorded, so the next `launch` is not refused.
 
-The image and the disk are QNX-derived, so nothing here builds or holds them; the pair
-used on 2026-09-22 is named with its hashes in the inputs of record
-`20260922T-a6-a1metal-kick` (held locally).
+The image and the disk are QNX-derived, so nothing here builds or holds them.
 
 ```bash
 bash scripts/aws/drive-metal.sh launch
@@ -104,12 +108,12 @@ Then the remaining steps, one at a time and in order:
 - `run setup`, `run quiesce`, `run launch`, `run ladder`, `run capture`;
 - `fetch`, `terminate`, `verify`, later `verify-vol`, and finally `clear`.
 
-`upload` runs once per session (SDV). Once the session state holds `uploaded` it refuses:
+`upload` runs once per session. Once the session state holds `uploaded` it refuses:
 `setup` verified that upload and does not run again, so a second one would leave the first
 tarball's repository on the instance beside the second's inputs. A changed input needs a new
 session. An upload that failed part-way never wrote `uploaded`, and can be run again.
 
-### The session's minutes (SDV Phase 7 WP6-T)
+### The session's minutes
 
 A session runs for 90 minutes unless `launch` is given others. **`METAL_SESSION_MIN`** is the
 session's minutes: 90 when unset or empty, otherwise a whole number from 60 to 180 in plain decimal
@@ -139,7 +143,7 @@ digits (no sign, no leading zero, no space).
 The tests drive all of this against stub programs. They show nothing about an instance: not that a
 session of other minutes arms its nets for them there, nor what such a session costs.
 
-### A liveness session instead (OD14)
+### A liveness session instead
 
 This replicates the liveness deadline's two A6 runs. The differences from a
 ladder session:
@@ -156,7 +160,7 @@ On a host with no `tegrastats` the cost run records its GPU checks and window
 sampler as not applicable, in its stamp; `TEGRA=0` forces that path on the
 Orin, so a rehearsal there runs exactly what the instance will.
 
-### A metal session instead (2026-09-25)
+### A metal session instead
 
 This runs `run-metal.sh`: the natural-state confinement comparison and the tick
 bin, on this host's own cores and HZ.
@@ -167,11 +171,11 @@ bin, on this host's own cores and HZ.
   booted by an earlier phase would be confined with them.
 - `K` defaults to 40. Every other step is the same.
 
-### A harness session instead (2026-09-27)
+### A harness session instead
 
 This runs several harnesses that boot their own guests, each on its own image, in one session:
 `run-someip.sh`, `run-someip0.sh`, `run-someip1.sh`, `run-trace.sh`, `run-trace2.sh`,
-`run-haltpoll.sh` and (2026-09-29) `run-bell.sh` on `ifs-bell.bin`, `run-paths.sh` on `ifs-paths.bin` (at `K=18` only: the phase does not pass `SMOKE`), and `run-mmio.sh` and `run-bellrate.sh` on `ifs-bell.bin`, and two that boot more than one image: `run-unmask.sh` (`IMG_UA=ifs-unmask-a.bin IMG_UB=ifs-unmask-b.bin`; it reads no `IMAGE=`) and `run-bellrobust.sh` (`IMAGE=ifs-bell.bin IMG_R=ifs-robust.bin IMG_UA=ifs-unmask-a.bin`).
+`run-haltpoll.sh` and `run-bell.sh` on `ifs-bell.bin`, `run-paths.sh` on `ifs-paths.bin` (at `K=18` only: the phase does not pass `SMOKE`), and `run-mmio.sh` and `run-bellrate.sh` on `ifs-bell.bin`, and two that boot more than one image: `run-unmask.sh` (`IMG_UA=ifs-unmask-a.bin IMG_UB=ifs-unmask-b.bin`; it reads no `IMAGE=`) and `run-bellrobust.sh` (`IMAGE=ifs-bell.bin IMG_R=ifs-robust.bin IMG_UA=ifs-unmask-a.bin`).
 - `METAL_IFS` is the first image. `METAL_IFS_EXTRA` holds more, as space-separated paths.
   `upload` sends them all, and `setup` checks each against its sha256.
 - One call per harness:
@@ -204,7 +208,7 @@ This runs several harnesses that boot their own guests, each on its own image, i
   same probe, held to the same byte-for-byte rule, and a `scenarios.log` exchange-set line also
   counts, so a run in which every set that ran was aborted is still captured.
 
-### A vss session instead (plan Phase 3)
+### A vss session instead
 
 This drives the VSS slice's two harnesses on the instance. What differs from a harness session:
 
@@ -213,8 +217,8 @@ This drives the VSS slice's two harnesses on the instance. What differs from a h
   The harness phase refuses a vss harness when the tarball lacks `sdv/stack/step3.py` or
   `orin-native/gpu-concurrency/lib-vss-deadline.sh`.
 - **`METAL_IFS`** is `ifs-vss.bin` for `PLAN=v1` or `PLAN=v2`, and `ifs-vss-carla.bin` for
-  `PLAN=carla` (SDV Phase 7).
-  - `ifs-vss-carla.bin` is a private build (Phase 7 WP4b) and is never in any branch.
+  `PLAN=carla`.
+  - `ifs-vss-carla.bin` is QNX-derived and is never committed.
   - Its guest's `vss rules:` lines must list profile 3, or the suite's preflight refuses
     `PLAN=carla` and spends its one run.
 - **`METAL_VOLUME_SIZE=32`.** The root volume's size in whole GiB, from 16 to 64; 16 when unset.
@@ -248,11 +252,11 @@ This drives the VSS slice's two harnesses on the instance. What differs from a h
     Both refuse `K` and every `IMG_` word, and `PLAN=` is the suite's alone. `IMAGE=` must be the
     session's `METAL_IFS`: another uploaded image would fail the harness's own check later, and
     spend its one run.
-  - **`PLAN=carla`** (SDV Phase 7) runs the suite's plan over the CARLA pair, in a session whose
+  - **`PLAN=carla`** runs the suite's plan over the CARLA pair, in a session whose
     `METAL_IFS` is `ifs-vss-carla.bin`. The phase passes the word through. The suite's own
     preflight refuses it when the profiles setup's guest listed in its `vss rules:` lines do not
     include 3, and that refusal spends the suite's one run.
-  - **`VSS_HOST=`** (2026-10-17), optional on either harness, is the host mode the harness gets. The
+  - **`VSS_HOST=`**, optional on either harness, is the host mode the harness gets. The
     driver gives it: `launch` records the type it launched, and `run harness` adds that type's word to
     a vss harness's `LADDER_ENV` (`a1.metal`: `a1-metal`, `c7g.metal`: `c7g-metal`, the default type),
     refuses a word that is not the type's, and refuses a vss harness on a type with neither. On the
@@ -352,7 +356,7 @@ This drives the VSS slice's two harnesses on the instance. What differs from a h
     what was left out, and the torn JSONL lines dropped. It names the substitutions per file that had
     any, then their totals: the 12-digit and the IPv6 ones in each text file, and every mask written
     into a JSON string, by kind.
-- **`run-vss-setup.sh`** (plan Phase 3 WP4) brings the instance up for the suite. Its header lists its
+- **`run-vss-setup.sh`** brings the instance up for the suite. Its header lists its
   thirteen steps, each behind the deadline's check point and under its cap.
   - It boots the guest and smokes `:7100` before and after Docker. Of each smoke it keeps the exit
     status and the bad and rej counts, and nothing else of the probe's output.
@@ -379,12 +383,12 @@ This drives the VSS slice's two harnesses on the instance. What differs from a h
   - At every stop it records whether its sweep could show the guest stopped and the probe containers
     gone. When it could not, `setup.json` holds `verified` false under `facts.stop`, with why, and
     `run.log` says so. The status line stays as it was.
-- **`run-vss-suite.sh`** (plan Phase 3 WP5) runs the plan's step-3 calls against the guest. Its
+- **`run-vss-suite.sh`** runs the plan's step-3 calls against the guest. Its
   header gives the plans and the order of each run.
   - `PLAN=v1` is replay `honest`, then broker `honest`. `PLAN=v2` is the six specs in broker, then
     in replay with `injected-stop` once more, then in can; then `compare --modes broker replay`, the
     exit, and a compare over all three modes only when every can run finished. `PLAN=carla` is
-    `v2`'s units and compares over the CARLA pair (SDV Phase 7).
+    `v2`'s units and compares over the CARLA pair.
   - Its preflight refuses: a `PLAN` other than `v1`, `v2` or `carla`, a login without the docker group,
     a setup that has no `done` or did not end `status=DONE`, and a QEMU that already runs. Under
     `PLAN=carla` it also refuses a recording without the log its manifest line names, and a setup
@@ -422,7 +426,7 @@ on the `setsid nohup` precedent in `launch-qnx-kvm-bridged.sh` and on a rehearsa
 `setsid` and a stand-in harness; no instance has shown it. What a real vss record holds is for the
 capture rehearsal on the PC.
 
-### An OTA drill session (SDV plan Phase 6)
+### An OTA drill session
 
 This is a vss session whose second harness is `run-ota-drill.sh`, the OTA drill's: the drill's images
 come by the session's tar, the updater runs as a transient unit, the drill's
@@ -482,7 +486,7 @@ session:
     `sudo -n docker load` and each pin's config digest proved from a `docker save` stream; the
     updater's venv made from setup's `py312/` and the app's `requirements.aarch64.lock`
     (`--require-hashes --no-deps --only-binary=:all:`, pip's cache in `~/.cache/pip`, outside the
-    record); `stack.py prepare`, then `stack.py up --feed vcan --app external --images loaded` on the
+    record); `stack.py prepare`, then `stack.py up --feed vcan --app external --recorder on --images loaded` on the
     host's role; `drill.py manifest --transport tar` and `drill.py run --via spool`; `stack.py down`.
     No core list is given anywhere: off the Orin the stack and the updater take none.
   - Its status lines are the vss harnesses' kinds: `status=DONE`, `status=TIMEOUT at=<unit>
@@ -511,9 +515,9 @@ session:
 stand-ins of `drill.py` and `stack.py`, by their command lines. It shows nothing about an instance:
 not that the drill passes there, nor any timing.
 
-### An aw session (SDV plan Phase 8)
+### An aw session
 
-This is a vss session whose two later harnesses are the Autoware session's (SDV Phase 8 WP6 9.2):
+This is a vss session whose two later harnesses are the Autoware session's:
 `run-aw-setup.sh` pulls Autoware's Jazzy arm64 image by its digest and smokes it, and
 `run-aw-suite.sh` drives Autoware's planning simulator through a scenario while the QNX guest's ctl
 monitor judges its Control through the claim node. Every container of either runs under the project
@@ -521,12 +525,12 @@ entrypoint with every capability dropped, and each harness checks the host's net
 its stem. What differs from a vss session:
 
 - **`METAL_TYPE` and `VSS_HOST` go together**, and only one way: `c7g.metal`, the default type, with
-  `VSS_HOST=c7g-metal`. The owner took a1.metal off the Autoware image's hosts on 2026-10-24 (after the A72 scan of
+  `VSS_HOST=c7g-metal`. a1.metal is not one of the Autoware image's hosts (by the A72 scan of
   the image), and the Orin's days are its own helper's. `run harness` adds the type's word to `run-vss-setup.sh`'s call by
   itself, but not to the aw harnesses' calls, so give it there by hand. The phase refuses either aw
   harness with no word or another one, and with a word that is not setup's.
-- **`METAL_IFS=ifs-ctl.bin`**, WP5's image (kind 2 on `:7150`), a private build that is never in any
-  branch. `run-vss-setup.sh` boots it for its smokes; the aw suite boots it once for all its units.
+- **`METAL_IFS=ifs-ctl.bin`**, the image with kind 2 on `:7150`: QNX-derived, never committed.
+  `run-vss-setup.sh` boots it for its smokes; the aw suite boots it once for all its units.
 - **The tarball** is the vss form, from a commit that has `sdv/aw` and `sdv/ctl`'s scenario driver: the
   phase refuses an aw harness when the tarball lacks `sdv/aw`.
 - **`METAL_FILES`**: the slice's upload bundle, as for a vss session (`run-vss-setup.sh` needs it), and
@@ -535,8 +539,7 @@ its stem. What differs from a vss session:
     commit the inputs were made for, which must be the tarball's (`git get-tar-commit-id`), and every
     other aw input with its sha256;
   - `aw-scan.json`, the ISA scan's output for the arm64 image: its `image_digest`
-    must be the digest `images.json`'s `autoware.arm64` pins. Its verdict is recorded, not required (the owner's
-    decision of 2026-10-24);
+    must be the digest `images.json`'s `autoware.arm64` pins. Its verdict is recorded, not required;
   - `aw-map.tar`, the scenario's map: `sample-map-planning/` holding exactly the four files the scenario
     names, each of its sha256, made with `tar -cf aw-map.tar -C <maps dir> sample-map-planning`, where
     `<maps dir>/sample-map-planning` holds those four files and nothing else. A member named with a
@@ -619,7 +622,7 @@ them, whose stand-in leaves what the claim node, the scenario driver and the exp
 `sdv/aw` host check on stand-ins for `ip` and `sysctl`. It shows nothing about an instance: not the pull,
 not that Autoware runs there or that the guest judges its commands, nor any timing.
 
-### A g5g session (SDV plan Phase 8)
+### A g5g session
 
 This is an A6 session on a `g5g.metal` host (Graviton2 with two NVIDIA T4G GPUs) whose five extra phases prepare the
 Linux host for the GPU and the edge-LLM service. The tooling is written and tested against stand-ins; no sentence here
@@ -745,7 +748,7 @@ passes there, nor any cost or timing.
 
 - **Self-termination, checked before upload.** The instance is
   launched with shutdown behaviour `terminate`, so a poweroff from inside it is a
-  termination. User-data arms two nets that power it off (2026-10-10), because
+  termination. User-data arms two nets that power it off, because
   the wall clock of a freshly booted instance may still be stepped:
   - **A monotonic timer, armed first.** User-data's first command is a transient
     systemd timer (`systemd-run`, unit `qnx-metal-monotonic`) that powers the
@@ -805,10 +808,19 @@ passes there, nor any cost or timing.
   - a missing or mistimed shutdown, or a missing or mistimed timer.
 
   A `run-instances` call that fails is followed by a lookup by client token, so an
-  instance that started anyway is found and terminated. If a termination cannot
+  instance that started anyway is found and terminated. When a lookup is not
+  answered (the link is down), an instance may run: the token stays in the session
+  state and `launch` exits 3. `terminate`, `verify` and `clear` look the instance
+  up by the token first; none of them removes the token while a lookup is not
+  answered. `clear` on a session whose root volume was never read back wants the
+  instance read as terminated and no available volume in the region. If a termination cannot
   be confirmed, the script says so and exits 3; it does not record one.
 - **After `wait`, a failing step does not terminate.** The instance is left to
   the proven self-termination, or to `terminate`.
+- **`terminate` wants the last phase's data fetched.** Every `run` phase except
+  `stop` marks the session as not captured, and only a `run capture` that passes
+  clears the mark. While it stands, or with no passed `fetch` after that capture,
+  `terminate` refuses. `METAL_DISCARD=1` overrides both and loses the data.
 - **One instance.** `launch` takes a lock, refuses unclean session state, and
   refuses if anything is already running or pending in the region. A client token
   makes a doubled launch return the same instance.
@@ -830,7 +842,7 @@ instance.
 Review the session's minutes at the chosen host's rate before launch.
 The termination checks do not establish a measured cost ceiling.
 
-## What `run setup` says about the host (2026-10-08)
+## What `run setup` says about the host
 
 The instance runs the image's own kernel, whatever its series, so `setup` says what it met
 before it checks anything:
@@ -897,16 +909,12 @@ before it checks anything:
     lose them in the redactor, by the same rule, and in a vss record once more in `capture.py`.
   - The arm files are checked to be identical to what the run wrote.
   - The account-id mask takes a run of twelve digits only when it stands alone.
-    Inside a longer run of digits it is kept, as it is inside a word. Until
-    2026-10-08 a longer run whose length was a multiple of twelve lost its last
-    twelve wherever a word ended with it.
+    Inside a longer run of digits it is kept, as it is inside a word.
   - An IPv6 address is masked by the rule the scan after the fetch refuses on: a run
     of hex digits and colons that is not glued to a word, holds `::` or at least five
     colons, and is not a MAC. The guest's link-local address, which follows from its
     fixed MAC, is kept, and so are the unspecified and the loopback address (`::`, `::1`),
-    as the scan keeps all three. Until 2026-10-08 the redactor masked IPv4 only: an
-    instance's own IPv6 address in a text file reached `pub.tgz`, and the scan then
-    refused the whole capture.
+    as the scan keeps all three.
   - A capture of nothing, or into a used directory, is refused.
   - A vss record has more rules: see "A vss session instead".
 - **A scan after the fetch.** `leakscan.py` runs before anything can be copied
@@ -920,7 +928,7 @@ before it checks anything:
     `vss-claim-bridge.log` as JSON too, as `capture.py` writes it;
   - the operator's own key path, key-pair and security-group names, and user
     name;
-  - the cloud twin's shapes (plan Phase 4), in JSON strings as in
+  - the cloud twin's shapes, in JSON strings as in
     text: an account's own host of the IoT service, with or without `-ats`;
     `cert/` and the 64 hex characters after it; a registry host that starts with
     an account id; a PEM block's first or last line; an e-mail address; an IAM

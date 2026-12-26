@@ -667,16 +667,21 @@ def convert(path: str, *, sha256: str, osm: Optional[str] = None, credit: Option
 
 
 def write_result(res: Result, out_dir: str) -> str:
-    """Write the pack (and the ODbL note when there is one) into out_dir; returns the pack's file name."""
+    """Write the pack (and the ODbL note when there is one) into out_dir; returns the pack's file name. The note is in
+    place before an OpenStreetMap pack is, and a pack without one leaves no older note beside it."""
     os.makedirs(out_dir, exist_ok=True)
     target = os.path.join(out_dir, res.file_name)
     tmp = target + ".tmp"
     with open(tmp, "wb") as f:
         f.write(res.pack)
-    os.replace(tmp, target)
+    note = target + ".odbl.txt"
     if res.notice:
-        with open(target + ".odbl.txt", "w", encoding="utf-8", newline="\n") as f:
+        with open(note + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.write(res.notice)
+        os.replace(note + ".tmp", note)
+    os.replace(tmp, target)
+    if not res.notice and os.path.exists(note):
+        os.remove(note)
     return res.file_name
 
 

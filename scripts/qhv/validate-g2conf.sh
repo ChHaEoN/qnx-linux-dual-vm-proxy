@@ -10,7 +10,7 @@
 # CLOSED: the caller must NOT launch qvm. This implements the IMPLEMENTABLE
 # FLOOR (validate-against-locked-template).
 #
-#   study-only ceiling: a real programme would additionally verify a
+#   Not done here: a production programme would additionally verify a
 #   cryptographic SIGNATURE over g2.conf against a key in a hardware-backed
 #   store (TCR-CFG-001 / TCR-SB-001). No RoT exists on the TCG leg, so signing
 #   is NOT implemented here; do not fake a trust root that does not exist.
@@ -103,7 +103,7 @@ main() {
     exit 1
   fi
   emit "CFG-GATE: PASS — all directives within locked-down allow-list ($allow)."
-  emit "CFG-GATE: NOTE signature verification is study-only (no RoT on TCG leg)."
+  emit "CFG-GATE: NOTE signature verification is not implemented (no RoT on TCG leg)."
   exit 0
 }
 

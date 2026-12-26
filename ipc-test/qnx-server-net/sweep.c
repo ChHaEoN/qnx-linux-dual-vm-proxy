@@ -341,6 +341,7 @@ int main(int argc, char **argv)
     sa.sa_handler = on_signal;
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);  /* a client gone before its echo is a write error, not the server's end */
 
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0) {

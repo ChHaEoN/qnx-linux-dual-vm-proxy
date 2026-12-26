@@ -39,6 +39,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# A leftover QEMU on the port would be taken for the new boot.
+$listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+if ($listeners | Where-Object { $_.Port -eq $Port }) { throw "port $Port already has a listener (a leftover QEMU?). Stop it, or pass another -Port." }
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot  = Split-Path -Parent (Split-Path -Parent $scriptDir)
 $out       = Join-Path $repoRoot 'qhv\host\output'
@@ -69,15 +74,21 @@ $qargs = @(
 Remove-Item $LogPath -ErrorAction SilentlyContinue
 Write-Host "Booting QHV host under QEMU-TCG; serial console on tcp::$Port; transcript -> $LogPath"
 $p = Start-Process -FilePath $qemu -ArgumentList $qargs -PassThru -NoNewWindow
+$null = $p.Handle   # keeps ExitCode readable after the exit
 
 $client = $null
 for ($i = 0; $i -lt 40; $i++) {
+    if ($p.HasExited) { break }
     try {
         $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $Port)
         break
     } catch {
         Start-Sleep -Milliseconds 500
     }
+}
+if ($p.HasExited) {
+    if ($client) { $client.Close() }
+    throw "qemu exited with code $($p.ExitCode) before its console was connected"
 }
 if (-not $client) {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

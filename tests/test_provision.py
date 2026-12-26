@@ -400,7 +400,8 @@ echo "%s"
 echo "tap-qnx          UNKNOWN        %s <BROADCAST,MULTICAST,UP,LOWER_UP>"
 if [ -e "$STUB_STATE/bridge_fails" ]; then exit 1; fi
 if [ -e "$STUB_STATE/bridge_noop" ]; then exit 0; fi
-mkdir -p "$SYS_ROOT/class/net/br0" "$SYS_ROOT/class/net/tap-qnx"
+if [ -e "$STUB_STATE/bridge_halfway" ]; then mkdir -p "$SYS_ROOT/class/net/br0" "$SYS_ROOT/class/net/tap-qnx"; exit 0; fi
+mkdir -p "$SYS_ROOT/class/net/br0/brif/tap-qnx" "$SYS_ROOT/class/net/tap-qnx"
 ''' % (MARKER, DOC_MAC)
 
 PY_STUBS = ("apt-get", "usermod")
@@ -2155,10 +2156,12 @@ def test_the_bridge_is_made_once_when_asked_and_its_output_is_kept_out(board):
 
 
 @needs_bash
-@pytest.mark.parametrize("there", ["br0", "tap-qnx"])
+@pytest.mark.parametrize("there", [("br0",), ("tap-qnx",), ("br0", "tap-qnx")], ids=["br0", "tap-qnx", "both-not-joined"])
 def test_one_half_of_the_bridge_is_not_the_bridge(board, there):
+    """Both interfaces with tap-qnx not a port of br0 is a half-made bridge too."""
     board.provisioned()
-    (board.sys / "class" / "net" / there).mkdir()
+    for name in there:
+        (board.sys / "class" / "net" / name).mkdir()
     r = board.run("check", "--bridge")
     assert r.returncode == 1 and r.items["bridge"][0] == "missing", said(r)
     r = board.run("apply", "--bridge")
@@ -2187,14 +2190,15 @@ def test_the_bridge_script_is_looked_for_only_when_there_is_a_bridge_to_make(boa
     r = board.run("apply", BRIDGE_SCRIPT=gone)
     assert r.returncode == 0 and r.items["bridge"][0] == "note", said(r)
     # The bridge stands: nothing would be run, so nothing is looked for.
-    for name in ("br0", "tap-qnx"):
-        (board.sys / "class" / "net" / name).mkdir(exist_ok=True)
+    for name in ("br0/brif/tap-qnx", "tap-qnx"):
+        (board.sys / "class" / "net" / name).mkdir(parents=True, exist_ok=True)
     r = board.run("apply", "--bridge", BRIDGE_SCRIPT=gone)
     assert r.returncode == 0 and r.items["bridge"] == ("ok", "br0 and tap-qnx exist"), said(r)
 
 
 @needs_bash
-@pytest.mark.parametrize("name, says", [("bridge_fails", "exited 1"), ("bridge_noop", "still missing")])
+@pytest.mark.parametrize("name, says", [("bridge_fails", "exited 1"), ("bridge_noop", "still missing"),
+                                        ("bridge_halfway", "still not a port of br0")])
 def test_a_bridge_script_that_fails_or_makes_nothing_fails_the_step(board, name, says):
     board.provisioned()
     board.set(name, "1\n")

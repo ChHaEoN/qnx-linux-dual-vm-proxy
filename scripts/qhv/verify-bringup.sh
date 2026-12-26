@@ -18,8 +18,7 @@
 # non-blocking) on TSR-NET-001 / TSR-VDEV-001 / TSR-PE-001 and degrade-policy
 # rmgrs. The SAME conditions would BLOCK on any leg asserting a safety claim.
 #
-# HONEST FRAMING: this is a study-level bring-up CHECKPOINT gate wrapping a
-# QEMU-TCG study leg. It detects the catalogued cause at bring-up; it is NOT a
+# SCOPE: this is a bring-up CHECKPOINT gate for the QEMU-TCG leg. It detects the catalogued cause at bring-up; it is NOT a
 # continuous online safety monitor, makes NO timing/FFI claim (TSR-TIM-001),
 # and is NOT certification evidence.
 #
@@ -37,6 +36,8 @@ VDEV_MANIFEST="${VDEV_MANIFEST:-$SCRIPT_DIR/vdev.manifest}"
 RMGR_MANIFEST="${RMGR_MANIFEST:-$SCRIPT_DIR/rmgr.manifest}"
 RMGR_POLICY="${RMGR_POLICY:-$SCRIPT_DIR/rmgr-policy.table}"
 G2_ALLOW="${G2_ALLOW:-$SCRIPT_DIR/g2.conf.allow}"
+
+GUEST_MARKER='=== AUTO-START QNX GUEST UNDER QVM'
 
 RESULTS=$(mktemp 2>/dev/null || echo "/tmp/verify-bringup.$$.results")
 NET_DEGRADED=0
@@ -119,7 +120,8 @@ rmgr_policy_for() {
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     policy=${entry##* }
-    name=${entry% *}
+    # The table pads its columns, so drop every blank between name and policy.
+    name=$(printf '%s' "${entry% *}" | sed 's/[[:space:]]*$//')
     if [ "$name" = "$tok" ]; then result="$policy"; break; fi
   done <<EOF
 $(strip_comments "$ptbl")
@@ -130,11 +132,12 @@ EOF
 assert_rmgrs_armed() {
   rmgr_manifest="$1"; boot_log="$2"; policy_table="$3"
   need_file "$rmgr_manifest"; need_file "$boot_log"; need_file "$policy_table"
-  # Restrict to the host startup section (above the guest split marker) so a
+  # Restrict to the host startup section (above the marker post_start.custom
+  # prints before it starts the guest) so a
   # guest-side "Starting sshd" does not mask a host-side miss.
   host_section=$(mktemp 2>/dev/null || echo "/tmp/vb-host.$$")
-  if has_match 'GUEST booting inside the qvm' "$boot_log"; then
-    sed -n '1,/GUEST booting inside the qvm/p' -- "$boot_log" > "$host_section"
+  if has_match "$GUEST_MARKER" "$boot_log"; then
+    sed -n "1,/$GUEST_MARKER/p" -- "$boot_log" > "$host_section"
   else
     cat -- "$boot_log" > "$host_section"
   fi
@@ -224,7 +227,7 @@ main() {
   need_file "$boot_log"
   : > "$RESULTS"
 
-  emit "=== QHV bring-up verification (Phase-1 gate, study-level / TCG) ==="
+  emit "=== QHV bring-up verification (Phase-1 gate, TCG) ==="
   emit "log: $boot_log   smp: $smp"
   emit "--- TSR-CFG-001 (config applied) ---";           assert_config_applied "$g2conf" "$boot_log"
   emit "--- TSR-RMGR-001 (resource managers armed) ---"; assert_rmgrs_armed "$RMGR_MANIFEST" "$boot_log" "$RMGR_POLICY"

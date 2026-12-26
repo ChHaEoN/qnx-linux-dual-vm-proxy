@@ -1,6 +1,6 @@
 # vdev.manifest — TSR-VDEV-001 expected virtual-device set for the QHV guest.
 #
-# Phase 1 (study-level). One vdev id per line; '#' comments and blank lines
+# Phase 1. One vdev id per line; '#' comments and blank lines
 # ignored. These are the vdevs the no-network g2.conf in post_start.custom
 # declares for the guest synthetic platform (ARMv8_Foundation_Model). The
 # verifier reconciles this DECLARED set against what the boot log shows the

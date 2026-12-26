@@ -17,6 +17,9 @@ read so too, the stamp and every other line as text: the bridge's summary carrie
 12-digit anchor that capture.py keeps.
 Everything else is scanned as text. LITERALs are exact local values (the key path,
 key-pair and security-group names, the PC user name) that must not appear anywhere.
+The names of files and directories are read as text too. A gzip file is opened and
+scanned; a file that is then not UTF-8 text, or holds a NUL or a UTF-16 mark, or
+does not open, is a finding of its own: what is not read is never called clean.
 
 THE TWIN'S SHAPES (plan Phase 4 WP4): six more patterns, for what the
 account's replies about the twin can hold. They are in the one list, so they are
@@ -104,11 +107,13 @@ configuration, and no timing claim attaches to the boot.
 """
 import bisect
 import collections
+import gzip
 import json
 import os
 import re
 import sys
 import urllib.parse
+import zlib
 
 KEEP_IPV4 = re.compile(r"^(192\.168\.100\.\d{1,3}|127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255)$")
 KEEP_MAC = {"52:54:00:11:11:11"}
@@ -140,8 +145,13 @@ PATTERNS = [
         r"\.(?!" + UNIT_TYPE + r"(?![A-Za-z0-9-]))[A-Za-z]{2,}(?![A-Za-z0-9-])")),
     ("iam unique id", re.compile(r"(?<![A-Z0-9])(?:AROA|AIDA|ASIA|AKIA)[A-Z0-9]{16,}")),
 ]
-IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-MAC = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
+# A dot after the address ends a sentence or starts an extension. A dot and a digit, or a dot and a pair of hex digits (a
+# ROS GID), make it a longer number; after the section sign it is a section's number.
+IPV4 = re.compile(r"(?<![\d.\u00a7])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.(?:\d|[0-9A-Fa-f]{2}(?![0-9A-Za-z])))")
+# Three forms: colons, hyphens (Windows'), and the dotted groups of four.
+MAC = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
+                 r"|(?<![0-9A-Fa-f])(?<!(?<![0-9A-Za-z])[0-9A-Fa-f]{2}-)(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}(?!-?[0-9A-Fa-f])"
+                 r"|(?<![0-9A-Za-z.])(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}(?![0-9A-Za-z]|\.[0-9A-Fa-f])")
 # 2026-09-27: not after a letter or "_" either -- traceprinter's header ("TRACE_DATE:: ...") and a
 # C++ scope ("impl::send") matched as "E::" or "::"; an address is not glued to a word.
 IPV6 = re.compile(r"(?<![0-9A-Za-z_:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
@@ -150,6 +160,18 @@ IPV6 = re.compile(r"(?<![0-9A-Za-z_:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}
 # and the redactor deliberately keeps it, so flagging it here only blocks a
 # clean capture with a message that does not print the value.
 ACCOUNT = re.compile(r"(?<![0-9A-Za-z_.-])\d{12}(?![0-9A-Za-z_-]|\.\d)")
+# The account joined into a name. Two forms no counter has, read in JSON strings too: in front of a region's name, and
+# the console's 4-4-4 with hyphens.
+ACCOUNT_FORM = re.compile(r"(?<![0-9])\d{12}(?=-[a-z]{2}(?:-gov)?-[a-z]+-\d)|(?<![0-9-])\d{4}-\d{4}-\d{4}(?![0-9-])")
+# And any twelve digits glued to a word by - or _ (or after a word's dot), read where ACCOUNT is. NOT taken: a time
+# written as YYYYMMDDHHMM, which names of files and runs hold, and the two counters the records are known to hold: a ROS
+# listener's node name and a Kinesis shard's id.
+COUNTERS = r"(?<!listener_impl_)(?<!shardId-)"
+STAMP = r"20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:[01]\d|2[0-3])[0-5]\d(?!\d)"
+ACCOUNT_GLUED = re.compile(COUNTERS + r"(?:(?<=[0-9A-Za-z]-)|(?<=_)|(?<=[A-Za-z_]\.))(?!" + STAMP + r")\d{12}(?![0-9A-Za-z])"
+                           r"|(?<![0-9A-Za-z])(?!" + STAMP + r")\d{12}(?=[-_][A-Za-z])")
+UNREADABLE = "not readable as text"
+HOW_ON = " -- look at it by hand; then take it out of the directory, or leave the capture unstored"
 # Encoded text (module docstring). Each of these is read once from left to right: no pattern here backs up.
 ENCODED = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{64,}={0,2}")
 HEXRUN = re.compile(r"[0-9A-Fa-f]+")
@@ -238,44 +260,79 @@ def shapes(text, is_json, literals):
     for label, rx in PATTERNS:
         out += [(label, m.group(0)) for m in rx.finditer(text)]
     out += [("ipv4", m.group(0)) for m in IPV4.finditer(text) if not KEEP_IPV4.match(m.group(0))]
-    out += [("mac", m.group(0)) for m in MAC.finditer(text) if m.group(0).lower() not in KEEP_MAC]
+    out += [("mac", m.group(0)) for m in MAC.finditer(text) if m.group(0).lower().replace("-", ":") not in KEEP_MAC]
     for m in IPV6.finditer(text):
         tok = m.group(0)
         # A real IPv6 address has "::" or at least five colons; this keeps
         # clock times (13:20:34) and version strings out.
         if ("::" in tok or tok.count(":") >= 5) and tok.lower() not in KEEP_IPV6 and not MAC.fullmatch(tok):
             out.append(("ipv6", tok))
-    if not is_json:
-        out += [("12-digit number", m.group(0)) for m in ACCOUNT.finditer(text)]
+    spans = set()
+    for rx in (ACCOUNT_FORM,) if is_json else (ACCOUNT_FORM, ACCOUNT_GLUED, ACCOUNT):
+        for m in rx.finditer(text):
+            if m.span() not in spans:
+                spans.add(m.span())
+                out.append(("12-digit number", m.group(0)))
     out += [("local literal", lit) for lit in literals if lit and lit in text]
     out += [(UNDECODED, tok) for tok in encoded(text)]
     return out
 
 
+def readable(name, raw):
+    """(the name the rules go by, the file's bytes as text) or (name, None): a gzip file is opened and read under its
+    name without .gz. None, never passed as clean: what does not open, is not UTF-8, or holds a NUL or a UTF-16 mark."""
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError, zlib.error):
+            return name, None
+        if name.endswith(".gz"):
+            name = name[:-3]
+    if b"\0" in raw or raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return name, None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return name, None
+    return name, raw
+
+
 def scan(root, literals=()):
     problems = []
-    for d, _dirs, files in os.walk(root):
-        for name in sorted(files):
+    shown = {".": ""}           # a directory's place as it is printed: a name that holds a finding is not printed
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        here = shown[os.path.relpath(d, root).replace(os.sep, "/")]
+        for name in sorted(dirs) + sorted(files):
+            found = findings(name, False, literals)
+            rel = here + ("<name>" if found else name)
+            problems += [(rel, "in a name: " + label, tok) for label, tok in found]
             p = os.path.join(d, name)
-            rel = os.path.relpath(p, root).replace(os.sep, "/")
-            raw = open(p, "rb").read()
-            if name.endswith(".json"):
+            if os.path.isdir(p):
+                shown[os.path.relpath(p, root).replace(os.sep, "/")] = rel + "/"
+                continue
+            with open(p, "rb") as f:
+                rules, raw = readable(name, f.read())
+            if raw is None:
+                problems.append((rel, UNREADABLE, ""))
+                continue
+            if rules.endswith(".json"):
                 try:
                     text = "\n".join(json_strings(json.loads(raw.decode("utf-8"))))
-                except (UnicodeDecodeError, ValueError) as e:
+                except ValueError as e:
                     problems.append((rel, "unparseable json", str(e)[:60]))
                     continue
                 is_json = True
-            elif name.endswith(".jsonl"):
-                text, bad = jsonl_strings(raw.decode("utf-8", errors="replace"))
+            elif rules.endswith(".jsonl"):
+                text, bad = jsonl_strings(raw.decode("utf-8"))
                 problems += [(rel, "unparseable jsonl line", "line %d" % n) for n in bad]
                 is_json = True
-            elif name == BRIDGE_LOG:
-                text, rest = bridge_log_parts(raw.decode("utf-8", errors="replace"))
+            elif rules == BRIDGE_LOG:
+                text, rest = bridge_log_parts(raw.decode("utf-8"))
                 problems += [(rel, label, tok) for label, tok in findings(rest, False, literals)]
                 is_json = True
             else:
-                text, is_json = raw.decode("utf-8", errors="replace"), False
+                text, is_json = raw.decode("utf-8"), False
             problems += [(rel, label, tok) for label, tok in findings(text, is_json, literals)]
     return problems
 
@@ -330,7 +387,7 @@ def main(argv):
     problems = scan(argv[1], [a for a in argv[2:] if a])
     for rel, label, tok in problems[:LISTED]:
         # The token itself may be the leak: print its shape, not its value.
-        print("LEAK %s: %s (%d chars)" % (rel, label, len(tok)))
+        print("LEAK %s: %s (%d chars)%s" % (rel, label, len(tok), HOW_ON if label == UNREADABLE else ""))
     if len(problems) > LISTED:
         print(tally([label for _rel, label, _tok in problems]))
     if problems:

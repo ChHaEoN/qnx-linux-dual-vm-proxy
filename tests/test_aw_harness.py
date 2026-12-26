@@ -1996,7 +1996,7 @@ def test_the_readmes_map_tar_command_makes_a_tar_that_setup_stages_and_a_dot_sla
     aw_setup.py stage-map takes; the two `./` forms are refused and nothing is written."""
     with open(AWS_README, encoding="utf-8") as f:
         text = f.read()
-    sec = re.sub(r"\s+", " ", text[text.index("### An aw session (SDV plan Phase 8)"):text.index("## What bounds the cost")])
+    sec = re.sub(r"\s+", " ", text[text.index("### An aw session"):text.index("## What bounds the cost")])
     m = re.search(r"`(tar -cf aw-map\.tar -C <maps dir> sample-map-planning)`", sec)
     assert m, "the README names the command that makes aw-map.tar"
     assert "member named with a leading `./`" in sec and "refused at stage, after the preflight" in sec

@@ -4,6 +4,9 @@
 the cloud reached through the Wi-Fi, the Ethernet out or on the boards' switch with no uplink, no forwarding between the
 two links, and nothing listening on the Wi-Fi side. It reads; it changes nothing.
 
+A day with the Pi 5 up ends with another check, `sdv/aaos/port_closed.py`: the Pi 5's adb network port refuses a
+connection (`sdv/aaos/README.md`, the Orin form).
+
 ## Command
 
     orin "bash -s -- --shape out|link [--eth IF] [--connector-env F] [--registry-file F]" < sdv/boardday/pf-cloud-day.sh

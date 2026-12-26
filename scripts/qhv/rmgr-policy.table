@@ -1,6 +1,6 @@
 # rmgr-policy.table — TSR-RMGR-001 per-resource-manager boot policy.
 #
-# Phase 1 (study-level, dev-twin policy). Maps each manifested resource
+# Phase 1 (dev-twin policy). Maps each manifested resource
 # manager to the action the bring-up verifier takes when that RM fails to
 # arm. '#' comments and blank lines ignored.
 #

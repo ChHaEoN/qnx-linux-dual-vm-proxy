@@ -149,17 +149,25 @@ summary="${prefix}-times.txt"
   echo "# host: $(uname -srm) / $(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null | sed 's/^ *//')"
   echo "# qemu: $("${qemu_bin}" --version | head -1)  [${qemu_bin}]"
   echo "# disk: -snapshot (guest writes discarded; every run boots the copy-time bytes, so SHA256SUMS keeps holding)"
-  echo "# devices: virtio-blk$([[ "${with_rng}" == "1" ]] && echo " + virtio-net(slirp) + virtio-rng(builtin)" || echo " only (NO rng: entropy init fails and times out, ~+19 s)")"
+  echo "# devices: virtio-blk$([[ "${with_rng}" == "1" ]] && echo " + virtio-net(slirp) + virtio-rng(builtin)" || echo " only (NO rng: entropy init fails and times out)")"
   echo "# marker: launch -> guest banner (QNX qnx-guest ... ARMv8_Foundation_Model)"
   echo "# NOTE: only comparable against a run whose 'qemu:' AND 'devices:' lines both match."
 } > "${summary}"
 failures=0
 
+# Milliseconds since the board booted, in steps of 10. Not the wall clock: NTP can
+# step that during a run, and a step would be read as boot time.
+uptime_ms() {
+  local up
+  read -r up _ < /proc/uptime
+  echo $(( 10#${up/./} * 10 ))
+}
+
 for ((run = 1; run <= runs; run++)); do
   log="${prefix}${run}.log"
   rm -f "${log}"
 
-  start_ns=$(date +%s%N)
+  start_ms=$(uptime_ms)
   "${qemu_bin}" \
     -machine virt,virtualization=on,gic-version=3 \
     -cpu max \
@@ -176,14 +184,14 @@ for ((run = 1; run <= runs; run++)); do
     -no-reboot &
   qpid=$!
 
-  elapsed_ms=""; t_host=""; t_qvm=""; t_sc=""
-  deadline=$(( $(date +%s) + capture ))
-  while [[ $(date +%s) -lt ${deadline} ]]; do
+  elapsed_ms=""; exited_ms=""; t_host=""; t_qvm=""; t_sc=""
+  deadline_ms=$(( start_ms + capture * 1000 ))
+  while [[ $(uptime_ms) -lt ${deadline_ms} ]]; do
     # Per-marker wall times. The headline number contains fixed waits that are
     # identical on both hosts (the guest's if_up retries with no net vdev, the
     # host's waitfor /dev/random without rng), which dilute the host ratio; the
     # segments let a reader separate compute-bound time from timeouts.
-    now_ms=$(( ( $(date +%s%N) - start_ns ) / 1000000 ))
+    now_ms=$(( $(uptime_ms) - start_ms ))
     [[ -z "${t_host}" ]] && grep -qF "${marker_host}" "${log}" 2>/dev/null && t_host=${now_ms}
     [[ -z "${t_qvm}"  ]] && grep -qF "${marker_qvm}"  "${log}" 2>/dev/null && t_qvm=${now_ms}
     [[ -z "${t_sc}"   ]] && grep -qF "Startup complete" "${log}" 2>/dev/null && t_sc=${now_ms}
@@ -192,12 +200,13 @@ for ((run = 1; run <= runs; run++)); do
       break
     fi
     # QEMU died early — stop waiting on a log that will never grow.
-    kill -0 "${qpid}" 2>/dev/null || break
+    kill -0 "${qpid}" 2>/dev/null || { exited_ms=${now_ms}; break; }
     sleep 0.1
   done
 
   kill "${qpid}" 2>/dev/null || true
-  wait "${qpid}" 2>/dev/null || true
+  qstatus=0
+  wait "${qpid}" 2>/dev/null || qstatus=$?
 
   host_seen="no"; qvm_seen="no"; guest_seen="no"
   grep -qF "${marker_host}"  "${log}" 2>/dev/null && host_seen="yes"
@@ -211,7 +220,9 @@ for ((run = 1; run <= runs; run++)); do
       | tee -a "${summary}"
   else
     failures=$((failures + 1))
-    echo "run ${run}: TIMEOUT after ${capture}s (host=${host_seen} qvm=${qvm_seen} guest=${guest_seen})" \
+    outcome="TIMEOUT after ${capture}s"
+    [[ -z "${exited_ms}" ]] || outcome="QEMU EXITED (status ${qstatus}) after ${exited_ms} ms"
+    echo "run ${run}: ${outcome} (host=${host_seen} qvm=${qvm_seen} guest=${guest_seen})" \
       | tee -a "${summary}"
   fi
   echo "         host=${host_seen}  qvm=${qvm_seen}  guest=${guest_seen}  log=${log}"

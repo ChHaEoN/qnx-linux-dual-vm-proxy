@@ -1,6 +1,6 @@
 # Phase-1 Gate — FuSa Verification Report
 
-> **Study-level only; not ISO 26262 verification evidence.** This report
+> This report
 > exercises the Phase-1 gate safety mechanisms designed in
 > [`phase1-gate-safety-concept.md`](phase1-gate-safety-concept.md) against the
 > as-built QHV/TCG bring-up. It produces no safety case and makes **no ASIL
@@ -14,9 +14,9 @@
 - **Date:** 2026-06-11
 - **Inputs:** TSR-CFG-001, TSR-VDEV-001, TSR-RMGR-001, TSR-PE-001, TSR-NET-001, TSR-PKG-001 (closeable on this leg); TSR-FFI-001, TSR-TIM-001 (deferred residual). Parent failure modes NF-1…NF-9 in [`phase1-cloud-bringup-fmea.md`](phase1-cloud-bringup-fmea.md) Gate Addendum.
 - **Mechanisms under test:** `scripts/qhv/verify-bringup.sh`, `artifact-manifest.sh`, `entropy-gate.sh`, `validate-g2conf.sh`, the `vdev.manifest`/`rmgr.manifest`/`rmgr-policy.table`/`g2.conf.allow` data files, and the TSR-PKG-001(a) assertion in `scripts/build-qnx-ifs.{bat,sh}`.
-- **Test fixture:** `qhv-tcg-host-and-guest-boot.log` (the real as-built capture, held locally) plus synthetic mutation logs for fault injection.
+- **Test fixture:** `qhv-tcg-host-and-guest-boot.log` (the as-built capture) plus synthetic mutation logs for fault injection.
 - **Method:** mechanisms were actually executed (POSIX sh via the runtime's shell). Commands and verbatim output are reproduced below — no result is asserted that was not run.
-- **Withheld (NC QDL v7 4.6(i)):** every output a mechanism produced from the as-built capture reports the QNX image's own bring-up, so it is held locally and not reproduced here. What remains below is each mechanism's behaviour on synthetic inputs.
+- **What is shown:** each mechanism's behaviour on synthetic inputs.
 
 ---
 
@@ -24,11 +24,11 @@
 
 | TSR | Parent NF | Failure mode | Mechanism | Detected in fixture? | Diagnostic-coverage claim (honest) |
 |---|---|---|---|---|---|
-| TSR-CFG-001 | NF-1 | qvm config directive fails to apply / RM unimplemented | `verify-bringup.sh::assert_config_applied` | **PASS** on the synthetic nominal log; fault path exercised on the as-built capture (held locally) | Detects the *logged* `Failed to arm a resource manager` signature post-boot. **Not** a runtime config-apply monitor with an FTTI; absence of the log line ≠ proof of correct application. |
-| TSR-RMGR-001 | NF-4 | required resource manager does not arm | `assert_rmgrs_armed` + `rmgr.manifest` + `rmgr-policy.table` | **YES** — PASS on present, BLOCK on injected drop | Detects per-RM start banner in the serial log. Coverage bounded to RMs that emit a recognisable `Starting <x>` banner; a silently-degraded-but-started RM is **not** covered. |
+| TSR-CFG-001 | NF-1 | qvm config directive fails to apply / RM unimplemented | `verify-bringup.sh::assert_config_applied` | **PASS** on the synthetic nominal log; fault path exercised on the as-built capture | Detects the *logged* `Failed to arm a resource manager` signature post-boot. **Not** a runtime config-apply monitor with an FTTI; absence of the log line ≠ proof of correct application. |
+| TSR-RMGR-001 | NF-4 | required resource manager does not arm | `assert_rmgrs_armed` + `rmgr.manifest` + `rmgr-policy.table` | **YES** — PASS on present; on an injected drop, FLAG or BLOCK as its policy row says | Detects per-RM start banner in the serial log. Coverage bounded to RMs that emit a recognisable `Starting <x>` banner; a silently-degraded-but-started RM is **not** covered. |
 | TSR-VDEV-001 | NF-2 | vdev instantiation mismatch vs manifest | `reconcile_vdevs` + `vdev.manifest` | **PARTIAL** — `virtio-blk` detectable from its log token (PASS on the synthetic nominal log); `pl011`, `virtio-console` return **presence-unknown** by construction | **Coverage gap (reported):** a serial console log cannot prove presence of the very devices that *carry* the console. This check is advisory (annunciate-and-continue), not a reliable vdev integrity diagnostic. |
-| TSR-PE-001 | NF-6 | configured PE not online (silent capacity loss) | `check_pe_online` (parses `CPU N PE is not awake`) | **PASS** on the synthetic nominal log; shortfall path exercised on the as-built capture (held locally) | Detects the *logged* non-awake signature and invalidates capacity claims above the awake count. Does **not** detect a PE that wakes then later stalls. |
-| TSR-NET-001 | NF-9 | host net stack down → host-mediated channels dead | `annunciate_net_state` | net-nominal on the synthetic clean log; degraded path exercised on the as-built capture (held locally) | Annunciation only (dev-twin policy). Does not restore or fail-stop. |
+| TSR-PE-001 | NF-6 | configured PE not online (silent capacity loss) | `check_pe_online` (parses `CPU N PE is not awake`) | **PASS** on the synthetic nominal log; shortfall path exercised on the as-built capture | Detects the *logged* non-awake signature and invalidates capacity claims above the awake count. Does **not** detect a PE that wakes then later stalls. |
+| TSR-NET-001 | NF-9 | host net stack down → host-mediated channels dead | `annunciate_net_state` | net-nominal on the synthetic clean log; degraded path exercised on the as-built capture | Annunciation only (dev-twin policy). Does not restore or fail-stop. |
 | TSR-PKG-001(a) | NF-8 | build ships incomplete package (missing `startup-qemu-virt`) | assertion in `build-qnx-ifs.{bat,sh}` | **CODE-VERIFIED** (not executed — needs an SDP install; cannot run `mkqnximage` here) | Asserts startup-binary presence before declaring build success. Reviewed by inspection; runtime execution deferred to a build host with SDP 8.0.4. |
 | TSR-PKG-001(b) | NF-8/K2 | extent corruption / split-VMDK descriptor lost | `artifact-manifest.sh` gen/verify | **YES** — tamper, truncation, and missing-descriptor all FAIL | Tamper-evident integrity over both descriptor and extent. **Not** signature-rooted (see §4 / Cyber TCR-SB-001). |
 
@@ -38,8 +38,7 @@
 
 ### 2.1 TSR-CFG-001 / TSR-PE-001 / TSR-NET-001 — the as-built capture
 
-`verify-bringup.sh --log <as-built capture> --smp 2` was run. Its output
-reports the QNX image's own bring-up and is held locally (NC QDL v7 4.6(i)).
+`verify-bringup.sh --log <as-built capture> --smp 2` was run.
 
 ### 2.2 PASS path — fully nominal synthetic log → exit 0
 
@@ -53,19 +52,24 @@ $ verify-bringup.sh --log clean-full.log --smp 1
   FLAG (degraded) : 0   [exit 0]
 ```
 
-### 2.3 TSR-RMGR-001 — inject a dropped required RM (`sshd` removed) → BLOCK
+### 2.3 TSR-RMGR-001 — inject a dropped RM: `sshd` (degrade) → FLAG, `slogger2` (block) → BLOCK
 
 ```
 $ grep -v 'Starting sshd' clean-full.log > no-sshd.log
 $ verify-bringup.sh --log no-sshd.log --smp 1
-  BLOCK [TSR-RMGR-001] rmgr 'sshd' did not arm -> BLOCK (policy=block)
-RESULT: BLOCK   [exit 1]
+  FLAG  [TSR-RMGR-001] rmgr 'sshd' did not arm -> degraded (policy=degrade)
+RESULT: DEGRADED — annunciated, dev-twin allowed to continue (NOT nominal).   [exit 3]
+
+$ grep -v 'Starting slogger2' clean-full.log > no-slogger2.log
+$ verify-bringup.sh --log no-slogger2.log --smp 1
+  BLOCK [TSR-RMGR-001] rmgr 'slogger2' did not arm -> BLOCK (policy=block)
+RESULT: BLOCK — bring-up MUST NOT proceed (>=1 blocking TSR failure).   [exit 1]
 ```
 
 ### 2.4 TSR-PE-001 — drive shortfall via `--smp 4`
 
 `verify-bringup.sh --log <as-built capture> --smp 4` was run to drive the
-shortfall path; its output is held locally for the same reason as §2.1.
+shortfall path.
 
 ### 2.5 TSR-PKG-001(b) — manifest integrity (verbatim)
 
@@ -85,7 +89,7 @@ $ artifact-manifest.sh verify <dir> manifest.sha256
   PKG-GATE: MISMATCH disk-qemu  …  (BLOCK launch)   [exit 1]
 ```
 
-**Result:** on synthetic inputs, TSR-RMGR-001 and TSR-PKG-001(b) were exercised through both their fault and nominal paths, and TSR-CFG-001, TSR-VDEV-001, TSR-PE-001 and TSR-NET-001 through their nominal paths; the fault paths of the last four were exercised on the as-built capture, outcomes held locally. TSR-PKG-001(a) verified by code inspection only (no SDP runtime available here).
+**Result:** on synthetic inputs, TSR-RMGR-001 and TSR-PKG-001(b) were exercised through both their fault and nominal paths, and TSR-CFG-001, TSR-VDEV-001, TSR-PE-001 and TSR-NET-001 through their nominal paths; the fault paths of the last four were exercised on the as-built capture. TSR-PKG-001(a) verified by code inspection only (no SDP runtime available here).
 
 ---
 
@@ -94,25 +98,24 @@ $ artifact-manifest.sh verify <dir> manifest.sha256
 Per the test-before-claim rule, the following are reported honestly to FuSa-Design / Implementation; FuSa-Verification does not fix them:
 
 1. **TSR-VDEV-001 presence-unknown gap.** `reconcile_vdevs` cannot confirm `pl011` / `virtio-console` from a serial log (they carry the log). The check degrades to advisory for those vdevs. A real vdev-integrity diagnostic would query the hypervisor's vdev table, not the guest serial stream. **Severity: coverage limitation, not a false PASS** — it annunciates `presence-unknown`, it does not claim PASS.
-2. **All log-parsing TSRs share a structural limitation:** they verify a *captured boot log*, i.e. post-hoc detection of a textual signature. This is sufficient to gate a bring-up decision ("did this boot cleanly?") but is **not** an in-operation safety mechanism with a defined fault-reaction time. No FTTI is claimed. This is by design for a study-level bring-up gate and is the honest ceiling of the cloud/TCG leg.
+2. **All log-parsing TSRs share a structural limitation:** they verify a *captured boot log*, i.e. post-hoc detection of a textual signature. This is sufficient to gate a bring-up decision ("did this boot cleanly?") but is **not** an in-operation safety mechanism with a defined fault-reaction time. No FTTI is claimed. This is by design for a bring-up gate and is the honest ceiling of the cloud/TCG leg.
 
 ---
 
 ## 4. Residual risk — deferred to Phase 3 (NOT discharged)
 
 > **2026-09-11 note.** The Phase-3 evidence paths below do not exist as
-> written. The KVM outcomes on the Orin and on `a1.metal` are held locally
-> (NC QDL v7 4.6(i)).
+> written.
 >
-> **2026-09-18 update to that note.** A6 starts QNX under `-enable-kvm` on
+> **2026-09-18 update to that note.** A6 booted QNX under `-enable-kvm` on
 > the Orin with a `startup-qemu-virt` rebuilt from board source written in
-> this repo; its outcome is held locally. This **discharges nothing
+> this repo. This **discharges nothing
 > below**: it carries no timing, no isolation or freedom-from-interference
 > evidence, and it is not a QNX-supported configuration. The residual risk
 > stays deferred and NOT discharged. Phase 3b places native `qvm` on the
 > Orin with real EL2 and stage-2 translation for one guest
 > ([orin-native-port-plan.md](../orin-native-port-plan.md), architecture
-> A4; records held locally), but that plan does no SMMU work (its §7 item
+> A4), but that plan does no SMMU work (its §7 item
 > 3). When FFI or timing closure evidence will exist is UNKNOWN.
 > TSR-TIM-001's prohibition stays in force.
 
@@ -134,15 +137,15 @@ FuSa's `AoU-ENTROPY` states no integrity-/freshness-dependent safety mechanism (
 $ entropy-gate.sh --log <seeded marker log>     → ENT-GATE: prng-seeded=1   [exit 0]   (precondition MET)
 ```
 
-(The same gate run on the as-built capture is held locally.) The flag file emits `prng-seeded=0|1`, machine-checkable. **Conclusion:** any FuSa integrity mechanism built in Phase 2 MUST read `prng-seeded=1` on the relevant instance before claiming effectiveness. Verifying that the entropy *source* is adequate is Cyber-Verification's deliverable, not FuSa's — see [`../cyber/phase1-gate-verification.md`](../cyber/phase1-gate-verification.md).
+The flag file emits `prng-seeded=0|1`, machine-checkable. **Conclusion:** any FuSa integrity mechanism built in Phase 2 MUST read `prng-seeded=1` on the relevant instance before claiming effectiveness. Verifying that the entropy *source* is adequate is Cyber-Verification's deliverable, not FuSa's — see [`../cyber/phase1-gate-verification.md`](../cyber/phase1-gate-verification.md).
 
 ---
 
 ## 6. Verdict
 
-- **Fault and nominal paths verified on synthetic inputs:** RMGR, PKG(b). **Nominal paths verified on synthetic inputs:** CFG, VDEV[partial], PE, NET; their fault paths rest on the as-built capture and are held locally. **1 verified by inspection** (PKG(a)).
+- **Fault and nominal paths verified on synthetic inputs:** RMGR, PKG(b). **Nominal paths verified on synthetic inputs:** CFG, VDEV[partial], PE, NET; their fault paths rest on the as-built capture. **1 verified by inspection** (PKG(a)).
 - **2 TSRs carry deferred residual risk** to Phase 3 (FFI, TIM) — designed, not discharged; honestly bounded.
 - **1 coverage limitation reported** (TSR-VDEV-001 presence-unknown) + the structural log-parse-vs-runtime-diagnostic caveat.
-- The whole report is bounded by the honest ceiling: these are **bring-up decision gates on a TCG study leg**, not certified in-operation safety mechanisms with quantified DC/FTTI.
+- The whole report is bounded by the honest ceiling: these are **bring-up decision gates on a TCG leg**, not certified in-operation safety mechanisms with quantified DC/FTTI.
 
 **Cyber-FuSa interaction:** the entropy precondition (`AoU-ENTROPY` ≡ Cyber `TCR-ENT-001` ≡ NF-5/T31) remains the #1 joint item; its source-adequacy verification sits on the Cyber side and is referenced, not duplicated, here.

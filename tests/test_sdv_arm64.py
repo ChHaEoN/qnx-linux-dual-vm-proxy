@@ -1,4 +1,4 @@
-"""The SDV slice's arm64 images (SDV Phase 3 WP0): the aarch64 locks, the staged arm64 builds, the arm64
+"""The SDV slice's arm64 images: the aarch64 locks, the staged arm64 builds, the arm64
 pins in sdv/stack/images.json, and the static A72 scan (sdv/arm64/a64scan.py) with its driver (sdv/arm64/arm64.py).
 
 What is tested, and how:
@@ -61,7 +61,7 @@ What is tested, and how:
 - With Docker and the pinned arm64 images present (skipped otherwise): each pin's ID names a saved manifest whose config
   digest is the pinned one, for an arm64 config; its tag names it; the bridge image carries the pinned labels.
 
-What this does NOT show: that any image runs on the a1.metal host (Phase 3 V1); the build, the scan of the real images or the
+What this does NOT show: that any image runs on the a1.metal host; the build, the scan of the real images or the
 emulated smoke themselves; any timing.
 """
 import bz2
@@ -176,7 +176,7 @@ HELPERS = {
     "helper-swp": [ADRP_X16, LDRB_W16, cbz(16, 3), SWPA, RET, MOV_W16_W0, LDXR, STLXR, RET],
     "helper-ldop": [ADRP_X16, LDRB_W16, cbz(16, 3), LDADDAL, RET, MOV_W16_W0, LDXR, STLXR, RET],
 }
-# Near misses of that shape (the review's G1-G4 and the branch's own variants): each LSE word in them is unguarded.
+# Near misses of that shape: each LSE word in them is unguarded.
 NEAR_MISSES = {
     "g1-ldr-not-ldrb": ([LDR_W16_X0, cbz(16, 3), CASAL, RET, NOP, LDXR, STLXR], (2,)),
     "g2-data-fallback": ([LDRB_W16, cbz(16, 3), CASAL, RET, DATA_EXCL, NOP, NOP, NOP, RET], (2,)),
@@ -882,6 +882,9 @@ elif argv[:2] == ["image", "inspect"]:
         out = json.dumps([t for t, i in state["tags"].items() if i == iid])
     else:
         out = json.dumps([{"Id": iid}])
+elif argv[:1] == ["save"] and os.environ.get("FAKE_SAVE"):
+    print("Error response from daemon: No such image" if os.environ["FAKE_SAVE"] == "fails" else "", file=sys.stderr)
+    code = 1 if os.environ["FAKE_SAVE"] == "fails" else 0
 elif argv[:1] == ["run"]:
     env = [argv[i + 1] for i, a in enumerate(argv) if a == "-e"]
     cpu = [e.split("=", 1)[1] for e in env if e.startswith("QEMU_CPU=")]
@@ -1114,6 +1117,56 @@ def test_the_canary_runs_first_and_every_smoke_carries_qemu_cpu_cortex_a72(fake_
 
 
 @POSIX
+@pytest.mark.parametrize("how, says", [("fails", "exit 1: Error response from daemon: No such image"),
+                                       ("empty", "its stream is not a readable tar")])
+def test_a_docker_save_that_gives_no_tar_is_an_arm64_error_with_dockers_reason(fake_docker, monkeypatch, how, says):
+    monkeypatch.setenv("FAKE_SAVE", how)
+    with pytest.raises(arm64.Arm64Error, match=re.escape(says)):
+        arm64.saved_from_daemon("sha256:" + "a1" * 32)
+
+
+def test_a_run_that_times_out_has_its_container_removed_by_its_own_name(monkeypatch):
+    calls: List[List[str]] = []
+
+    def fake(args: Sequence[str], timeout: float = 900) -> Any:
+        calls.append(list(args))
+        raise subprocess.TimeoutExpired(["docker"], timeout)      # the removal too: the run's timeout is still what is raised
+    monkeypatch.setattr(arm64, "docker", fake)
+    for _ in range(2):
+        with pytest.raises(subprocess.TimeoutExpired) as e:
+            arm64.run_hwcap("base", "max")
+        assert e.value.timeout == 600
+    names = [c[c.index("--name") + 1] for c in calls if c[0] == "run"]
+    assert len(set(names)) == 2 and [c for c in calls if c[0] == "rm"] == [["rm", "-f", n] for n in names]
+    assert all(c.index("--name") < c.index("base") for c in calls if c[0] == "run")     # docker's option, not the container's
+
+
+@pytest.mark.parametrize("cmd, step, error", [("scan", "scan", a64.ScanError("a layer refused")),
+                                              ("smoke", "docker", subprocess.TimeoutExpired(["docker"], 600))])
+def test_a_run_that_aborts_leaves_no_earlier_pass_at_out(tmp_path, monkeypatch, cmd, step, error):
+    out = tmp_path / "rec.json"
+    out.write_text('{"ok": true, "verdict": "pass"}\n', encoding="utf-8")
+
+    def aborts(*a: Any, **k: Any) -> Any:
+        raise error
+    monkeypatch.setattr(arm64, step, aborts)
+    monkeypatch.setattr(arm64, "local_pins", lambda images: dict(PINS))
+    argv = [cmd, "--out", str(out)] + (["--work", str(tmp_path / "w")] if cmd == "scan" else [])
+    assert arm64.main(argv) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+@POSIX
+def test_a_finished_smoke_writes_its_record_whole_over_an_earlier_one(fake_docker, tmp_path, monkeypatch):
+    out = tmp_path / "rec" / "smoke.json"
+    out.parent.mkdir()
+    out.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(arm64, "local_pins", lambda images: dict(PINS))
+    assert arm64.main(["smoke", "--out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is True and list(out.parent.iterdir()) == [out]
+
+
+@POSIX
 def test_a_canary_that_fails_runs_no_image_smoke(fake_docker, monkeypatch):
     monkeypatch.setattr(arm64, "local_pins", lambda images: dict(PINS))
     monkeypatch.setenv("FAKE_QEMU_IGNORED", "1")
@@ -1321,13 +1374,14 @@ def test_a_reviewed_object_is_excepted_for_its_own_bytes_and_exactly_its_flagged
     assert arm64.gate(both, PINS) == ["kuksa-mock-provider: 1 unguarded word(s)"]
 
 
-def test_the_reviewed_exceptions_list_each_word_of_three_objects_inside_an_identified_table():
+def test_the_reviewed_exceptions_list_each_word_of_four_objects_inside_an_identified_table():
     rv = arm64.REVIEWED
     names = sorted(e["path"].rsplit("/", 1)[1] for e in rv.values())
-    assert names == ["libcrypto.so.1.1", "libgcrypt.so.20.2.8", "libgnutls.so.30.29.1"]
+    assert names == ["libcrypto.so.1.1", "libgcrypt.so.20.2.8", "libgnutls.so.30.29.1", "sdv-overspeed-warning"]
     for sha, e in rv.items():
-        assert re.fullmatch(r"[0-9a-f]{64}", sha) and e["image"] == "kuksa-mock-provider", sha
-        assert e["path"].startswith("usr/lib/aarch64-linux-gnu/"), sha
+        ours = e["path"] == "app/bin/sdv-overspeed-warning"
+        assert re.fullmatch(r"[0-9a-f]{64}", sha) and e["image"] == ("overspeed-warning" if ours else "kuksa-mock-provider"), sha
+        assert ours or e["path"].startswith("usr/lib/aarch64-linux-gnu/"), sha
         spans = sorted(e["tables"])
         assert spans and all(lo < hi and lo % 4 == 0 and what for lo, hi, what in spans), sha
         assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), sha                   # disjoint
@@ -1410,7 +1464,7 @@ def test_every_arm64_pin_is_an_id_a_config_digest_a_tag_and_a_lock():
     assert set(pins) == {"hard-brake-hazard", "kuksa-csv-provider-recorder", "bridge"}
     assert "bridge" not in IMAGES["local"]          # build_local builds every local entry
     for name, pin in pins.items():
-        assert set(pin) == PIN_KEYS, name
+        assert set(pin) == PIN_KEYS | ({"staged"} if name != "bridge" else set()), name
         assert SHA.fullmatch(pin["id"]) and SHA.fullmatch(pin["config_digest"]), name
         assert pin["tag"].endswith("-arm64") and (REPO / pin["lock"]).is_file(), name
         assert pin["lock"].endswith("requirements.aarch64.lock"), name
@@ -1421,6 +1475,31 @@ def test_every_arm64_pin_is_an_id_a_config_digest_a_tag_and_a_lock():
     ids = [p["id"] for p in pins.values()] + [p["config_digest"] for p in pins.values()]
     assert len(set(ids)) == 6
     assert arm64.local_pins(IMAGES) == pins
+
+
+def test_the_pinned_hazard_image_holds_the_files_of_this_tree():
+    """The pin's record of what went into the build against the files here, without Docker: a changed file needs sdv/arm64/arm64.py
+    build --write-pins, and the drill's versions made anew on it, before this passes again. The amd64 image has no pin: `up` builds it."""
+    spec = IMAGES["local"]["hard-brake-hazard"]
+    here = {f: _sha(REPO / spec["context"] / f) for f in stack.ARM64_APP_FILES}
+    here["requirements.lock"] = _sha(REPO / spec["arm64"]["lock"])
+    was = spec["arm64"]["staged"]
+    assert set(was) == set(here)
+    assert [f for f in here if was[f] != here[f]] == [], "the pinned hazard image was built from other files than this tree's"
+
+
+def test_the_pinned_recorder_image_holds_the_pinned_source_and_lock():
+    spec = IMAGES["local"]["kuksa-csv-provider-recorder"]
+    source = IMAGES["sources"][spec["source"]]
+    assert spec["arm64"]["staged"] == {source["path"]: source["sha256"], "requirements.lock": _sha(REPO / spec["arm64"]["lock"])}
+
+
+def test_write_pins_keeps_what_each_local_image_was_built_from():
+    pins = {name: {**pin, "staged": {"a": name}, "more": "x"} for name, pin in arm64_pins().items()}
+    got = arm64.with_pins(IMAGES, pins, {})
+    for name, spec in got["local"].items():
+        assert spec["arm64"]["staged"] == {"a": name} and set(spec["arm64"]) == PIN_KEYS | {"staged"}, name
+    assert set(got["bridge"]["arm64"]) == PIN_KEYS
 
 
 def test_the_bridge_entry_carries_the_three_labels_it_was_built_with():

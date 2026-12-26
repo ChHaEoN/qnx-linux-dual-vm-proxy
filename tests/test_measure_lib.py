@@ -10,6 +10,9 @@ it has brought back.
 Each test was also checked the other way: the property must FAIL against the
 code it replaced. A test that only passes proves nothing.
 
+"sdv Phase 2", "WP5" and "kind4-spec" name a phase, a package and a wire
+specification of the project's design notes.
+
 KVM here boots our startup-qemu-virt; this is not a QNX-supported
 configuration, and no timing claim attaches to the boot.
 """
@@ -1070,7 +1073,7 @@ def test_stamp_records_no_sampler_when_there_is_none(tmp_path):
     assert j["sample_window"] == 0 and "sampler_paths" not in j
 
 
-# ============================================================ the platform state (owner's S6)
+# ============================================================ the platform state
 #
 # The stamp records what else the host was running -- nvpmodel, the Docker units,
 # dockerd and containerd with the cores they may use, containerd's shims, running
@@ -1415,8 +1418,8 @@ def test_a_unit_word_with_a_quote_or_a_backslash_cannot_break_the_stamp(tmp_path
 
 
 def test_active_docker_and_containerd_units_with_confined_daemons_pass(tmp_path):
-    """Only the socket is a reason of its own: a confined daemon under an active service is the
-    state the owner allows (S6(c) is the choice to run beside it)."""
+    """Only the socket is a reason of its own: a confined daemon under an active service is
+    allowed (the choice to run beside it)."""
     units = {"docker": ("enabled", "active"), "docker.socket": ("enabled", "inactive"),
              "containerd": ("enabled", "active")}
     r = _platform(tmp_path, units=units, procs=[(700, "/usr/bin/containerd", "5"), (812, "/usr/bin/dockerd", "3,5")],
@@ -1798,7 +1801,7 @@ def test_a_user_tegrastats_line_does_not_count(tmp_path):
     assert "PASSED" not in r.stdout and "is it running as root?" in r.stderr
 
 
-# ============================================================ stalls, recorded (owner decision 2026-09-21)
+# ============================================================ stalls, recorded
 
 def _stall_server(stall_at, stall_s):
     """An echo server that stops answering at frame `stall_at` for `stall_s` seconds."""
@@ -2170,7 +2173,7 @@ def test_a_garbled_reply_is_broken_not_stalled(tmp_path):
     assert not st.exists() and not out.exists()
 
 
-# ============================================================ UDP arms (owner decision OD12, 2026-09-21)
+# ============================================================ UDP arms (OD12)
 
 def _probe_mod():
     import importlib.util
@@ -2881,8 +2884,8 @@ def test_an_honest_vlm_time_is_why_the_kind_exists(udp_monitor):
 
 @pytest.mark.parametrize("kind", [2, 7, 255])
 def test_an_unknown_claim_kind_is_rejected(udp_monitor, kind):
-    # sdv Phase 2: the vss build keeps this parameter too (kind4-spec section 10; kind 3 not added, owner,
-    # 2026-10-01), and udp_monitor runs it against both builds.
+    # sdv Phase 2: the vss build keeps this parameter too (kind4-spec section 10; kind 3 not added),
+    # and udp_monitor runs it against both builds.
     port, _ = udp_monitor
     got = _exchange(port, _vlm_claim(500 + kind, kind=kind))
     assert (got[16 + 6], got[16 + 7]) == (1, 5), "kind %d: reason 5, claim-kind-unknown" % kind
@@ -3028,6 +3031,28 @@ def test_vlm_client_packs_the_frame_monitor_c_documents():
     assert p[46:48] == bytes(2)
     with pytest.raises(ValueError):
         vc.pack(f, 0xFFFFFFFFFFFFFFFF)
+
+
+def test_vlm_client_never_sends_a_negative_time():
+    # A prompt already over the bound: "slow" would need a negative generation time, which packed to a large
+    # number and drew reason 7 where the client had printed reason 4.
+    vc = _vlm_client_mod()
+    f = vc.claim_fields(dict(_ASKED, prompt_ms=1200.0))
+    with pytest.raises(ValueError, match="already slow"):
+        vc.corrupt(f, "slow")
+    with pytest.raises(ValueError, match="gen_us is negative"):
+        vc.pack(dict(f, gen_us=-199999), 5)
+    slow = vc.corrupt(vc.claim_fields(dict(_ASKED, prompt_ms=1000.0)), "slow")   # at the bound: still possible
+    assert slow["gen_us"] == 1 and slow["total_us"] == vc.VLM_INFER_US_MAX + 1
+
+
+def test_vlm_client_says_so_and_sends_nothing_when_slow_cannot_be_made(monkeypatch, capsys):
+    vc = _vlm_client_mod()
+    sent = []
+    monkeypatch.setattr(vc.vlm_request, "ask", lambda *a, **k: dict(_ASKED, prompt_ms=1200.0))
+    monkeypatch.setattr(vc, "exchange", lambda *a, **k: sent.append(a) or bytes(64))
+    assert vc.main(["--host", "127.0.0.1", "--corrupt", "slow"]) == 1
+    assert not sent and "nothing sent" in capsys.readouterr().err
 
 
 def _free_tcp_port():

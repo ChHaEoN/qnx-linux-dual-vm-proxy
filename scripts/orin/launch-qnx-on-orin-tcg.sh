@@ -18,6 +18,9 @@
 # plus the startup library rebuilt with -fno-auto-inc-dec -- so it is NOT a
 # QNX-supported configuration, and this script takes no timing under KVM.
 #
+# -snapshot: the guest's disk writes are discarded, so every boot starts from
+# the copied bytes and SHA256SUMS keeps holding.
+#
 # rng device: startup.sh's devb-virtio/random hardcode fixed virtio-mmio
 # slot offsets that only line up if -device args appear in exactly the
 # order disk, net, rng (see docs/findings.md, 2026-07-28) -- so present all
@@ -51,6 +54,7 @@ exec qemu-system-aarch64 \
   -cpu max \
   -smp 2 \
   -m 1G \
+  -snapshot \
   -drive file="${disk}",if=none,id=drv0,format=raw \
   -device virtio-blk-device,drive=drv0 \
   -netdev tap,id=n0,ifname=tap-qnx,script=no,downscript=no \

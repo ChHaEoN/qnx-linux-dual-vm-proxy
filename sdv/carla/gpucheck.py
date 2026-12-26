@@ -1,6 +1,6 @@
-"""gpucheck.py -- D21's read before every CARLA 0.10.0 server start: nothing else on the GPU, and enough of it free (sdv/carla).
+"""gpucheck.py -- the read before every CARLA 0.10.0 server start: nothing else on the GPU, and enough of it free (sdv/carla).
 
-Phase 8 WP9b (D21): no other GPU workload while a 0.10.0 server runs, and the
+No other GPU workload while a 0.10.0 server runs, and the
 configured free-memory floor below. Runs on Windows before each 0.10.0 server start, beside
 fwcheck.py --carla 0.10.0; it reads, it never stops, starts or changes anything.
 
@@ -22,13 +22,13 @@ THE CHECK, every failure its own line: free-vram (free memory below FREE_MIB_MIN
 ollama-process, listener (on a port of PORTS).
 
 OUTPUT "gpucheck: PASS (free <n> MiB, at least <FREE_MIB_MIN>)", or one "gpucheck: FAIL: <clause>: <what>" per failure;
-then the record, in WP9a's d21.json form (utc, carla_processes, ollama_processes, listening_2000_2002_8000, gpu_mib,
+then the record, in the probes' d21.json form (utc, carla_processes, ollama_processes, listening_2000_2002_8000, gpu_mib,
 min_free_mib, other_gpu_relevant_processes), as JSON. Exit 0 only on PASS, 1 on FAIL, 2 when the read itself failed (a
 GPU read that is not one line of three numbers, or a listener whose port is not an integer, included) or this is not
 Windows: fwcheck's exit codes.
 
 DOES NOT SHOW: that a server started after it has the memory it reads (another program may take some meanwhile), that
-FREE_MIB_MIN is enough for a run longer or heavier than WP9a's probes, or anything about the GPU's clocks or temperature;
+FREE_MIB_MIN is enough for a run longer or heavier than the probes, or anything about the GPU's clocks or temperature;
 that the PowerShell read gives what a stand-in gives (the tests answer it with documents of its shape); that the record
 of the other processes is complete (its read continues past a process it cannot read); that every user name in a path
 is redacted (only the profile directory's own, at the start of a path).
@@ -44,12 +44,12 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-# The owner's free-VRAM floor for a 0.10.0 server start, in MiB; a refusal threshold, written in one place.
+# The free-VRAM floor for a 0.10.0 server start, in MiB; a refusal threshold, written in one place.
 # It reserves headroom for the interface, NPCs and longer drives; it is no memory-use or capacity result.
 FREE_MIB_MIN = 9500
 PORTS = (2000, 2001, 2002, 8000)            # CARLA's server (2000-2002) and a Traffic Manager (8000)
 PROCESS_PATTERNS = ("Carla*", "ollama*")
-OTHER_PATTERN = r"Google\\Play Games|CarlaUE4|CarlaUnreal|ollama|rviz|python"     # for the record only (WP9a's d21.json)
+OTHER_PATTERN = r"Google\\Play Games|CarlaUE4|CarlaUnreal|ollama|rviz|python"     # for the record only (the probes' d21.json)
 CLAUSES = ("free-vram", "carla-process", "ollama-process", "listener")
 # A path under a user profile directory (drive, Users, the profile's name): the record shows %USERPROFILE% in its place.
 USER_PROFILE_RE = re.compile(r"(?i)^[a-z]:\\users\\[^\\]+")
@@ -143,7 +143,7 @@ def result_lines(failures: Sequence[Tuple[str, str]], r: Reading) -> List[str]:
 
 
 def record(r: Reading) -> Dict[str, Any]:
-    """The reading in WP9a's d21.json form."""
+    """The reading in the probes' d21.json form."""
     return {"utc": r.utc, "carla_processes": list(r.carla), "ollama_processes": list(r.ollama),
             "listening_2000_2002_8000": list(r.listeners), "gpu_mib": {"total": r.total_mib, "used": r.used_mib, "free": r.free_mib},
             "min_free_mib": FREE_MIB_MIN, "other_gpu_relevant_processes": list(r.others)}
@@ -153,8 +153,14 @@ Runner = Callable[[List[str]], Tuple[int, str, str]]
 
 
 def _powershell(cmd: List[str]) -> Tuple[int, str, str]:
-    """The command's exit code, stdout and stderr; stdout that is not ASCII is a failed read (exit code -1)."""
-    p = subprocess.run(cmd, capture_output=True, timeout=120)
+    """The command's exit code, stdout and stderr; stdout that is not ASCII, a time-out
+    and a command that cannot start are failed reads (exit code -1)."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        return -1, "", "no answer within %s s" % e.timeout
+    except OSError as e:
+        return -1, "", "could not start: %s" % e
     err = (p.stderr or b"").decode("utf-8", "replace")
     try:
         out = (p.stdout or b"").decode("ascii")

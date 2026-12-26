@@ -86,6 +86,8 @@ def corrupt(f, how):
     elif how == "conf-low":
         f["conf"] = 59
     elif how == "slow":
+        if f["prompt_us"] > VLM_INFER_US_MAX:
+            raise ValueError("the prompt time alone (%d us) is over the bound: the honest claim is already slow" % f["prompt_us"])
         f["gen_us"] = VLM_INFER_US_MAX + 1 - f["prompt_us"]
         f["total_us"] = f["prompt_us"] + f["gen_us"]
     elif how == "kind":
@@ -104,6 +106,9 @@ def corrupt(f, how):
 def pack(f, seq):
     if seq == SENTINEL_SEQ:
         raise ValueError("seq UINT64_MAX is the keepalive sentinel, never a claim")
+    for k, v in f.items():
+        if v < 0:
+            raise ValueError("%s is negative (%d)" % (k, v))
     frame = bytearray(FRAME_TOTAL)
     struct.pack_into("<QQ", frame, 0, seq, 0)
     p = HEADER
@@ -159,7 +164,11 @@ def main(argv):
               f["prompt_us"] / 1000.0, f["gen_us"] / 1000.0, f["prompt_n"], f["gen_n"], r["digit_mass"]))
     if a.corrupt:
         what, want = CORRUPTIONS[a.corrupt]
-        f = corrupt(f, a.corrupt)
+        try:
+            f = corrupt(f, a.corrupt)
+        except ValueError as e:
+            print("vlm: --corrupt %s: %s -- nothing sent" % (a.corrupt, e), file=sys.stderr)
+            return 1
         print("vlm: --corrupt %s: %s (expect reason %d, %s)" % (a.corrupt, what, want, REASONS[want]))
 
     try:

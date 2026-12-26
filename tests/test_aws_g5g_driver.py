@@ -181,10 +181,10 @@ def test_run_reaches_each_g5g_phase_and_stop(rig, phase):
 def test_the_readme_has_the_g5g_session_section_and_it_states_no_result():
     with open(os.path.join(REPO, "scripts", "aws", "README.md"), encoding="utf-8", newline="") as f:
         text = f.read()
-    head = "### A g5g session (SDV plan Phase 8)\n"
+    head = "### A g5g session\n"
     assert text.count(head) == 1
     section = text.split(head, 1)[1].split("\n## ", 1)[0]
-    assert text.index("### An aw session (SDV plan Phase 8)") < text.index(head) < text.index("## What bounds the cost")
+    assert text.index("### An aw session") < text.index(head) < text.index("## What bounds the cost")
     assert section.strip(), "the section is empty"
     words = re.findall(r"\b(ran|passed|measured|worked)\b", section, re.I)
     assert not words, words

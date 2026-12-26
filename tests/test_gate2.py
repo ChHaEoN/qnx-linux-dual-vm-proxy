@@ -655,6 +655,8 @@ class Board:
         # the stubs on PATH, and their state
         for n, body in PATH_STUBS.items():
             self.script(self.bin / n, body, name=n)
+        if shutil.which("flock") is None:            # a bash on Windows has none: there every call gets the lock
+            self.script(self.bin / "flock", "exit 0\n")
         self.script(self.state / "fakeproc.sh", FAKEPROC)
         self.script(self.state / "provision.sh", PROVISION_STUB)
         for img, text in CONSOLES.items():
@@ -870,7 +872,7 @@ def test_the_runner_is_there_with_its_header_and_one_function_per_step():
 
 def test_the_script_text_holds_no_sha256_of_an_image():
     """The image hashes are in a local file on the board, read by path: hashes of QNX-derived
-    images do not go into a public script. Nor into the library, nor into this file."""
+    images do not go into the script. Nor into the library, nor into this file."""
     for path in (SCRIPT, LIB, os.path.abspath(__file__)):
         assert not re.search(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])", _text(path)), path
     code = _code(_text(SCRIPT))
@@ -2130,6 +2132,32 @@ def test_g17_fails_when_udev_does_not_settle(board):
 
 # ------------------------------------------------------------------ before any step: the refusals
 
+@pytest.mark.skipif(os.name == "nt" or shutil.which("flock") is None, reason="the lock needs flock")
+def test_a_second_call_is_refused_while_one_runs_and_a_process_a_step_left_does_not_hold_the_lock(board):
+    state = _fwd(board.home / "gate2" / "state")
+    board.set("post-run-bell.sh", POST_LAT + "flock -n '%s' true; echo $? > \"$S/lock_seen\"\n" % state
+              + "\"%s\" 60 > /dev/null 2>&1 &\necho $! >> \"$S/helper_pids\"\n" % board.tools["sleep"])
+    r = board.run("G5")
+    assert r.log == ["G5 PASS"], (r.log, r.out[-800:], r.err)
+    assert board.get("lock_seen") == "1\n", "the lock is held while a step runs"
+    r = board.run("G5")                                       # the process the first call's step left is still there
+    assert r.returncode == 0 and r.log == ["G5 PASS"] * 2, (r.log, r.err)
+    before = board.tree(board.home / "gate2")
+    held = subprocess.Popen(["flock", state, board.tools["sleep"], "60"])
+    try:
+        for _ in range(100):
+            if subprocess.run(["flock", "-n", state, "true"]).returncode != 0:
+                break
+            time.sleep(0.05)
+        r = board.run("G5")
+    finally:
+        subprocess.run(["pkill", "-KILL", "-P", str(held.pid)])
+        held.kill()
+        held.wait()
+    assert r.returncode == 2 and "another call" in r.err and r.calls == [], (r.returncode, r.err, r.calls)
+    assert board.tree(board.home / "gate2") == before, "no line and no file is written"
+
+
 @needs_bash
 def test_a_running_qemu_refuses_every_step_before_anything_starts(board):
     board.set("procs_static", "   4242 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -kernel /made-up/ifs.bin\n")
@@ -2612,7 +2640,7 @@ def test_the_cursor_moves_on_with_what_was_read_and_a_stop_is_refused_again_unti
     r = board.run("G6")
     assert r.log[-1] == "G6 FAIL refused-kernel-lines" and harness_calls(r) == [], "still refused: nobody has said the lines were read"
     assert board.get("cursors_asked").split()[-1] == "cur-1"
-    # The orchestrator's word, once stop condition 1 has been dealt with: a fresh cursor.
+    # The operator's word that the lines have been read: a fresh cursor.
     r = board.run("G6", GATE2_FRESH_CURSOR="1")
     assert r.log[-1] == "G6 PASS" and "GATE2_FRESH_CURSOR=1" in r.out, (r.log, r.out[-800:])
     assert (state / "cursor").read_bytes().strip() == b"cur-2"

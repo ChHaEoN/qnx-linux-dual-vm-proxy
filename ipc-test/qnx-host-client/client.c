@@ -313,7 +313,27 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        int r = cio_read_frame(fd, wire);
+        /* After a recovery the sentinel's own bounce may arrive only now, ahead
+         * of this iteration's echo: discard it and read on. One recovery sends at
+         * most SENTINEL_MAX_ROUNDS of them. */
+        ipc_frame_t echo;
+        uint64_t end = 0;
+        int late_bounces = 0;
+        int r;
+        for (;;) {
+            r = cio_read_frame(fd, wire);
+            if (r != 0) {
+                break;
+            }
+            end = cio_now_cycles();
+            frame_unpack(wire, &echo);
+            if (!frame_is_sentinel(&echo) || late_bounces >= SENTINEL_MAX_ROUNDS) {
+                break;
+            }
+            fprintf(stderr, "client: iter %lu: discarded a late sentinel bounce\n", i);
+            late_bounces++;
+            sentinel_bounces++;
+        }
         if (r == 1) {
             /* Zero bytes arrived before CLIENT_READ_TIMEOUT_DS elapsed.
              * Recover with a sentinel kick instead of aborting or resending
@@ -335,10 +355,6 @@ int main(int argc, char **argv)
             close(fd);
             return 1;
         }
-        uint64_t end = cio_now_cycles();
-
-        ipc_frame_t echo;
-        frame_unpack(wire, &echo);
         if (echo.seq != f.seq) {
             fprintf(stderr, "client: echo seq mismatch at iter %lu (got %llu)\n",
                     i, (unsigned long long)echo.seq);
@@ -358,7 +374,8 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        if (i >= warmup) {
+        /* An iteration that met a late bounce gives no sample. */
+        if (i >= warmup && late_bounces == 0) {
             samples[kept++] = end - echo.tstamp_cycles;
         }
     }

@@ -15,12 +15,12 @@ contract of lib-vss-deadline.sh, and quiesce's platform record. Stub harnesses
 stand in for run-vss-setup.sh and run-vss-suite.sh. Every address, id and name
 is a documentation value. WP3i: capture.py and leakscan.py on a fake vss
 record (the whitelist, JSONL and the bridge log by the JSON rule, IPv6, the
-evidence of a vss stem), and the capture phase's gate for a vss stem. WP3fix,
-after them: the session-safety review's findings, each a test that failed on
-the tree the review read. WP6 item 2: the capture rehearsal's findings (the
+evidence of a vss stem), and the capture phase's gate for a vss stem. After
+them: the session-safety cases, each a test that failed on the tree before its
+fix. Then the capture rehearsal's findings (the
 redactor's boundary after a kept match, the substitutions made in JSON strings,
 IPv6 in a vss record's text files), each a test that failed on the tree the
-rehearsal ran. Last, WP6 item 4 and item 1's NIT 2: the signals the detached
+rehearsal ran. Last, the signals the detached
 runner's descendants ignore, the did-not-start path's kill of the runner's
 process group, and red() on a sha256 that holds 12 digits in a row. SDV Phase 6
 WP6, at the end: run-ota-drill.sh in the harness phase (its words, its setup,
@@ -39,6 +39,9 @@ Phase 7 WP6-T, at the end: a session's minutes chosen at launch
 (METAL_SESSION_MIN): its refusals before any aws call, the user-data rendered
 from userdata.sh's one MIN=90 line and removed once run-instances returns,
 session_min in the state, and wait's two windows from the state's minutes.
+
+"Phase 3", "WP3" and the like name phases and packages of the project's
+design notes.
 
 KVM here boots our startup-qemu-virt; this is not a QNX-supported
 configuration, and no timing claim attaches to the boot.
@@ -173,7 +176,10 @@ case "$*" in
     cp "$s/session_min" "$STUB_DIR/session_min.at_run" 2>/dev/null || true   # the minutes as run-instances found them
     [ "${STUB_RUN_FAIL:-0}" = 1 ] && { echo "An error occurred (RequestLimitExceeded)" >&2; exit 254; }
     echo i-0123456789abcdef0 ;;
-  *client-token*) echo "${STUB_TOKEN_ID:-None}" ;;
+  *client-token*)
+    k=$(cat "$STUB_DIR/nt" 2>/dev/null || echo 0); k=$((k + 1)); echo "$k" > "$STUB_DIR/nt"
+    if [ "$k" -le "${STUB_TOKEN_FAIL:-0}" ]; then echo "Could not connect to the endpoint URL" >&2; exit 255; fi
+    echo "${STUB_TOKEN_ID:-None}" ;;
   *BlockDeviceMappings*)
     n=$(cat "$STUB_DIR/nf" 2>/dev/null || echo 0)
     if [ "$n" -lt "${STUB_NOTFOUND:-0}" ]; then
@@ -185,6 +191,11 @@ case "$*" in
     # launch's size read-back: what run-instances asked for, unless the test says otherwise
     if [ -n "${STUB_VOL_SIZE+x}" ]; then echo "$STUB_VOL_SIZE"
     else sed -n 's/.*"VolumeSize":\([0-9]*\).*/\1/p' "$STUB_DIR/aws.log" | tail -1; fi ;;
+  *describe-security-groups*)
+    [ "${STUB_SG_FAIL:-0}" = 1 ] && { echo "An error occurred (UnauthorizedOperation)" >&2; exit 254; }
+    if [ -e "$STUB_DIR/sg.json" ]; then cat "$STUB_DIR/sg.json"
+    else printf '%s%s\n' '{"SecurityGroups":[{"IpPermissions":[{"IpProtocol":"tcp","FromPort":22,"ToPort":22,' \
+      '"IpRanges":[{"CidrIp":"203.0.113.7/32"}],"Ipv6Ranges":[],"PrefixListIds":[],"UserIdGroupPairs":[]}]}]}'; fi ;;
   *describe-volumes*--volume-ids*)
     [ "${STUB_VOL_GONE:-0}" = 1 ] && { echo "An error occurred (InvalidVolume.NotFound)" >&2; exit 254; }
     echo in-use ;;
@@ -335,6 +346,90 @@ def test_a_failed_run_instances_still_terminates_what_it_started(rig):
     assert r.returncode != 0 and "client-token" in log and "terminate-instances" in log, r.stdout + r.stderr
 
 
+LOST = {"STUB_RUN_FAIL": 1}
+
+
+@needs_bash
+@pytest.mark.parametrize("failed,tries", [(1, 2), (2, 2), (0, 0)], ids=["one-of-two-unanswered", "none-answered", "none-made"])
+def test_a_launch_whose_token_lookup_was_not_answered_keeps_the_token(rig, failed, tries):
+    """run-instances lost its reply and the look-up failed too: that is not "no instance"."""
+    run, state, _ = rig
+    r, log = run("launch", STUB_TOKEN_FAIL=failed, METAL_CONFIRM_TRIES=tries, **LOST)
+    out = r.stdout + r.stderr
+    assert r.returncode == 3 and "MAY BE RUNNING" in out and "no instance carries" not in out, out
+    assert (state / "token").read_text().startswith("qnx-a6-") and (state / "session_min").exists()
+    assert not (state / "id").exists() and not (state / "id.tmp").exists() and not (state / "lock").exists()
+    assert "terminate, then verify, then clear" in out, out
+    r, _ = run("launch")
+    assert r.returncode != 0 and "session state is not clean (token exists)" in r.stdout + r.stderr
+
+
+@needs_bash
+def test_terminate_finds_the_instance_of_a_lost_launch_by_its_token(rig):
+    run, state, _ = rig
+    run("launch", STUB_TOKEN_FAIL=2, **LOST)
+    r, log = run("terminate", STUB_TOKEN_ID="i-0123456789abcdef0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (state / "id").read_text().strip() == "i-0123456789abcdef0" and (state / "terminated").exists()
+    assert "terminate-instances" in log
+
+
+@needs_bash
+def test_terminate_that_finds_no_instance_makes_no_call(rig):
+    run, state, _ = rig
+    run("launch", STUB_TOKEN_FAIL=2, **LOST)
+    r, log = run("terminate")
+    assert r.returncode != 0 and "no terminate call was made" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert "terminate-instances" not in log and (state / "token").exists() and not (state / "terminated").exists()
+
+
+@needs_bash
+@pytest.mark.parametrize("step", ["terminate", "verify", "clear"])
+def test_an_unanswered_lookup_later_removes_nothing(rig, step):
+    run, state, _ = rig
+    run("launch", STUB_TOKEN_FAIL=2, **LOST)
+    r, log = run(step, STUB_TOKEN_FAIL=99)
+    out = r.stdout + r.stderr
+    assert r.returncode == 3 and "not answered" in out, out
+    assert (state / "token").exists() and "terminate-instances" not in log
+
+
+@needs_bash
+def test_verify_and_clear_of_a_lost_launch_that_started_an_instance(rig):
+    run, state, _ = rig
+    run("launch", STUB_TOKEN_FAIL=2, **LOST)
+    r, _ = run("clear", STUB_TOKEN_ID="i-0123456789abcdef0")
+    assert r.returncode != 0 and "carries this launch's token" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert (state / "id").exists() and (state / "token").exists()
+    r, _ = run("verify", STUB_RUNNING="1")
+    assert r.returncode != 0 and "NOT verified" in r.stdout + r.stderr
+
+
+@needs_bash
+def test_verify_and_clear_of_a_lost_launch_that_started_nothing(rig):
+    run, state, _ = rig
+    run("launch", STUB_TOKEN_FAIL=2, **LOST)
+    r, _ = run("verify")
+    assert r.returncode == 0 and "none carries the token" in r.stdout, r.stdout + r.stderr
+    r, _ = run("clear")
+    assert r.returncode == 0 and not (state / "token").exists(), r.stdout + r.stderr
+
+
+@needs_bash
+def test_clear_without_a_recorded_volume_wants_the_instance_gone_and_no_volume_left(rig):
+    """An abort at the block-device read-back records no volume, so delete-on-termination was never read as true."""
+    run, state, stub = rig
+    r, _ = run("launch", STUB_MAPPINGS="x 2 y True vol-0abcdef1234567890")
+    assert r.returncode != 0 and (state / "terminated").exists() and not (state / "vol").exists()
+    r, _ = run("clear")                                                   # the stub's instance is still shutting-down
+    assert r.returncode != 0 and "not read as terminated" in r.stdout + r.stderr, r.stdout + r.stderr
+    (stub / "state").write_text("terminated\n")
+    r, _ = run("clear", STUB_AVAIL="1")
+    assert r.returncode != 0 and "1 volume(s) stand available" in r.stdout + r.stderr and (state / "id").exists()
+    r, _ = run("clear")
+    assert r.returncode == 0 and not (state / "id").exists(), r.stdout + r.stderr
+
+
 @needs_bash
 def test_launch_refuses_an_unclean_session_and_a_live_region(rig):
     run, state, _ = rig
@@ -349,6 +444,59 @@ def test_launch_refuses_an_unclean_session_and_a_live_region(rig):
     (state / "type").unlink()
     r, log = run("launch", STUB_RUNNING=1)
     assert r.returncode != 0 and "run-instances" not in log
+
+
+def _perm(proto="tcp", low=22, high=22, v4=(), v6=(), prefix=(), group=()):
+    p = {"IpProtocol": proto, "IpRanges": [{"CidrIp": c} for c in v4], "Ipv6Ranges": [{"CidrIpv6": c} for c in v6],
+         "PrefixListIds": [{"PrefixListId": c} for c in prefix], "UserIdGroupPairs": [{"GroupId": c} for c in group]}
+    return p if proto == "-1" else dict(p, FromPort=low, ToPort=high)
+
+
+_ONE = ("203.0.113.7/32",)
+_SG_REFUSED = {
+    "world-on-22": [[_perm(v4=("0.0.0.0/0",))]],
+    "world-beside-the-one": [[_perm(v4=_ONE), _perm(low=2222, high=2222, v4=("0.0.0.0/0",))]],
+    "world-in-the-same-rule": [[_perm(v4=_ONE + ("0.0.0.0/0",))]],
+    "world-v6-in-the-same-rule": [[_perm(v4=_ONE, v6=("::/0",))]],
+    "two-addresses": [[_perm(v4=_ONE + ("203.0.113.8/32",))]],
+    "a-second-port": [[_perm(v4=_ONE), _perm(low=7100, high=7100, v4=_ONE)]],
+    "a-wide-range-of-addresses": [[_perm(v4=("203.0.113.0/24",))]],
+    "a-range-of-ports": [[_perm(low=22, high=7199, v4=_ONE)]],
+    "another-port": [[_perm(low=2222, high=2222, v4=_ONE)]],
+    "udp": [[_perm("udp", v4=_ONE)]],
+    "every-protocol": [[_perm("-1", v4=_ONE)]],
+    "the-group-itself": [[_perm(v4=_ONE, group=("sg-0123456789abcdef0",))]],
+    "a-prefix-list": [[_perm(v4=_ONE, prefix=("pl-0123456789abcdef0",))]],
+    "no-rule": [[]],
+    "no-group": [],
+    "two-groups": [[_perm(v4=_ONE)], [_perm(v4=_ONE)]],
+}
+
+
+@needs_bash
+@pytest.mark.parametrize("case", sorted(_SG_REFUSED) + ["no-json", "read-denied"])
+def test_launch_refuses_a_security_group_that_admits_more_or_less_than_one_address_on_22(rig, case):
+    """The refusal comes before run-instances, names no address, and leaves a clean state."""
+    run, state, stub = rig
+    if case == "no-json":
+        (stub / "sg.json").write_text("not json", encoding="ascii")
+    elif case != "read-denied":
+        (stub / "sg.json").write_text(json.dumps({"SecurityGroups": [{"IpPermissions": p} for p in _SG_REFUSED[case]]}), encoding="ascii")
+    r, log = run("launch", STUB_SG_FAIL=1 if case == "read-denied" else 0)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "METAL_SG_NAME" in out and "not launching" in out, out
+    assert "describe-security-groups" in log and "run-instances" not in log, log
+    assert "203.0.113" not in out and "lab-sg" not in out and "Traceback" not in out, out
+    assert sorted(os.listdir(str(state))) == [], os.listdir(str(state))
+
+
+@needs_bash
+def test_launch_takes_a_group_of_one_tcp_22_rule_from_one_address(rig):
+    run, _, _ = rig
+    r, log = run("launch")
+    calls = [ln.split()[1] for ln in log.splitlines()]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls.index("describe-security-groups") < calls.index("run-instances") and "Values=lab-sg" in log
 
 
 @needs_bash
@@ -876,13 +1024,79 @@ def test_capture_refuses_nothing_and_a_used_output(tmp_path):
     ("id 11112222-3333-4444-5555-666677778888", False),
     ("account 111122223333 here", False),
     ("ami-0d9429f78b33241cd is fine", True),
-    ("ami-02153ae97d7504246 is fine", True),     # a held record names the image launched until 2026-10-08
+    ("ami-02153ae97d7504246 is fine", True),     # another image of the same form
 ])
 def test_leakscan_text(tmp_path, text, ok):
     _write(tmp_path / "d" / "x.log", text)
     r = subprocess.run([PY, LEAKSCAN, str(tmp_path / "d")], capture_output=True, text=True)
     assert (r.returncode == 0) is ok, r.stdout
     assert text.split()[-1] not in r.stdout or ok, "the leaked value itself must not be printed"
+
+
+def _scan_one(tmp_path, name, data):
+    path = tmp_path / "d" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return subprocess.run([PY, LEAKSCAN, str(tmp_path / "d")], capture_output=True, text=True)
+
+
+ARN_LINE = b"arn:aws:iot:eu-central-1:123456789012:thing/demo\n"
+
+
+@pytest.mark.parametrize("name,data,shape", [
+    ("a.txt", b"connection from 203.0.113.7.\n", "ipv4"),
+    ("a.txt", b"seen 203.0.113.7.log\n", "ipv4"),
+    ("a.txt", b"bucket demo-123456789012-eu-central-1\n", "12-digit number"),
+    ("a.json", b'{"Bucket": "demo-123456789012-eu-central-1"}', "12-digit number"),
+    ("a.txt", b"bucket demo-123456789012\n", "12-digit number"),
+    ("a.txt", b"role_123456789012 x\n", "12-digit number"),
+    ("a.txt", b"x.123456789012 y\n", "12-digit number"),
+    ("a.txt", b"x 123456789012-demo y\n", "12-digit number"),
+    ("a.txt", b"account 1234-5678-9012\n", "12-digit number"),
+    ("a.json", b'{"k": "1234-5678-9012"}', "12-digit number"),
+    ("a.txt", b"Physical Address: 02-00-5E-10-00-01\n", "mac"),
+    ("a.txt", b"mac-02-00-5e-10-00-01\n", "mac"),
+    ("a.txt", b"x 0200.5e10.0001 y\n", "mac"),
+    ("console i-0123456789abcdef0.txt", b"nothing\n", "in a name: aws resource id"),
+    ("i-0123456789abcdef0/a.txt", b"nothing\n", "in a name: aws resource id"),
+    ("a.txt", b"\xff\xfe" + ARN_LINE.decode("ascii").encode("utf-16-le"), "not readable as text"),
+    ("a.txt", ARN_LINE.decode("ascii").encode("utf-16-le"), "not readable as text"),
+    ("a.log", b"x \xc3 y\n", "not readable as text"),
+    ("a.json", b'{"k": "\xff"}', "not readable as text"),
+    ("dmesg.gz", gzip.compress(ARN_LINE), "arn"),
+    ("noname", gzip.compress(ARN_LINE), "arn"),
+    ("a.json.gz", gzip.compress(b"not json"), "unparseable json"),
+    ("cut.gz", gzip.compress(ARN_LINE * 40)[:30], "not readable as text"),
+    ("a.gz", gzip.compress(gzip.compress(ARN_LINE)), "not readable as text"),
+    ("a.bin", b"\x7fELF\x02\x01\x01\0\0\0", "not readable as text"),
+], ids=(
+    "period sentence_dot name_before_region json_before_region glued_after glued_under glued_dot glued_before "
+    "console_form json_console mac_windows mac_in_name mac_dotted name_of_file name_of_folder utf16_marked "
+    "utf16_bare bad_utf8 bad_json_bytes gzip_log gzip_noname gzip_json gzip_cut gzip_twice binary "
+).split())
+def test_leakscan_finds_each_form_and_never_passes_what_it_cannot_read(tmp_path, name, data, shape):
+    """Each form is found, and a file that cannot be read never passes."""
+    r = _scan_one(tmp_path, name, data)
+    assert r.returncode == 1 and ": %s (" % shape in r.stdout, r.stdout + r.stderr
+    assert ("take it out of the directory" in r.stdout) is (shape == "not readable as text"), r.stdout
+    for value in ("123456789012", "i-0123456789abcdef0", "203.0.113.7", "1234-5678-9012", "02-00-5E-10-00-01"):
+        assert value not in r.stdout, "a name or a value that was found is printed"
+
+
+@pytest.mark.parametrize("name,data", [
+    ("run-202612240930.log", b"stamp run-202612240930 and T_202612240930-x.log\n"),
+    ("a.txt", b"delta=-123456789012 v1.2.3.4.5 x 0.123456789012 0x0200.5e10.0001.0002\n"),
+    ("a.txt", b"guest 52-54-00-11-11-11 at 127.0.0.1. and 192.168.100.2.\n"),
+    ("a.json", b'{"anchor": "123456789012", "file": "a-123456789012"}'),
+    ("a.log.gz", gzip.compress(b"nothing here\n")),
+    ("nodes.txt", b"/transform_listener_impl_123456789012 and 'shardId-000000000000'\n"),
+    ("info.txt", b"GID: 01.02.03.04.ab.00 as \xc2\xa712.10.16.2. says\n"),
+], ids=(
+    "stamp counters kept_addresses json_anchor gzip_clean record_counters gid_and_section "
+).split())
+def test_leakscan_passes_stamps_counters_and_the_kept_addresses(tmp_path, name, data):
+    r = _scan_one(tmp_path, name, data)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_leakscan_json_scans_strings_not_numbers_and_takes_literals(tmp_path):
@@ -1240,6 +1454,90 @@ def test_terminate_wants_a_fetch_once_something_was_uploaded(rig, markers, env, 
         assert "terminate-instances" not in log and not (state / "terminated").exists(), log
 
 
+@needs_bash
+@pytest.mark.parametrize("step,refused", [
+    ("bad fetch", True),        # the later fetch failed: the first one's mark must not stand for it
+    ("run capture", True),      # a phase made data and nothing was fetched after it
+    ("run ladder", True),       # a phase ran, and neither a capture nor a fetch after it
+    ("run stop", False),        # stop only ends QEMU: what was fetched is still all there is
+])
+def test_terminate_does_not_pass_on_an_older_fetch(rig, tmp_path, step, refused):
+    run, state, stub = rig
+    _armed(state)
+    (state / "uploaded").touch()
+    out = tmp_path / "fetched"
+    _pub(stub, {"ladder/run.log": "done"})
+    r, _ = run("fetch", METAL_FETCH_DIR=out, PYTHON=PY)
+    assert r.returncode == 0 and (state / "fetched-ok").exists(), r.stdout + r.stderr
+    if step == "bad fetch":
+        _write(stub / "pub.sha256", "0" * 64 + "  ladder/run.log")
+        r, _ = run("fetch", METAL_FETCH_DIR=out, PYTHON=PY)
+        assert r.returncode != 0, r.stdout + r.stderr
+    else:
+        r, _ = run(*step.split())
+        assert r.returncode == 0, r.stdout + r.stderr
+    r, log = run("terminate")
+    said = r.stdout + r.stderr
+    if refused:
+        why = "no capture has passed" if step == "run ladder" else "nothing was fetched"
+        assert r.returncode != 0 and why in said and "terminate-instances" not in log, said
+        r, log = run("terminate", METAL_DISCARD="1")
+        assert r.returncode == 0 and "terminate-instances" in log, r.stdout + r.stderr
+    else:
+        assert r.returncode == 0 and "terminate-instances" in log, said
+
+
+@needs_bash
+@pytest.mark.parametrize("capture", ["none", "refused"])
+def test_terminate_does_not_pass_on_an_older_capture_fetched_again(rig, tmp_path, capture):
+    """The instance keeps its last pub.tgz. Phase B runs after A was captured and fetched; a second fetch brings A
+    again and passes, so terminate must look at the capture too: none since B, or one the instance refused."""
+    run, state, stub = rig
+    _armed(state)
+    (state / "uploaded").touch()
+    out = tmp_path / "fetched"
+    _pub(stub, {"ladder/run.log": "phase A"})
+
+    def step(*args, **env):
+        r, _ = run(*args, METAL_FETCH_DIR=out, PYTHON=PY, **env)
+        return r
+
+    for args in (("run", "ladder"), ("run", "capture"), ("fetch",)):
+        assert step(*args).returncode == 0, args
+    assert not (state / "uncaptured").exists()
+    assert step("run", "stamp").returncode == 0                      # phase B
+    if capture == "refused":
+        ssh = (stub / "ssh").read_text(encoding="utf-8")
+        _write(stub / "ssh", ssh.replace('case "$*" in', 'case "$*" in *remote-ladder.sh*capture*) exit 1 ;; esac\ncase "$*" in', 1),
+               newline=False)
+        assert step("run", "capture").returncode != 0
+        _write(stub / "ssh", ssh, newline=False)
+    assert step("fetch").returncode == 0 and (state / "fetched-ok").exists()       # phase A's pub.tgz, once more
+    r, log = run("terminate")
+    said = r.stdout + r.stderr
+    assert r.returncode != 0 and "no capture has passed" in said and "METAL_DISCARD=1" in said, said
+    assert "self-termination is armed" in said and "terminate-instances" not in log and not (state / "terminated").exists(), said
+    assert step("run", "stop").returncode == 0 and (state / "uncaptured").exists(), "stop clears nothing"
+    assert step("run", "capture").returncode == 0 and not (state / "uncaptured").exists()
+    assert run("terminate")[0].returncode != 0, "captured, and not fetched yet"
+    assert step("fetch").returncode == 0
+    r, log = run("terminate")
+    assert r.returncode == 0 and "terminate-instances" in log, r.stdout + r.stderr
+
+
+@needs_bash
+def test_metal_discard_terminates_an_uncaptured_session(rig):
+    run, state, _ = rig
+    _armed(state)
+    (state / "uploaded").touch()
+    (state / "fetched-ok").touch()
+    (state / "uncaptured").touch()
+    r, log = run("terminate")
+    assert r.returncode != 0 and "terminate-instances" not in log, r.stdout + r.stderr
+    r, log = run("terminate", METAL_DISCARD="1")
+    assert r.returncode == 0 and "terminate-instances" in log, r.stdout + r.stderr
+
+
 def test_capture_redacts_many_text_files_side_by_side(tmp_path):
     """capture.py now runs one redactor per text file in parallel: every file must still come
     through redacted, whole and in its own place."""
@@ -1358,7 +1656,7 @@ def test_upload_sends_the_files_to_a1_in_and_records_each_hash(rig, tmp_path, na
     run, state, stub = rig
     _armed(state)
     d = _upload_dir(tmp_path)
-    _tar_with_commit(d / "repo.tar", "e" * 40)     # WP3fix, NIT 9: bundle.json names the tarball's commit
+    _tar_with_commit(d / "repo.tar", "e" * 40)     # bundle.json names the tarball's commit
     (tmp_path / "files").mkdir()
     content = {n: ("content of " + n).encode() for n in names}
     if "bundle.json" in content:
@@ -1908,7 +2206,7 @@ echo "stub $(basename "$0") ends"
 exit "${STUB_RC:-0}"
 '''
 # A stub vss harness holding the deadline contract: one check point, then one unit under its cap, called in the form
-# lib-vss-deadline.sh's header gives (WP3fix, NIT 11: bare, a fired cap would end it under set -e).
+# lib-vss-deadline.sh's header gives (bare, a fired cap would end it under set -e).
 _STUB_DEADLINE = r'''#!/usr/bin/env bash
 set -euo pipefail
 . "$(dirname "$0")/lib-vss-deadline.sh"
@@ -1992,6 +2290,20 @@ def _wait_for(path, seconds=30):
     while time.time() < end:
         if os.path.exists(str(path)):
             return True
+        time.sleep(0.05)
+    return False
+
+
+def _wait_for_text(path, tail, seconds=30):
+    """True once the file at PATH ends with TAIL: a writer that marks itself done before its last line is at rest then."""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            with open(str(path), "rb") as f:
+                if f.read().endswith(tail.encode()):
+                    return True
+        except OSError:
+            pass
         time.sleep(0.05)
     return False
 
@@ -2283,6 +2595,9 @@ def test_a_carla_suite_meets_every_refusal_a_v2_suite_meets_before_anything_is_m
         w, stub = _vss_w(root)
         r = _vss_phase(w, stub, "harness", _SETUP, **ends)
         assert r.returncode == 0 and _wait_for(w / "rec" / "vss-setup" / "done"), r.stdout + r.stderr
+        # `_detached` touches `done` and only then writes its last line into detach.log: W is at rest, and may be
+        # compared, once that line is there (on a loaded host it came after the snapshot and read as a change).
+        assert _wait_for_text(w / "rec" / "vss-setup" / "detach.log", "_detached: done\n"), "the detached setup did not end its log"
         _put_in_a_refusal_state(w, state)
         return w, stub
 
@@ -3363,9 +3678,9 @@ def test_the_capture_phase_takes_a_done_vss_stem_only_with_a_terminal_status_lin
 
 
 # --------------------------------------------------------------------------
-# Plan Phase 3 WP3fix: session-safety regression cases. Documentation values only.
+# Session-safety regression cases. Documentation values only.
 
-# Findings 1-4: capture.py on a vss stem that did not end whole, and on a file it cannot read
+# capture.py on a vss stem that did not end whole, and on a file it cannot read
 
 @needs_bash
 @pytest.mark.parametrize("stem,rel", [
@@ -3373,7 +3688,7 @@ def test_the_capture_phase_takes_a_done_vss_stem_only_with_a_terminal_status_lin
     ("vss-setup", "vss-setup/raw/setup.json"),          # E1b: the TIMEOUT stem's own result file
 ], ids=["E1-attribution", "E1b-setup-json"])
 def test_capture_leaves_out_a_json_file_a_timeout_stem_cut_short(tmp_path, stem, rel):
-    """Finding 1. A TIMEOUT by step-timeout is a cap's TERM landing anywhere, inside a JSON write too: such a file is
+    """A TIMEOUT by step-timeout is a cap's TERM landing anywhere, inside a JSON write too: such a file is
     left out and named, as a FAILED stem's is, not a refusal that loses the session's record."""
     rec = _small_vss(tmp_path, {"vss-setup": {}, "vss-suite": {}})
     _write(rec / stem / "status", "status=TIMEOUT at=run-07 reason=step-timeout")
@@ -3389,7 +3704,7 @@ def test_capture_leaves_out_a_json_file_a_timeout_stem_cut_short(tmp_path, stem,
 
 @needs_bash
 def test_capture_takes_a_timeout_stem_without_its_result_file_and_notes_it(tmp_path):
-    """Finding 2 (E2). A TIMEOUT stem stopped before its end, as a FAILED one did: without its result file it is still
+    """A TIMEOUT stem stopped before its end, as a FAILED one did: without its result file it is still
     evidence, packed with the missing file noted. A DONE stem still needs its result file (an earlier test)."""
     rec = _small_vss(tmp_path, {"vss-setup": dict(status=["status=TIMEOUT at=step-1 reason=deadline"], result=False)})
     r = _vss_capture(rec, tmp_path / "pub")
@@ -3420,7 +3735,7 @@ _TORN = _JL.encode() + '{"event":"start","name":"Stra\u00dfe'.encode()[:-2]   # 
         "done-not-utf8"])
 def test_capture_leaves_out_a_jsonl_file_of_a_partial_stem_that_does_not_parse_and_drops_a_torn_last_line(
         tmp_path, suite, incomplete, body, outcome):
-    """Finding 3 (E3a, E3b). In a stem that did not end whole (FAILED, TIMEOUT, INCOMPLETE, NO STATUS) a JSONL file
+    """In a stem that did not end whole (FAILED, TIMEOUT, INCOMPLETE, NO STATUS) a JSONL file
     with a line that does not parse or decode is left out and named, as such a stem's JSON file is; and a last line
     cut inside a multi-byte character is a torn last line, dropped, whatever the stem. A DONE stem's bad line still
     refuses the capture."""
@@ -3454,7 +3769,7 @@ def test_capture_leaves_out_a_jsonl_file_of_a_partial_stem_that_does_not_parse_a
     ("dangling", _REPLAY + "/vss-claim-bridge.log", ""),
 ], ids=["E7-dangling-text", "E7b-mode000-text", "dangling-json", "dangling-jsonl", "dangling-bridge-log"])
 def test_capture_names_a_file_it_cannot_read_and_goes_on(tmp_path, how, rel, incomplete):
-    """Finding 4 (E7, E7b). A file the walk listed and the read cannot open (removed meanwhile by a harness still
+    """A file the walk listed and the read cannot open (removed meanwhile by a harness still
     running, or unreadable) is left out and named in capture.log; the capture goes on, where it ended in a traceback."""
     stems = {"vss-setup": _RUNNING if incomplete else {}, "vss-suite": {}}
     rec = _small_vss(tmp_path, stems)
@@ -3477,7 +3792,7 @@ def test_capture_names_a_file_it_cannot_read_and_goes_on(tmp_path, how, rel, inc
     assert not (tmp_path / "pub" / rel).exists() and (tmp_path / "pub.sha256").exists()
 
 
-# Findings 5-8 and NIT 10: the harness phase's checks before it starts a vss harness
+# The harness phase's checks before it starts a vss harness
 
 def _setup_done(w):
     """vss-setup as the detached runner leaves a run that ended DONE."""
@@ -3488,7 +3803,7 @@ def _setup_done(w):
 @pytest.mark.parametrize("words", [_SETUP, _SUITE])
 @pytest.mark.parametrize("a6", ["bell", "ladder"])
 def test_a_vss_harness_is_refused_while_rec_holds_an_a6_record(tmp_path, words, a6):
-    """Finding 5 (E4). capture.py publishes a vss record by its whitelist, so an A6 harness's record beside a vss stem
+    """capture.py publishes a vss record by its whitelist, so an A6 harness's record beside a vss stem
     would be left out and lost with the instance: the phase refuses a vss harness while rec holds one."""
     w, stub = _vss_w(tmp_path)
     if words == _SUITE:
@@ -3521,7 +3836,7 @@ def test_setups_own_empty_ladder_directory_is_not_an_a6_record(tmp_path):
     dict(lines=["status=DONE", "status=FAILED rc=0"], done=True),   # the runner's FAILED line comes last
 ], ids=["E5b-no-setup", "E5-running", "done-line-no-done", "timeout-30min-rule", "failed", "done-then-failed"])
 def test_the_suite_needs_a_finished_setup_whose_last_status_line_is_done(tmp_path, setup):
-    """Finding 6 (E5, E5b). A suite started before setup finished (a premature step 8) spent the session's one suite
+    """A suite started before setup finished (a premature step 8) spent the session's one suite
     run on a preflight failure: the phase now refuses it before the marker and the stem directory."""
     w, stub = _vss_w(tmp_path)
     if setup is not None:
@@ -3536,7 +3851,7 @@ def test_the_suite_needs_a_finished_setup_whose_last_status_line_is_done(tmp_pat
 @needs_bash
 @needs_proc_interrupts
 def test_the_phase_fails_and_frees_its_stem_when_the_detached_runner_does_not_start(tmp_path):
-    """Finding 7 (E8). `started` was printed with no proof that the runner ran: wait-run then waited to its give-up
+    """`started` was printed with no proof that the runner ran: wait-run then waited to its give-up
     point, and the phase could not run again. The runner's run.log is now the proof; without it the phase shows
     detach.log, removes the stem directory it made and fails, and a second attempt can start."""
     w, stub = _vss_w(tmp_path)
@@ -3555,7 +3870,7 @@ def test_the_phase_fails_and_frees_its_stem_when_the_detached_runner_does_not_st
 
 @needs_bash
 def test_upload_refuses_a_second_upload_in_one_session(rig, tmp_path):
-    """Finding 8 (E6), the driver's half. setup verifies one upload and refuses to run again, so a second upload
+    """The driver's half. setup verifies one upload and refuses to run again, so a second upload
     would leave the first tarball's repo beside the second's inputs: upload refuses once this session uploaded."""
     run, state, stub = rig
     _armed(state)
@@ -3569,7 +3884,7 @@ def test_upload_refuses_a_second_upload_in_one_session(rig, tmp_path):
 @needs_bash
 @pytest.mark.parametrize("words", [_SETUP, _SUITE])
 def test_a_vss_harness_refuses_inputs_that_are_not_what_setup_verified(tmp_path, words):
-    """Finding 8 (E6), the instance's half: W/inputs.env must still be the copy setup verified and kept in
+    """The instance's half: W/inputs.env must still be the copy setup verified and kept in
     rec/tooling/inputs.env."""
     w, stub = _vss_w(tmp_path)
     if words == _SUITE:
@@ -3595,7 +3910,7 @@ def test_a_vss_harness_starts_when_inputs_env_is_what_setup_verified(tmp_path):
 @needs_bash
 @pytest.mark.parametrize("words", [_SETUP, _SUITE])
 def test_a_vss_harness_boots_only_the_sessions_metal_ifs(tmp_path, words):
-    """NIT 10 (E13). IMAGE= of a vss harness is the session's METAL_IFS: another uploaded image would pass the phase
+    """IMAGE= of a vss harness is the session's METAL_IFS: another uploaded image would pass the phase
     and fail the harness's own check later, spending its one run."""
     w, stub = _vss_w(tmp_path)
     r = _vss_phase(w, stub, "harness", words.replace("IMAGE=ifs-vss.bin", "IMAGE=ifs-bell.bin"))
@@ -3604,7 +3919,7 @@ def test_a_vss_harness_boots_only_the_sessions_metal_ifs(tmp_path, words):
     assert not (w / "vss-session").exists() and not (stub / "setsid.log").exists()
 
 
-# NIT 9: the bundle's commit is the tarball's
+# The bundle's commit is the tarball's
 
 def _tar_with_commit(path, commit):
     """A tarball as `git archive <commit>` writes one: the commit in a pax global header (git get-tar-commit-id)."""
@@ -3625,7 +3940,7 @@ def _tar_with_commit(path, commit):
     ("e" * 40, "not JSON", False),
 ])
 def test_upload_refuses_a_bundle_built_from_another_commit_than_the_tarball(rig, tmp_path, tar_commit, bundle, ok):
-    """NIT 9 (E10). WP4's preflight would catch the mismatch only on the instance, after a launch."""
+    """The setup harness's preflight would catch the mismatch only on the instance, after a launch."""
     run, state, stub = rig
     _armed(state)
     d = _upload_dir(tmp_path)
@@ -3640,12 +3955,12 @@ def test_upload_refuses_a_bundle_built_from_another_commit_than_the_tarball(rig,
         assert not (stub / "scp.log").exists() and not (stub / "ssh.log").exists(), "refused before anything was sent"
 
 
-# NIT 11: the call form of vss_capped under set -e
+# The call form of vss_capped under set -e
 
 @needs_bash
 @needs_proc_interrupts
 def test_a_cap_that_fires_in_the_documented_call_form_ends_in_a_timeout_line_not_a_failed_run(tmp_path):
-    """NIT 11. vss_capped returns the cap's 124 or 137: called bare under set -e it ends the harness before any status
+    """vss_capped returns the cap's 124 or 137: called bare under set -e it ends the harness before any status
     line, and the runner writes FAILED with no clean stop. In the call form the library's header gives, the stub
     harness writes status=TIMEOUT ... reason=step-timeout and exits 0. A real cap fires at its end, stop_at + 10 minutes,
     and vss_cap_fired reads 124 as the cap's only from then on: the stub cap moves the clock (`date +%s`) there."""
@@ -3666,7 +3981,7 @@ def test_a_cap_that_fires_in_the_documented_call_form_ends_in_a_timeout_line_not
 # plan Phase 3 WP6 item 2: the capture rehearsal's findings,
 # each a test that failed on the tree the rehearsal ran. Documentation values only.
 
-# Finding 1 (BLOCKER): the redactor's boundary after a kept match. A reply frame as the bridge writes it
+# The redactor's boundary after a kept match. A reply frame as the bridge writes it
 # (replies.jsonl's "frame": 64 bytes as 128 hex characters, zero-padded), with synthetic values in its layout. Its
 # trailing digit run is 84 characters long, seven times twelve, as in most of the PC's replay frames.
 _FRAME = "0700000000000000" "4a1b2c3d" "af000000" "1f0168ea684d" + "0" * 36 + "04" + "0" * 46
@@ -3704,7 +4019,7 @@ def _redacted(text, awk):
 ], ids=["24-digits", "24-digits-comma", "36-digits-eol", "frame-in-json", "frame-run-24", "frame-run-36", "25-digits",
         "id-in-words", "id-then-period", "two-ids", "run-then-id", "two-instance-ids"])
 def test_the_redactor_keeps_a_digit_run_whose_length_is_a_multiple_of_12_and_still_masks_an_id(awk, line, want):
-    """Finding 1. mask() read the character before a match as "" whenever the match began at the head of what was
+    """mask() read the character before a match as "" whenever the match began at the head of what was
     left, so after a kept 12-digit match the next 12 digits of the same run were masked when the run then ended:
     x and 24 zeros came back as x, 12 zeros and <account>. Both directions, under every awk here."""
     assert _redacted(line + "\n", awk) == (line if want is None else want) + "\n"
@@ -3713,7 +4028,7 @@ def test_the_redactor_keeps_a_digit_run_whose_length_is_a_multiple_of_12_and_sti
 @needs_bash
 @pytest.mark.parametrize("awk", _AWKS)
 def test_capture_publishes_the_guests_reply_frames_as_the_guest_sent_them(tmp_path, awk):
-    """Finding 1. In the rehearsal frames in every replies.jsonl lost their last 12 zeros to <account>, and nothing
+    """In the rehearsal frames in every replies.jsonl lost their last 12 zeros to <account>, and nothing
     said so. Lines in the bridge's own format, with frames whose trailing digit runs are 12, 24, 36 and 84 long, come
     through byte for byte, and no substitution is named for the file."""
     rel = _REPLAY + "/bridge/replies.jsonl"
@@ -3727,11 +4042,11 @@ def test_capture_publishes_the_guests_reply_frames_as_the_guest_sent_them(tmp_pa
     assert "string substitutions in %s" % rel not in r.stdout, r.stdout
 
 
-# Finding 2 (SHOULD): the substitutions made in JSON strings, named per file in capture.log
+# The substitutions made in JSON strings, named per file in capture.log
 
 @needs_bash
 def test_capture_names_every_substitution_it_makes_in_json_strings_per_file(tmp_path):
-    """Finding 2. The per-file count covered text files only, so the frames' <account> went unreported. Every
+    """The per-file count covered text files only, so the frames' <account> went unreported. Every
     substitution the redactor or the IPv6 mask makes in a string of a JSON or JSONL file, or of the bridge log's JSON,
     is named per file and by kind, and totalled, in the printed report and in the published capture.log."""
     rec, pub = _vss_record(tmp_path), tmp_path / "pub"
@@ -3761,12 +4076,12 @@ def test_capture_says_when_it_made_no_substitution_in_json_strings(tmp_path):
         (tmp_path / "pub" / "capture.log").read_text(encoding="utf-8").splitlines()
 
 
-# Finding 3 (SHOULD): IPv6 in a vss record's text files
+# IPv6 in a vss record's text files
 
 @needs_bash
 @pytest.mark.parametrize("awk", _AWKS)
 def test_capture_masks_ipv6_in_a_vss_records_text_files_and_keeps_unspecified_loopback_and_the_guests(tmp_path, awk):
-    """Finding 3. The redactor masks IPv4 only and capture masked IPv6 only in JSON strings, so an instance address in
+    """The redactor masks IPv4 only and capture masked IPv6 only in JSON strings, so an instance address in
     run.log could reach the output and be refused by the fetch's leakscan.
     Text files, the bridge log's text lines included, now lose an IPv6 address by leakscan's own pattern and keep
     set, and each file's count is named."""
@@ -3815,11 +4130,11 @@ def test_a_vss_capture_publishes_its_tooling_byte_for_byte(tmp_path):
             assert (tmp_path / "pub" / "tooling" / os.path.basename(src)).read_bytes() == f.read(), src
 
 
-# NIT 4: a text file's missing final newline
+# A text file's missing final newline
 
 @needs_bash
 def test_capture_keeps_a_text_files_missing_final_newline(tmp_path):
-    """NIT 4. awk's print ended every text file in a newline, so an INCOMPLETE stem's run.log, cut inside a line, read
+    """awk's print ended every text file in a newline, so an INCOMPLETE stem's run.log, cut inside a line, read
     as whole in the publication. A missing final newline stays missing, and a present one stays."""
     rec = _small_vss(tmp_path, {"vss-setup": {}, "vss-suite": _RUNNING})
     _write(rec / "vss-suite" / "run.log", "step 3 of 9: run 12\nprepared /home/ubuntu/a1/rec/vss-suite/raw/runs/inj",
@@ -3832,11 +4147,11 @@ def test_capture_keeps_a_text_files_missing_final_newline(tmp_path):
     assert (tmp_path / "pub" / "vss-setup" / "run.log").read_bytes() == b"step 13 of 13: close\nfrom <ip>\n"
 
 
-# NIT 5: a FAILED stem's own last status line
+# A FAILED stem's own last status line
 
 @needs_bash
 def test_capture_quotes_a_failed_stems_own_last_status_line_beside_the_runners(tmp_path):
-    """NIT 5. The detached runner appends status=FAILED rc=N after the harness's own line, and capture.log quoted only
+    """The detached runner appends status=FAILED rc=N after the harness's own line, and capture.log quoted only
     the runner's: where the run failed was only in the published status file. A stem whose only line is the runner's
     reads as before."""
     rec = _small_vss(tmp_path, {"vss-setup": dict(status=["status=FAILED at=pulls", "status=FAILED rc=1"], after=False),
@@ -3850,7 +4165,7 @@ def test_capture_quotes_a_failed_stems_own_last_status_line_beside_the_runners(t
 
 
 # --------------------------------------------------------------------------
-# wp6-close: WP6 item 4 (the detach rehearsal in WSL, with a real setsid) and item 1's NIT 2. The doc test,
+# The detach rehearsal in WSL, with a real setsid, and red() on a sha256. The doc test,
 # the group kill and the two red() tests each failed on the tree the rehearsal ran; the two SigIgn tests pin what the
 # rehearsal found and what the headers now say about a unit under its cap.
 
@@ -3974,7 +4289,7 @@ def test_a_runner_that_did_not_start_is_ended_with_its_whole_process_group(tmp_p
                 pass
 
 
-# Item 1's NIT 2: red() and a sha256 that holds 12 digits in a row. upload prints inputs.txt through red(), and its
+# red() and a sha256 that holds 12 digits in a row. upload prints inputs.txt through red(), and its
 # 12-digit rule took any such run between a letter and a letter: the hash printed with a masked digit run.
 _SHA12_MID = "ab123456789012cd" + "ef" * 24      # 64 hex characters, exactly 12 digits in a row, inside
 _SHA12_HEAD = "123456789012" + "ab" * 26         # at the token's head
@@ -3994,7 +4309,7 @@ _RED_STRICTER = [("bucket-123456789012-us-east-1", "bucket-<account>-us-east-1")
 @needs_bash
 @pytest.mark.parametrize("line,want", [(k, k) for k in _RED_KEPT] + _RED_MASKED + _RED_STRICTER)
 def test_red_keeps_a_12_digit_run_inside_a_longer_token_and_masks_a_standalone_one(line, want):
-    """NIT 2. A sha256 holding 12 digits in a row printed as ab<account>cd...; a run beside a letter or digit is part
+    """A sha256 holding 12 digits in a row printed as ab<account>cd...; a run beside a letter or digit is part
     of a token and stays (want is the line itself), and a standalone run, one beside punctuation, - or _, is still
     masked."""
     r = _sourced("red", stdin=line + "\n")
@@ -4751,7 +5066,7 @@ def test_wait_on_a_session_already_proven_armed_says_so_and_terminates_nothing_w
 def test_the_readme_says_the_sessions_minutes_their_range_default_stop_point_and_cost_rule():
     with open(os.path.join(AWSDIR, "README.md"), encoding="utf-8") as f:
         text = " ".join(f.read().split())
-    head = "### The session's minutes (SDV Phase 7 WP6-T)"
+    head = "### The session's minutes"
     section = text[text.index(head):text.index("### A liveness session instead")]
     for words in ("**`METAL_SESSION_MIN`** is the session's minutes: 90 when unset or empty, otherwise a whole number from "
                   "60 to 180 in plain decimal digits (no sign, no leading zero, no space)",
@@ -4777,7 +5092,7 @@ def test_the_readme_says_a_rejected_run_instances_leaves_nothing_that_refuses_th
     to remove by hand."""
     with open(os.path.join(AWSDIR, "README.md"), encoding="utf-8") as f:
         text = " ".join(f.read().split())
-    head = "### The session's minutes (SDV Phase 7 WP6-T)"
+    head = "### The session's minutes"
     steps = text[text.index("## The session, step by step"):text.index(head)]
     para = steps[steps.index("`run-instances` itself rejects"):steps.index("The image and the disk are QNX-derived")]
     assert ("Those cost nothing: `launch` asks EC2 by its client token whether anything started anyway, and when nothing "
@@ -4879,8 +5194,8 @@ def _c7g_setup_done(w):
     (_AW_SETUP + " SHM=1", None, "is not one the harness phase reads"),
 ])
 def test_the_harness_phase_holds_the_aw_harnesses_to_their_words_before_making_anything(tmp_path, words, k, msg):
-    """The two need IMAGE=, the session's METAL_IFS; VSS_HOST=c7g-metal and no other (the owner,
-    2026-10-24); PLAN= the aw words for the suite alone; no K and no IMG_ word. Each refusal comes before the session
+    """The two need IMAGE=, the session's METAL_IFS; VSS_HOST=c7g-metal and no other;
+    PLAN= the aw words for the suite alone; no K and no IMG_ word. Each refusal comes before the session
     marker and the stem directory."""
     w, stub = _aw_w(tmp_path)
     _write(w / "repo" / "orin-native" / "gpu-concurrency" / "run-ota-drill.sh", _STUB_VSS, newline=False)
@@ -5393,7 +5708,7 @@ def test_the_readme_and_the_header_say_what_an_aw_session_is():
     after the vss sections, and remote-ladder.sh's header names the two."""
     with open(os.path.join(AWSDIR, "README.md"), encoding="utf-8") as f:
         text = f.read()
-    start = text.index("### An aw session (SDV plan Phase 8)")
+    start = text.index("### An aw session")
     assert text.index("### An OTA drill session") < start < text.index("## What bounds the cost")
     sec = re.sub(r"\s+", " ", text[start:text.index("## What bounds the cost")])
     for want in ("`METAL_TYPE` and `VSS_HOST` go together", "`VSS_HOST=c7g-metal`", "`METAL_IFS=ifs-ctl.bin`",

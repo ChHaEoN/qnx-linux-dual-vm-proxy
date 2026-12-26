@@ -306,7 +306,7 @@ step_sudo() {
 	fi
 	SUDO_OK=0
 	say "  sudo -n does not work for this login without a cached credential. This script never writes a sudoers file."
-	say "  The owner adds this one line, as root, to a file of his own under /etc/sudoers.d (visudo checks it):"
+	say "  Add this one line, as root, to a file under /etc/sudoers.d (visudo checks it):"
 	say "    $LOGIN ALL=(ALL) NOPASSWD:ALL"
 	differs "sudo" "sudo -k -n true fails (what sudo said is not shown); the sudoers line is the owner's to add"
 }
@@ -665,7 +665,7 @@ step_gdm() {
 		return
 	fi
 	if grep -Eiq '^[[:space:]]*(AutomaticLoginEnable|TimedLoginEnable)[[:space:]]*=[[:space:]]*(true|1)[[:space:]]*$' "$f" 2>/dev/null; then
-		item note "auto-login" "ON in gdm3/custom.conf; the owner's decision is no auto-login, and this script never changes it"
+		item note "auto-login" "ON in gdm3/custom.conf; the board is meant to have no auto-login, and this script never changes it"
 	else
 		item note "auto-login" "off: the board rests at the greeter; this script never changes it"
 	fi
@@ -687,14 +687,19 @@ step_haltpoll() {
 
 # ------------------------------------------------------------------ 9. the bridge
 
+# The bridge is br0 with tap-qnx as its port: the two interfaces alone carry nothing between them.
+bridge_up() {
+	[ -e "$SYSR/class/net/br0" ] && [ -e "$SYSR/class/net/tap-qnx" ] && [ -e "$SYSR/class/net/br0/brif/tap-qnx" ]
+}
+
 # Read before the first change: with --bridge and no bridge yet, the script apply would run has
 # to be there.
 step_bridge_script() {
 	[ "$WANT_BRIDGE" = 1 ] || return 0
-	if [ -e "$SYSR/class/net/br0" ] && [ -e "$SYSR/class/net/tap-qnx" ]; then return 0; fi
+	if bridge_up; then return 0; fi
 	[ ! -r "$BRIDGE_SCRIPT" ] || return 0
 	BRIDGE_STOPPED=1
-	differs "bridge" "br0 or tap-qnx is missing, and setup-bridge-orin.sh is not beside this script: --bridge has nothing to run"
+	differs "bridge" "br0 or tap-qnx is missing, or tap-qnx is not a port of br0, and setup-bridge-orin.sh is not beside this script: --bridge has nothing to run"
 }
 
 step_bridge() {
@@ -702,11 +707,12 @@ step_bridge() {
 	[ "$BRIDGE_STOPPED" = 0 ] || return 0
 	if [ -e "$SYSR/class/net/br0" ]; then br=present; fi
 	if [ -e "$SYSR/class/net/tap-qnx" ]; then tap=present; fi
+	if [ "$br" = present ] && [ "$tap" = present ] && ! bridge_up; then tap="present but not a port of br0"; fi
 	if [ "$WANT_BRIDGE" = 0 ]; then
 		item note "bridge" "br0 $br, tap-qnx $tap; it is not made at boot, and no unit is installed for it (--bridge makes it once)"
 		return
 	fi
-	if [ "$br" = present ] && [ "$tap" = present ]; then
+	if bridge_up; then
 		item ok "bridge" "br0 and tap-qnx exist"
 		return
 	fi
@@ -717,9 +723,7 @@ step_bridge() {
 	say "bridge: running setup-bridge-orin.sh once. Its output is not shown and not logged: it prints the tap's MAC."
 	sudo -n bash "$BRIDGE_SCRIPT" < /dev/null > /dev/null 2>&1; rc=$?
 	[ "$rc" = 0 ] || failed "setup-bridge-orin.sh exited $rc; its output was not kept, so run it by hand to read it"
-	if [ ! -e "$SYSR/class/net/br0" ] || [ ! -e "$SYSR/class/net/tap-qnx" ]; then
-		failed "setup-bridge-orin.sh returned 0 but br0 or tap-qnx is still missing"
-	fi
+	bridge_up || failed "setup-bridge-orin.sh returned 0 but br0 or tap-qnx is still missing, or tap-qnx is still not a port of br0"
 	item ok "bridge" "br0 and tap-qnx were made; they do not survive a reboot"
 }
 

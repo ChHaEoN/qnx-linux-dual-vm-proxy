@@ -28,6 +28,8 @@ read neither (their runs are the reference commits' call for call and file for f
 
 Does not demonstrate: anything about the instance -- Docker on jammy, the A72, the guest, the kernel's real log lines.
 
+"Phase 3", "WP4", "setup item 4" and "suite item 3" name phases, packages and items of the project's design notes.
+
 KVM here boots our startup-qemu-virt; this is not a QNX-supported
 configuration, and no timing claim attaches to the boot.
 """
@@ -1468,7 +1470,7 @@ def test_multi_line_output_never_becomes_a_multi_line_json_string(tmp_path):
         assert "\n" not in s, s
 
 
-# --- what a surviving verifier mutant or the plan sync left untested -------------------------------------------------
+# --- cases that the tests above leave open -------------------------------------------------
 
 def _fast(rig, harness, old, new):
     """A design value shrunk in the rig's copy of a harness (the original text must occur once)."""
@@ -1479,7 +1481,7 @@ def _fast(rig, harness, old, new):
 
 
 def test_a_databroker_that_runs_but_never_listens_fails_its_probe(tmp_path):
-    """Verifier mutant v02: a databroker that keeps running without printing its Listening line within LISTEN_BOUND_S
+    """A databroker that keeps running without printing its Listening line within LISTEN_BOUND_S
     (2 s in this copy of the harness) is stopped by the harness and fails its probe: never a silent pass."""
     rig = Rig(tmp_path)
     _fast(rig, "run-vss-setup.sh", "LISTEN_BOUND_S=60;", "LISTEN_BOUND_S=2;")
@@ -1494,7 +1496,7 @@ def test_a_databroker_that_runs_but_never_listens_fails_its_probe(tmp_path):
 
 @pytest.mark.parametrize("rc", [0, 2])
 def test_a_kernel_undefined_instruction_line_fails_a_probe_whose_exit_is_below_128(tmp_path, rc):
-    """Verifier mutant v03: a probe whose exit status would pass (0, or an unknown flag's 2) still fails when the kernel
+    """A probe whose exit status would pass (0, or an unknown flag's 2) still fails when the kernel
     logged an `undefined instruction` line since it began; its image's modes go into the skip list."""
     r = Rig(tmp_path).run(STUB_PROBE_RC_kuksa_csv_provider=rc, STUB_PROBE_KLINE_kuksa_csv_provider=1)
     assert r.rc == 0 and r.status == ["status=DONE"], r.why()
@@ -1514,7 +1516,7 @@ def test_a_kernel_undefined_instruction_line_fails_a_probe_whose_exit_is_below_1
     ("host-venv", 124, "exit 124: no exit within the probe's bound", ["broker", "can", "replay"]),
 ], ids=["docker-124", "docker-125", "docker-126", "docker-127", "venv-124"])
 def test_a_probe_that_exits_124_to_127_fails_by_the_stricter_rule(tmp_path, probe, rc, why, modes):
-    """Verifier mutant v16 (WP4's rule, stricter than "below 128 and never 132"): 124 is a probe's own bound
+    """The rule is stricter than "below 128 and never 132": 124 is a probe's own bound
     (timeout's, for the host venv) and 125-127 docker's own failure to run it; each fails the probe, its image's modes go
     into the skip list, and setup ends DONE."""
     cfg = {"STUB_VENV_PROBE_RC": rc} if probe == "host-venv" else {"STUB_PROBE_RC_" + probe.replace("-", "_"): rc}
@@ -1535,7 +1537,7 @@ def test_a_probe_that_exits_124_to_127_fails_by_the_stricter_rule(tmp_path, prob
     ("dbc-exists", ".dbc exists already"),
 ], ids=["no-recording", "two-dbcs", "dbc-hash", "gen-exists", "recording-exists", "dbc-exists"])
 def test_each_staging_refusal_ends_failed_at_stage(tmp_path, case, why):
-    """Verifier mutant v11: every check of step 10 is a real failure: a bundle with no recording, a DBC count
+    """Every check of step 10 is a real failure: a bundle with no recording, a DBC count
     other than one, a DBC whose bytes do not hash to its name, and a target that exists already (never staged over)."""
     rig = Rig(tmp_path)
     dbc = rig.vss_in / ("%s.dbc" % rig.dbc_sha)
@@ -1696,7 +1698,7 @@ def test_setups_log_rule_is_the_bundles_whatever_the_form_of_the_path(tmp_path):
 
 
 def test_a_smoke_whose_monitor_rejected_a_frame_fails(tmp_path):
-    """Verifier mutant v06: a smoke passes only with exit 0, a RESULT line, bad 0 and rej 0; a rej above 0 fails it."""
+    """A smoke passes only with exit 0, a RESULT line, bad 0 and rej 0; a rej above 0 fails it."""
     rig = Rig(tmp_path)
     r = rig.run(STUB_SMOKE_REJ=2)
     assert r.rc == 0 and r.status == ["status=DONE"], r.why()
@@ -2889,7 +2891,7 @@ def test_suite_under_v2_a_first_run_not_ready_lists_the_rest_of_the_plan_unboote
 
 
 def test_suite_a_can_run_that_left_no_result_json_did_not_finish(tmp_path):
-    """Verifier mutant y05: "can finished all six" needs each can run's result.json, not only its state: a can run whose
+    """The plan's "can finished all six" needs each can run's result.json, not only its state: a can run whose
     step 3 returned (exit 1) without one is recorded as ran with no result, and the all-modes compare is not run."""
     r = _suite_run(tmp_path, plan="v2", STUB_STEP3_NORESULT="^17-pause-both-can$")
     assert r.rc == 0 and r.status == ["status=DONE"], r.why()
@@ -2975,7 +2977,7 @@ def test_suite_json_is_written_whole_with_one_line_strings_and_whole_seconds_und
 
 
 def test_suite_json_is_written_before_the_status_line(v2):
-    """Verifier mutant y01: suite.json is in place before status=DONE. The stub python3 copies the status file when the
+    """suite.json is in place before status=DONE. The stub python3 copies the status file when the
     record tool starts: it held no line yet."""
     snap = v2.rig.stub / "state" / "status-at-record"
     assert snap.exists() and snap.read_text(encoding="utf-8") == "", "the status file when suite.json was written"
@@ -3133,9 +3135,11 @@ def test_the_headers_and_the_readme_list_every_failed_status_line_and_pips_cache
 # A1.METAL UNCHANGED. A1_GOLDEN holds the digest of the a1.metal runs these rigs make (the setup's `done`, the suite's
 # `v2`, and a suite's v1): every call a stub logged, every step-3 call (argv, environment, working directory), and every
 # file the harness wrote (OUT, run.log, the status file), with the rig's path, the login, the clock's times and the run
-# directories' dates normalized (_a1_digest). The two reference harnesses, two tools and deadline library ran in these
-# same rigs. Any change to a call or file of an a1.metal run changes the digest. Regenerate it only with the reference
-# versions in these rigs. One fact is left out of the digest, here and under ORIN UNCHANGED: setup.json's
+# directories' dates normalized (_a1_digest), and each image ID that images.json pins written as the ID that image had when
+# the digests were taken (GOLDEN_IMAGES), so a re-pin changes none and a call with another image does. The two
+# reference harnesses, two tools and deadline library ran in these same rigs. Any change to a call or
+# file of an a1.metal run changes the digest. Regenerate it only with the reference versions in these rigs.
+# One fact is left out of the digest, here and under ORIN UNCHANGED: setup.json's
 # facts.guest.profiles, the parsed `vss rules:` profile list SDV Phase 7 WP3b added to setup's rules facts,
 # which neither reference commit wrote (_without_profiles); its own tests hold it.
 #
@@ -3154,6 +3158,11 @@ A1_GOLDEN = {        # (sha256 of _a1_digest's text, its line count), the refere
     "setup": ("c768bba76c39748cb11af2f61703300ef63fbf31dcedb8fa775031443edce87d", 202),
     "suite-v1": ("22415e381dc6c348e80d2aa375c91869f55fdba27f7c152969a1444fa24d3617", 73),
     "suite-v2": ("a64c48e453378a5692c9a4e20968c85c05b4a21e328077c6a776db8a564d7f76", 610),
+}
+GOLDEN_IMAGES = {    # images.json's path to an image this harness calls by its ID: the ID pinned when the digests were taken
+    ("bridge",): "sha256:096e22735253892e2f2a1f12ad2bdfefc8813b25d0ddc13dc7e2081096494ec9",
+    ("local", "hard-brake-hazard"): "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
+    ("local", "kuksa-csv-provider-recorder"): "sha256:c369d1904c77970a4753e58dc1afb983486920678cb6914d9e7d5c24f03f33bf",
 }
 # ORIN UNCHANGED (2026-10-17, beside VSS_HOST=c7g-metal). ORIN_GOLDEN is A1_GOLDEN's kind for the Orin mode's runs in these
 # rigs (orin_done's setup, orin_v2's suite, an Orin v1), with the login of the mode's `id -nG <login>` normalized as well.
@@ -3261,13 +3270,27 @@ def _norm(t, base):
     return re.sub(r"(?<![0-9])20\d{6}-", "<DATE>-", t)
 
 
+def _golden_images(t):
+    """T with each pinned image ID as GOLDEN_IMAGES has it; an ID from there that is no longer the pin is marked, never passed."""
+    with open(os.path.join(REPO, "sdv", "stack", "images.json"), encoding="utf-8") as f:
+        doc = json.load(f)
+    now = {}
+    for path, then in GOLDEN_IMAGES.items():
+        entry = doc
+        for k in path:
+            entry = entry[k]
+        now[entry["arm64"]["id"]] = then
+    return re.sub(r"sha256:[0-9a-f]{64}",
+                  lambda m: now.get(m[0], "<NOT THE PIN>" if m[0] in GOLDEN_IMAGES.values() else m[0]), t)
+
+
 def _a1_digest(res, login=False):
     """An a1.metal run's normalized calls, step-3 calls and files (A1.METAL UNCHANGED above): (sha256, lines, text).
     LOGIN: the login in an `id -nG <login>` call normalized too (the Orin mode's call; ORIN UNCHANGED below)."""
     base = str(res.rig.base)
 
     def norm(t):
-        return _norm(t, base)
+        return _golden_images(_norm(t, base))
 
     lines = []
     for n, v, a in res.calls:

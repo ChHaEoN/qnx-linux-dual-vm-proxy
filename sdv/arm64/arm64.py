@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """arm64.py -- the SDV slice's arm64 images on the PC: build and pin them, scan them for code an ARMv8.0 core lacks, and
-smoke them under emulation as a Cortex-A72 (sdv/arm64; SDV Phase 3 WP0).
+smoke them under emulation as a Cortex-A72 (sdv/arm64).
 
 Standard library only. Run in WSL from the repo root, where Docker Engine runs (its
 containerd image store; buildx under the host's existing qemu-aarch64 binfmt registration; no privileged container):
@@ -8,6 +8,8 @@ containerd image store; buildx under the host's existing qemu-aarch64 binfmt reg
     python3 sdv/arm64/arm64.py build [--gen DIR] [--write-pins] [--out FILE]
     python3 sdv/arm64/arm64.py scan --out FILE [--work DIR]
     python3 sdv/arm64/arm64.py smoke [--out FILE]
+
+An earlier file at --out is removed before a run starts, so a run that does not finish leaves no record there.
 
 build  The three local images for linux/arm64: the claim bridge through sdv/bridge/build_image.py --arch arm64, the app
        and the recorder through sdv/stack/stack.py's build_local_arm64, each from its own staged context with its
@@ -50,7 +52,7 @@ smoke  Under emulation, after a canary: the arm64 python base reads getauxval(AT
        label (the generation the pin was built from; `label_problems` says which differs). A probe passes on exit 0
        only (132 is SIGILL).
 
-Does not demonstrate: that any image runs on the a1.metal host (Phase 3 V1 runs them there); that the crypto libraries' v8.2
+Does not demonstrate: that any image runs on the a1.metal host; that the crypto libraries' v8.2
 code is dispatched by HWCAP; post-v8.0 classes the scan does not classify (FP16 arithmetic, SVE, non-hint PAC, JSCVT,
 LDAPUR); code generated or loaded at run time; that control never reaches a reviewed table (a static scan reads what
 the bytes are, not where execution goes); under emulation, anything beyond the paths the probes run; any timing.
@@ -62,11 +64,13 @@ import datetime
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
 import tarfile
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -107,7 +111,7 @@ LOCAL_FLOOR_OBJECTS = 80       # the python base's CPython layer alone; every lo
 SIM_NATIVE = ("bitstruct", "wrapt")
 SIM_LOCK = REPO / "sdv" / "sim" / "requirements.aarch64.lock"
 PIN_KEYS = ("id", "config_digest", "tag", "lock")
-# The reviewed exceptions (SDV Phase 3 WP0). Three objects of kuksa-mock-provider's base layer whose
+# The reviewed exceptions. Three objects of kuksa-mock-provider's base layer, and one binary of ours, whose
 # every flagged word lies in a constant table the library keeps in its executable section. Each span was checked against
 # the table's definition: the P-256 multiples of the generator and the SHA-2 round constants (the cube roots of the
 # first primes) rebuilt and found byte for byte equal to the object's bytes there; the cipher's four S-box tables found
@@ -181,6 +185,56 @@ REVIEWED: Dict[str, Dict[str, Any]] = {
             "0x14fda4 amo 78a5636f", "0x151d8c amo 78a5636f",
         ),
     },
+    # The overspeed app's binary, OpenSSL linked in; not an image `scan` reads (sdv/drill/overspeed.py scans it). The entry is
+    # review_tables.py's output: a new build of the binary needs it made anew.
+    "357df56340041f9dd9af38ddcf51a219cae9bdbbf31110860090498e3e765a63": {
+        "path": "app/bin/sdv-overspeed-warning",
+        "image": "overspeed-warning",
+        "tables": (
+            (0x785000, 0x7AA000, "P-256 precomputed multiples of the generator: 37 subtables of 64 affine points in "
+                                 "Montgomery form, each subtable's bytes transposed with a 64-byte stride"),
+            (0x7E8840, 0x7E8940, "SHA-256 round constants K[0..63], 32-bit little-endian words"),
+            (0x7EA700, 0x7EA980, "SHA-512 round constants K[0..79], 64-bit little-endian words"),
+        ),
+        "words": (
+            # in the table at 0x785000: P-256 precomputed multiples of the generator
+            "0x7857f0 lor 88d20dab", "0x785aa8 lor 08dc2c7e", "0x785adc lor 489806a2", "0x786720 lor 48920eae", "0x786750 lor 088f3c13",
+            "0x786a14 lor 48c041be", "0x78738c lor c8d15fcf", "0x787394 amo 38a932df", "0x787cb4 lor c8d540b5", "0x787e64 lor c8847a1b",
+            "0x787eec lor 88dd1f6d", "0x788144 lor c8923cfe", "0x78885c lor 08c973f3", "0x789744 amo 7863d2d0", "0x789910 lor 88c517fe",
+            "0x78a130 lor 08990b30", "0x78a804 lor 08da56b9", "0x78a988 lor c8cb3c71", "0x78a9d4 lor c8df647b", "0x78afa0 lor c891560b",
+            "0x78b2c8 amo b87a80b9", "0x78b63c lor 88cb3489", "0x78c02c amo f8fa1067", "0x78c278 amo b860105d", "0x78c3d8 lor 089b1974",
+            "0x78c598 amo 782831cd", "0x78c7f0 amo 786bf2de", "0x78c99c casp 086aff3f", "0x78cb44 amo 3878023b", "0x78cf8c lor 088e3b80",
+            "0x78d13c lor 0896015a", "0x78d38c lor 889a269c", "0x78d3cc amo f8b8d233", "0x78d65c amo b829e3cf", "0x78dbf8 amo f87bf1d8",
+            "0x78ddf8 lor c88f7b13", "0x78dee8 amo 38a6d321", "0x78e17c lor 489e66d7", "0x78e1f8 amo 386e00e9", "0x78e274 amo 78ed7251",
+            "0x78e358 lor 88c36fef", "0x78e758 lor c8ca4658", "0x78ec00 amo 782c5244", "0x78f234 amo 38b12385", "0x78ff58 amo b869e1eb",
+            "0x79014c lor 48947a81", "0x7908a4 lor c8c66dd2", "0x790dcc amo 78bb9198", "0x79104c lor 88c14ede", "0x7911e4 amo f8be014a",
+            "0x79165c amo f8ff51d2", "0x791664 lor 488e1a2a", "0x7916bc lor c8933947", "0x791ff8 lor 88de1c47", "0x792084 amo 78f030dd",
+            "0x792254 cas 88bc7e38", "0x79265c lor 48de0a06", "0x792750 amo b8a5a362", "0x793558 amo 386d03a7", "0x7935fc lor 488d6aef",
+            "0x7936b8 lor 888f2829", "0x794028 lor 48de1167", "0x7954dc lor 88cc66ff", "0x7957e4 lor 48df2e37", "0x795828 lor 089938a8",
+            "0x795864 amo f8f133bf", "0x795d68 amo 38af3297", "0x7965ac amo 387e22e6", "0x796624 amo b873d362", "0x797028 lor c88a6572",
+            "0x7982a4 amo 38f17150", "0x798538 lor 489c1edf", "0x798934 lor 48c4343f", "0x798c20 lor 88cb1251", "0x7990d8 amo 78f94057",
+            "0x799d3c amo 38367068", "0x79a120 amo f83e037f", "0x79a6ac amo 38ed20d1", "0x79b65c amo 382792e0", "0x79b764 lor 48c72ffd",
+            "0x79ba54 cas 88a47da7", "0x79c0f0 amo 7877c078", "0x79c260 amo f8b68149", "0x79c280 lor c89c4c13", "0x79c40c amo 3878a151",
+            "0x79c774 lor 888371e5", "0x79cb8c amo 38ff32a5", "0x79cb94 amo 783c2096", "0x79d23c lor c8cd3ba7", "0x79d2f8 lor 888f0504",
+            "0x79d330 amo 78b24220", "0x79d4bc lor c8cf506a", "0x79d4f8 lor 88d82a43", "0x79d7f0 lor 88c40c2e", "0x79df78 lor c8846e31",
+            "0x79e180 lor 08cf1dd1", "0x79e23c lor c893041e", "0x79e2bc cas c8a67cd2", "0x79e454 casp 48677c79", "0x79e664 amo 386bc0a8",
+            "0x79e814 amo 386b3140", "0x79ea18 lor c8991036", "0x79eaac amo 78fcc26f", "0x79ec3c lor c8c311b0", "0x79ee34 lor 48925c82",
+            "0x79ef60 amo 782ea205", "0x79ef78 amo 78a663bd", "0x79f01c lor c8d966b9", "0x7a0184 amo f8e5f19b", "0x7a0834 lor 08d41348",
+            "0x7a0e90 lor 488c3321", "0x7a1054 amo 386de3cd", "0x7a16e0 lor c88905f2", "0x7a172c lor 88de47f1", "0x7a1b20 amo 78b6c1b1",
+            "0x7a1b80 amo b8f56188", "0x7a1bbc lor 48930c2d", "0x7a1c50 lor c888694d", "0x7a1ca8 lor 48913cef", "0x7a1d00 amo b8ff938f",
+            "0x7a1e38 lor 08995e07", "0x7a270c amo f8b972a9", "0x7a2730 casp 483a7e67", "0x7a295c lor 48cb763e", "0x7a2d2c lor c88444eb",
+            "0x7a2dbc lor c8c85134", "0x7a2e28 amo 386b203a", "0x7a3b04 lor c89744bd", "0x7a43cc amo b8260137", "0x7a4c24 lor 08861454",
+            "0x7a5284 amo 3874e0a6", "0x7a5704 amo 787ae352", "0x7a58c0 lor 889705ad", "0x7a5980 lor c8de13a5", "0x7a59b0 amo b82e8089",
+            "0x7a5aec amo b8a3a3e7", "0x7a5ea0 amo 7839a1f1", "0x7a6094 lor c8c029f8", "0x7a6a18 lor 888d5a33", "0x7a6a58 lor 48c9253e",
+            "0x7a7270 amo f826d279", "0x7a7d30 amo b8b7517b", "0x7a7ed4 lor 88c85eec", "0x7a7f70 amo 78383187", "0x7a8064 lor 0897171e",
+            "0x7a82a8 lor 88cc7f64", "0x7a8338 lor 088312e6", "0x7a84ec amo 38e19074", "0x7a8528 lor 48c25d83", "0x7a8670 lor 08893221",
+            "0x7a8750 amo 78a90343", "0x7a8bf0 amo 78ef42a0", "0x7a8f0c ldapr 38bfc197", "0x7a9abc amo 787a0148", "0x7a9c68 amo 78629071",
+            # in the table at 0x7E8840: SHA-256 round constants K[0..63]
+            "0x7e8924 amo 78a5636f",
+            # in the table at 0x7EA700: SHA-512 round constants K[0..79]
+            "0x7ea8cc amo 78a5636f",
+        ),
+    },
 }
 REVIEWED_REASON = ("reviewed: every flagged word lies in a constant table kept in an executable section, each table checked "
                    "against its definition")
@@ -206,6 +260,21 @@ def docker(args: Sequence[str], timeout: float = 900) -> subprocess.CompletedPro
     return subprocess.run(["docker"] + list(args), capture_output=True, text=True, timeout=timeout)
 
 
+def docker_run(args: Sequence[str], timeout: float) -> subprocess.CompletedProcess:
+    """docker() for a `run`, under a name of its own: a timeout kills only the docker client, so the container is then
+    removed by that name before the error goes on."""
+    name = "sdv-arm64-" + uuid.uuid4().hex
+    at = list(args).index(PLATFORM) + 1
+    try:
+        return docker(list(args[:at]) + ["--name", name] + list(args[at:]), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            docker(["rm", "-f", name], timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass                                         # the run's own timeout is the error to report
+        raise
+
+
 def local_pins(images: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
     """The three arm64 pins: each local image's, and the bridge's (images.json's top-level bridge entry)."""
     out = {name: spec["arm64"] for name, spec in images["local"].items()}
@@ -220,6 +289,7 @@ def saved_from_daemon(image_id: str, config_digest: Optional[str] = None, limit:
     each hash-checked; the config digest must be the expected one when given."""
     p = subprocess.Popen(["docker", "save", image_id], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     blobs: Dict[str, bytes] = {}
+    bad_tar: Optional[tarfile.TarError] = None
     assert p.stdout is not None and p.stderr is not None
     try:
         with tarfile.open(fileobj=p.stdout, mode="r|") as tf:
@@ -230,11 +300,16 @@ def saved_from_daemon(image_id: str, config_digest: Optional[str] = None, limit:
                         blobs["sha256:" + m.name.rsplit("/", 1)[1]] = f.read()
         for _chunk in iter(lambda: p.stdout.read(1 << 20), b""):    # type: ignore[union-attr]
             pass
+    except tarfile.TarError as exc:                      # a save that failed ends its stream early: docker's own reason first
+        bad_tar = exc
     finally:
+        p.stdout.close()
         err = p.stderr.read().decode("utf-8", "replace")
         rc = p.wait(timeout=600)
     if rc != 0:
         raise Arm64Error("docker save %s: exit %d: %s" % (image_id, rc, err.strip()[-500:]))
+    if bad_tar is not None:
+        raise Arm64Error("docker save %s: its stream is not a readable tar: %s" % (image_id, bad_tar))
 
     def get(digest: str) -> bytes:
         if digest not in blobs:
@@ -255,7 +330,7 @@ def build(gen: Path) -> Dict[str, Any]:
     started = utc_now()
     bridge = build_image.build(gen, smoke=False, arch="arm64")
     local = stack.build_local_arm64(images)
-    pins = {name: pin_of(r["image_id"], r["tag"], r["lock"]) for name, r in local.items()}
+    pins = {name: {**pin_of(r["image_id"], r["tag"], r["lock"]), "staged": r["staged"]} for name, r in local.items()}
     pins[BRIDGE] = pin_of(bridge["image_id"], bridge["tag"], bridge["lock"])
     return {"started_utc": started, "finished_utc": utc_now(), "bridge": bridge, "local": local, "pins": pins,
             "bridge_labels": {LABEL_OF[k]: v for k, v in sorted(bridge["labels"].items())}}
@@ -264,7 +339,7 @@ def build(gen: Path) -> Dict[str, Any]:
 def with_pins(images: Dict[str, Any], pins: Dict[str, Dict[str, str]], labels: Dict[str, str]) -> Dict[str, Any]:
     out = json.loads(json.dumps(images))
     for name in out["local"]:
-        out["local"][name]["arm64"] = {k: pins[name][k] for k in PIN_KEYS}
+        out["local"][name]["arm64"] = {k: pins[name][k] for k in (*PIN_KEYS, "staged")}
     out[BRIDGE] = {"about": BRIDGE_ABOUT, "arm64": {k: pins[BRIDGE][k] for k in PIN_KEYS}, "labels": dict(labels)}
     return out
 
@@ -382,7 +457,7 @@ def reviewed_split(r: Dict[str, Any], where: str) -> Tuple[Dict[str, Any], List[
 
 
 def gate(rec: Dict[str, Any], pins: Dict[str, Dict[str, str]]) -> List[str]:
-    """Why a scan record fails WP0's exit: see the module docstring."""
+    """Why a scan record fails the gate: see the module docstring."""
     out: List[str] = []
     if not rec.get("base_index_ok"):
         out.append("base: the pinned index does not list the pinned arm64 manifest")
@@ -481,7 +556,7 @@ def parse_canary(text: str) -> Tuple[Optional[str], Optional[int]]:
 def run_hwcap(ref: str, cpu: str) -> Dict[str, Any]:
     args = ["run", "--rm", "--network", "none", "--platform", PLATFORM, "-e", "QEMU_CPU=" + cpu, "--entrypoint", "python", ref,
             "-c", CANARY_CODE]
-    p = docker(args, timeout=600)
+    p = docker_run(args, timeout=600)
     machine, hwcap = parse_canary(p.stdout)
     return {"qemu_cpu": cpu, "image": ref, "exit": p.returncode, "machine": machine, "hwcap": hwcap,
             "hwcap_hex": None if hwcap is None else "0x%x" % hwcap,
@@ -538,7 +613,7 @@ def smoke(images: Dict[str, Any]) -> Dict[str, Any]:
         hw = run_hwcap(pin["id"], A72)
         hw_ok = hw["exit"] == 0 and hw["machine"] == "aarch64" and hw["hwcap"] is not None and not hw["hwcap"] & HWCAP_ATOMICS
         args = probe_args(name, pin["id"])
-        p = docker(args, timeout=900)
+        p = docker_run(args, timeout=900)
         entry: Dict[str, Any] = {"id": pin["id"], "hwcap": hw, "hwcap_ok": hw_ok, "probe": args[args.index(pin["id"]) + 1:],
                                  "exit": p.returncode, "sigill": p.returncode == 132, "stdout_tail": (p.stdout or "")[-600:],
                                  "stderr_tail": (p.stderr or "")[-600:]}
@@ -560,12 +635,22 @@ def smoke(images: Dict[str, Any]) -> Dict[str, Any]:
 
 # --- command line ----------------------------------------------------------------------------------
 
+def _fresh(out: Optional[str]) -> None:
+    """No earlier record outlives a run: one that does not finish leaves none at --out."""
+    if out:
+        path = outside_repo(Path(out))
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+
+
 def _dump(obj: Any, out: Optional[str]) -> None:
     text = json.dumps(obj, indent=1, sort_keys=True) + "\n"
     if out:
         path = outside_repo(Path(out))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        part = path.with_name(path.name + ".part")
+        part.write_text(text, encoding="utf-8")
+        os.replace(str(part), str(path))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -583,8 +668,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "build":
-            if a.out:
-                outside_repo(Path(a.out))
+            _fresh(a.out)
             gen = build_image.vf.contract_path(a.gen).parent
             rec = build(gen)
             if a.write_pins:
@@ -596,6 +680,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.cmd == "scan":
             out = outside_repo(Path(a.out))
             work = outside_repo(Path(a.work))
+            _fresh(a.out)
             rec = scan(stack.load_images(), work)
             _dump(rec, str(out))
             for name, r in sorted(rec["images"].items()) + sorted(rec["wheels"].items()):
@@ -612,6 +697,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print("reviewed entries no scanned object matched: %s" % rec["reviewed_unused"])
             print("verdict: %s%s" % (rec["verdict"], "".join("\n  " + f for f in rec["failures"])))
             return 0 if rec["verdict"] == "pass" else 1
+        _fresh(a.out)
         rec = smoke(stack.load_images())
         _dump(rec, a.out)
         print(json.dumps({"canary": {k: {f: v[f] for f in ("exit", "machine", "hwcap_hex", "atomics")} for k, v in rec["canary"].items()},

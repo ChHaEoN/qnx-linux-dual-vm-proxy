@@ -1,23 +1,22 @@
-> **Study-level only; not certification evidence.**
->
-> This worksheet is a Phase 1 study artefact for the qnx-linux-dual-vm-proxy
+> This is the Phase 1 worksheet for the qnx-linux-dual-vm-proxy
 > Digital Twin project. It is modelled on ISO 26262 Part 3 (Concept Phase —
 > Item Definition, HARA, ASIL determination, Safety Goals) and Part 9
 > (FMEA / DFA practice). It produces no safety case, no FSC, no TSC, and
 > makes **no ASIL claim** about the deployed system. The S × E × C scoring
-> below is illustrative — applied to a software-only proxy that has no
-> nominal vehicle item, no nominal driver, and no road exposure — and is
-> kept only because doing the exercise on a non-vehicle item is the
-> learning point.
+> below is notional: it is applied to a software-only proxy that has no
+> nominal vehicle item, no nominal driver, and no road exposure.
 
 ---
 
 # Phase 1 — Cloud-Twin Bring-Up: HARA + Design FMEA
 
+> Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to the boot.
+
 - **Phase under analysis:** Phase 1 — Cloud twin bring-up (QNX SDP 8.0 + Linux aarch64 on AWS Graviton QEMU/KVM)
-- **Type:** ISO 26262 Part 3 HARA + Part 9 D-FMEA, study-level
+- **Type:** ISO 26262 Part 3 HARA + Part 9 D-FMEA
 - **Date:** 2026-05-07
-- **Reviewer(s):** self-review (FuSa-Analysis Agent; pair-review with Cyber-Analysis at Phase-1 gate)
+- **Reviewer(s):** self-review (FuSa-Analysis; pair-review with Cyber-Analysis at Phase-1 gate)
 - **Reference docs:** [`docs/architecture.md`](../architecture.md), [`docs/bsp-selection.md`](../bsp-selection.md), [`docs/orin-port.md`](../orin-port.md)
 - **Out of scope:** Hardware twin (Phase 3); IPC application logic and benchmarks (Phase 2); Orin / DRIVE-class SoC failures.
 
@@ -75,22 +74,21 @@ operation — IPC application latency is Phase 2's HARA item.
 | M2 — QNX boot | `launch-qnx-vm.sh` started | QNX prompt; `pidin sysinfo` runs |
 | M3 — Linux boot | `launch-linux-vm.sh` started | Linux login prompt; cloud-init OK |
 | M4 — Both up, peers reachable | Both guests booted | Each guest pings the other across `br0` |
-| M5 — Teardown | `scripts/ec2/teardown.sh` | QEMU processes gone; taps removed; bridge removed; instance stopped |
+| M5 — Teardown | operator stops the guests, the bridge and the instance | QEMU processes gone; taps removed; bridge removed; instance stopped |
 
 ### 1.4 Operational design domain (proxy)
 
-This is a **bench / portfolio / development** workload running on a
+This is a **bench / development** workload running on a
 non-vehicle host. No real-world vehicle, road, or driver. The HARA
 below scores hazards as if a notional integrator had taken this
-configuration and embedded it in a vehicle path — a fiction that lets
-us practise S/E/C scoring against a recognisable Item rather than
-pretending the cloud twin is itself in a vehicle.
+configuration and embedded it in a vehicle path. That gives S/E/C
+scoring a recognisable Item; the cloud twin itself is not in a vehicle.
 
 ---
 
 ## 2. HARA — Hazardous Events Table
 
-**Scoring keys (ISO 26262-3 reference, study-level):**
+**Scoring keys (ISO 26262-3 reference):**
 
 - **S** — Severity: S0 = no injuries; S1 = light/moderate; S2 = severe survivable; S3 = life-threatening / fatal.
 - **E** — Exposure: E0 = incredible; E1 = very low (<1 % operating time); E2 = low; E3 = medium; E4 = high (>10 %).
@@ -100,8 +98,8 @@ pretending the cloud twin is itself in a vehicle.
 **Notional integration assumption used for scoring:** the cloud twin's
 behaviour is mapped onto a hypothetical vehicle integration where the
 QNX guest carries Safety-relevant signals and the Linux guest carries
-Compute-derived signals (perception, planning hints). This is a study
-device only — see the honest-framing note above.
+Compute-derived signals (perception, planning hints). The mapping is
+notional — see the note at the top.
 
 | ID | Operational Situation | Hazardous Event (Item-level) | S | E | C | ASIL | Notes |
 |---|---|---|---|---|---|---|---|
@@ -253,7 +251,7 @@ say so; no Phase-1 mitigation is possible by definition.
 
 ## 5. Open questions handed to FuSa-Design
 
-These are explicit asks for the FuSa-Design Agent (Safety Concept,
+These are explicit asks for FuSa-Design (Safety Concept,
 TSC, safety mechanism selection). Each names the SG and FMEA rows it
 must address. **Do not treat the questions as answers — they are
 decisions FuSa-Design owns.**
@@ -298,8 +296,6 @@ pair-review at the gate.
 
 # Phase-1 Gate Addendum (2026-06-11) — reconciliation with the as-built QHV/TCG boundary
 
-> **Study-level only; not certification evidence.**
->
 > This addendum does **not** rewrite §§1–6 above. The body of this worksheet
 > remains the HARA/FMEA for the *originally-assumed* cloud item (QNX + Linux as
 > two co-equal guests under QEMU/**KVM** on a Graviton c7g.large, talking
@@ -307,13 +303,13 @@ pair-review at the gate.
 > **partially falsified** by what Phase 1 actually built. This section records
 > the Item delta, marks which existing rows are now moot or deferred, and adds
 > the NEW failure modes the as-built QHV/`qvm`-under-TCG boundary introduces.
-> The S × E × C and S×O×D scores remain **illustrative** — a software-only,
+> The S × E × C and S×O×D scores remain **notional** — a software-only,
 > non-vehicle item with no nominal driver, no road exposure, and (now) no
 > hardware acceleration at all. No ASIL claim is made.
 >
 > - **Date:** 2026-06-11
-> - **Reviewer(s):** self-review (FuSa-Analysis Agent; pair-review with Cyber-Analysis at the Phase-1 gate)
-> - **As-built capture:** `qhv-tcg-host-and-guest-boot.log` (held locally under NC QDL v7 4.6(i); no outcome from it is cited here); [`docs/findings.md`](../findings.md) entries 2026-06-11 (QHV pull-forward) and 2026-06-10 (IFS build).
+> - **Reviewer(s):** self-review (FuSa-Analysis; pair-review with Cyber-Analysis at the Phase-1 gate)
+> - **As-built capture:** `qhv-tcg-host-and-guest-boot.log` (no outcome from it is cited here); [`docs/findings.md`](../findings.md) entries 2026-06-11 (QHV pull-forward) and 2026-06-10 (IFS build).
 
 ## A.1 Item re-definition delta (as-built vs. assumed)
 
@@ -323,7 +319,7 @@ pair-review at the gate.
 | Acceleration | QEMU/**KVM** on arm64 (`-enable-kvm`, `-cpu host`) | QEMU/**TCG** pure emulation (`-accel tcg`, `-cpu max`); non-metal Graviton exposes **no `/dev/kvm`** (EL2 not passed through by Nitro) — falsified |
 | Partition mechanism | Host Linux kernel + KVM hosting two independent guests | **QHV `qvm` (Type-1 hypervisor)** on a QNX host (`qnx-qhv`, machine `QEMU_virt`) hosting **one** QNX guest (`qnx-guest`, synthetic machine `ARMv8_Foundation_Model`). The synthetic platform IS the partition boundary |
 | Number/kind of guests | QNX guest **and** Linux guest, co-equal | **One QNX guest only.** No Linux/Compute guest in this leg |
-| IPC / network data path | virtio-net front/back over `br0` + tap devices | **Not configured.** `qvm` run **no-network**; the host and guest network outcomes are held locally |
+| IPC / network data path | virtio-net front/back over `br0` + tap devices | **Not configured.** `qvm` run **no-network** |
 | Cross-VM transport SPOF | Linux bridge `br0` | Not instantiated this leg; the only realised boundary is the `qvm`/synthetic-platform one |
 
 **Net effect on scope:** the cloud leg is no longer a *dual-VM cross-partition IPC* item; it is a **single-host-hypervisor-hosts-single-guest** item with no live data path. KVM, `br0`/tap, the Linux guest, and the entire virtio-net data path move out of the cloud-leg item. In exchange, the project gains its **first concrete partition-isolation boundary** (the `qvm` synthetic platform), which the original KVM framing never claimed.
@@ -356,7 +352,7 @@ pair-review at the gate.
 
 ## A.3 NEW failure modes introduced by the QHV / `qvm` / TCG boundary
 
-New scope, new Elements: **`qvm` (the Type-1 hypervisor process)**, its **config (`g2.conf`)**, its **vdev model**, the **synthetic `ARMv8_Foundation_Model` platform** it presents to the guest, the **`qnx-qhv` host's own resource managers**, and the **TCG execution substrate** itself. Same illustrative S×O×D 1–5 scale and flag rule (S ≥ 4 **OR** RPN ≥ 40) as §4. A notional-integration severity is assigned exactly as the body does — explicitly a study device for a non-vehicle item.
+New scope, new Elements: **`qvm` (the Type-1 hypervisor process)**, its **config (`g2.conf`)**, its **vdev model**, the **synthetic `ARMv8_Foundation_Model` platform** it presents to the guest, the **`qnx-qhv` host's own resource managers**, and the **TCG execution substrate** itself. Same notional S×O×D 1–5 scale and flag rule (S ≥ 4 **OR** RPN ≥ 40) as §4. A notional-integration severity is assigned exactly as the body does — explicitly notional for a non-vehicle item.
 
 ### A.3.1 QHV host + `qvm` hypervisor (new Element group)
 
@@ -375,9 +371,9 @@ New scope, new Elements: **`qvm` (the Type-1 hypervisor process)**, its **config
 | **NF-5** | Provide cryptographic-quality entropy to host **and** guest | **PRNG not seeded** on host and/or guest | Any current/future integrity or freshness mechanism that relies on randomness (nonces, session keys, anti-replay counters, signed-counter freshness for SG-03/SG-04) is **born weak or deterministic** | No entropy source provisioned on the virtual platform; host and guest share the same synthetic-platform model, so the cause is common to both. Cross-cutting FuSa↔Cyber: this undermines integrity mechanisms FuSa-Design may later mandate (SG-04) | **5** | **5** | 4 | **100** | new SG-A5; SG-04 dependency; cyber-FuSa |
 | **NF-6** | Bring all configured PEs (cores) online | **SMP processing elements not awake** — degraded core availability | Guest/host run on fewer cores than provisioned (`-smp 2`); any deadline budget or load assumption made against N cores is invalid; silent capacity loss | Secondary-core bring-up failing on the (emulated) platform; a start-up that does not verify online PEs. Whether `qvm` then presents working vCPUs to the guest is a separate question | **4** | **4** | 3 | **48** | new SG-A6; SG-07 dependency |
 | **NF-7** | Execution substrate represents target timing faithfully enough to *find* timing faults | **TCG-only execution masks a whole class of timing / scheduling / acceleration failure modes** that real silicon (KVM on Orin, or metal) would expose | Boot "passing" under TCG gives **false confidence**: instruction timing, cache effects, vIRQ injection latency, real EL2 trap costs, scheduler jitter under load are all unrepresented. The original Q6/H1/N3 timing hazards are not *gone* — they are **invisible** here | TCG is a functional emulator, not a cycle/timing model; no `/dev/kvm` on this host forced TCG. **By construction**, a timing fault present on metal would not appear in this leg | **5** | **5** | **5** | **125** | new SG-A7; supersedes-visibility-of Q6/H1/N3 |
-| **NF-8** | Boot the *intended* image with a complete package set | Host/guest built from an **incomplete or split artefact** boots wrong or not at all | Wrong-image / missing-startup hazard at build→runtime boundary, distinct from K2's "stale blob" | **Build history (2026-06-10):** the build needs the `target.qemuvirt` package (`startup-qemu-virt`); and the **split VMDK** (169-byte descriptor vs. 150 MB extent) must travel as a pair or the disk is incomplete. Config-management hazard on the new `qvm` packaging path | **5** | 3 | 2 | **30** | extends K2 / SG-10 |
+| **NF-8** | Boot the *intended* image with a complete package set | Host/guest built from an **incomplete or split artefact** boots wrong or not at all | Wrong-image / missing-startup hazard at build→runtime boundary, distinct from K2's "stale blob" | **Build history (2026-06-10):** the build needs the `target.qemuvirt` package (`startup-qemu-virt`); and the **split VMDK** (a small descriptor beside a large raw extent) must travel as a pair or the disk is incomplete. Config-management hazard on the new `qvm` packaging path | **5** | 3 | 2 | **30** | extends K2 / SG-10 |
 
-### A.3.3 New illustrative Safety Goals raised by the addendum (statements only — `how` is FuSa-Design's)
+### A.3.3 New notional Safety Goals raised by the addendum (statements only — `how` is FuSa-Design's)
 
 | Safety Goal | Source NF | Statement (implementation-free) |
 |---|---|---|
@@ -449,8 +445,8 @@ structurally cannot provide.
 
 - The as-built configuration **exercises the QHV software architecture**:
   `qvm` parses a config, synthesises a virtual platform, and hosts a *distinct*
-  QNX guest (a different synthetic machine). What it did on this leg is held
-  locally (NC QDL v7 4.6(i)). Whatever it did, it does **NOT** prove hardware
+  QNX guest (a different synthetic machine). Whatever it did
+  on this leg, it does **NOT** prove hardware
   timing, acceleration, or real partition isolation under load.
 - A distinct guest machine (`ARMv8_Foundation_Model` against the host's
   `QEMU_virt`) is a partition boundary in software by design. It is **NOT**

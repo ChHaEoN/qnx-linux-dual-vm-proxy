@@ -29,7 +29,7 @@
 # cloud is single-OS QNX<->QNX over a qvm virtio-console vdev under TCG;
 # HW is heterogeneous QNX<->Linux over virtio-net/br0 under TCG (every CSV
 # this script compares was recorded under TCG; the later KVM route, with a
-# startup-qemu-virt we rebuilt, leaves the caveat below unchanged). A raw
+# startup-qemu-virt we rebuilt and no QNX support, leaves the caveat below unchanged). A raw
 # latency delta therefore confounds host, acceleration, AND
 # transport+OS-pair — it is "mechanism-alive vs. heterogeneity", not a
 # clean host-only comparison. This script prints the delta (it is still
@@ -89,6 +89,26 @@ h_samples=$(read_field "${hw_row}" 2); h_payload=$(read_field "${hw_row}" 3)
 h_p50=$(read_field "${hw_row}" 4);     h_p99=$(read_field "${hw_row}" 5)
 h_max=$(read_field "${hw_row}" 6);     h_notes=$(read_field "${hw_row}" 8)
 
+# A row that was cut short, or a field that is no number, is refused here: awk would read it as 0 and print a delta.
+check_row() {
+  local file="$1" row="$2" commas name idx value
+  commas="${row//[^,]/}"
+  if (( ${#commas} < 7 )); then
+    echo "ERROR: ${file}: the last row has $(( ${#commas} + 1 )) fields, not the 8 of the schema" >&2
+    exit 1
+  fi
+  for name in p50_ns:4 p99_ns:5 max_ns:6; do
+    idx="${name#*:}"
+    value="$(read_field "${row}" "${idx}")"
+    if [[ ! "${value}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      echo "ERROR: ${file}: field ${name%:*} of the last row is not a number" >&2
+      exit 1
+    fi
+  done
+}
+check_row "${cloud_csv}" "${cloud_row}"
+check_row "${hw_csv}" "${hw_row}"
+
 echo "[1/3] Rows compared (last row of each file):"
 printf "  cloud: %s\n" "${cloud_row}"
 printf "  hw   : %s\n" "${hw_row}"
@@ -104,7 +124,7 @@ fi
 echo
 echo "[3/3] Latency deltas (cloud -> hw), nanoseconds:"
 # The delta formula lives in delta.awk, not here, so there is one copy of it.
-# The CSVs it reads are held locally (NC QDL v7 4.6(i)); the public repo has none.
+# The CSVs it reads are not in the tree (NC QDL v7 4.6(i)).
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 awk -v cp50="${c_p50}" -v hp50="${h_p50}" -v cp99="${c_p99}" -v hp99="${h_p99}" \
     -v cmax="${c_max}" -v hmax="${h_max}" -f "${script_dir}/delta.awk"
@@ -126,8 +146,8 @@ at once, not one:
                     this benchmark exists, so this diff stays TCG-vs-TCG.
   3. transport+OS  single-OS QNX<->QNX console     vs.  heterogeneous
                     QNX<->Linux virtio-net/br0
-The two sides differ in sample count and in what limited each run; both
-records are held locally. Read this as "mechanism-alive vs. heterogeneity",
+The two sides differ in sample count and in what limited each run.
+Read this as "mechanism-alive vs. heterogeneity",
 not as evidence about host CPU speed — that comparison does not exist in
 this repo.
 EOF

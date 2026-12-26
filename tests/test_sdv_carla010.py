@@ -1,7 +1,7 @@
 """The CARLA 0.10.0 path of sdv/carla (SDV plan Phase 8 WP9b):
 carla010_iso.py's conventions and steering law, follow010.py's passive take, encode010.py's carla-autoware recording,
-gpucheck.py's read and refusals, and fwcheck.py's --carla choice. The rules come from the project's local design
-notes, not in this tree.
+gpucheck.py's read and refusals, and fwcheck.py's --carla choice. The rules come from the project's design
+notes.
 
 No CARLA, GPU, PowerShell or network is used: the follower runs against tests/fixtures/carla010/fake_carla010.py, a
 stand-in for the `carla` 0.10.0 client module whose fake clock drives a fake interface that ticks the world; gpucheck and
@@ -12,8 +12,8 @@ the generated contract with LIVE_DEFAULT_PROFILE["carla-autoware"] = 5 and a pro
 the generated contract's names, profile 5's L), compiled or not; one test holds the real generation to those names.
 
 Every number asserted here is a design value, a value of the generated contract, a value of the fake simulator, or
-computed from them, except WP9a's two PROBED constants, held once, in PROBED below: the steering law's C, fitted locally
-(the readings are not published), and the taxi's wheelbase, the blueprint's geometry. Takes and recordings are written
+computed from them, except WP9a's two PROBED constants, held once, in PROBED below: the steering law's C, a fitted
+value, and the taxi's wheelbase, the blueprint's geometry. Takes and recordings are written
 under pytest's tmp_path only.
 """
 import ast
@@ -102,10 +102,11 @@ NAME = "20261023-carla010-1"
 FIXTURE_ROW5 = {"id": 5, "source_vehicle": "carla010-taxi", "limit_set": "nominal", "envelope": "carla010", "stand_in": (),
                 "l_mm": PROBED["L_MM"], "v_max": 40.0, "a_max": 10.0, "delta_max": 57.0, "v26_lo": 1.0, "v26_hi": 10.0,
                 "ay26_max": 2.0, "tol26": 8.0, "v_tol": 1.0, "live_default_for": ("carla-autoware",)}
-# Phase 7's 0.9.16 source-byte pins. Publication-only prose edits move their pins together;
+# Phase 7's 0.9.16 source-byte pins. An edit of their comments moves their pins together;
+# carla_capture.py's pin also moved when its end was made to clean the world up whatever fails before it;
 # the encoder inputs also remain bound to the historical record checked below.
 FROZEN_0916 = {
-    "sdv/carla/carla_capture.py": "3559fb6f218a6bb8f355d56ec7651c5428b714a91fe9f5895a2a1f339a53fc44",
+    "sdv/carla/carla_capture.py": "296f8e801d9cc5d5af67209fa939ed4be7fea46184fc55c24b987d94ec48d7c3",
     "sdv/carla/encode.py": "72802bcb200c1946debbc08a1e22663867e7e8a1867c105ce88e58281fe03b7b",
     "sdv/carla/sendpolicy.py": "a203279947d27177411c363438cd2c06be59905899c6a06a02122d0d12a669f4",
     "sdv/carla/drive.py": "9aa33e52f943a19c5cc352b11603b62d60aacd9143718e3d4375af4602ffe98b",
@@ -749,6 +750,14 @@ def test_the_take_ends_when_the_ego_is_gone_and_keeps_every_frame_it_was_in(tmp_
 
 
 @NEEDS_CONTRACT
+def test_an_ego_gone_before_the_first_frame_is_an_error_not_a_completed_take(tmp_path):
+    rc, carla, take = run_follow(tmp_path, ego_gone_at=0)
+    cap = read_capture(take)
+    assert rc == 1 and cap["completed"] is False and cap["steps"] == 0 and read_steps(take) == []
+    assert cap["errors"] == ["RuntimeError: the ego was gone before the first frame"]
+
+
+@NEEDS_CONTRACT
 def test_the_take_ends_after_max_frames(tmp_path):
     rc, carla, take = run_follow(tmp_path, extra=("--max-frames", "25"))
     cap = read_capture(take)
@@ -957,7 +966,7 @@ def test_a_passive_take_records_and_verifies_with_its_files_in_order_and_the_man
 
 
 def test_verify_s_terms_are_phase_7_s_without_the_scripted_drive_s_two():
-    """A drive Autoware makes has no scripted segments and no hard brake (prep 2c item 8): segments_complete and
+    """A drive Autoware makes has no scripted segments and no hard brake: segments_complete and
     app_switches_as_designed are left out, the other seven kept in Phase 7's order."""
     assert enc.OK_TERMS == tuple(t for t in tsc.encode.OK_TERMS if t not in ("segments_complete", "app_switches_as_designed"))
     assert len(enc.OK_TERMS) == 7
@@ -1514,7 +1523,7 @@ def test_free_mib_min_is_the_owner_s_9500_in_one_place_with_its_reason():
     hits = [k for k, ln in enumerate(lines) if re.match(r"^FREE_MIB_MIN\s*=", ln)]
     assert len(hits) == 1
     block = "\n".join(lines[max(0, hits[0] - 4):hits[0]])
-    assert "owner" in block and "refusal threshold" in block and "headroom" in block
+    assert "refusal threshold" in block and "headroom" in block
     for f in sorted(CARLA_DIR.glob("*.py")):
         if f.name != "gpucheck.py":
             assert "9500" not in f.read_text(encoding="utf-8"), f.name
@@ -1663,6 +1672,17 @@ def test_gpucheck_s_read_is_ascii_or_a_failed_read(monkeypatch):
     fake_run.out = json.dumps(dict(gpu_doc(), utc="caf\u00e9"), ensure_ascii=False).encode("utf-8")
     rc, out, err = gpucheck._powershell(gpucheck.command())
     assert rc == -1 and out == "" and "not ASCII" in err
+
+
+@pytest.mark.parametrize("exc,said", [(subprocess.TimeoutExpired("powershell.exe", 120), "no answer within 120 s"),
+                                      (FileNotFoundError(2, "not found"), "could not start")], ids=["time-out", "missing"])
+def test_gpucheck_s_read_that_times_out_or_cannot_start_is_a_failed_read_not_a_fail(monkeypatch, capsys, exc, said):
+    def raising(*_a, **_kw):
+        raise exc
+    monkeypatch.setattr(gpucheck.subprocess, "run", raising)
+    assert gpucheck.main([], windows=True) == 2
+    got = capsys.readouterr()
+    assert said in got.err and got.out == ""
 
 
 # =================================================================================================================
@@ -1821,7 +1841,7 @@ def test_the_carla_readme_s_0_10_0_section_gives_the_commands_files_refusals_and
 
 
 def test_the_sim_readme_s_0_10_0_section_states_the_law_and_its_status():
-    text = _section(SIM_DIR / "README.md", "CARLA 0.10.0 (Phase 8 WP9b)")
+    text = _section(SIM_DIR / "README.md", "CARLA 0.10.0")
     for s in ("carla010_iso.py", "C x s x |s|", "PROBED", "INFERRED", "E9", "E7", "degrees/s", "-w[2]", "carla_iso.py",
-              "0.9.16", "understeer", "WP3c", "does not demonstrate"):
+              "0.9.16", "understeer", "does not demonstrate"):
         assert s in text, s

@@ -349,6 +349,25 @@ def take(name: str, seed: int, frames_on: bool, *, carla: Any, rts: Roots, host:
     world = original = ego = None
     sensors: List[Any] = []
     interrupted = False
+
+    def attempt(into: List[str], call: Callable[..., Any], *args: Any) -> None:
+        """One step of the end; its error goes into `into` and the next step still runs."""
+        nonlocal interrupted
+        try:
+            call(*args)
+        except BaseException as e:  # noqa: BLE001 - recorded; a step that fails never skips the world's cleanup
+            interrupted = interrupted or isinstance(e, KeyboardInterrupt)
+            into.append("%s: %s" % (type(e).__name__, e))
+
+    def camera_record() -> None:
+        if images is None or rec["camera"] is None:
+            return
+        missing = images.close()
+        rec["camera"]["frames_missing"] = missing
+        rec["camera"]["frames_written"] = len(writer.frames) if writer is not None else 0
+        rec["camera"]["errors"] = list(images.errors)
+        if missing:
+            print("carla_capture.py: %d image(s) never arrived, at steps %s" % (len(missing), missing[:20]), file=sys.stderr)
     try:
         client = carla.Client(host, PORT)
         client.set_timeout(CLIENT_TIMEOUT_S)
@@ -463,33 +482,26 @@ def take(name: str, seed: int, frames_on: bool, *, carla: Any, rts: Roots, host:
     except Exception as e:  # noqa: BLE001 - recorded in capture.json; the cleanup and the files follow
         rec["errors"].append("%s: %s" % (type(e).__name__, e))
     finally:
-        steps_f.close()
-        script_f.close()
-        _summarise(rec, rows, pol)
+        attempt(rec["errors"], steps_f.close)
+        attempt(rec["errors"], script_f.close)
+        attempt(rec["errors"], _summarise, rec, rows, pol)
         rec["collisions"] = hits.seen()
-        if images is not None and rec["camera"] is not None:
-            missing = images.close()
-            rec["camera"]["frames_missing"] = missing
-            rec["camera"]["frames_written"] = len(writer.frames) if writer is not None else 0
-            rec["camera"]["errors"] = list(images.errors)
-            if missing:
-                print("carla_capture.py: %d image(s) never arrived, at steps %s" % (len(missing), missing[:20]), file=sys.stderr)
-        _write_json(tdir / "capture.json", rec)            # before the cleanup, so a failure there still leaves the record
-        try:
-            for sensor in reversed(sensors):
-                sensor.stop()
-                sensor.destroy()
-            if world is not None:
-                world.tick(TICK_TIMEOUT_S)
-            if ego is not None:
-                ego.destroy()
-            if world is not None:
-                world.tick(TICK_TIMEOUT_S)
-            if world is not None and original is not None:
-                world.apply_settings(original)
-            rec["cleanup"] = "ok"
-        except BaseException as e:  # noqa: BLE001 - the cleanup's error is the record's
-            rec["cleanup"] = "%s: %s" % (type(e).__name__, e)
+        attempt(rec["errors"], camera_record)
+        # before the cleanup, so a failure there still leaves the record
+        attempt(rec["errors"], _write_json, tdir / "capture.json", rec)
+        failed: List[str] = []
+        for sensor in reversed(sensors):
+            attempt(failed, sensor.stop)
+            attempt(failed, sensor.destroy)
+        if world is not None:
+            attempt(failed, world.tick, TICK_TIMEOUT_S)
+        if ego is not None:
+            attempt(failed, ego.destroy)
+        if world is not None:
+            attempt(failed, world.tick, TICK_TIMEOUT_S)
+        if world is not None and original is not None:
+            attempt(failed, world.apply_settings, original)
+        rec["cleanup"] = "; ".join(failed) or "ok"
         _write_json(tdir / "capture.json", rec)
         sums = "".join("%s  %s\n" % (_sha256_file(tdir / n), n) for n in TAKE_FILES)
         (tdir / "take.sha256").write_text(sums, encoding="ascii", newline="\n")

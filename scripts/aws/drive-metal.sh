@@ -2,7 +2,8 @@
 # drive-metal.sh -- drive ONE bare-metal AWS session for an A6 ladder, from the
 # operator's machine (Git Bash on Windows, or Linux; GNU sed and Python 3 needed).
 #
-#   drive-metal.sh launch        run-instances, self-terminating; root volume read back, its size too
+#   drive-metal.sh launch        run-instances, self-terminating; refused unless the security group's inbound is exactly
+#                                one tcp 22 rule from one /32; root volume read back, its size too
 #                                (METAL_VOLUME_SIZE, whole GiB from 16 to 64, default 16); the session's minutes
 #                                (METAL_SESSION_MIN, 60 to 180, default 90), recorded in the session state;
 #                                the availability zone when METAL_AZ names one, read back (A G5G SESSION, below)
@@ -19,8 +20,11 @@
 #   drive-metal.sh verify-vol    our root volume is gone (once the instance is terminated)
 #   drive-metal.sh clear         empty the session state -- only after verify-vol passed
 #
-# An earlier form of this script drove the 2026-09-22 a1.metal session
-# (record `20260922T-a6-a1metal-kick`, held locally); see README.md for what changed.
+# A LAUNCH THAT LOST ITS REPLY. When run-instances fails and a look-up by the launch's client token is not answered, an
+# instance may run: the token stays in the state and `launch` exits 3. `terminate`, `verify` and `clear` then look the
+# instance up by the token first, record what they find, and remove nothing while a look-up is not answered.
+#
+# An earlier form of this script drove an a1.metal session; see README.md for what changed.
 #
 # FAILURE POLICY. From the moment an instance id exists until the safety net is
 # proven armed (launch, wait), ANY failure terminates the instance and confirms the
@@ -33,10 +37,10 @@
 # METAL_VOLUME_SIZE when a session needs them) -- in the environment or in
 # scripts/aws/.env.local, which .gitignore keeps out (see .env.example).
 #
-# A VSS SESSION (plan Phase 3) carries sdv in its repository tarball.
+# A VSS SESSION carries sdv in its repository tarball.
 # See README.md, "A vss session instead".
 #
-# A G5G SESSION (2026-11-10; README.md, "A g5g session"). METAL_TYPE=g5g.metal launches as any type does: the type is
+# A G5G SESSION (README.md, "A g5g session"). METAL_TYPE=g5g.metal launches as any type does: the type is
 # not checked here. METAL_AZ (optional) is the availability zone to launch in, the region's name and one letter
 # (eu-central-1b): refused before any aws call when it is not of that shape or not of this region; given, run-instances
 # asks for that zone, and the zone EC2 reports is read back and must be it, else the launch terminates as for a wrong
@@ -56,7 +60,7 @@
 # default outside the repo, and the script refuses a state or fetch directory inside
 # the repo. Everything printed, stderr included, goes through red().
 #
-# THE IMAGE (2026-10-08). The default is Canonical's public Ubuntu 24.04 arm64 server image for
+# THE IMAGE. The default is Canonical's public Ubuntu 24.04 arm64 server image for
 # eu-central-1, pinned by id: its archive gives the QEMU release the Orin runs since its upgrade
 # to L4T R39. The image's own kernel is used, whatever its series: `run setup` prints and records
 # the kernel release, CONFIG_HZ and the tick handler's name before it checks anything. One
@@ -70,8 +74,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # METAL_NO_ENV_LOCAL: the tests must not pick up a developer's local configuration.
 # The environment wins over the file: every METAL_* value already exported is put back
-# after .env.local is read. On 2026-09-25 the file's METAL_REPO_TAR silently replaced
-# the one given on the command line, and an older session's repository was uploaded.
+# after .env.local is read. Otherwise the file's METAL_REPO_TAR would replace
+# the one given on the command line, and an older repository would be uploaded.
 if [ -z "${METAL_NO_ENV_LOCAL:-}" ] && [ -r "$HERE/.env.local" ]; then
 	declare -A _given=()
 	for _v in $(env | sed -n 's/^\(METAL_[A-Z0-9_]*\)=.*/\1/p'); do _given[$_v]="${!_v}"; done
@@ -82,11 +86,11 @@ fi
 AWS="${AWS:-aws}"
 REGION="${METAL_REGION:-eu-central-1}"
 AMI="${METAL_AMI:-ami-0d9429f78b33241cd}"      # ubuntu-noble-24.04-arm64-server-20260923 (public)
-TYPE="${METAL_TYPE:-c7g.metal}"                # 2026-10-17: c7g.metal by default; a1.metal by METAL_TYPE=a1.metal
-# (plan Phase 3): the root volume's size in GiB, 16 (the default) to 64; vss sessions use 32.
+TYPE="${METAL_TYPE:-c7g.metal}"                # c7g.metal by default; a1.metal by METAL_TYPE=a1.metal
+# The root volume's size in GiB, 16 (the default) to 64; vss sessions use 32.
 # Checked by launch before any aws call, and read back from EC2 after it.
 VOLUME_SIZE="${METAL_VOLUME_SIZE:-16}"
-# SDV Phase 7 WP6-T (2026-10-26): the session's minutes. The default is userdata.sh's MIN=90, the minutes of a
+# The session's minutes. The default is userdata.sh's MIN=90, the minutes of a
 # session that does not choose (a test holds the two equal). `launch` alone reads METAL_SESSION_MIN, sends userdata.sh
 # with that one line made MIN=N and records N in the state as session_min; every later step reads the state's
 # (session_min_of), never the environment. The rendered copy's path, for launch's EXIT trap.
@@ -121,8 +125,8 @@ red_literals() {
 }
 # The literals first, then every AWS shape. THE 12-DIGIT RULE (an account id) takes a run of exactly 12 digits that
 # stands alone. A letter or a digit on either side makes the run part of a longer token, and a "." before it makes it
-# a fraction: both stay. FOUND 2026-10-04: a letter on either side did not count, so a sha256 that holds 12
-# digits in a row was printed, in the lines the inputs.txt upload shows, with that run masked. redact-aws.sh keeps
+# a fraction: both stay. If a letter did not count, a sha256 that holds 12
+# digits in a row would be printed, in the lines the inputs.txt upload shows, with that run masked. redact-aws.sh keeps
 # the same runs; it also keeps one beside - or _, and the integer part of a decimal, which red() masks: its output is
 # a transcript, never data, so masking more costs nothing here.
 red() {
@@ -164,7 +168,7 @@ shutdown_left_min() {
 	echo $(( (10#$usec / 1000000 - 10#$now) / 60 ))
 }
 
-# THE SESSION'S MINUTES (SDV Phase 7 WP6-T). A whole number from 60 to 180 in plain decimal digits: no sign,
+# THE SESSION'S MINUTES. A whole number from 60 to 180 in plain decimal digits: no sign,
 # no leading zero, no space. Pure.
 session_min_ok() {
 	case "$1" in [6-9][0-9]|1[0-7][0-9]|180) return 0 ;; *) return 1 ;; esac
@@ -187,6 +191,30 @@ render_userdata() {
 		return
 	fi
 	sed -b "s/^MIN=$SESSION_MIN_DEFAULT\$/MIN=$2/" "$1" > "$3"
+}
+
+# THE SECURITY GROUP'S INBOUND. $1 a Python; stdin the JSON answer of describe-security-groups for the group's name.
+# Passes only when one group answers and its inbound is exactly one tcp 22 rule from one /32, the rule
+# `twinctl exit-checks` holds the account to; a rule's IPv6 ranges, prefix lists and groups count as sources too.
+# Anything else fails, an answer that cannot be read included, and says why with counts only: no address, no name. Pure.
+sg_inbound_ok() {
+	"$1" -c '
+import json, sys
+try:
+    groups = json.load(sys.stdin)["SecurityGroups"]
+    rules = [p for g in groups for p in g["IpPermissions"]]
+    sources = [(p.get("IpProtocol"), p.get("FromPort"), p.get("ToPort"), str(s.get(name)))
+               for p in rules for key, name in (("IpRanges", "CidrIp"), ("Ipv6Ranges", "CidrIpv6"), ("PrefixListIds", "PrefixListId"),
+                                                ("UserIdGroupPairs", "GroupId")) for s in p.get(key) or []]
+except Exception:
+    sys.exit("its rules could not be read")
+if len(groups) != 1:
+    sys.exit("%d groups of that name were found, not 1" % len(groups))
+world = sum(1 for s in sources if s[3] in ("0.0.0.0/0", "::/0"))
+ssh = sum(1 for s in sources if s[:3] == ("tcp", 22, 22) and s[3].endswith("/32"))
+if len(rules) != 1 or len(sources) != 1 or ssh != 1:
+    sys.exit("its inbound has %d rule(s) with %d source(s), %d open to the world, %d of one address on tcp 22" % (len(rules), len(sources), world, ssh))
+' 2>&1
 }
 
 # THE CLOUD GATE'S HOST (README.md, "A c7g-vm session"). A non-metal c7g size is the OTA cloud gate's host, role
@@ -218,7 +246,7 @@ session_min_of() {
 	printf '%s' "$v"
 }
 
-# THE TWO NETS (2026-10-10). userdata.sh arms a monotonic timer first, which no step of the
+# THE TWO NETS. userdata.sh arms a monotonic timer first, which no step of the
 # instance's wall clock can move, and then the wall-clock poweroff above, which is an absolute
 # time and so moves against "now" by the size of any step that comes after it. `wait` proves
 # both, from ONE command on the instance, so that every number is of one moment and the
@@ -402,6 +430,41 @@ main() {
 	iid() { [ -s "$STATE/id" ] || die "no instance recorded in the session state"; cat "$STATE/id"; }
 	state_of() { aws_ ec2 describe-instances --region "$REGION" --instance-ids "$(iid)" \
 		--query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || true; }
+	# The instance that carries this launch's client token: FOUND is its id or empty, ANSWERED and UNANSWERED count the
+	# look-ups that were answered and that failed. describe-instances is eventually consistent: one empty answer straight
+	# after a create means nothing, so it polls.
+	token_lookup() {
+		local _ got
+		FOUND=""; ANSWERED=0; UNANSWERED=0
+		for _ in $(seq 1 "$CONFIRM_TRIES"); do
+			if got="$(aws_ ec2 describe-instances --region "$REGION" --filters "Name=client-token,Values=$(cat "$STATE/token")" \
+				--query 'Reservations[0].Instances[0].InstanceId' --output text 2>/dev/null)"; then
+				ANSWERED=$((ANSWERED + 1))
+				case "$got" in i-*) FOUND="$got"; return 0 ;; esac
+			else
+				UNANSWERED=$((UNANSWERED + 1))
+			fi
+			sleep "$POLL_S"
+		done
+	}
+	# "No instance carries the token" is said only when every look-up was answered, and there was one.
+	token_unsure() { [ "$UNANSWERED" != 0 ] || [ "$ANSWERED" = 0 ]; }
+	# A state with a token and no id: record the instance that carries the token (status 0). Status 1: none does. A
+	# look-up that was not answered ends the run with 3 and leaves the state as it is.
+	adopt_by_token() {
+		[ ! -s "$STATE/id" ] && [ -s "$STATE/token" ] || return 1
+		token_lookup
+		if [ -n "$FOUND" ]; then
+			echo "$FOUND" > "$STATE/id"
+			say "the instance that carries this launch's token is $FOUND: recorded"
+			return 0
+		fi
+		if token_unsure; then
+			say "the look-up by this launch's token was not answered: an instance may be running in $REGION. The token is kept; run this step again when the connection is back, or look in the region by hand."
+			exit 3
+		fi
+		return 1
+	}
 	abort() {   # terminate, CONFIRM, and only then record it
 		trap - ERR
 		say "ABORT: $* -- terminating"
@@ -427,7 +490,7 @@ main() {
 		esac
 	}
 	need() { local v; for v in "$@"; do [ -n "${!v:-}" ] || die "set $v (environment or scripts/aws/.env.local)"; done; }
-	# 2026-10-08: METAL_QEMU_PKG, when set, is a Debian version string and nothing else. `launch`
+	# METAL_QEMU_PKG, when set, is a Debian version string and nothing else. `launch`
 	# asks, so a malformed one is refused before anything is billed, and `run setup` asks again
 	# before the value crosses to the instance.
 	qemu_pkg_shape() {
@@ -435,7 +498,7 @@ main() {
 			|| die "METAL_QEMU_PKG='$METAL_QEMU_PKG' is not a package version"
 	}
 	armed() { [ -e "$STATE/armed" ] && [ -s "$STATE/ip" ] || die "the safety net was not proven armed (run wait)"; }
-	# 2026-10-17 (SDV): a vss harness's VSS_HOST follows the type this session launched ($STATE/type), so that its
+	# A vss harness's VSS_HOST follows the type this session launched ($STATE/type), so that its
 	# records name the host they ran on: without the word, the type's is added (a1.metal: a1-metal, c7g.metal: c7g-metal);
 	# a word that is not the type's is refused, and so is a vss harness on a type with no host role. A state from before
 	# the type was recorded passes the words as given. Prints the words to send.
@@ -503,12 +566,12 @@ main() {
 			1[6-9]|[2-5][0-9]|6[0-4]) ;;
 			*) die "METAL_VOLUME_SIZE='$VOLUME_SIZE' is not a whole number of GiB from 16 to 64" ;;
 		esac
-		# The session's minutes (WP6-T): unset or empty for the default, else a whole number from 60 to 180, refused here
+		# The session's minutes: unset or empty for the default, else a whole number from 60 to 180, refused here
 		# as the size is.
 		local smin="${METAL_SESSION_MIN:-$SESSION_MIN_DEFAULT}"
 		session_min_ok "$smin" \
 			|| die "METAL_SESSION_MIN='$smin' is not a whole number of minutes from 60 to 180 in plain digits (unset or empty: the default $SESSION_MIN_DEFAULT)"
-		# The availability zone (2026-11-10): unset or empty for EC2's choice, else this region's name and one letter,
+		# The availability zone: unset or empty for EC2's choice, else this region's name and one letter,
 		# refused here as the size and the minutes are.
 		local az="${METAL_AZ:-}" place=()
 		if [ -n "$az" ]; then
@@ -531,9 +594,9 @@ main() {
 		trap '[ -z "$USERDATA_SENT" ] || rm -f "$USERDATA_SENT"; rmdir "$STATE/lock" 2>/dev/null || true' EXIT
 		local f
 		for f in id ip ip.pending vol armed terminated closed known_hosts inputs.txt token type session_min; do
-			[ -e "$STATE/$f" ] && die "session state is not clean ($f exists): verify-vol, then clear"
+			[ -e "$STATE/$f" ] && die "session state is not clean ($f exists): verify-vol if a root volume is recorded, else verify; then clear"
 		done
-		# The user-data this session sends (WP6-T): userdata.sh with its one line MIN=90 made MIN=<the minutes>, in a file
+		# The user-data this session sends: userdata.sh with its one line MIN=90 made MIN=<the minutes>, in a file
 		# of the session state, which outside_repo holds outside the repository. It goes as soon as run-instances returns,
 		# and with the lock on any earlier exit. A userdata.sh without exactly that one line is refused here.
 		USERDATA_SENT="$(mktemp "$STATE/userdata.sh.XXXXXX")"
@@ -543,6 +606,14 @@ main() {
 		n="$(aws_ ec2 describe-instances --region "$REGION" --filters Name=instance-state-name,Values=running,pending \
 			--query 'length(Reservations[].Instances[])' --output text)"
 		[ "$n" = 0 ] || die "$n instance(s) already running or pending in $REGION -- not launching beside them"
+		# The group the instance is given, read before anything is launched: a group widened for another purpose and not
+		# narrowed again would leave the instance's ports open for the session.
+		local sg why py
+		py="$(pick_python)" || die "no working Python to read the security group's rules with: not launching"
+		sg="$(aws_ ec2 describe-security-groups --region "$REGION" --filters "Name=group-name,Values=$METAL_SG_NAME" --output json)" \
+			|| die "the security group METAL_SG_NAME names could not be read: not launching"
+		why="$(sg_inbound_ok "$py" <<<"$sg")" \
+			|| die "the security group METAL_SG_NAME names must admit exactly one tcp 22 rule from one /32; $why: not launching"
 		# The minutes are session state from here: every later step reads them there, never in the environment.
 		printf '%s\n' "$smin" > "$STATE/session_min"
 		if [ "$smin" = "$SESSION_MIN_DEFAULT" ]; then say "session minutes: $smin"; else say "session minutes: $smin (not the default $SESSION_MIN_DEFAULT)"; fi
@@ -560,26 +631,26 @@ main() {
 		rm -f "$USERDATA_SENT"   # sent or refused, the rendered copy goes as soon as run-instances returns
 		if [ "$sent" != 0 ]; then
 			# Did it start anyway? Ask by the token before giving up.
-			# describe-instances is eventually consistent: one empty answer straight after a
-			# create means nothing, so poll before concluding nothing was started.
-			for _ in $(seq 1 "$CONFIRM_TRIES"); do
-				aws_ ec2 describe-instances --region "$REGION" --filters "Name=client-token,Values=$token" \
-					--query 'Reservations[0].Instances[0].InstanceId' --output text > "$STATE/id.tmp" 2>/dev/null || true
-				case "$(cat "$STATE/id.tmp")" in i-*) break ;; esac
-				sleep "$POLL_S"
-			done
-			case "$(cat "$STATE/id.tmp")" in i-*) mv "$STATE/id.tmp" "$STATE/id"; abort "run-instances failed, but an instance exists" ;; esac
+			rm -f "$STATE/id.tmp"
+			token_lookup
+			if [ -n "$FOUND" ]; then echo "$FOUND" > "$STATE/id"; abort "run-instances failed, but an instance exists"; fi
+			# A look-up that failed says nothing: the request may have arrived and only the replies been lost. The token
+			# stays, the one thing that can find that instance.
+			if token_unsure; then
+				say "run-instances failed and the look-up by this launch's client token was not answered: AN INSTANCE MAY BE RUNNING in $REGION, billed, its self-termination not proven. The token is kept. When the connection is back, run: drive-metal.sh terminate, then verify, then clear. If terminate finds no instance, look in the region by hand, then run verify and clear."
+				exit 3
+			fi
 			# Nothing started, so nothing is owed -- and the token goes with the id:
 			# left behind it refuses the next launch and names a recovery (verify-vol,
 			# then clear) that cannot run, because no volume was ever recorded. So do
-			# the minutes (WP6-T), for the same reason.
+			# the minutes, for the same reason.
 			rm -f "$STATE/id.tmp" "$STATE/token" "$STATE/session_min"; die "run-instances failed and no instance carries this launch's token"
 		fi
 		mv "$STATE/id.tmp" "$STATE/id"
 		case "$(cat "$STATE/id")" in i-*) ;; *) abort "run-instances returned no instance id" ;; esac
 		set -E; trap 'abort "unexpected failure at line $LINENO"' ERR
 		date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE/launched"
-		echo "$TYPE" > "$STATE/type"   # 2026-10-17: what `run harness` gives a vss harness as its host mode (vss_host_words)
+		echo "$TYPE" > "$STATE/type"   # what `run harness` gives a vss harness as its host mode (vss_host_words)
 		say "launched $(iid) ($TYPE, $REGION) at $(cat "$STATE/launched")"
 		# One mapping, and it is the root, deleted on termination -- read back, not assumed.
 		# Right after a launch EC2 may not know the id yet: retry, do not die.
@@ -607,7 +678,7 @@ main() {
 		done
 		[ "$vsz" = "$VOLUME_SIZE" ] || abort "the root volume reads back as ${vsz:-no size} GiB, not the $VOLUME_SIZE GiB asked for"
 		say "root volume recorded ($1, $vsz GiB, delete on termination)"
-		# The zone the instance landed in (2026-11-10), said in both cases. When one was asked for, the answer must be
+		# The zone the instance landed in, said in both cases. When one was asked for, the answer must be
 		# it: an instance in another zone, or one whose zone EC2 does not say, is a launch failure. When none was asked
 		# for it is read once, and an answer that is not a zone of this region is said as unread.
 		local zone="" tries=1
@@ -630,7 +701,7 @@ main() {
 		set -E; trap 'abort "unexpected failure at line $LINENO"' ERR
 		local t0 ip="" st="" proof="" said=0 head left mleft mmin SHUTDOWN_MIN_EXPECTED
 		# The minutes both nets are held to are the state's, as launch recorded them (a state from before it did: the
-		# default's), never the environment's: the instance was armed with the minutes launch sent (WP6-T).
+		# default's), never the environment's: the instance was armed with the minutes launch sent.
 		SHUTDOWN_MIN_EXPECTED="$(session_min_of)" \
 			|| abort "the session state's session_min is not a whole number of minutes from 60 to 180, so the minutes the instance was armed with are not known"
 		# The one read of the instance the proof is made on, printed once. Every refusal from the
@@ -696,7 +767,7 @@ main() {
 		;;
 	upload)
 		armed
-		# One upload per session (WP3fix). setup verifies the first and does not run again, so a second
+		# One upload per session. setup verifies the first and does not run again, so a second
 		# would leave the first tarball's repo on the instance beside the second's inputs.env. An upload that failed
 		# part-way never wrote `uploaded`, and may be run again.
 		[ ! -e "$STATE/uploaded" ] \
@@ -725,7 +796,7 @@ main() {
 			disk_sha="$(gunzip -c "$disk" | sha256sum | cut -c1-64)"
 			case "$disk_sha" in *[!0-9a-f]*|'') die "could not hash the disk" ;; esac
 		fi
-		# 2026-09-27: METAL_IFS_EXTRA, more images for a harness session, space-separated paths.
+		# METAL_IFS_EXTRA, more images for a harness session, space-separated paths.
 		local x xn extra="" extra_paths=()
 		for x in ${METAL_IFS_EXTRA:-}; do
 			x="$(posix_path "$x")"
@@ -762,7 +833,7 @@ main() {
 		local commit; commit="$(git get-tar-commit-id < "$tar" 2>/dev/null || true)"
 		case "$commit" in *[!0-9a-f]*) commit="" ;; esac
 		[ "${#commit}" -eq 40 ] || commit=unknown
-		# The bundle's commit is the tarball's (WP3fix). bundle.json names the commit it was built from,
+		# The bundle's commit is the tarball's. bundle.json names the commit it was built from,
 		# and the setup harness's preflight would compare the two only on the instance, after a launch: so here,
 		# before anything is sent.
 		local bc py
@@ -848,16 +919,22 @@ main() {
 			if [ "$phase" = harness ]; then LADDER_ENV="$(vss_host_words "$LADDER_ENV")" || exit 1; fi
 			envs+=("LADDER_ENV=$LADDER_ENV")
 		fi
-		# 2026-10-08: the qemu-system-arm version this session expects, for setup alone, which
+		# The qemu-system-arm version this session expects, for setup alone, which
 		# refuses when dpkg has another. A Debian version string, and nothing else, crosses.
 		if [ "$phase" = setup ] && [ -n "${METAL_QEMU_PKG:-}" ]; then
 			qemu_pkg_shape
 			envs+=("METAL_QEMU_PKG=$METAL_QEMU_PKG")
 		fi
+		# An earlier capture and fetch do not cover what this phase makes: `uncaptured` stands from here until a capture
+		# passes, and terminate wants that and a fetch after it. The instance keeps its last pub.tgz, so a fetch alone
+		# proves nothing. A capture that is refused leaves the mark. `stop` only ends QEMU.
+		[ "$phase" = stop ] || { touch "$STATE/uncaptured"; rm -f "$STATE/fetched-ok"; }
 		rsh "$(printf '%q ' env "${envs[@]}" bash a1/remote-ladder.sh "$phase")"
+		[ "$phase" != capture ] || rm -f "$STATE/uncaptured"   # reached only when the capture passed (set -e)
 		;;
 	fetch)
 		armed
+		rm -f "$STATE/fetched-ok"   # only this fetch, passed whole, sets it again
 		local ip out
 		ip="$(cat "$STATE/ip")"; out="$(posix_path "${METAL_FETCH_DIR:-$STATE/fetched}")"
 		outside_repo "$out" "the fetch directory"
@@ -877,13 +954,18 @@ main() {
 		;;
 	terminate)
 		local st
-		# 2026-09-27: a terminate run straight after a fetch that had failed lost a billed
+		# A terminate run straight after a fetch that failed would lose a billed
 		# session's data. Once something was uploaded, terminate wants a fetch that passed,
 		# or METAL_DISCARD=1. The instance's own self-termination stays armed either way,
 		# and every failure path before the upload still terminates on its own.
-		if [ -e "$STATE/uploaded" ] && [ ! -e "$STATE/fetched-ok" ] && [ "${METAL_DISCARD:-0}" != 1 ]; then
-			die "nothing was fetched from this session: run fetch first, or set METAL_DISCARD=1 to terminate and lose the instance's data (its self-termination is armed either way)"
+		if [ -e "$STATE/uncaptured" ] && [ "${METAL_DISCARD:-0}" != 1 ]; then
+			die "a phase ran and no capture has passed since, so no fetch holds what it made: run capture, then fetch, or set METAL_DISCARD=1 to terminate and lose the instance's data (its self-termination is armed either way)"
 		fi
+		if [ -e "$STATE/uploaded" ] && [ ! -e "$STATE/fetched-ok" ] && [ "${METAL_DISCARD:-0}" != 1 ]; then
+			die "nothing was fetched from this session since its last phase or fetch attempt: run fetch first, or set METAL_DISCARD=1 to terminate and lose the instance's data (its self-termination is armed either way)"
+		fi
+		adopt_by_token || true
+		[ -s "$STATE/id" ] || die "no instance is recorded and none carries a launch's token: no terminate call was made. Run verify, then clear"
 		aws_ ec2 terminate-instances --region "$REGION" --instance-ids "$(iid)" \
 			--query 'TerminatingInstances[0].CurrentState.Name' --output text >/dev/null
 		# describe-instances lags the terminate it has just accepted; poll as abort does,
@@ -898,14 +980,15 @@ main() {
 		say "terminate confirmed ($st) at $(cat "$STATE/terminated") (launched $(cat "$STATE/launched" 2>/dev/null || echo ?))"
 		;;
 	verify)
-		local run vol st
+		local run vol st none=0
+		if [ ! -s "$STATE/id" ] && [ -s "$STATE/token" ]; then adopt_by_token || none=1; fi
 		run="$(aws_ ec2 describe-instances --region "$REGION" --filters Name=instance-state-name,Values=running,pending \
 			--query 'length(Reservations[].Instances[])' --output text)"
 		vol="$(aws_ ec2 describe-volumes --region "$REGION" --filters Name=status,Values=available \
 			--query 'length(Volumes)' --output text)"
-		st="$(state_of)"
+		if [ "$none" = 1 ]; then st="none carries the token"; else st="$(state_of)"; fi
 		say "ours: $st | running or pending in region: $run | available volumes: $vol"
-		[ "$run" = 0 ] && [ "$vol" = 0 ] && case "$st" in shutting-down|terminated) true ;; *) false ;; esac \
+		[ "$run" = 0 ] && [ "$vol" = 0 ] && case "$st" in shutting-down|terminated|"none carries the token") true ;; *) false ;; esac \
 			|| die "teardown NOT verified"
 		say "billing stopped (instance $st); run verify-vol once it is terminated"
 		;;
@@ -929,11 +1012,27 @@ main() {
 			[ -s "$STATE/vol" ] && die "a root volume is recorded and not verified gone; run verify-vol, then clear"
 			[ -s "$STATE/id" ] && [ ! -e "$STATE/terminated" ] \
 				&& die "an instance is recorded with no confirmed termination; terminate and verify, then clear"
+			# A token and no id: a launch whose reply was lost. The token goes only once every look-up says no instance has it.
+			if adopt_by_token; then die "an instance carries this launch's token (recorded now); terminate and verify, then clear"; fi
+			# An instance and no volume: a launch that ended before the root volume was read back, so whether it is deleted
+			# with the instance was never read. The instance must be gone for good and no volume left available.
+			if [ -s "$STATE/id" ] && [ ! -s "$STATE/vol" ]; then
+				local ist left
+				ist="$(aws_ ec2 describe-instances --region "$REGION" --instance-ids "$(iid)" \
+					--query 'Reservations[0].Instances[0].State.Name' --output text 2>&1 || true)"
+				case "$ist" in
+					terminated|None|*InvalidInstanceID.NotFound*) ;;
+					*) die "no root volume was recorded, and the instance is not read as terminated: wait until it is, then clear" ;;
+				esac
+				left="$(aws_ ec2 describe-volumes --region "$REGION" --filters Name=status,Values=available \
+					--query 'length(Volumes)' --output text)"
+				[ "$left" = 0 ] || die "no root volume was recorded, and $left volume(s) stand available in $REGION: check them and delete a left one, then clear"
+			fi
 		fi
 		# The fetched capture defaults to $STATE/fetched and is the billed session's
 		# only artifact: clear the state around it, never through it.
 		local f t
-		t="$(cat "$STATE/type" 2>/dev/null || true)"   # 2026-10-17: a record is named for the type it ran on
+		t="$(cat "$STATE/type" 2>/dev/null || true)"   # a record is named for the type it ran on
 		for f in "${STATE:?}/"*; do
 			case "$(basename "$f")" in fetched) ;; *) rm -rf "$f" ;; esac
 		done

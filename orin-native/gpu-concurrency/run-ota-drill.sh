@@ -30,13 +30,13 @@
 # HOST-NEUTRAL. The instance is METAL_TYPE's and the role is VSS_HOST's: nothing here names an instance type, a core
 # count or a core list. Off the Orin the stack and the updater take no cpuset (the stack's cpuset variable unset, drill.py
 # run given none), so both run on the instance's own cores. Any VSS_HOST but the three roles, an empty one included, is
-# refused before the preflight (status=FAILED at=preflight), orin too: the board's drill is its own helper's (WP7); and so
+# refused before the preflight (status=FAILED at=preflight), orin too: the board's drill is its own helper's; and so
 # is either role on a host that L4T's release file or an NVIDIA device tree marks as a Jetson.
 #
 # THE DRILL'S FILES, in DRILL_IN, each named in inputs.env's FILES with its sha256 (drive-metal.sh's upload; remote-ladder.sh
 # setup checked them once and moved them, the preflight checks them again):
 #   drill-images.json     the drill's pins (sdv/drill, WP3's), byte for byte the repo tarball's sdv/drill/drill-images.json
-#   sdv-drill.tar         `build_drill.py save` (WP3's): one docker save of the three pinned arm64 IDs, the
+#   sdv-drill.tar         `build_drill.py save`: one docker save of the pinned arm64 IDs, the
 #                         metal session's transport, handed whole to drill.py manifest --tar. drill.py (WP3's) checks it
 #                         against the pins and splits it into one tar per version beside its --out (drill-work/drill-tars),
 #                         since the updater's tar transport loads a tar of one image; this harness splits nothing
@@ -70,7 +70,7 @@
 #             `pip freeze`, each into venv.txt. pip keeps its download cache in the session user's ~/.cache/pip: outside
 #             OUT and VSS_HOME, never captured
 #   prepare   stack.py prepare --images loaded --name ota-drill-prepare
-#   up        stack.py up --feed vcan --app external --images loaded --name ota-drill: every container but the app. Its run
+#   up        stack.py up --feed vcan --app external --recorder on --images loaded --name ota-drill: every container but the app. Its run
 #             directory, drill-work/runs/<YYYYMMDD>-ota-drill, is drill.py's --stack-run
 #   manifest  drill.py manifest --host-role VSS_HOST --arch arm64 --transport tar --stack-run DIR --out drill-work/
 #             manifest.json --pins drill-in/drill-images.json --tar drill-in/sdv-drill.tar (it ends with ota_lite.py check's
@@ -131,8 +131,8 @@
 # tar is the save of exactly the four pins. The stack stages NAME (SDV_RECORDING), the drill runs with --hazard-check, and
 # the gate unit runs after down. Its record name is ota-gate-<the repo tarball's commit, 12 hex> and its run id
 # <UTC start, YYYYMMDDTHHMMSSZ>-<VSS_HOST>, both in drill.json's gate unit and in run.log (the release statement's
-# cloud_gate names them). Without GATE=1 nothing of this runs: the three-pin preflight and the recording 20260930-sigsim-1b
-# stay as they were. The drill's cap does not grow: every unit's cap ends at one moment, stop_at + 10 minutes
+# cloud_gate names them). Without GATE=1 nothing of this runs, and the recording is
+# 20260930-sigsim-1b. The drill's cap does not grow: every unit's cap ends at one moment, stop_at + 10 minutes
 # (lib-vss-deadline.sh), so the hazard check's two holds and two step waits (drill.py's constants) come out of the
 # session's minutes, which METAL_SESSION_MIN sets.
 #
@@ -568,7 +568,7 @@ gate_words() {   # THE GATE's settings, once its words passed gate_refusal
 }
 
 # --- the preflight ---------------------------------------------------------------------------------------------------
-refuse() { finish FAILED preflight "$1"; }
+refuse() { finish FAILED preflight "$*"; }
 
 preflight() {
 	local s=preflight groups last out commit repo f dbc tarhex
@@ -586,7 +586,7 @@ preflight() {
 	out="$(tool setup "$SETUP_REC/raw/setup.json" "$HOST_MODE" "$WORK/facts/$s" 2>&1)" || refuse "setup's record: $out"
 	if pgrep -x qemu-system-aar >/dev/null 2>&1; then
 		fact $s qemu_running b true
-		refuse "a QEMU runs: the drill runs without the guest (D6), and this harness stops none"
+		refuse "a QEMU runs: the drill runs without the guest, and this harness stops none"
 	fi
 	fact $s qemu_running b false
 	for f in "$DRILL" "$STACK" "$REPO_PINS" "$APP_LOCK" "$OTA_DOCKER"; do
@@ -746,7 +746,7 @@ unit_up() {
 	local u=up
 	check_point $u
 	RC=0; vss_capped env "${STACK_ENV[@]}" SDV_SPOOL_DIR="$SPOOL_DIR" SDV_STATUS_DIR="$STATUS_DIR" "$SIM_PY" "$STACK" up \
-		--feed vcan --app external --images loaded --name "$STACK_NAME" < /dev/null || RC=$?
+		--feed vcan --app external --recorder on --images loaded --name "$STACK_NAME" < /dev/null || RC=$?
 	cap_check $u
 	fact $u exit i "$RC"
 	[ "$RC" = 0 ] || unit_failed $u "stack.py up exited $RC"

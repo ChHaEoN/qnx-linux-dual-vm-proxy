@@ -1,6 +1,6 @@
 # Phase-1 Gate — Cyber Verification Report
 
-> **Study-level only; not ISO/SAE 21434 verification evidence.** This report
+> This report
 > exercises the Phase-1 gate security mechanisms designed in
 > [`phase1-gate-cybersecurity-concept.md`](phase1-gate-cybersecurity-concept.md)
 > against the as-built QHV/TCG bring-up. "Verified" means *the designed
@@ -13,9 +13,9 @@
 - **Date:** 2026-06-11
 - **Inputs:** TCR-ENT-001 (load-bearing), TCR-CFG-001/002, TCR-IMG-001, TCR-AVL-001, TCR-HYP-001, TCR-SB-001. Parent threats T29–T34 in [`../tara/phase1-cloud-tara.md`](../tara/phase1-cloud-tara.md) Gate Addendum.
 - **Mechanisms under test:** `scripts/qhv/entropy-gate.sh`, `validate-g2conf.sh`, `artifact-manifest.sh`, `verify-bringup.sh`, `g2.conf.allow`.
-- **Test fixture:** `qhv-tcg-host-and-guest-boot.log` (the as-built capture, held locally) + synthetic adversarial inputs.
+- **Test fixture:** `qhv-tcg-host-and-guest-boot.log` (the as-built capture) + synthetic adversarial inputs.
 - **Method:** mechanisms actually executed; commands + verbatim output below. A small g2.conf fuzz harness was run. No result asserted that was not run.
-- **Withheld (NC QDL v7 4.6(i)):** every output a mechanism produced from the as-built capture reports the QNX image's own behaviour, so it is held locally and not reproduced here. What remains below is each mechanism's behaviour on synthetic inputs.
+- **What is shown:** each mechanism's behaviour on synthetic inputs.
 
 ---
 
@@ -35,8 +35,8 @@ $ entropy-gate.sh --live          (this host)
 ```
 
 **Verdict:** the permit path behaves as specified (permits only on positive
-seeded evidence). The refuse path was exercised against the as-built capture;
-that output is held locally. The `prng-seeded=0|1` flag is the
+seeded evidence). The refuse path was exercised against the as-built capture.
+The `prng-seeded=0|1` flag is the
 machine-checkable precondition that FuSa's `AoU-ENTROPY` consumes
 (cross-ref [`../fusa/phase1-gate-verification.md`](../fusa/phase1-gate-verification.md) §5).
 
@@ -124,14 +124,14 @@ $ artifact-manifest.sh verify <dir> manifest.sha256
 **Verdict: PASS** for tamper-evidence over both the descriptor and the raw
 extent (closing the 2026-06-10 split-VMDK class).
 
-**Study-only gap (explicit):** a SHA-256 manifest is **tamper-evident, not
+**Gap (explicit):** a SHA-256 manifest is **tamper-evident, not
 tamper-resistant**. It detects accidental corruption and an attacker on an
 *untrusted transport* who cannot also rewrite the manifest. It does **not**
 stop an attacker with write access to both the image and `manifest.sha256` —
 that requires a signature rooted in a hardware Root of Trust (the deferred
 **TCR-SB-001** / secure-boot anchor, Phase 3 / Orin). The mechanism itself
 prints this caveat: `manifest is tamper-evident only; RoT-rooted signing is
-study-only (TCR-SB-001)`.
+not implemented (TCR-SB-001)`.
 
 ---
 
@@ -140,8 +140,7 @@ study-only (TCR-SB-001)`.
 T34 is the qvm host bring-up availability/DoS surface (a resource manager that
 fails to arm). TCR-AVL-001 requires such a failure to resolve to a
 deterministic, signalled state rather than an ambiguous continue. It was
-exercised with `verify-bringup.sh` against the as-built capture; the output and
-verdict are held locally (NC QDL v7 4.6(i)). (Honest scope: this gates the
+exercised with `verify-bringup.sh` against the as-built capture. (Honest scope: this gates the
 *bring-up decision*; it is not an in-operation watchdog with a reaction time.
 Shared boundary with FuSa TSR-CFG-001 — same mechanism, safety + availability
 lenses.)
@@ -176,20 +175,20 @@ canonical hypervisor threat and the project's single most-deferred claim.
 
 | Check | Result |
 |---|---|
-| Any QNX binary / IFS / disk image tracked in git? | **NONE** — `git ls-files` matches no `*.ifs/*.bin/*.vmdk/*.img/disk-qemu/procnto/startup-*`. NCEULA-clean (scripts + logs only). |
+| Any QNX binary / IFS / disk image tracked in git? | **NONE** — `git ls-files` matches no `*.ifs/*.bin/*.vmdk/*.img/disk-qemu/procnto/startup-*`. Only scripts and data files are tracked. |
 | `.gitignore` guards build artefacts? | **YES** — `*.bin`, `**/ifs*.bin`, `**/disk-qemu.*`, `qnx800/`, mkqnximage build trees all ignored. |
 | `scripts/qhv/` tracked content | scripts + data files only (`*.sh`, `*.manifest`, `*.table`, `g2.conf.allow`, `README.md`, `post_start.custom`). |
 | Supply-chain build integrity | TSR-PKG-001(a) package-completeness assertion (`startup-qemu-virt` present) + (b) per-extent manifest give a build→runtime integrity chain. **Gap:** the chain is checksum-rooted, not signature-rooted — see §3 / TCR-SB-001. |
 
-**Audit verdict: PASS** (NCEULA hygiene intact; supply-chain controls present at
+**Result: PASS** (no QNX binary is tracked; supply-chain controls present at
 the implementable floor, signing deferred).
 
 ---
 
 ## 8. Verdict summary
 
-- **Verified on synthetic inputs:** CFG-001, IMG-001, HYP-001[config-layer], and the permit path of ENT-001. **Exercised against the as-built capture, outcome held locally:** the refuse path of ENT-001, and AVL-001. **TCR-CFG-002 / TCR-SB-001** deferred to the runtime host / Phase 3.
+- **Verified on synthetic inputs:** CFG-001, IMG-001, HYP-001[config-layer], and the permit path of ENT-001. **Exercised against the as-built capture:** the refuse path of ENT-001, and AVL-001. **TCR-CFG-002 / TCR-SB-001** deferred to the runtime host / Phase 3.
 - **1 fail-open finding raised & closed: CV-1** — empty `g2.conf` was accepted (required-presence not asserted); fixed via a required-directive floor in `validate-g2conf.sh` and re-verified (regression-clean).
 - **Residuals honestly open:** T30 hardware isolation, RoT-rooted signing — Phase 3 / Orin.
-- **NCEULA + supply-chain audit: PASS.**
+- **Tracked-file and supply-chain checks: PASS.**
 - **Cyber-FuSa interaction items:** TCR-ENT-001 (≡ FuSa NF-5/AoU-ENTROPY) emits a flag FuSa consumes; TCR-AVL-001 shares its mechanism with FuSa TSR-CFG-001 (availability + safety lenses on the same arm-failure class).

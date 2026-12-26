@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""follow010.py -- the Phase 8 passive take: follow the ego of CARLA 0.10.0 while Autoware's interface ticks (sdv/carla).
+"""follow010.py -- the passive take: follow the ego of CARLA 0.10.0 while Autoware's interface ticks (sdv/carla).
 
 The passive-take rules are from the project's local design notes, not in this tree. Runs on Windows in
 E:\\CARLA\\venv312-010 (CPython 3.12, the carla 0.10.0 win wheel, nothing else) against the 0.10.0 server on the same PC,
 while Autoware's CARLA interface drives the ego and ticks the world; standard library and this package only, and `carla`
-imported inside main, so the tests import this module without it. carla_capture.py stays Phase 7's 0.9.16 capture.
+imported inside main, so the tests import this module without it. carla_capture.py stays the 0.9.16 capture.
 
     usage: follow010.py take --name N [--host H] [--max-frames N]
            follow010.py fwcheck --for windows-client|wsl [--no-tm]       (fwcheck.py --carla 0.10.0)
@@ -12,16 +12,16 @@ imported inside main, so the tests import this module without it. carla_capture.
 PASSIVE: the follower changes nothing in the world. It never calls apply_settings, tick, load_world,
 apply_physics_control, apply_control, set_target_velocity, spawn_actor or get_trafficmanager (FORBIDDEN): the interface
 owns the world's settings, its ticking, the map, the ego and its control. It reads get_physics_control() once, at attach
-(a read: WP9a's E13 concerns the apply). At attach, after the settings and before its first actor read, it waits for one
+(a read). At attach, after the settings and before its first actor read, it waits for one
 tick, world.wait_for_tick(CLIENT_TIMEOUT_S), a read that never advances the world, and uses that tick's snapshot for
 nothing but its arrival: a client's actor list is the last world snapshot it has received, and a client new to a
 synchronous world may hold none yet (INFERRED; unread in 0.10.0's LibCarla), so a read at once could find no actor at all.
 It follows every frame through world.on_tick(), registered after that wait, since wait_for_tick() reports only the frames
-that arrive while it is awaited (the interface's own follower code says so, Phase 8 W: I5); the client's timeout is set
+that arrive while it is awaited (the interface's own follower code says so); the client's timeout is set
 explicitly (CLIENT_TIMEOUT_S), and the one call with a timeout of its own, that wait, is given the same.
 
 REFUSED BEFORE CONNECTING (exit 2, nothing written): a name that is not <yyyymmdd>-carla010-<n>[suffix] (n a decimal with no
-leading zero; the suffix and the whole name as sigsim's rule; a calendar date), a pattern Phase 7's NAME_RE cannot match,
+leading zero; the suffix and the whole name as sigsim's rule; a calendar date), a pattern carla_capture.py's NAME_RE cannot match,
 so a 0.10.0 take is never read as a 0.9.16 one; on Windows, a host other than 127.0.0.1 and an fwcheck --carla 0.10.0
 --for windows-client that does not pass (P4 applied: the follower runs no Traffic Manager, but the gate is checked
 whole); a take directory under TAKE_ROOT that exists or lies inside a git work tree; no generated contract.
@@ -30,22 +30,22 @@ client and server not both 0.10.0; no tick within CLIENT_TIMEOUT_S of the wait a
 not exactly one actor whose role_name is ROLE_NAME; that actor not BLUEPRINT; the world not synchronous, or
 fixed_delta_seconds not CARLA_STEP_MS / 1000, at attach, at any re-read (every REREAD_FRAMES frames) or at the end (once
 more after the last frame, so no frame lies after the last read: the settings are read, never applied); the vehicle's own
-steering-curve points (the curve as read, after the client class's default prefix, W9 E11) not the interface's flattening
-carla010_iso.FLAT_CURVE (W9 E14: so the speed attenuation of the shipped curve, E12, never enters a take); a frame whose
+steering-curve points (the curve as read, after the client class's default prefix) not the interface's flattening
+carla010_iso.FLAT_CURVE (so the speed attenuation of the shipped curve never enters a take); a frame whose
 number is not the previous one's plus one, or that is not one step of simulation
 (step_problem: its own delta_seconds, and its elapsed time since the previous frame's, each sendpolicy.step_advance_ns of
 one CARLA_STEP_MS), so a world whose step changes is refused at the first frame of the new step; a listening socket of
-this client's process at the start or the end (no Traffic Manager, W9 S10), or a read of them that fails
+this client's process at the start or the end (no Traffic Manager), or a read of them that fails
 (LISTENERS_PS: every listener read, this pid's kept, the cmdlet stopping on any error). The substep is recorded, never
-refused (W9 E30). The map is recorded; the encoder refuses another level.
+refused. The map is recorded; the encoder refuses another level.
 
 THE TAKE (TAKE_ROOT/<name>/, a new directory): steps.jsonl, one compact object per frame the
-interface ticked, with STEP_KEYS -- Phase 7's keys but wheel_deg (the conversion uses commanded steer): i,
+interface ticked, with STEP_KEYS -- carla_capture.py's keys but wheel_deg (the conversion uses commanded steer): i,
 frame, elapsed_s, t_vals_ns (the follower's clock when its tick callback read the frame) and t_cur_ns (when the step
 becomes current by the send policy: sendpolicy.became_current, as a live sender would send it; the follower paces
 nothing), both in ns from step 0's, which is 0; seg "passive"; gear and the control (steer, throttle, brake, reverse)
 from the ego's get_control() of that tick; v, a, fwd, w from the ego's own getters, raw (CARLA's axes and units, w in
-deg/s, W9 E19); script.jsonl, empty (the follower commands nothing); capture.json (CAPTURE_KEYS), written at the end, also
+deg/s); script.jsonl, empty (the follower commands nothing); capture.json (CAPTURE_KEYS), written at the end, also
 after a refusal or a failure; take.sha256, the three files in sha256sum form, written last. capture.json holds the
 versions, the map, the blueprint, the role name and the ego's id, world_settings (worldtie.READ_BACK as read, at attach,
 at each re-read and at the end, each with the frame it followed), physics_read (each wheel's max_steer_angle, the
@@ -63,7 +63,7 @@ DOES NOT DEMONSTRATE: vehicle dynamics, that Autoware drives the taxi, or any ti
 stamps the frames as the follower saw them and the send policy schedules them, nothing more. Nor that a world which
 leaves the tie and comes back between two reads, with its step unchanged, is seen (asynchronous mode at the same step
 changes no frame). Nor what the 0.10.0 server does to its settings when the interface disconnects: the interface leaves
-them as they are (W: I6), but were the server to make itself asynchronous then, a take that ends after the disconnect
+them as they are, but were the server to make itself asynchronous then, a take that ends after the disconnect
 would be refused at its end read. The offline tests do not establish listener-read behavior against a live server.
 """
 from __future__ import annotations
@@ -98,16 +98,16 @@ import worldtie  # noqa: E402
 TAKE_ROOT = Path(r"E:\CARLA\takes")
 HOST = "127.0.0.1"
 PORT = 2000
-VERSION = "0.10.0"                     # client and server (W9 W5; the package's VERSION)
-MAP = "Carla/Maps/Town10HD_Opt"        # a fresh 0.10.0 server's level (W9 S4)
-BLUEPRINT = "vehicle.taxi.ford"        # the ego (D18; W9 S11)
-ROLE_NAME = "ego_vehicle"              # the interface's ego_vehicle_role_name default (Phase 8 W: I4, I8; W9 S12)
+VERSION = "0.10.0"                     # client and server (the package's VERSION)
+MAP = "Carla/Maps/Town10HD_Opt"        # a fresh 0.10.0 server's level
+BLUEPRINT = "vehicle.taxi.ford"        # the ego
+ROLE_NAME = "ego_vehicle"              # the interface's ego_vehicle_role_name default
 MODE = "passive"
 SEG = "passive"
 FORMAT = 1
 # Design values, each with its reason.
-CLIENT_TIMEOUT_S = 20.0     # the interface's own client timeout (W: I4); the follower calls no load_world
-IDLE_TIMEOUT_S = 10.0       # no frame for this long ends the take: Phase 7's tick timeout, far past one step under load
+CLIENT_TIMEOUT_S = 20.0     # the interface's own client timeout; the follower calls no load_world
+IDLE_TIMEOUT_S = 10.0       # no frame for this long ends the take: carla_capture.py's tick timeout, far past one step under load
 POLL_S = 0.01               # how often the main thread drains what the tick callback read: a fifth of the step
 REREAD_FRAMES = 200         # the world settings are read again after every this many frames: ten seconds of simulation
 NAME_RE = re.compile(r"(\d{8})-carla010-(0|[1-9]\d*)([a-z][a-z0-9]{0,7})?")
@@ -118,7 +118,7 @@ TAKE_FILES = ("steps.jsonl", "script.jsonl", "capture.json")
 CAPTURE_KEYS = ("format", "mode", "name", "client_version", "server_version", "map", "blueprint", "role_name", "ego_id",
                 "world_settings", "physics_read", "tm", "camera", "listeners", "clock", "steps", "sim_s", "rtf", "gaps",
                 "skipped_frames", "segments", "end", "fwcheck", "follow_sha256", "completed", "refused", "errors")
-# The calls a passive follower never makes (spec-2 10.1 item 1); the tests hold this list and the code to it.
+# The calls a passive follower never makes; the tests hold this list and the code to it.
 FORBIDDEN = ("apply_settings", "tick", "load_world", "apply_physics_control", "apply_control", "set_target_velocity",
              "spawn_actor", "get_trafficmanager")
 ENDS = ("ego-gone", "idle", "max-frames")    # how a completed take ends (capture.json's end)
@@ -413,6 +413,8 @@ def take(name: str, *, carla: Any, take_root: Path, host: str, contract: Any, cl
                 if len(rows) % REREAD_FRAMES == 0:
                     read_settings("reread", it.frame)
             if end is None and gone:
+                if not rows:
+                    raise RuntimeError("the ego was gone before the first frame")
                 end = "ego-gone"
             elif end is None and clock_ns() - last_ns > IDLE_TIMEOUT_S * 1e9:
                 if not rows:

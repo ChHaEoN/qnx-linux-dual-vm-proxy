@@ -38,20 +38,41 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
+/* frameio_read_frame, but a signal that asked for the stop ends the wait: -1
+ * with errno EINTR. The shared header knows no stop flag. */
+static int read_frame(int fd, uint8_t *buf)
+{
+    size_t got = 0;
+    while (got < FRAME_TOTAL_BYTES) {
+        ssize_t n = read(fd, buf + got, FRAME_TOTAL_BYTES - got);
+        if (n == 0) {
+            return (got == 0) ? 1 : -1;
+        }
+        if (n < 0) {
+            if (errno == EINTR && !g_stop) {
+                continue;
+            }
+            return -1;
+        }
+        got += (size_t)n;
+    }
+    return 0;
+}
+
 static int serve_one_client(int cfd)
 {
     uint8_t buf[FRAME_TOTAL_BYTES];
     unsigned long long echoed = 0;
 
     while (!g_stop) {
-        int r = frameio_read_frame(cfd, buf);
+        int r = read_frame(cfd, buf);
         if (r == 1) {
             fprintf(stderr, "server: client EOF after %llu frames\n", echoed);
             return 0;
         }
         if (r < 0) {
             if (errno == EINTR && g_stop) {
-                return 0;
+                break;
             }
             fprintf(stderr, "server: read: %s\n", strerror(errno));
             return -1;
@@ -129,6 +150,7 @@ int main(int argc, char **argv)
     sa.sa_handler = on_signal;
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);  /* a client gone before its echo is a write error, not the server's end */
 
     if (argc > 2) {
         if (strcmp(argv[2], "udp") == 0) {

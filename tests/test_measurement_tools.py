@@ -2,7 +2,7 @@
 
 Two things are pinned here:
 
-  * latency_probe.percentile -- the arithmetic every published figure from that
+  * latency_probe.percentile -- the arithmetic every figure from that
     probe was computed with. It was lifted out of main() so it could be tested;
     if someone "improves" it, new runs stop being comparable with recorded ones
     and these tests say so.
@@ -11,6 +11,8 @@ Two things are pinned here:
     calls it, diff-results.sh calls it. A test proves the awk and the Python
     helper agree, which is what makes "extract, don't fork" safe.
 """
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -119,6 +121,79 @@ def test_delta_awk_default_mode_is_the_human_report(repo_root):
     assert "cloud=2000000" in lines[0]
     assert "hw=2200000" in lines[0]
     assert "+10.0" in lines[0]
+
+
+# --------------------------------------------------------------------------
+# diff-results.sh: a damaged row is refused, never read as 0
+# --------------------------------------------------------------------------
+
+GOOD_ROW = "1,1000,64,2000000,2300000,2300000,100,a test's note"
+
+
+def _diff(repo_root, tmp_path, cloud, hw):
+    for name, row in (("cloud.csv", cloud), ("hw.csv", hw)):
+        (tmp_path / name).write_bytes((GOOD_ROW + "\n" + row + "\n").encode("ascii"))
+    return subprocess.run(["bash", os.path.join(repo_root, "scripts", "twin", "diff-results.sh").replace(os.sep, "/"), "cloud.csv", "hw.csv"],
+                          cwd=str(tmp_path), capture_output=True, text=True, encoding="utf-8")
+
+
+@pytest.mark.skipif(AWK is None or shutil.which("bash") is None, reason="bash and awk not available on this host")
+@pytest.mark.parametrize("side", ["cloud", "hw"])
+@pytest.mark.parametrize("row, said", [
+    ("1,1000,64,,", "has 5 fields"),
+    ("1,1000,64,n/a,2300000,2300000,100,note", "field p50_ns"),
+    ("1,1000,64,2000000,,2300000,100,note", "field p99_ns"),
+    ("1,1000,64,2000000,2300000,-5,100,note", "field max_ns"),
+])
+def test_diff_results_refuses_a_damaged_row_by_file_and_field(repo_root, tmp_path, side, row, said):
+    rows = {"cloud": GOOD_ROW, "hw": GOOD_ROW, side: row}
+    ran = _diff(repo_root, tmp_path, rows["cloud"], rows["hw"])
+    assert ran.returncode == 1 and said in ran.stderr and side + ".csv" in ran.stderr and "delta=" not in ran.stdout
+
+
+@pytest.mark.skipif(AWK is None or shutil.which("bash") is None, reason="bash and awk not available on this host")
+def test_diff_results_still_compares_two_good_rows(repo_root, tmp_path):
+    ran = _diff(repo_root, tmp_path, GOOD_ROW, "1,1000,64,2200000,2300000.5,2300000,100,note, with a comma")
+    assert ran.returncode == 0 and ran.stdout.count("delta=") == 3 and "+10.0" in ran.stdout
+
+
+# --------------------------------------------------------------------------
+# time-kvm-boot.py: the summary and the device set, with no QEMU
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def boot_timer(repo_root, monkeypatch):
+    path = os.path.join(repo_root, "scripts", "twin", "time-kvm-boot.py")
+    spec = importlib.util.spec_from_file_location("time_kvm_boot_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_read_cpu_state", lambda: [])
+    return module
+
+
+@pytest.mark.parametrize("values, median", [([4.0, 1.0, 3.0, 2.0], 2.5), ([5.0, 1.0, 4.0, 2.0, 3.0], 3.0), ([4.0, None, 1.0, 3.0, 2.0], 2.5)])
+def test_the_boot_timers_median_is_the_median_for_an_even_count_too(boot_timer, monkeypatch, tmp_path, values, median):
+    left = list(values)
+
+    def one_run(*_a):
+        v = left.pop(0)
+        return {"ok": v is not None, "ms_to_startup_complete": v, "ms_to_first_byte": v, "marks_ms": {}, "serial_bytes": 0, "serial_tail": ""}
+    monkeypatch.setattr(boot_timer, "one_run", one_run)
+    (tmp_path / "x.ifs").write_bytes(b"a test's placeholder")
+    monkeypatch.setattr("sys.argv", ["t", "--ifs", str(tmp_path / "x.ifs"), "--warmup", "0", "--runs", str(len(values)),
+                                     "--json", str(tmp_path / "o.json"), "--qemu", "no-such-qemu"])
+    boot_timer.main()
+    assert json.loads((tmp_path / "o.json").read_text())["summary"]["median_ms"] == median
+
+
+def test_the_boot_timer_refuses_full_devices_without_a_disk(boot_timer, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(boot_timer, "one_run", lambda *a: pytest.fail("a boot was started"))
+    (tmp_path / "x.ifs").write_bytes(b"a test's placeholder")
+    monkeypatch.setattr("sys.argv", ["t", "--ifs", str(tmp_path / "x.ifs"), "--full-devices"])
+    with pytest.raises(SystemExit) as e:
+        boot_timer.main()
+    assert e.value.code == 2 and "--full-devices needs --disk" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------

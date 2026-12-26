@@ -338,6 +338,9 @@ def cmd_dds(a: argparse.Namespace) -> int:
 
 # --- the map ------------------------------------------------------------------------------------------------------------
 
+MAP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")      # a map's or a map file's whole name; the driver's rule (sdv/ctl/aw_scenario.py)
+
+
 def map_of(scenario: str) -> Tuple[Optional[str], Dict[str, str], Optional[str]]:
     doc, why = load_json(scenario, "the scenario")
     if why:
@@ -346,10 +349,10 @@ def map_of(scenario: str) -> Tuple[Optional[str], Dict[str, str], Optional[str]]
         name, files = doc["map"]["name"], doc["map"]["files"]
     except (KeyError, TypeError):
         return None, {}, "the scenario names no map (map.name, map.files)"
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name in (".", ".."):
+    if not isinstance(name, str) or not MAP_NAME.fullmatch(name):
         return None, {}, "the scenario's map name %r is not one directory name" % (name,)
     if not isinstance(files, dict) or not files or not all(
-            isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9._-]+", k) and isinstance(v, str) and SHA.fullmatch(v)
+            isinstance(k, str) and MAP_NAME.fullmatch(k) and isinstance(v, str) and SHA.fullmatch(v)
             for k, v in files.items()):
         return None, {}, "the scenario's map.files is not {file: sha256}"
     return name, dict(files), None

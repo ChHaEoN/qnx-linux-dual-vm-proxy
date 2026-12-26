@@ -830,7 +830,7 @@ def _someip(tmp_path, phase, mem_kb=32 * 1024 * 1024 - 400000, **env):
 @needs_bash
 @pytest.mark.parametrize("phase", ["someip", "harness"])
 def test_the_vsomeip_build_gets_the_versioned_boost_packages_as_the_orin_has_them(tmp_path, phase):
-    """Boost 1.74 is the Boost behind every held SOME/IP record, and on Ubuntu 24.04 the plain
+    """Boost 1.74 is the Boost behind every SOME/IP record, and on Ubuntu 24.04 the plain
     -dev names are a later Boost. The four names are the Orin's provisioning script's own."""
     r, sudo, built = _someip(tmp_path, phase)
     out = r.stdout + r.stderr
@@ -1476,7 +1476,7 @@ def test_the_nets_constants_are_what_the_design_asks_for():
     assert body.count(_ud_const("DEADLINE")) >= 2, "the per-boot script reads the deadline user-data writes"
     assert _ud_const("PERBOOT") in driver
     # The window `wait` holds the wall-clock poweroff to, where it is computed and where it is said. Its minutes are the
-    # session state's (SDV Phase 7 WP6-T), and the default's for a state without them: userdata.sh's MIN.
+    # session state's, and the default's for a state without them: userdata.sh's MIN.
     d = re.search(r"^SESSION_MIN_DEFAULT=(\d+)$", driver, re.M)
     assert d and int(d.group(1)) == NETS_MIN
     assert 'SHUTDOWN_MIN_EXPECTED="$(session_min_of)"' in driver
@@ -2452,5 +2452,6 @@ def test_the_readme_says_the_two_nets_and_what_each_cannot_bound():
     assert "61\u201391 minutes" in said, "the wall-clock window is still said, and still the driver's"
     table = [ln for ln in _text(README).splitlines() if ln.startswith("| `userdata.sh`")]
     assert len(table) == 1 and "both" in table[0], table
-    # A sub-README is guarded text: the section gains no number with a unit.
-    assert not [m.group(0) for ln in cost.splitlines() for m in results_guard.FIGURE.finditer(ln)]
+    # A sub-README is guarded text: the section gains no number with a unit but the session's two configured lengths.
+    figs = [m.group(0) for ln in cost.splitlines() for m in results_guard.FIGURE.finditer(ln)]
+    assert sorted(figs) == ["90-minute", "91 minutes"]

@@ -15,7 +15,7 @@ both sides before comparing anything.
 Without --disk, `waitfor /dev/hd0` in the stock mkqnximage startup.sh has no
 timeout argument and so waits QNX's 5 s default EVERY time -- a software
 timeout does not care how fast the CPU is, so it can swamp the metric (record
-`20260920T-kvm-twin`, held locally). A diskless run is kept only as the
+`20260920T-kvm-twin`). A diskless run is kept only as the
 control for that question.
 
 WHAT THIS IS NOT. Not a hypervisor number: the QNX Hypervisor cannot run under
@@ -32,6 +32,7 @@ import os
 import platform
 import select
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -40,7 +41,7 @@ MARK = b"Startup complete"
 
 # Segment boundaries. A single end-to-end number is easy to dilute: fixed waits
 # hiding inside it make two hosts look closer than they are (record
-# `20260920T-kvm-twin`, held locally). Recording the boundaries lets a reader
+# `20260920T-kvm-twin`). Recording the boundaries lets a reader
 # see WHICH segment differs instead of trusting one total.
 MARKS = [
     ("fsevmgr",     b"---> Starting fsevmgr"),
@@ -187,6 +188,9 @@ def main():
     ap.add_argument("--json", default=None)
     ap.add_argument("--label", default="")
     a = ap.parse_args()
+    if a.full_devices and not a.disk:
+        # net and rng would sit in other slots than the image's startup.sh binds (one_run)
+        ap.error("--full-devices needs --disk: the slot order is blk, net, rng")
 
     ifs = os.path.expanduser(a.ifs)
     if not os.path.exists(ifs):
@@ -264,7 +268,7 @@ def main():
         "n_ok": len(timed),
         "n_attempted": a.runs,
         "min_ms": timed_sorted[0] if timed else None,
-        "median_ms": timed_sorted[len(timed_sorted) // 2] if timed else None,
+        "median_ms": statistics.median(timed) if timed else None,
         "max_ms": timed_sorted[-1] if timed else None,
     }
     print("")

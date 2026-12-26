@@ -1,12 +1,9 @@
 # Phase 1 — Cloud Twin TARA (starting-point)
 
-> **Study-level only; not 21434 evidence. TARA here is illustrative,
-> not the work-product a real programme would audit.**
-
 > Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
 > QNX-supported configuration, and no timing claim attaches to the boot.
 
-Owner: Cyber-Analysis Agent. Scope: Phase 1 cloud-twin bring-up
+Role: Cyber-Analysis. Scope: Phase 1 cloud-twin bring-up
 (QNX SDP 8.0 aarch64 IFS + Ubuntu 22.04 cloudimg under QEMU/KVM
 on AWS Graviton, with virtio-net IPC over `br0` + `tap-qnx` +
 `tap-linux`, and the x86_64 build host that produces the IFS).
@@ -213,9 +210,8 @@ recognise).
 ## 4. Damage Scenarios
 
 Per ISO/SAE 21434 the impact dimensions are **Safety (S),
-Financial (F), Operational (O), Privacy (P).** This is a
-study/portfolio project so most ratings are low; what matters
-is the *shape* of the analysis.
+Financial (F), Operational (O), Privacy (P).** The item is a
+development proxy, not a fielded product, so most ratings are low.
 
 | Threat | S (Safety) | F (Financial) | O (Operational) | P (Privacy) | Notes |
 |--------|------------|----------------|------------------|-------------|-------|
@@ -388,31 +384,29 @@ deliberately does **not** prescribe the mechanism.
 - OQ-4: Which build-pipeline integrity controls (signed
   commits, reproducible builds, ephemeral build host,
   release attestation) are proportionate to T17 / T21 in a
-  *study-level* programme — and which are explicitly out of
-  scope as overkill for a portfolio project?
+  single-developer project — and which are explicitly out of
+  scope as overkill for it?
 - OQ-5: Do we accept residual T5 / T10 / T15 (KVM escape) as
   trusted-base risk per §1.2, or does Cyber-Design propose a
   stricter posture (e.g., minimal QEMU command line, seccomp
   profile, AppArmor)?
 - OQ-6: Is `br0` MAC filtering / ebtables in scope for Phase 5,
-  or treated as host-config best practice outside the
-  study artefact?
+  or treated as host-config best practice outside this
+  analysis?
 
 ---
 
 ## 8. Honest framing & limitations
 
 - **No CVE intake.** T5/T10/T15/T21 cite "acquire/weaponise a
-  CVE" as the attack path; in a real programme, Cyber-Verification
-  would maintain a vulnerability-management process. This project
-  does not.
+  CVE" as the attack path; no vulnerability-management process is
+  maintained.
 - **Single-developer review.** T17/T18 ratings reflect that
   PR self-review is the only control; "High" feasibility is
   honest, not hand-waved.
 - **No quantitative likelihood data.** L/M/H ratings are
-  expert-judgement, not measured base rates. A real TARA would
-  use historical CVE rates, threat intelligence feeds, and
-  SoC-vendor advisories. None are available at this scale.
+  expert-judgement, not measured base rates. No historical CVE
+  rates, threat-intelligence feed or SoC-vendor advisory was used.
 - **Trusted base assumption.** The KVM-on-Graviton host kernel
   is a **massive** TCB to assume away; doing so is consistent
   with the project's "no Type-1 hypervisor" framing. A real
@@ -421,8 +415,6 @@ deliberately does **not** prescribe the mechanism.
   *live* only when Phase 2 lands. They are entered now so the
   Cyber-Design baseline is in place before Phase 2 starts; they
   will be re-rated once Phase 2 measurements exist.
-- **Not 21434 evidence.** Per the honest-framing rule at the top
-  of this document.
 
 ---
 
@@ -437,9 +429,6 @@ CFI list is the join key for the gate review.
 ---
 
 ## 2026-05-07 amendment — build-host pivot
-
-> **Study-level only; not 21434 evidence. TARA here is illustrative,
-> not the work-product a real programme would audit.**
 
 This amendment refreshes the Phase 1 TARA after the 2026-05-07
 build-host pivot recorded in [findings.md](../findings.md) (the
@@ -521,7 +510,7 @@ For each revised threat the original Phase 0 rating is preserved in §5/§6 abov
 - **T7 revised**: Tampered Ubuntu cloudimg — feasibility unchanged at **Medium**, impact unchanged at **H**. Risk **4**. The cloudimg fetch is a runtime-host concern; the build-host pivot does not touch it.
 - **T16 revised**: Stolen SSH key — *feasibility raised* from Medium to **High**. Aggregate Risk **4** (was 3). Rationale: the Phase 0 model spread the SSH key footprint across two machines (dev workstation private + build-host authorized_keys) and treated dev-workstation theft as the dominant path. Under the new topology the *same* private key now grants direct access to the runtime host from the same machine that produces the IFS — phishing-grade malware that lands on the Windows PC obtains source tree, build environment, IFS production, and an interactive scp session in one step. Windows-default `%USERPROFILE%\.ssh\` ACLs also do not enforce 0600-equivalent restrictions out of the box (other local users / services with read access are a known footgun); this raises ET and KoT into the L range.
 - **T17 revised**: Tampered build inputs (`mkqnximage` config, kernel args) — feasibility unchanged at **Medium**, impact unchanged at **H**. Risk **4**. The supply chain into the repo is git, not the host OS, so the pivot does not change this rating directly. (But see T22 below for the *installer*-side supply-chain delta.)
-- **T18 revised**: Accidental commit of QNX SDK / IFS binary into git — feasibility unchanged at **High**, impact unchanged at **M**. Risk **4**. The QNX install tree now lives on the same machine that holds the working tree (`C:\qnx800\` next to `E:\Project\qnx-linux-dual-vm-proxy\`); on Linux EC2 the SDP tree was outside the repo path by convention, so accidental staging of NCEULA-restricted files was bounded by directory layout. On Windows the user is more likely to drag-and-drop or VS Code's "Open Folder" across both trees. The aggregate stays High because §5 already rated it High; this note sharpens the rationale.
+- **T18 revised**: Accidental commit of QNX SDK / IFS binary into git — feasibility unchanged at **High**, impact unchanged at **M**. Risk **4**. The QNX install tree now lives on the same machine that holds the working tree (`C:\qnx800\`, beside the repository's folder); on Linux EC2 the SDP tree was outside the repo path by convention, so accidental staging of NCEULA-restricted files was bounded by directory layout. On Windows the user is more likely to drag-and-drop or VS Code's "Open Folder" across both trees. The aggregate stays High because §5 already rated it High; this note sharpens the rationale.
 - **T19 revised**: `scp` of IFS to wrong destination — feasibility unchanged at **High**, impact unchanged at **M**. Risk **4**. The transport itself is unchanged (still SSH/SCP), but path-completion semantics differ on Windows (drive letters, `\` vs `/`, OpenSSH on Windows behaves like Unix here but PowerShell tab-completion does not always match), which is a minor offsetting friction; net rating unchanged.
 - **T20 revised**: ~~Build host CPU starvation by runaway process~~ — *threat reframed.* Feasibility unchanged at **High**, impact unchanged at **L**. Risk **2**. Rationale: the original wording assumed a single-tenant t3.medium. On a developer's own Windows PC the host is multi-tenant by definition (browser, IDE, video calls, OS background tasks). Resource contention is therefore *more likely* but the **operational impact** is not safety- or integrity-relevant, only delivery-time, so the aggregate Risk does not move. Logged here for transparency.
 - **T21 revised**: Build host fully compromised → all future IFS images silently backdoored — *feasibility raised* from Low to **Medium**. Aggregate Risk **4** (was 3). Rationale: the Phase 0 rating treated the build host as "single-tenant t3.medium ... hardened Ubuntu" with no consumer-grade attack surface. A general-purpose Windows PC has materially broader exposure (web browsing, email attachments, Office macros, USB devices, third-party software updates, gaming/streaming software). ET drops from H to M and KoT drops from M to L (the attacker no longer needs to know "this is a build host"; any compromise of the Windows machine reaches the build pipeline by virtue of the role collapse). SE remains M (still need to identify and tamper with the SDP install tree once on the box).
@@ -627,17 +616,14 @@ T23 (AV quarantines IFS mid-build) is the most novel addition — it is a *non-m
 
 ### H. What this amendment does NOT demonstrate
 
-- This remains a **study-level TARA**. It is not 21434 audit evidence, it is not signed off by an independent assessor, and the threat ratings are expert-judgement L/M/H, not measured base rates from CVE feeds or vendor advisories.
-- The new Windows-native attack surfaces (OneDrive sync behaviour, Defender quarantine likelihood, SmartScreen submission rate, NTFS ACL drift on `%USERPROFILE%\.ssh\`) have been **enumerated, not measured**. None of T22..T28 has been verified under real Windows-build conditions in this repo. Phase 1 implementation/test work could measure (for example) whether `mkqnximage` outputs actually trigger Defender quarantine on a default-configured Windows 11 host — but until that data exists, the feasibility ratings here are illustrative.
-- The **net security delta vs. the old EC2 topology has NOT been quantified.** This amendment lists removed surfaces (the EC2 IMDS / IAM-role / keypair / snapshot exfiltration) and added surfaces (T22..T28) but it deliberately does not collapse them into a single "the pivot is/is not a security improvement" verdict. That comparison requires a probability-weighted apples-to-apples model the project does not have. The honest framing is: the pivot is a **cost/friction optimisation whose net security effect is non-obvious**, and the asymmetric blast-radius concern in T28 is the single biggest reason a real programme might push back on the pivot regardless of the cost win.
+- The threat ratings are expert-judgement L/M/H, not measured base rates from CVE feeds or vendor advisories.
+- The new Windows-native attack surfaces (OneDrive sync behaviour, Defender quarantine likelihood, SmartScreen submission rate, NTFS ACL drift on `%USERPROFILE%\.ssh\`) have been **enumerated, not measured**. None of T22..T28 has been verified under real Windows-build conditions in this repo. Phase 1 implementation/test work could measure (for example) whether `mkqnximage` outputs actually trigger Defender quarantine on a default-configured Windows 11 host — but until that data exists, the feasibility ratings here are judgement only.
+- The **net security delta vs. the old EC2 topology has NOT been quantified.** This amendment lists removed surfaces (the EC2 IMDS / IAM-role / keypair / snapshot exfiltration) and added surfaces (T22..T28) but it deliberately does not collapse them into a single "the pivot is/is not a security improvement" verdict. That comparison requires a probability-weighted apples-to-apples model the project does not have. The honest framing is: the pivot is a **cost/friction optimisation whose net security effect is non-obvious**, and the asymmetric blast-radius concern in T28 is the single biggest reason a production programme might push back on the pivot regardless of the cost win.
 - The fallback EC2 path has **not** been re-analysed in this amendment. Its Phase 0 ratings (T1..T21) still apply when the user takes the fallback. There is no "merged" rating that combines both paths — the choice of build host changes which threat list is in force.
 
 ---
 
 ## Phase-1 Gate Addendum (2026-06-11) — TARA reconciliation with the as-built QHV/TCG boundary
-
-> **Study-level only; not 21434 evidence. TARA here is illustrative,
-> not the work-product a real programme would audit.**
 
 This addendum reconciles the Phase-1 TARA with what was **actually
 built** at the Phase-1 gate (the 2026-06-11 findings entry; its boot log
@@ -676,7 +662,7 @@ different:
 **Honest framing of the boundary delta:** the as-built configuration exposes
 the **QHV software attack surface** (qvm config parsing, vdev
 instantiation, guest isolation, EL2/VHE host bring-up) — it does **NOT**
-demonstrate a hardware-isolation boundary. TCG emulates EL2 on a laptop;
+demonstrate a hardware-isolation boundary. TCG emulates EL2 on a PC;
 there is no real RoT, no fuse-backed measured boot, no hardware
 partitioning, and no timing/acceleration fidelity. A guest→host escape
 found here is a finding about the *qvm software*, not a claim about
@@ -746,7 +732,7 @@ Windows build/runtime machine (the §A–§H foothold model).
   snippet, then consumed by `qvm @g2.conf`. A tampered or malformed
   config can (a) grant the guest a wider memory window / extra vdev than
   intended (mis-isolation), (b) point the guest-image path at an
-  attacker-substituted image (chains to T33), or (c) trigger a
+  attacker-substituted image (chains to T32), or (c) trigger a
   config-parser fault in qvm. By design, g2.conf directives reach
   privileged host paths, so a directive can fail there (availability
   angle: see T34).
@@ -836,9 +822,9 @@ Windows build/runtime machine (the §A–§H foothold model).
   the guest IFS/disk into the host image under `/data/hypervisor/`, on
   the **Windows build host** (inheriting the full T22–T28 build-host
   surface). A tampered guest image is booted *trustingly* by qvm — there
-  is no guest-image signature check in this study (cf. security-model.md
+  is no guest-image signature check in this build (cf. security-model.md
   §3, "Guest IPL signature check: No"). This is the QHV-specific analogue
-  of T17 (tampered IFS) and T33's host-side twin, but it targets the
+  of T17 (tampered IFS), but it targets the
   *guest* partition image specifically and rides the existing Windows
   build-host threats.
   - Path: any of T22/T23/T25/T26/T28 (or direct edit of the staged guest
@@ -932,7 +918,7 @@ strongest cyber-FuSa joins for the parallel FuSa-Analysis HARA:
 
 ### AG. Honest framing — what this addendum does NOT demonstrate
 
-- **TCG-on-a-laptop is a software surface, not a hardware boundary.**
+- **TCG on a PC is a software surface, not a hardware boundary.**
   Every qvm-boundary threat (T29, T30, T34) is a finding about the
   **qvm software** (config parser, vdev backends, EL2/VHE trap paths) as
   exercised under emulation. It demonstrates the *attack surface exists
@@ -956,7 +942,7 @@ strongest cyber-FuSa joins for the parallel FuSa-Analysis HARA:
   closed-source/NCEULA knowledge barrier — not a demonstrated
   containment guarantee.
 - **No quantitative likelihood data**, single-developer review, and
-  study-level L/M/H ratings — same caveats as §8 carry forward.
+  expert-judgement L/M/H ratings — same caveats as §8 carry forward.
 - **This addendum does not net the as-built leg against the
   KVM/dual-VM/bridge leg into a single verdict.** It records which
   assets/threats defer and which are added; it does not claim the
@@ -980,7 +966,7 @@ strongest cyber-FuSa joins for the parallel FuSa-Analysis HARA:
   entropy device and `devr-virtio.so`)? Is host-key
   regeneration-per-boot vs. persisted-key the safer posture here?
 - **OQ-14**: How should the **guest→host vdev/EL2 boundary** (T30) be
-  hardened or argued-down for a *study-level* programme — minimal vdev
+  hardened or argued-down in this project — minimal vdev
   set, locked-down synthetic platform, or accepted as residual TCB risk
   the way KVM-escape (T5/T10/T15) was accepted in §1.2? Which framing is
   honest given qvm here is real Type-1 *software* but TCG-emulated EL2?
@@ -999,9 +985,6 @@ strongest cyber-FuSa joins for the parallel FuSa-Analysis HARA:
 ---
 
 ## Three-board addendum (2026-12-20) — the switch, updates and the cloud link
-
-> **Study-level only; not 21434 evidence. TARA here is illustrative,
-> not the work-product a real programme would audit.**
 
 The body, the 2026-05-07 amendment and the Phase-1 Gate Addendum analyse the
 cloud twin and the build host. The current direction
@@ -1081,7 +1064,7 @@ user of the Orin or of the QNX host.
 | T41 [T] | Replay, downgrade or freeze of statements | resend an older statement; withhold a newer one |
 | T42 [T][CFI] | A substituted image | swap the image in the registry or on the path |
 | T43 [D][CFI] | An update cut by power loss, or a failing image (non-malicious) | cut power mid-switch; ship an image that fails its check |
-| T44 [T] | Malicious desired state | write the shadow with the operator's credentials |
+| T44 [T] | Malicious desired state | write the shadow with credentials of the twin |
 | T45 [S] | A false vehicle in the twin | copy the device certificate and key from the Orin |
 | T46 [I] | Disclosure on the uplink | read what the twin receives |
 | T47 [E][CFI] | The build PC on the switch: one foothold, three boards | from the PC, adb to the Pi 5, SSH to the Pi 4's guest, statements to the Orin, consoles to all |
@@ -1093,7 +1076,7 @@ user of the Orin or of the QNX host.
 
 | Threat | S | F | O | P | Notes |
 |--------|---|---|---|---|-------|
-| T35 | M (CFI: a false value on the cluster) | L | M | L | The cluster checks form and order, not sender. |
+| T35 | M (CFI: a false value on the cluster) | L | M | L | The cluster checks form and order; its check of the sender's address is off by default, and an address can be forged. |
 | T36 | **H** (CFI: common-cause loss of the cluster's feed and the Linux guest) | L | **H** | L | The pattern of T4 and T34, now across a physical switch; the cluster then shows NO DATA. |
 | T37 | M (CFI) | L | M | L | |
 | T38 | **H** (CFI: false cockpit values, the payload check bypassed) | L | **H** | L | Root writes behind every check on the board. |
@@ -1135,9 +1118,9 @@ Same 5-factor scheme as §5 and the same Impact × Feasibility matrix as §6.
 
 "High" for T35–T38 and T49 assumes the attacker is already on the switch; reaching
 it (a plugged-in device, or a compromised board) is the gate, and the switch
-has no uplink. T41 and T42 are Low on the Orin because the updater's checks stand in
-the path; the Pi 5's verifier checks neither sequence nor expiry, and T38 shows
-that a board-level root reaches behind such checks there. T42 does not cover the
+has no uplink. T41 and T42 are Low because the checks of the Orin's updater and of
+the Pi 5's verifier (signature, digest, sequence, expiry) stand in the path; T38 shows
+that a board-level root reaches behind them on the Pi 5. T42 does not cover the
 Pi 4's guest, whose updates are unsigned (T48).
 
 ### BF. Cyber-FuSa interaction candidates (additions)
@@ -1175,7 +1158,7 @@ Pi 4's guest, whose updates are unsigned (T48).
 - **OQ-20**: What separates the Orin's cloud link from the switch (T39), and
   should the switch be split per path?
 - **OQ-21**: Should desired documents be signed end to end (T44), or is the
-  allowlist, with the manifest and the signed statement, enough for a study?
+  allowlist, with the manifest and the signed statement, enough here?
 - **OQ-22**: Should the build PC leave the switch outside board days (T47)?
 - **OQ-23**: Should the guest's updates carry the same signed statement as the
   Orin's (T48)?
