@@ -2144,9 +2144,13 @@ int main()
 	in_counts n = {};
 	std::uint64_t last = now - 200000000;
 	int holds = 0;
+	const int room = 65536;
 
 	at.sin_family = AF_INET;
 	at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	/* The bound follows the socket's buffer, whose default differs from one machine to the next. */
+	if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room) != 0)
+		return 1;
 	if (bind(fd, reinterpret_cast<struct sockaddr *>(&at), sizeof at) != 0)
 		return 1;
 	if (getsockname(fd, reinterpret_cast<struct sockaddr *>(&at), &len) != 0)
