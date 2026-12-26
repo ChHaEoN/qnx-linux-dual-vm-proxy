@@ -1,0 +1,28 @@
+{
+ "format": 1,
+ "app": "overspeed-warning",
+ "arch": "arm64",
+ "sources_sha256": "a123cfadf88a8fdf5f7e318844d59fbd3d6e8684c1ba612da749a125cc2d513b",
+ "images": {
+  "1.0.0": {
+   "id": "sha256:b196b6ccac7abf2f5c7f8f1953428e7afe0373e4ad697e129970f20f61906c00",
+   "config_digest": "sha256:fd660103524939526f5e38e44e67cbcb1423f5518276fb1bb7ed268df6afdb39",
+   "tag": "sdv-drill/overspeed-warning:1.0.0-arm64"
+  },
+  "1.1.0": {
+   "id": "sha256:5ee2e4664b072c048a89f75a4ddaa09a07701ee924ec5cd1fcb248c04a750a51",
+   "config_digest": "sha256:3b7c2e73ddfc6f4f546f09f9adc097f75647054dff10741d2a610f477182f36a",
+   "tag": "sdv-drill/overspeed-warning:1.1.0-arm64"
+  },
+  "1.2.0": {
+   "id": "sha256:5d3d796253502d7ad40ba156af0450fe018a928e753bf22964ba6914f6f06b19",
+   "config_digest": "sha256:de1118c18a99a9feb084d5100d91591153150af6c761b49d6ee10c4e586efa9a",
+   "tag": "sdv-drill/overspeed-warning:1.2.0-arm64"
+  }
+ },
+ "scans": {
+  "1.0.0": "clean",
+  "1.1.0": "clean",
+  "1.2.0": "clean"
+ }
+}

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The update page: the state and the text, which scrolls, on the left; the buttons on the right, always in sight. The
+     outer view takes the system bars' room as its padding, which replaces its own, so the inner one holds the margin; a
+     tap made through another window is dropped, as on the settings screen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:filterTouchesWhenObscured="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="24dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/update_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text"
+                android:textSize="32sp" />
+
+            <ScrollView
+                android:id="@+id/update_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:fadeScrollbars="false">
+                <LinearLayout
+                    android:id="@+id/update_body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/update_more"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/update_more"
+                android:textColor="@color/telltale_on"
+                android:textSize="24sp"
+                android:visibility="invisible" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="220dp"
+            android:layout_height="match_parent"
+            android:gravity="bottom"
+            android:orientation="vertical">
+            <Button
+                android:id="@+id/update_yes"
+                android:layout_width="match_parent"
+                android:layout_height="76dp"
+                android:layout_marginBottom="16dp"
+                android:text="@string/update_yes"
+                android:textAllCaps="false"
+                android:textSize="24sp"
+                android:visibility="gone" />
+            <Button
+                android:id="@+id/update_no"
+                android:layout_width="match_parent"
+                android:layout_height="76dp"
+                android:layout_marginBottom="16dp"
+                android:text="@string/update_no"
+                android:textAllCaps="false"
+                android:textSize="24sp"
+                android:visibility="gone" />
+            <Button
+                android:id="@+id/close_update"
+                android:layout_width="match_parent"
+                android:layout_height="76dp"
+                android:layout_marginBottom="16dp"
+                android:text="@string/close_links"
+                android:textAllCaps="false"
+                android:textSize="24sp" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

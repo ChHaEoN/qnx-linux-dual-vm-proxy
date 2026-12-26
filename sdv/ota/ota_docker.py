@@ -1,8 +1,8 @@
-"""ota_docker.py -- the updater's Docker commands and the proof of an image's identity (sdv/ota; SDV Phase 6 WP1).
+"""ota_docker.py -- the updater's Docker commands and the proof of an image's identity (sdv/ota).
 
 Standard library only.
 
-ONE MEANING OF "IMAGE ID" (spec 2.1)  image_id is the config digest. What `docker run` and `docker image inspect` call an
+ONE MEANING OF "IMAGE ID"  image_id is the config digest. What `docker run` and `docker image inspect` call an
   image's ID is the store's: under Docker Engine 29's containerd image store a built or loaded image's is its manifest
   digest and a pulled multi-platform image's its index digest (sdv/stack/images.json). The store's ID, or a reference
   by digest, is what the updater runs; the config digest is what it proves, and it carries only that one anywhere else.
@@ -18,10 +18,14 @@ WHAT IS NEVER LOGGED  A command whose argv names the registry (the pull of an ec
   answer with the registry host, an account id or a role's name in its error text, so this module returns no standard
   error from a save at all and the updater logs only the exit status of every command that names the registry.
 
+ABSENT, OR NOT KNOWN  status(), image_label() and has_image() answer that a container or an image is absent only on
+  Docker's own words for it ("No such container", "No such image"). An inspect that fails any other way, or does not
+  end, is a DockerError: what the store and the host hold is then not known, and no caller may take it for absent.
+
 Docker is reached through `prefix` (default `docker`), which a test replaces with a stand-in. The class keeps every
   argument vector in one place, so a fake that answers call() and save_blobs() exercises the real argv.
 
-Does not demonstrate: that a registry's manifest is the one a build made (the push tool reads that back, WP4), that an
+Does not demonstrate: that a registry's manifest is the one a build made (the push tool reads that back), that an
 image is safe to run, or any secure OTA property.
 """
 from __future__ import annotations
@@ -42,9 +46,10 @@ INDEX_LIMIT = 1 << 20           # a saved tar's index.json
 CALL_TIMEOUT_S = 120.0          # inspect, stop, rm, ps, run
 PULL_TIMEOUT_S = 900.0          # pull and load
 SAVE_TIMEOUT_S = 900.0          # a save is killed past this
-STOP_GRACE_S = 10               # docker stop -t 10 (spec section 3 item 6)
+STOP_GRACE_S = 10               # docker stop -t 10
 
 _SHA = re.compile(r"sha256:[0-9a-f]{64}")
+_ABSENT = {"container": re.compile(r"no such (container|object)\b", re.I), "image": re.compile(r"no such (image|object)\b", re.I)}
 
 
 class DockerError(RuntimeError):
@@ -90,7 +95,7 @@ def proof(get: Callable[[str], Optional[bytes]], digest: str, image_id: str) -> 
         raise ProofError("the blob %s does not hash to its digest" % digest)
     try:
         man = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):                # no JSON; or JSON nested deeper than the reader goes
         raise ProofError("the blob %s is not JSON" % digest) from None
     if not isinstance(man, dict):
         raise ProofError("the blob %s is not a manifest" % digest)
@@ -108,6 +113,20 @@ def proof(get: Callable[[str], Optional[bytes]], digest: str, image_id: str) -> 
         raise ProofError("the config %s does not hash to its digest" % cd)
     if cd != image_id:
         raise ProofError("the config digest is %s; the entry's image_id is %s" % (cd, image_id))
+    if not _runs_as_a_user(cfg):
+        raise ProofError("the image does not name a numeric user other than 0 to run as: an app never runs as root")
+
+
+def _runs_as_a_user(cfg: bytes) -> bool:
+    """Whether the config's User is a number above 0 (a group after ':' or not). A name is refused with the rest: the
+    image's own passwd file could make it uid 0."""
+    try:
+        doc = json.loads(cfg)
+    except ValueError:
+        return False
+    conf = doc.get("config") if isinstance(doc, dict) else None
+    user = conf.get("User") if isinstance(conf, dict) else None
+    return isinstance(user, str) and re.fullmatch(r"0*[1-9][0-9]*", user.split(":", 1)[0]) is not None
 
 
 def tar_manifest_digest(path: Any) -> str:
@@ -128,7 +147,7 @@ def tar_manifest_digest(path: Any) -> str:
         raise ProofError("the file is not a tar that can be read") from None
     try:
         index = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ProofError("the tar's index.json is not JSON") from None
     listed = index.get("manifests") if isinstance(index, dict) else None
     if not isinstance(listed, list) or len(listed) != 1 or not isinstance(listed[0], dict):
@@ -206,21 +225,34 @@ class Docker:
     def load(self, tar: Any) -> Result:
         return self.call(["load", "-i", str(tar)], timeout=PULL_TIMEOUT_S)
 
+    def _inspect(self, kind: str, form: str, name: str) -> Optional[str]:
+        """`docker <kind> inspect --format <form> <name>`: its answer; None when Docker says there is no such thing; a
+        DockerError (the exit status only: the error text of an ecr reference can name the registry) for any other end."""
+        r = self.call([kind, "inspect", "--format", form, name])
+        if r.rc == 0:
+            return r.out.strip()
+        if r.rc > 0 and _ABSENT[kind].search(r.err):
+            return None
+        raise DockerError("docker %s inspect: %s" % (kind, "exit %d" % r.rc if r.rc > 0 else "it did not run to its end"))
+
     def status(self, name: str) -> Optional[str]:
         """The container's state (running, exited, created, ...), or None when there is no such container."""
-        r = self.call(["container", "inspect", "--format", "{{.State.Status}}", name])
-        return r.out.strip() if r.rc == 0 else None
+        return self._inspect("container", "{{.State.Status}}", name)
 
     def image_label(self, name: str) -> Optional[str]:
         """The container's own sdv.ota.image label (the config digest it was started as), or None when there is no such
         container. A container without the label answers `<no value>`, which no caller takes for a config digest."""
-        r = self.call(["container", "inspect", "--format", '{{index .Config.Labels "sdv.ota.image"}}', name])
-        return r.out.strip() if r.rc == 0 else None
+        return self._inspect("container", '{{index .Config.Labels "sdv.ota.image"}}', name)
 
     def has_image(self, ref: str) -> bool:
         """Whether the local store holds `ref` (`docker image inspect`: a read, which never pulls). Its standard error is
         not kept: for an ecr reference it can name the registry."""
-        return self.call(["image", "inspect", "--format", "{{.Id}}", ref]).rc == 0
+        return self._inspect("image", "{{.Id}}", ref) is not None
+
+    def answers(self) -> bool:
+        """Whether the daemon itself answers (`docker version`'s server part): what an inspect that fails is held to."""
+        r = self.call(["version", "--format", "{{.Server.Version}}"])
+        return r.rc == 0 and bool(r.out.strip())
 
     def stop(self, name: str) -> Result:
         return self.call(["stop", "-t", str(STOP_GRACE_S), name], timeout=STOP_GRACE_S + CALL_TIMEOUT_S)

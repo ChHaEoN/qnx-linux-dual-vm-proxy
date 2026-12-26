@@ -127,6 +127,10 @@ int main(int argc, char **argv)
 		n = cl_super_parse(argc - 3, argv + 3, spec, CL_SUPER_CHILDREN_MAX);
 		return n < 1 ? 2 : cl_super_run(&v, spec, n);
 	}
+	if (argc >= 4 && strcmp(argv[1], "signed") == 0 && values(argv[2], &v)) {
+		n = cl_super_parse(argc - 4, argv + 4, spec, CL_SUPER_CHILDREN_MAX);
+		return n < 1 ? 2 : cl_super_run_signed(&v, spec, n, argv[3]);
+	}
 	return 2;
 }
 """
@@ -690,10 +694,10 @@ class Super:
     """A supervisor run by this test, its log in files. On leaving, it is stopped if it still runs, and no child it started
     may be left."""
 
-    def __init__(self, driver, tmp_path, *groups, values=QUICK, pass_fds=(), names=None, **popen):
+    def __init__(self, driver, tmp_path, *groups, values=QUICK, pass_fds=(), names=None, sign=None, **popen):
         self.dir = tmp_path
         self.logs = {}
-        args = [driver, "run", values]
+        args = [driver, "run", values] if sign is None else [driver, "signed", values, str(sign)]
         for g in groups:
             name, beat, cmd = g[0], g[1], list(g[2:])
             self.logs[name] = tmp_path / (name + ".log")
@@ -770,6 +774,15 @@ def alive(pid):
     return "(cl-fake-child)" in stat
 
 
+def _comm(pid):
+    """The name of a process that lives, not of a zombie; None without one."""
+    try:
+        name, rest = Path("/proc/%d/stat" % pid).read_text(encoding="ascii", errors="replace").split("(", 1)[1].rsplit(")", 1)
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return None if rest.split()[0] == "Z" else name
+
+
 def children(pid):
     """(pid, state) of each process whose parent is pid."""
     out = []
@@ -840,6 +853,45 @@ def test_a_child_that_is_down_leaves_the_others_running(driver, fake, tmp_path):
         assert s.p.poll() is None and len(s.lines("a")) == 3 and sum("down" in ln for ln in s.said("a")) == 1
         assert len(s.lines("b")) == 1 and alive(s.pids("b")[0]) and s.said("b") == []
         assert s.stop() == 0
+
+
+def test_the_sign_is_there_from_the_moment_a_child_is_given_up_until_every_child_has_lasted_again(driver, fake, tmp_path):
+    """The part a second party can read. The window is 1500 ms here."""
+    sign, values = tmp_path / "given-up", "20,20,20,3,1500,300,20000"
+    seen = []
+    with Super(driver, tmp_path, ("a", None, fake, "exit", log(tmp_path, "a"), "4"), values=values, sign=sign) as s:
+        while s.p.poll() is None:
+            seen.append((len(s.lines("a")), sign.exists()))
+            time.sleep(0.002)
+        assert s.p.returncode == 1
+    assert not any(there for starts, there in seen if starts < 3), "not while it is still started again"
+    said = "a: exit 4; down: 3 starts in 1500 ms are spent\n"
+    assert sign.read_text(encoding="ascii") == said, "it outlives the supervisor"
+    (tmp_path / "a.log").unlink()
+    with Super(driver, tmp_path, ("a", STEADY, fake, "steady", log(tmp_path, "a")), values=values, sign=sign) as s:
+        s.wait_starts("a", 1)
+        begun = s.lines("a")[0][1]
+        assert sign.exists(), "a new start is no proof"
+        until(lambda: not sign.exists(), "the sign goes")
+        assert time.monotonic_ns() // 1_000_000 - begun >= 1500 - 100, "not before the child has lasted for the window"
+    assert not list(tmp_path.glob("given-up*"))
+
+
+def test_a_child_that_is_given_up_beside_one_that_runs_keeps_the_sign(driver, fake, tmp_path):
+    sign = tmp_path / "given-up"
+    with Super(driver, tmp_path, ("a", None, fake, "exit", log(tmp_path, "a"), "4"), ("b", STEADY, fake, "steady", log(tmp_path, "b")),
+               values="20,20,20,3,300,300,20000", sign=sign) as s:
+        until(sign.exists, "the sign")
+        time.sleep(0.8)
+        assert sign.read_text(encoding="ascii").startswith("a: exit 4; down: ") and s.stop() == 0
+    assert sign.exists()
+
+
+def test_a_sign_that_cannot_be_written_is_said_and_changes_nothing_else(driver, fake, tmp_path):
+    with Super(driver, tmp_path, ("a", None, fake, "exit", log(tmp_path, "a"), "4"), values="20,20,20,3,60000,300,20000",
+               sign=tmp_path / "no" / "given-up") as s:
+        assert s.finishes(WAIT_S) == 1 and len(s.lines("a")) == 3
+        assert s.err.read_text(encoding="ascii").count("cl-super: the sign is not written, error 2") == 1
 
 
 def test_one_child_s_failures_do_not_touch_another(driver, fake, tmp_path):
@@ -1010,6 +1062,23 @@ def test_a_stop_ends_every_child_and_exits_0(driver, fake, tmp_path, sig):
         assert len(s.lines("w")) == 1 and len(s.lines("a")) == 1
 
 
+@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGSEGV], ids=["killed", "crashed"])
+def test_a_supervisor_that_ends_without_being_told_to_leaves_no_child_running(driver, tmp_path, sig):
+    """On Linux as on the Orin. The children are a program that arranges nothing for this itself."""
+    asleep = ["/bin/sleep", "300"]
+    with Super(driver, tmp_path, ("a", None, *asleep), ("b", None, *asleep)) as s:
+        until(lambda: len(children(s.p.pid)) == 2 and all(_comm(p) == "sleep" for p, _st in children(s.p.pid)), "two children")
+        pids = [p for p, _st in children(s.p.pid)]
+        s.p.send_signal(sig)
+        s.p.wait(WAIT_S)
+        try:
+            until(lambda: not any(_comm(p) == "sleep" for p in pids), "both children are gone", within=5)
+        finally:
+            for p in pids:
+                if _comm(p) == "sleep":
+                    os.kill(p, signal.SIGKILL)
+
+
 def test_a_second_stop_changes_nothing(driver, fake, tmp_path):
     with Super(driver, tmp_path, ("h", None, fake, "stubborn", log(tmp_path, "h")), values="20,20,20,16,100,600,20000") as s:
         s.wait_starts("h", 1)
@@ -1178,8 +1247,11 @@ def test_make_cl_super_builds_with_no_warning_into_out_and_cl_super_runs(fake, t
     exe = str(out / "cl-super")
     bad = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     assert bad.returncode == 2 and bad.stdout == ""
-    assert "usage: cl-super --child NAME [--heartbeat MS] -- COMMAND [ARG...] ';'" in bad.stderr
-    p = subprocess.Popen([exe, "--child", "a", "--heartbeat", "20000", "--", fake, "steady", log(tmp_path, "a"), ";"])
+    assert "usage: cl-super [--sign FILE] --child NAME [--heartbeat MS] -- COMMAND [ARG...] ';'" in bad.stderr
+    for sign in ("nofolder", "/" + "x" * 200):
+        bad = subprocess.run([exe, "--sign", sign, "--child", "a", "--", fake, ";"], capture_output=True, text=True, timeout=60)
+        assert bad.returncode == 2 and "--sign takes a path" in bad.stderr
+    p = subprocess.Popen([exe, "--sign", str(tmp_path / "s"), "--child", "a", "--heartbeat", "20000", "--", fake, "steady", log(tmp_path, "a"), ";"])
     try:
         until(lambda: (tmp_path / "a.log").exists() and "start " in (tmp_path / "a.log").read_text(), "a has started")
         p.terminate()
@@ -1209,6 +1281,8 @@ POSIX = {"<errno.h>", "<fcntl.h>", "<poll.h>", "<signal.h>", "<stdint.h>", "<std
 def test_the_source_is_posix_and_integer_only_with_no_shell_and_signals_only_its_own_children():
     for name in FILES:
         text, code = (CLUSTER / name).read_text(encoding="ascii"), _code(name)
+        text = re.sub(r"(?ms)^#ifdef __linux__$(.*?)^(?=#else|#endif)", "", text)          # the one call beyond POSIX
+        assert "prctl(" not in re.sub(r"(?s)/\*.*?\*/", "", text), name
         assert set(re.findall(r'^\s*#\s*include\s+(\S+)', text, re.M)) <= POSIX | {'"cl_super.h"'}, name
         assert not re.search(r"\b(float|double|system|popen|execvp|execlp|killpg|pipe2|__QNX\w*)\b", code), name
         assert not re.search(r"waitpid\(\s*-1|\bwait\(|kill\(\s*(-|0)", code), name
@@ -1227,7 +1301,7 @@ def test_the_files_are_ascii_with_lf_only():
 
 # ============================================================ the README
 
-def test_the_readme_s_section_stands_before_the_tests_and_lists_the_six_files():
+def test_the_readme_s_section_stands_before_the_tests_and_lists_its_files():
     text = (CLUSTER / "README.md").read_text(encoding="utf-8")
     head = "### The modes and the supervisor\n"
     assert text.count(head) == 1
@@ -1235,7 +1309,8 @@ def test_the_readme_s_section_stands_before_the_tests_and_lists_the_six_files():
     assert not re.search(r"^## ", body, re.M), "directly before the Tests heading"
     rows = [ln for ln in body.split("\n") if ln.startswith("| `")]
     assert {n for ln in rows for n in re.findall(r"`([^`]+)`", ln.split("|")[1])} == {
-        "cl_mode.h", "cl_mode.c", "clmode.py", "cl_super.h", "cl_super.c", "cl_super_main.c"}
+        "cl_mode.h", "cl_mode.c", "clmode.py", "cl_super.h", "cl_super.c", "cl_super_main.c",
+        "host/sdv-set.sh", "host/sdv-host.sh", "pi4-pins.json"}
     words = " ".join(body.split())
     for rule in ("tests/test_sdv_cluster_mode.py", "tests/test_sdv_cluster_super.py", "tests/fixtures/cluster/mode-vectors.txt",
                  "`make cl-super`", "S-CORE", "What these tests do not show"):

@@ -1,4 +1,4 @@
-// sdvcpp_vectors.cpp -- the vector driver of the C++ base (sdv/cpp; the cpp-rewrite plan's CPP-0).
+// sdvcpp_vectors.cpp -- the vector driver of the C++ base (sdv/cpp).
 //
 // One JSON object per line on stdin, one JSON reply per line on stdout, in order: tests/test_sdv_cpp_base.py drives the
 // library through it and holds each reply to the Python the library ports (json, hashlib, vhal_form, vhal_orin) or to its
@@ -20,6 +20,7 @@
 //   kuksa-subscribe {target, paths, count, timeout_s} -> {ok, updates} | {ok: false, code, message}
 //   kuksa-publish {target, path, value, ts_ns?, timeout_s} -> {ok} | {ok: false, code, message}
 //   kuksa-channel {target}                            -> {channel}: the channel's gRPC target, null when refused
+//   kuksa-token {target}                              -> {problem, sent}: token_problem, and whether a call carries one
 //   clock {sleep_ns}                                  -> {kind, mono0, wall0, mono1, wall1}
 // `--sources` prints the digest of the sources it was built from. Exit status 0 once stdin ends; 2 on a line that is not a
 // JSON object (the -test variant also stops with 2 when its clock has no control socket).
@@ -296,6 +297,9 @@ Value one(const Value& c) {
     } else if (op == "kuksa-channel") {
         std::string ch = sdv::kuksa::channel_target(str(c, "target"));
         r.set("channel", ch.empty() ? Value::null() : Value::string(ch));
+    } else if (op == "kuksa-token") {
+        r.set("problem", Value::string(sdv::kuksa::token_problem(str(c, "target"))));
+        r.set("sent", Value::boolean(!sdv::kuksa::bearer(str(c, "target")).empty()));
     } else if (op == "clock") {
         std::int64_t mono0 = sdv::clock::mono_ns();
         std::int64_t wall0 = sdv::clock::wall_ns();

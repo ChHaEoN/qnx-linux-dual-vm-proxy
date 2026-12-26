@@ -20,6 +20,7 @@ RUN pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/requireme
  && rm /tmp/requirements.lock
 
 COPY hazard.py app.py appstate.schema.json /app/
+ENV HBH_AFTER_STOP=hold
 WORKDIR /app
 USER 10001:10001
 ENTRYPOINT ["python", "/app/app.py"]

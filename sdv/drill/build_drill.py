@@ -115,11 +115,11 @@ REF_ANNOTATION = "org.opencontainers.image.ref.name"
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 _TAG = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+|sha256:[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-PINS_ABOUT = ("The drill's arm64 images (sdv/drill/build_drill.py build --arch arm64 --write-pins; SDV Phase 6 WP3): v1 is a "
+PINS_ABOUT = ("The drill's arm64 images (sdv/drill/build_drill.py build --arch arm64 --write-pins): v1 is a "
               "copy of sdv/stack/images.json's local.hard-brake-hazard.arm64 pin (tests/test_sdv_drill.py holds them equal), v2 "
               "is v1 plus one layer (hazard.py with APP_VERSION 1.1.0 and DECEL_OFF_MPS2 2.5), v3 is v2 with only its entrypoint "
               "changed to one that exits non-zero at once. Each id is the containerd store's ID of the built or loaded image "
-              "(its manifest digest) and config_digest the identity every Phase 6 record carries; base is the pair it was made on.")
+              "(its manifest digest) and config_digest the identity every drill record carries; base is the pair it was made on.")
 
 
 class BuildError(RuntimeError):

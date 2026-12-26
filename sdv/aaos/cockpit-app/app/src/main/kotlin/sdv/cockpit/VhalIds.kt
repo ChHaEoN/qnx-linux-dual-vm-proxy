@@ -2,9 +2,9 @@ package sdv.cockpit
 
 // The VHAL ids and codes the app reads, and those it never writes, copied from sdv/aaos/vhal_map.py (ROWS, ENUMS,
 // NOT_WRITTEN) and sdv/aaos/cockpit_table.py (ENTRIES). tests/test_sdv_aaos_app.py reads this file as text and holds
-// every value to those sources, so each constant keeps the one-line form it reads: `const val NAME = number` and one
-// `Entry(...)` per line. The temperature grid is not copied: the app takes it from the VHAL's config (TempGrid).
-// Pure Kotlin: nothing here imports Android.
+// every value to those sources (the speed units' id through the test's own MANAGER_ID), so each constant keeps the
+// one-line form it reads: `const val NAME = number` and one `Entry(...)` per line. The temperature grid is not copied:
+// the app takes it from the VHAL's config (TempGrid). Pure Kotlin: nothing here imports Android.
 
 /** The bridge's six rows, `R<n>_<property> = id`. The app reads R2, R4, R5 and R6; R1 and R3 stand for the check. */
 object VhalRows {
@@ -75,8 +75,9 @@ object CockpitTable {
         Entry("0x11400602", 0x11400602, 0x0, Kind.ENUM, intArrayOf(0x70, 0x71, 0x72), true),
         Entry("0x11400603", 0x11400603, 0x0, Kind.ENUM, intArrayOf(0x60, 0x64, 0x65), true),
         Entry("0x11200604", 0x11200604, 0x0, Kind.BOOL, intArrayOf(), true),
+        // Codes: mph and km/h; the table's m/s is left out, as a speed is shown in no other unit than these two.
         // Key: the table's, the HAL's id as `cmd car_service` reads it. Id: CarPropertyManager's, the SDK's constant.
-        Entry("0x11400605", 0x11400604, 0x0, Kind.ENUM, intArrayOf(0x01, 0x90, 0x91), false),
+        Entry("0x11400605", 0x11400604, 0x0, Kind.ENUM, intArrayOf(0x90, 0x91), false),
         Entry("0x15600503:0x1", 0x15600503, 0x1, Kind.TEMP, intArrayOf(), true),
         Entry("0x15600503:0x4", 0x15600503, 0x4, Kind.TEMP, intArrayOf(), true),
         Entry("0x15600503:0x10", 0x15600503, 0x10, Kind.TEMP, intArrayOf(), false),

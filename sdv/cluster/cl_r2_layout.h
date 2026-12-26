@@ -38,11 +38,10 @@
 #define C_LABEL CL_RGB(0x4E, 0x74, 0x80)
 #define C_TRACK CL_RGB(0x0F, 0x22, 0x29)
 #define C_NEEDLE CL_RGB(0xE8, 0xFF, 0xFF)
-#define C_TT_OFF CL_RGB(0x2E, 0x46, 0x50)	/* the turn arrows' outlines, off */
-#define C_TT_DARK CL_RGB(0x12, 0x20, 0x26)	/* the other telltales' places, dark */
+#define C_LAMP_OFF CL_RGB(0x12, 0x20, 0x26)	/* a traffic light's lamp in the scene, not lit */
 #define C_GREEN CL_RGB(0x4A, 0xE8, 0xA6)
-#define C_WARN CL_RGB(0xFF, 0x62, 0x64)	/* the hazard triangle, lit */
-#define C_RED CL_RGB(0xFF, 0x3B, 0x30)	/* ISO 2575: act now */
+#define C_BEAM CL_RGB(0x2F, 0x6B, 0xFF)	/* the high beam: blue (UN R121, Table 1, item 3) */
+#define C_RED CL_RGB(0xFF, 0x3B, 0x30)	/* ISO 2575: act now; the hazard triangle (UN R121, Table 1, item 6) */
 #define C_AMBER CL_RGB(0xFF, 0x8A, 0x00)	/* ISO 2575: caution */
 #define C_EDGE_AMBER CL_RGB(0xF5, 0xA5, 0x24)	/* the hazard's edge pulse and the ego car's outline */
 #define C_CARD_RED CL_RGB(0x19, 0x0E, 0x13)
@@ -187,7 +186,9 @@ typedef struct r2_dc {
 #define R2_STAT_MANUAL 0
 #define R2_STAT_AUTO 1
 #define R2_STAT_DIM 2
-#define R2_STATS 3
+#define R2_STATS_CLOSED 3	/* those above: made at cl_r2_create */
+#define R2_STAT_OPEN 3		/* + R2_STAT_MANUAL or R2_STAT_AUTO: the open picture's, made by cl_r2_layered */
+#define R2_STATS 5
 
 /* The gauge's field table: what the speed lights at each pixel of its box. ang is the pixel's place on the scale, 0 at
  * 0 km/h to 3000 at G_VMAX (tenths of a degree); soft how much, 0..255: in the band the segment's coverage and the glow
@@ -220,7 +221,7 @@ typedef struct r2_sprite {
 
 struct cl_r2 {
 	int width, height, ox, oy, swap;
-	uint32_t *stat[R2_STATS];	/* the static layers; CL_R2_W x CL_R2_H each */
+	uint32_t *stat[R2_STATS];	/* the static layers; CL_R2_W x CL_R2_H each, or NULL */
 	r2_field *field;	/* the gauge's, (2 G_BOX) x (2 G_BOX) */
 	r2_car car[2];		/* the ego car: the manual camera's, the autopilot's */
 	uint8_t *atlas;		/* the decoded glyphs, 0..255 coverage */
@@ -232,10 +233,11 @@ struct cl_r2 {
 		uint32_t key;
 	} bufs[CL_R2_BUFFERS];
 	unsigned next_buf;
-	unsigned static_draws;	/* r2_static_draw's calls: two at cl_r2_create, none per frame (tests read it) */
+	unsigned static_draws;	/* r2_static_draw's calls: two at cl_r2_create, two at cl_r2_layered, none per frame (tests read it) */
 	r2_sprite glow[R2_GLOW_SPRITES];	/* built at cl_r2_create; they change no pixel */
 	int n_glow;
 	int glow_off;		/* 1: no sprite is used (tests compare the two) */
+	int open;		/* cl_r2_open's */
 };
 
 /* Text flags. */
@@ -279,7 +281,7 @@ void r2_field_draw(const r2_dc *dc, int32_t place, int a);	/* the gauge's lit pa
 
 /* The static layer of the autopilot layout (a 1), drawn into dc (whole), or of the manual one (a 0) into dc and dimmed
  * into dim: one pass, since the two differ in the road alone. */
-void r2_static_draw(const r2_dc *dc, const r2_dc *dim, int a);
+void r2_static_draw(const r2_dc *dc, const r2_dc *dim, int a, int lines);
 
 /* The ego car's picture at anim_q over what is there, its colours x dim/1000; outline above 0 draws the hazard's amber
  * outline round it at that alpha. r2_car_place is the picture chosen at anim_q and where it is drawn. */
@@ -294,7 +296,7 @@ int r2_strip_k(int anim_q);	/* the autopilot's side strips: 1000 in the autopilo
 /* The shapes the static layer draws dark and the frame lit. */
 void r2_arrow(const r2_dc *dc, int side, int k, int filled, uint32_t col, int a);	/* side -1 left, 1 right */
 void r2_triangle(const r2_dc *dc, uint32_t col, int a);
-void r2_fault(const r2_dc *dc, int lit, uint32_t col);
+void r2_fault(const r2_dc *dc, uint32_t col);
 void r2_info(const r2_dc *dc, uint32_t col);
 void r2_lamps(const r2_dc *dc, uint32_t beam, uint32_t fog);
 

@@ -1,6 +1,6 @@
-# sdv/carla10 -- CARLA 1.0's native Autoware path (SDV Phase 9's CARLA 1.0 switch)
+# sdv/carla10 -- CARLA 1.0's native Autoware path
 
-Phase 9 moves the closed loop from CARLA 0.10.0's Python bridge (`sdv/carlaif`) to CARLA 1.0's native ROS 2 interface.
+The closed loop moves from CARLA 0.10.0's Python bridge (`sdv/carlaif`) to CARLA 1.0's native ROS 2 interface.
 This directory holds the 1.0 path's files: the client image, which `sdv/stack/images.json` pins beside the server image,
 the vehicle side (the project client, arm A's node, the kinematic state and the publisher checks, run with the SDV
 diagnostic graph through the Autoware launch's argument, below), the take side and the re-render, each tool mounted into
@@ -42,14 +42,15 @@ The vehicle, of the take's blueprint under a role of its own (never `ego`, and n
 spawned half a metre above the first step's transform (a spawn touching the road can be refused), with physics off, and
 set at each step's recorded transform before each tick, its front wheels turned only to look right, by
 `set_wheel_steer_direction` from the recorded steer, where the client has that call. Two cameras ride on it, chase and
-front. Every second step of each view is written as an RGB PNG with a band at the bottom that reads SIMULATED with the
-CARLA credit (CARLA assets, CC-BY); no other value is drawn on a frame. `frames.json` lists each frame with its step,
-the take's frame and its simulated time, and `frames.sha256` holds the sum of every file written. At the end the cameras
-and the vehicle are destroyed and the world's settings are put back, whatever ended the render, with a short client
-timeout; a server that does not answer, or a Ctrl-C during that cleanup, skips the server calls left, and the files and
-the verdict are still written. The last line on stdout is the verdict, one JSON object; the exit is 0 when it rendered,
-1 when it was refused after connecting or failed, 2 when it was refused before connecting (a usage error included), and,
-as `follow10.py`'s, 130 for a Ctrl-C and 143 for a SIGTERM. `-h` prints argparse's help and exits 0, with no verdict.
+front. By default every second step of each view (`--every`) is written as an RGB PNG with a band at the bottom that
+reads SIMULATED with the CARLA credit (CARLA assets, CC-BY); no other value is drawn on a frame. `frames.json` lists
+each frame with its step, the take's frame and its simulated time, and `frames.sha256` holds the sum of every file
+written. At the end the cameras and the vehicle are destroyed and the world's settings are put back, whatever ended the
+render, with a short client timeout; a server that does not answer, or a Ctrl-C during that cleanup, skips the server
+calls left, and the files and the verdict are still written. The last line on stdout is the verdict, one JSON object;
+the exit is 0 when it rendered, 1 when it was refused after connecting or failed, 2 when it was refused before
+connecting (a usage error included), and, as `follow10.py`'s, 130 for a Ctrl-C and 143 for a SIGTERM. `-h` prints
+argparse's help and exits 0, with no verdict.
 
 1.0 frames are never compared with any 0.10.0 take or frame, and a 1.0 take is never re-rendered in 0.10.0's world.
 
@@ -119,7 +120,7 @@ alone among the nodes that could publish map to base_link on `/tf`, with no tran
 client on `/tf` or `/tf_static`.
 
 Arm B (`twist2accel` fed from the converter's twist, by a second Autoware launch) and option K (the client publishing the
-kinematic state itself) are not this path's: each is the owner's word. So are a steering shim and the image's
+kinematic state itself) are not this path's. Neither are a steering shim and the image's
 `autoware-carla.yaml` diagnostic graph.
 
 Every record of a 1.0 run says, once each:
@@ -195,20 +196,22 @@ stay as they are). Each runs in a container of the client image on WSL with `--n
 `LAUNCH_ENV`, with the export's tree mounted read-only, and reaches the 1.0 server on WSL's loopback, 127.0.0.1, only.
 None runs the Windows firewall check, since no Windows client exists on this path. None ticks the world, applies its
 settings, loads a world, applies physics, moves an actor or sets a velocity: `FORBIDDEN` in each file lists the calls it
-never makes, and only `npc10.py` spawns, controls and destroys, the actors of role `npc` alone.
+never makes, and only `npc10.py` spawns, controls and destroys, the actors of role `npc` alone. `hold10.py` is no part of a take: it applies
+the ego's hand brake while an update asks for the hold, and belongs to no drive that is recorded.
 
 | file | what |
 |---|---|
 | `follow10.py` | The passive take: it follows the ego (role `ego`, `vehicle.taxi.ford`) through `world.on_tick()` while the project client ticks, and writes a take of `follow010.py`'s four files to `/sdv-takes/<name>`, a folder the run binds outside every work tree. Every step also holds the ego's transform, so that a re-render can place the ego where it was. |
 | `npc10.py` | The stopped NPC: `npc010.py`'s place, hold, gap and destroy for 1.0, a `vehicle.lincoln.mkz` with role `npc` beside the ego found by role `ego`. It is never the ego's blueprint, and its `ros2_autoware_control` is set false and read back so after its spawn. |
-| `sensors10.py` | D21's read of the world's sensors: `sensor.other.vehicle_status` and `sensor.other.autoware_gnss` on the `base_link` actor whose parent is the one ego, and no other sensor anywhere. |
+| `hold10.py` | The ego as the car of [`sdv-hold`](../cpp/hold/README.md): its speed, its hand brake as the server gives it back, and the hold, which counts only once that brake reads back. The park lock is derived, since this interface has no PARK: on once the hand brake reads on and the car has stood for `PARK_AFTER_S` of the snapshots' time. Tested with a stand-in for the server. |
+| `sensors10.py` | The read of the world's sensors: `sensor.other.vehicle_status` and `sensor.other.autoware_gnss` on the `base_link` actor whose parent is the one ego, and no other sensor anywhere. |
 
     python3 sdv/carla10/follow10.py take --name <yyyymmdd>-carla10-<n>[suffix] [--max-frames N]
     python3 sdv/carla10/npc10.py place --spawn N --out FILE [--hold-s S]
     python3 sdv/carla10/npc10.py destroy
     python3 sdv/carla10/sensors10.py --out FILE
 
-**The take name** is `<yyyymmdd>-carla10-<n>[suffix]`. The 0.10.0 pattern (`-carla010-`) and Phase 7's (`-carla-`) never
+**The take name** is `<yyyymmdd>-carla10-<n>[suffix]`. The 0.10.0 pattern (`-carla010-`) and 0.9.16's (`-carla-`) never
 match it, and it matches neither, so a 1.0 take is never read as another release's, and it is never compared with one.
 
 **The take's rules** are `follow010.py`'s for 1.0. After connecting, the take is refused with its reason when client and
@@ -256,6 +259,10 @@ nothing on a drive, that the publisher checks see every endpoint, or that the ki
 stamp on a run. For Autoware 2.1.0, the tests read its launch and graph as text: that its aggregator checks only what
 they mirror, or which nodes of a running graph take the launch's three parameters, is not shown. No timing is taken or
 claimed.
+
+The 1.0 server's own interface always reports `/vehicle/status/control_mode` AUTONOMOUS, as Autoware's bridge for the earlier servers
+does: a cluster fed from such a drive keeps a takeover request red until the MRM state is NORMAL or the operation mode is LOCAL or
+REMOTE, whoever steers ([sdv-drive-state](../cpp/drivestate/README.md), "Who has the car").
 
 ## The encoder
 

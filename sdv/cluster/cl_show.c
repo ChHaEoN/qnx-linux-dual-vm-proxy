@@ -115,6 +115,7 @@ void cl_show_view(const cl_mode *m, const cl_mode_in *in, cl_view *v)
 
 	memset(v, 0, sizeof *v);
 	v->source = m->source;
+	v->dark = m->dark;
 	v->card_age_s = -1;
 	if (m->source == CL_MODE_SRC_NO_DATA) {
 		v->card = m->card;
@@ -178,7 +179,8 @@ static void inputs(cl_show *s, const cl_step *step, uint64_t longest_gap_ms, uin
 		in->backup.gear = s->backup.gear;
 	}
 	in->qm_fresh = s->qm_fresh;
-	in->link = CL_MODE_LINK_NOT_EXPOSED;
+	in->link = (uint8_t)s->net.state;
+	in->policy = s->policy;
 }
 
 void cl_show_step(cl_show *s, const cl_step *step, uint64_t longest_gap_ms, int clock_min, uint64_t now_ms, cl_view *v)
@@ -255,6 +257,102 @@ void cl_show_counts(const cl_show *s, const cl_step *step, FILE *out)
 
 /* ------------------------------------------------------------------ qnx-cluster's table (cl_app.h) */
 
+static int scene_chosen = CL_SCENE_CPU;
+static uint8_t policy_chosen;
+static const char *link_chosen;
+
+int cl_show_args(int *argc, char **argv)
+{
+	const char *name = NULL;
+	int i, n = 1, v2 = 0, given = 0, afresh = 0;
+
+	for (i = 1; i < *argc; i++) {
+		const char *value = i + 1 < *argc ? argv[i + 1] : "";
+
+		if (strcmp(argv[i], "--feed-link") == 0) {
+			if (name || !value[0] || strlen(value) >= CL_NET_NAME_MAX) {
+				fprintf(stderr, "qnx-cluster: --feed-link: once, an interface's name\n");
+				return -1;
+			}
+			name = value;
+			i++;
+			continue;
+		}
+		if (strcmp(argv[i], "--takeover-alert") != 0) {
+			v2 |= strcmp(argv[i], "--renderer") == 0 && strcmp(value, "v2") == 0;
+			argv[n++] = argv[i];
+			continue;
+		}
+		if (given++ || (strcmp(value, "steady") != 0 && strcmp(value, "afresh") != 0)) {
+			fprintf(stderr, "qnx-cluster: --takeover-alert: once, steady or afresh\n");
+			return -1;
+		}
+		afresh = strcmp(value, "afresh") == 0;
+		i++;
+	}
+	if (afresh && !v2) {
+		fprintf(stderr, "qnx-cluster: --takeover-alert afresh is taken with --renderer v2 only\n");
+		return -1;
+	}
+	if (name && !v2) {
+		fprintf(stderr, "qnx-cluster: --feed-link is taken with --renderer v2 only\n");
+		return -1;
+	}
+	argv[n] = NULL;
+	*argc = n;
+	link_chosen = name;
+	policy_chosen = v2 && (afresh || !given) ? CL_MODE_ALERT_AFRESH : 0;
+	return 0;
+}
+
+void cl_show_scene(int scene)
+{
+	scene_chosen = scene;
+}
+
+/* Whether the scene is of the moment of v's speed: cl_match_step over what the scene says its own is. One line on
+ * stdout when the two are found apart. */
+static int in_step(cl_show *s, const cl_view *v, uint64_t now_ms)
+{
+	int32_t street = 0;
+	int known, step, doubt = s->match.doubt;
+
+	if (!s->speed)
+		s->speed = cl_layer_find(CL_LAYER_SPEED_NAME, &s->speed_fd);
+	known = s->speed && cl_layer_there(s->speed_fd) && cl_layer_kmh10(cl_layer_load(s->speed), &street) == 0 &&
+		(v->valid & CL_VF_SPEED);
+	step = cl_match_step(&s->match, known, v->speed_kmh10, street, now_ms);
+	if (s->match.doubt && !doubt) {
+		printf("qnx-cluster: the street is of another speed\n");
+		fflush(stdout);
+	}
+	return step;
+}
+
+/* The two layers' step of one frame, v's: the layout for the scene below, and the picture open over it or covered. One
+ * line on stdout when that changes. */
+static void step_layers(cl_show *s, const cl_view *v, uint64_t now_ms)
+{
+	int was = s->open, there;
+
+	if (s->scene != CL_SCENE_GPU)
+		return;
+	if (s->layout)
+		s->layout = cl_layer_held(CL_LAYER_LAYOUT_NAME, s->layout, &s->layout_fd);
+	if (s->layout)
+		cl_layer_store(s->layout, cl_layer_layout(s->mode.anim_q));
+	if (!s->beat)
+		s->beat = cl_layer_find(CL_LAYER_BEAT_NAME, &s->beat_fd);
+	there = s->beat && cl_layer_there(s->beat_fd);
+	s->open = cl_layer_step(&s->layer, there, there ? cl_layer_load(s->beat) : 0u, now_ms);
+	s->open = in_step(s, v, now_ms) && s->open;
+	if (s->open != was) {
+		printf("qnx-cluster: scene %s\n", s->open ? "open" : "covered");
+		fflush(stdout);
+	}
+	cl_r2_open(s->r2, s->open);
+}
+
 /* One line on stdout when the source or the card is another than the last one said. */
 static void say(cl_show *s, const cl_view *v)
 {
@@ -275,11 +373,20 @@ static void *ops_create(int width, int height, int swap_rb, int level)
 	cl_show *s = malloc(sizeof *s);
 	cl_r2 *r2 = s ? cl_r2_create(width, height, swap_rb) : NULL;
 
-	if (!r2) {
+	if (!r2 || (scene_chosen == CL_SCENE_GPU && cl_r2_layered(r2) != 0)) {
+		cl_r2_destroy(r2);
 		free(s);
 		return NULL;
 	}
-	cl_show_init(s, r2, level);
+	cl_show_init(s, r2, scene_chosen == CL_SCENE_NONE ? 0 : level);
+	s->scene = scene_chosen;
+	s->policy = policy_chosen;
+	s->net.name = link_chosen;
+	if (s->scene == CL_SCENE_GPU) {
+		s->layout = cl_layer_make(CL_LAYER_LAYOUT_NAME, &s->layout_fd);
+		if (!s->layout)		/* the scene then keeps to the manual layout, and the cluster runs on */
+			fprintf(stderr, "qnx-cluster: the layout cannot be told to the scene\n");
+	}
 	return s;
 }
 
@@ -291,9 +398,9 @@ static void ops_destroy(void *show)
 	free(s);
 }
 
-static void ops_backup(void *show, uint64_t now_ms, const unsigned char *buf, size_t len)
+static void ops_backup(void *show, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len)
 {
-	(void)cl_backup_rx_step(&((cl_show *)show)->backup, now_ms, buf, len);
+	(void)cl_backup_rx_live(&((cl_show *)show)->backup, now_ms, from, buf, len);
 }
 
 static int ops_draw(void *show, const cl_canvas *canvas, const cl_step *step, uint64_t longest_gap_ms, int clock_min,
@@ -301,7 +408,9 @@ static int ops_draw(void *show, const cl_canvas *canvas, const cl_step *step, ui
 {
 	cl_view v;
 
+	(void)cl_net_step(&((cl_show *)show)->net, now_ms);
 	cl_show_step(show, step, longest_gap_ms, clock_min, now_ms, &v);
+	step_layers(show, &v, now_ms);
 	if (cl_show_frame(show, canvas, &v, now_ms) != 0)
 		return -1;
 	say(show, &v);

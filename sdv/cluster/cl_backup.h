@@ -11,7 +11,7 @@
  *   5        flags, each "a value is present": b0 speed, b1 gear; b2..b7 zero
  *   6..7     u16 age [ms] of the oldest present value, saturated at 0xFFFF; 0 when none is present
  *   8..15    u64 seq, from 1 at each sender start
- *   16..23   u64 the sender's CLOCK_MONOTONIC [ns], for logs; never compared with this host's clock
+ *   16..23   u64 the sender's CLOCK_MONOTONIC [ns], by which the receiver tells one run of the sender from another
  *   24..27   i32 longitudinal velocity [mm/s], signed
  *   28       i8 gear: 0 neutral, +n forward, -n reverse
  *   29..31   zero
@@ -26,8 +26,10 @@
  *     is below CL_STALE_MS. So a value known to be CL_STALE_MS old is never fresh, and a datagram whose age is already that
  *     is accepted and fresh for no one.
  *   - A slot the last accepted datagram did not carry is not fresh at once: the sender lost it. A value not fresh is 0.
- *   - A seq not above the last accepted one is dropped, CL_BACKUP_DROP_ORDER, unless CL_RESTART_MS or more passed since the
- *     last accepted datagram: that is taken as a sender restart, accepted and counted.
+ *   - The order rule is the feed's (cl_step.h, cl_order): one that is late, of an earlier run or of another host is dropped,
+ *     CL_BACKUP_DROP_ORDER; a sender that started again is taken CL_TAKEOVER_MS after the last accepted datagram
+ *     and counted in restarts, one whose host started again CL_RESTART_MS after it. cl_backup_rx_live is the running
+ *     cluster's call and holds cl_run_take's rule: a new run is held back until it has lasted.
  *   - A dropped datagram changes its counter and nothing else.
  *
  * The Python reference is clbackup.py; the two are held to each other by tests/test_sdv_cluster_backup.py, through
@@ -40,7 +42,7 @@
 #include <stdint.h>
 
 #include "cl_state.h"		/* CL_SPEED_KMH10_MAX */
-#include "cl_step.h"		/* CL_STALE_MS, CL_RESTART_MS */
+#include "cl_step.h"		/* CL_STALE_MS, cl_order */
 
 #define CL_BACKUP_MAGIC "QCB1"
 #define CL_BACKUP_VERSION 1
@@ -61,7 +63,7 @@
 #define CL_BACKUP_DROP_ABSENT 6		/* a non-zero byte in an absent slot */
 #define CL_BACKUP_DROP_AGE 7		/* a non-zero age with no slot present */
 #define CL_BACKUP_DROP_SEQ_ZERO 8	/* seq 0 */
-#define CL_BACKUP_DROP_ORDER 9		/* the receiver's: a seq not above the last accepted one */
+#define CL_BACKUP_DROP_ORDER 9		/* the receiver's: not the run's next and no later run's (cl_order) */
 #define CL_BACKUP_DROPS 10
 
 /* One accepted datagram: the fields as sent, and the speed in display units. An absent slot's values are 0. */
@@ -72,7 +74,7 @@ typedef struct cl_backup {
 	uint64_t mono_ns;
 	int32_t v_mms;
 	int8_t gear;
-	int32_t speed_kmh10;		/* |v| in tenths of km/h, half up, at most CL_SPEED_KMH10_MAX: cl_state's unit */
+	int32_t speed_kmh10;		/* |v| in tenths of km/h, rounded up, at most CL_SPEED_KMH10_MAX: cl_state's unit */
 } cl_backup;
 
 /*
@@ -91,19 +93,25 @@ typedef struct cl_backup_rx {
 	int32_t speed_kmh10;			/* as cl_state's speed_kmh10; 0 while not fresh */
 	int8_t gear;				/* as cl_state's gear; 0 while not fresh */
 	uint64_t accepted;			/* datagrams accepted, restarts included */
-	uint64_t restarts;			/* accepted as a sender restart */
+	uint64_t restarts;			/* accepted as another run's */
 	uint64_t drops[CL_BACKUP_DROPS];	/* by CL_BACKUP_DROP_*; drops[CL_BACKUP_OK] stays 0 */
 
 	uint8_t have_last;			/* a datagram was accepted */
 	uint64_t now_ms;			/* the latest now_ms seen */
 	uint64_t last_ms;			/* when the last datagram was accepted */
 	cl_backup last;				/* that datagram */
+	cl_run run;				/* cl_backup_rx_live's */
 } cl_backup_rx;
 
 void cl_backup_rx_init(cl_backup_rx *rx);
 
 /* Take the len bytes at buf as one datagram at now_ms. Returns CL_BACKUP_OK, or the drop counted. */
 int cl_backup_rx_step(cl_backup_rx *rx, uint64_t now_ms, const unsigned char *buf, size_t len);
+
+/* The same for a datagram of the sender from, by cl_run_take's rule; CL_BACKUP_HELD beside it. A receiver takes the one call
+ * or the other, not both. */
+#define CL_BACKUP_HELD CL_BACKUP_DROPS
+int cl_backup_rx_live(cl_backup_rx *rx, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len);
 
 /* Bring the values to now_ms with no datagram. */
 void cl_backup_rx_tick(cl_backup_rx *rx, uint64_t now_ms);

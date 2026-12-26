@@ -280,12 +280,86 @@ bool parse_time(const std::string& t, std::int64_t& epoch_s) {
     return true;
 }
 
+// release.schema.json's $defs/text: 1 to 200 printable ASCII characters, no space at either end
+static bool text_form(const std::string& s) {
+    return !s.empty() && s.size() <= 200 && s.front() != ' ' && s.back() != ' ' &&
+           std::all_of(s.begin(), s.end(), [](char c) { return c >= ' ' && c <= '~'; });
+}
+
+static bool texts_ok(const Value* v, std::size_t min) {
+    return v != nullptr && v->is_array() && v->a.size() >= min && v->a.size() <= 4 && unique_strings(*v) &&
+           std::all_of(v->a.begin(), v->a.end(), [](const Value& x) { return x.is_string() && text_form(x.s); });
+}
+
+// $defs/information: the payload's push shows it to nobody; it holds the form, as the signer does
+static bool information_ok(const Value& i) {
+    if (!i.is_object()) return false;
+    const Value* manual = i.get("manual");
+    const Value* function = i.get("function");
+    if (i.o.size() != 6u + (manual != nullptr ? 1u : 0u) + (function != nullptr ? 1u : 0u)) return false;
+    if (function != nullptr && !(string_is(function, text_form) && function->s.size() <= 40)) return false;
+    const Value* kind = i.get("kind");
+    const Value* min = i.get("duration_min");
+    return string_is(i.get("purpose"), text_form) && (manual == nullptr || string_is(manual, text_form)) &&
+           kind != nullptr && kind->is_string() &&
+           (kind->s == "recall" || kind->s == "safety" || kind->s == "security" || kind->s == "function") &&
+           min != nullptr && min->is_int() && min->i >= 1 && min->i <= 600 && texts_ok(i.get("changes"), 1) &&
+           texts_ok(i.get("unavailable"), 0) && texts_ok(i.get("instructions"), 1);
+}
+
+// `rxswin`: a regulation (R and its number) and its code, empty while none is assigned
+static bool rxswin_ok(const Value& r) {
+    if (!r.is_array() || r.a.empty() || r.a.size() > 8) return false;
+    for (std::size_t n = 0; n < r.a.size(); ++n) {
+        const Value& x = r.a[n];
+        if (!x.is_object() || x.o.size() != 2) return false;
+        const Value* reg = x.get("regulation");
+        const Value* code = x.get("code");
+        if (reg == nullptr || !reg->is_string() || code == nullptr || !code->is_string()) return false;
+        const std::string& g = reg->s;
+        if (g.size() < 2 || g.size() > 4 || g[0] != 'R' || g[1] == '0' || !std::all_of(g.begin() + 1, g.end(), is_digit))
+            return false;
+        if (code->s.size() > 40 || !std::all_of(code->s.begin(), code->s.end(), [](char c) {
+                return is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '/' ||
+                       c == ' ' || c == '-';
+            }))
+            return false;
+        for (std::size_t m = 0; m < n; ++m)
+            if (r.a[m].get("regulation")->s == g && r.a[m].get("code")->s == code->s) return false;
+    }
+    return true;
+}
+
+// release.FIELDS_MIN, 1.2.0: the first ota-lite that reads `information` and `rxswin`
+static bool at_least(const std::string& v, int major, int minor) {
+    const std::size_t dot = v.find('.');
+    const int have = std::stoi(v.substr(0, dot));
+    return have > major || (have == major && std::stoi(v.substr(dot + 1)) >= minor);
+}
+
+// `companion_gates`: one gate for each companion of a release and none beside; release.COMPANION_GATES_MIN is 1.3.0
+static bool companion_gates_ok(const Value* gates, const Value& comp, bool test, const std::string& min) {
+    if (gates == nullptr) return test || comp.a.empty();
+    if (test || !gates->is_array() || gates->a.empty() || gates->a.size() != comp.a.size() || !at_least(min, 1, 3)) return false;
+    std::vector<std::string> named, want;
+    for (const Value& g : gates->a) {
+        if (!g.is_object() || g.o.size() != 3 || !string_is(g.get("companion"), sha256_form) ||
+            !string_is(g.get("record"), record_name_form) || !string_is(g.get("run_id"), record_name_form))
+            return false;
+        named.push_back(g.get("companion")->s);
+    }
+    for (const Value& c : comp.a) want.push_back(c.s);
+    std::sort(named.begin(), named.end());
+    std::sort(want.begin(), want.end());
+    return named == want;
+}
+
 bool statement_form_ok(const Value& st) {
     static const char* const required[] = {"statement", "app", "version", "image_id", "manifest_digest", "arch", "host_role",
                                            "compat", "allowed_scenarios", "sequence", "companions", "not_after"};
     static const char* const known[] = {"statement", "test", "app", "version", "image_id", "manifest_digest", "arch",
                                         "host_role", "compat", "allowed_scenarios", "sequence", "cloud_gate", "companions",
-                                        "not_after"};
+                                        "not_after", "information", "rxswin", "companion_gates"};
     if (!st.is_object()) return false;
     for (const char* k : required)
         if (st.get(k) == nullptr) return false;
@@ -323,12 +397,16 @@ bool statement_form_ok(const Value& st) {
     std::int64_t when = 0;
     v = st.get("not_after");
     if (!v->is_string() || !parse_time(v->s, when)) return false;
+    const Value* info = st.get("information");
+    const Value* rx = st.get("rxswin");
+    if ((info != nullptr && !information_ok(*info)) || (rx != nullptr && !rxswin_ok(*rx))) return false;
+    if ((info != nullptr || rx != nullptr) && !at_least(c->get("ota_lite_min")->s, 1, 2)) return false;
     if (test != nullptr) {
         if (gate != nullptr) return false;              // then: not required cloud_gate
-    } else if (gate == nullptr || !comp->a.empty()) {  // else: cloud_gate required, companions empty
+    } else if (gate == nullptr) {                       // else: cloud_gate required
         return false;
     }
-    return true;
+    return companion_gates_ok(st.get("companion_gates"), *comp, test != nullptr, c->get("ota_lite_min")->s);
 }
 
 bool image_id_ok(const Value* v) { return v != nullptr && v->is_string() && sha256_form(v->s); }
@@ -495,6 +573,10 @@ bool parse_list(const std::string& data, Payload& p, std::string& refused) {
             return false;
         }
         p.vhal.push_back(row);
+        if (p.vhal.size() > PAYLOAD_MAX_ROWS) {
+            refused = "the list names more than " + std::to_string(PAYLOAD_MAX_ROWS) + " vhal rows";
+            return false;
+        }
         ++i;
     }
     while (i < lines.size() && starts(lines[i], "file ")) {
@@ -759,6 +841,8 @@ std::string resolve(const std::string& path) {
 
 bool inside_repo(const std::string& path, const std::string& repo) {
     std::string r = resolve(path), top = resolve(repo);
+    struct stat st {};
+    if (::stat(r.c_str(), &st) != 0 && errno == ELOOP) return true;    // a loop of links has no real path: refused as inside
     return r == top || (r.size() > top.size() && r.compare(0, top.size(), top) == 0 &&
                         (top.back() == '/' || r[top.size()] == '/'));
 }

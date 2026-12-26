@@ -3,7 +3,7 @@
   "$id": "urn:sdv-local:schema:manifest:1",
   "title": "Local deployment manifest, version 1",
   "description": "One host's list of the container images and host units that may run on it, by identity. Read by the updater ota-lite (sdv/ota/ota_lite.py check and run), which acts on app-class entries only. The file never enters the repo, a registry, S3 or the twin. Does not demonstrate: that any listed image runs, or any secure OTA property; the manifest is an access-control list for one host's updater, nothing more.",
-  "$comment": "The design notes' manifest form with a few changes: (1) the local-build pull carries the store's ID, store_id, because the updater cannot find a built image by its config digest; (2) image_id is the config digest everywhere; (3) the ecr pull's ref names the literal placeholder <registry> and the repository sdv-twin/<name>, and the updater puts the registry host in from a separate root-only file (the account id stands in that one file per pulling host, never here). The optional `ota` section holds the release statement's source and the pinned keys. Checks the schema cannot express are the loader's (sdv/ota/ota_manifest.py).",
+  "$comment": "Three points of the form: (1) the local-build pull carries the store's ID, store_id, because the updater cannot find a built image by its config digest; (2) image_id is the config digest everywhere; (3) the ecr pull's ref names the literal placeholder <registry> and the repository sdv-twin/<name>, and the updater puts the registry host in from a separate root-only file (the account id stands in that one file per pulling host, never here). The optional `ota` section holds the release statement's source and the pinned keys. Checks the schema cannot express are the loader's (sdv/ota/ota_manifest.py).",
   "type": "object",
   "additionalProperties": false,
   "required": ["manifest_version", "host_role", "arch", "written", "components", "scenarios"],
@@ -14,6 +14,18 @@
     "written": { "$ref": "#/$defs/date" },
     "components": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/component" } },
     "scenarios": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/scenario" } },
+    "serves_no_speed": {
+      "description": "Says that this host's databroker serves no Vehicle.Speed. The loader refuses it on any host_role but pi4-linux, and beside an ota section unless that section asks the vehicle's word that it cannot be driven (vehicle.drive_inhibited): the may-run gate, and the look before a version from before is started again, then ask that word in the speed's place.",
+      "const": true
+    },
+    "bench": {
+      "description": "Says that this board stands on a bench, without a vehicle: only then may an orin's or a pi4-linux's manifest lack the ota section, without which no switch asks whether the vehicle is parked, or ask in it for less than parked: held. Never in a vehicle's manifest. The other host roles are no board of a vehicle and need not say it.",
+      "const": true
+    },
+    "places": {
+      "description": "Applications that run beside the others: each has a place of its own, with its own container, updater (ota_lite.py --place), state directory, journal and health check. Every other application shares the first place, one at a time. Absent: there is the first place only.",
+      "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }
+    },
     "ota": { "$ref": "#/$defs/ota" },
     "pi5": { "$ref": "#/$defs/pi5" }
   },
@@ -33,11 +45,32 @@
           ]
         },
         "release_key": { "$ref": "#/$defs/key" },
-        "test_key": { "$ref": "#/$defs/key" }
+        "test_key": { "$ref": "#/$defs/key" },
+        "listed": {
+          "description": "signed: an app image this manifest lists needs a statement too before a switch to it. as-listed: the list alone admits it. Absent: signed when a release_key is pinned or information is asked, else as-listed.",
+          "enum": ["signed", "as-listed"]
+        },
+        "information": {
+          "description": "The user is told about an update before it is made. shown: the switch waits until a display says that the statement's information was on its screen. confirm: it waits for the user's yes, and a no refuses it. A statement without information is refused. Absent: no information is asked and nothing waits.",
+          "enum": ["shown", "confirm"]
+        },
+        "vehicle": {
+          "description": "Conditions of the vehicle for every switch, read from a file the vehicle side writes (ota_update.py): the least energy, and the vehicle's word that it cannot be driven, which ota-lite requests for the update. What is not known refuses. Absent: neither is asked; the loader refuses an orin's or a pi4-linux's manifest without drive_inhibited that does not say bench.",
+          "type": "object", "additionalProperties": false, "required": ["file"],
+          "anyOf": [ { "required": ["energy_min_pct"] }, { "required": ["drive_inhibited"] } ],
+          "properties": { "file": { "$ref": "#/$defs/path" },
+                          "energy_min_pct": { "type": "integer", "minimum": 1, "maximum": 100 },
+                          "drive_inhibited": { "const": true },
+                          "bench": { "const": true, "description": "A bench without a vehicle: the word of vehicle_standin.py counts. Never in a vehicle's manifest; the loader refuses it beside a release_key." } }
+        },
+        "parked": {
+          "description": "What the may-run gate takes as parked. speed, the default: the speed is 0. standstill: the speed and the gear are 0 (neutral or park) in every reading, one a second, over the standstill time. secured: the automated driving is disengaged as well. held, a vehicle's rule: the speed is 0, the park lock and the parking brake are engaged and the automated driving is disengaged, over the same time; on a host that serves_no_speed the vehicle's file says both parked and drive_inhibited. The loader takes no other on an orin or a pi4-linux whose manifest does not say bench. A value older than one second or not read is not parked.",
+          "enum": ["speed", "standstill", "secured", "held"]
+        }
       }
     },
     "pi5": {
-      "description": "The Orin's push of the Pi 5's payload after ota-lite applied an image whose test statement names one companion. serial_file is a file of its owner's only (0600: no group or other bit; the owner is not checked), outside the repo, never through a link, holding one IPv4 HOST:PORT line, the Pi 5's adb address, so the manifest holds no LAN address; adb is the adb to run (the AAOS bridge's orin-adb); payloads is the directory of payload directories, each named by the 64 hex of its digest. Needs ota.test_key and host_role orin (ota_manifest.cross_problems). push is the deployed sdv-ota-pi5 binary ota-lite's hook spawns and push_sha256 the 64 hex of its sha256: a binary of another sha256 is refused at pi5-binary before any spawn. Does not demonstrate: that the Pi 5 is reachable or that a push lands.",
+      "description": "The Orin's push of the Pi 5's payload after ota-lite applied an image whose statement names one companion. serial_file is a file of its owner's only (0600: no group or other bit; the owner is not checked), outside the repo, never through a link, holding one IPv4 HOST:PORT line, the Pi 5's adb address, so the manifest holds no LAN address; adb is the adb to run (the AAOS bridge's orin-adb); payloads is the directory of payload directories, each named by the 64 hex of its digest. Needs ota.test_key and host_role orin (ota_manifest.cross_problems). push is the deployed sdv-ota-pi5 binary ota-lite's hook spawns and push_sha256 the 64 hex of its sha256: a binary of another sha256 is refused at pi5-binary before any spawn. Does not demonstrate: that the Pi 5 is reachable or that a push lands.",
       "type": "object",
       "additionalProperties": false,
       "required": ["serial_file", "adb", "payloads", "push", "push_sha256"],

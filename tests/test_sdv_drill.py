@@ -40,6 +40,9 @@ What it holds (the OTA drill contract sections 2.1 to 2.3 and 3, and section 3's
 
 Every digest, date, account id and host here is a documentation value. Does not demonstrate: anything on a real stack,
 updater, Docker or host; that v2's change shows on the bus or in the twin; any timing.
+
+"WP1" is the updater, sdv/ota. "SDV Phase 6", "WP3" and "spec-2" name a phase, a package and a
+specification of the project's design notes.
 """
 from __future__ import annotations
 
@@ -282,7 +285,7 @@ def tar_names(path: Path) -> List[str]:
 
 def write_pins(path: Path, imgs: Dict[str, Img], ecr: Optional[Dict[str, str]] = None) -> Path:
     """drill-images.json's shape for imgs; with `ecr`, each version's ecr_manifest_digest (the digest the registry
-    reports after `twinctl push`, which the orchestrator adds to the pins)."""
+    reports after `twinctl push`, which the operator adds to the pins)."""
     v1, v2, v3 = (imgs[v] for v in VERSIONS)
     doc: Dict[str, Any] = {"format": 1, "app": APP, "arm64": {
         "1.0.0": {"id": v1.id, "config_digest": v1.config_digest, "tag": "sdv-local/hard-brake-hazard:1.0.0-arm64",
@@ -495,7 +498,7 @@ def test_ecr_transport_names_the_placeholder_and_never_a_host(dr: Any, tmp_path:
 @pytest.mark.parametrize("transport", ["ecr", "local-build", "tar"])
 def test_the_registrys_digest_in_the_pins_is_the_ecr_pulls_and_only_its(dr: Any, ota: Any, tmp_path: Path, transport: str) -> None:
     """A pin's optional ecr_manifest_digest (the digest the registry reports after `twinctl push`, added by the
-    orchestrator) is the ecr pull's ref digest and manifest_digest; the image_id stays the config digest, and the other
+    operator) is the ecr pull's ref digest and manifest_digest; the image_id stays the config digest, and the other
     transports never use it."""
     role = "orin" if transport == "ecr" else "a1-metal"
     sr = stack_run(tmp_path, role)
@@ -745,7 +748,7 @@ def todays_manifest(host_role: str, arch: str, transport: str, sr: Path, apps: D
            "recording": {"path": str(log), "sha256": "sha256:" + _sha(log.read_bytes()), "format": owned["recording"]["format"]},
            "source": owned.get("source"), "profile_id": owned.get("profile_id"),
            "ownership": {"file": str(own), "sha256": "sha256:" + _sha(own.read_bytes())}}
-    doc = {"manifest_version": 1, "host_role": host_role, "arch": arch, "written": WRITTEN, "components": comps, "scenarios": [scn]}
+    doc = {"manifest_version": 1, "bench": True, "host_role": host_role, "arch": arch, "written": WRITTEN, "components": comps, "scenarios": [scn]}
     return (json.dumps(doc, indent=1) + "\n").encode("utf-8")
 
 
@@ -1061,6 +1064,7 @@ class World:
         self.player_rcs: List[int] = []                   # the k-th player's exit status (0 beyond the list)
         self.sudo_ok = True                               # False: the --sudo prefix cannot run (no NOPASSWD)
         self.popen_error = False
+        self.speed_reads_empty = 0                        # the databroker holds no speed for this many reads after the player's start
         self.cat_error_at: Optional[int] = None
         self.cats = 0
         self.stop_at_sleep: Optional[int] = None
@@ -1069,6 +1073,7 @@ class World:
         self.twin_lag = 2
         self.twin_seen: Dict[int, int] = {}
         self.lights: Dict[str, List[bool]] = {}           # the mock's writes of the light once that version runs ('Feeding')
+        self.off_after: Optional[int] = None              # so many reads of the mock's log miss the light's last write
         self.requested: Dict[str, List[bool]] = {}        # the app's decisions (IsHazardRequested) once that version runs
         self.mock_extra: Dict[str, List[str]] = {}        # further lines the mock logs once that version runs
         self.heartbeat_image: Optional[str] = None        # the image_id the app's heartbeats name (default: the one started)
@@ -1081,6 +1086,8 @@ class World:
         self.mock_reads = 0                               # `docker logs -t` reads of the mock so far
         self.mock_late: Dict[int, List[str]] = {}         # lines the mock writes just before its k-th read (1-based)
         self.mock_read_rc: Dict[int, int] = {}            # the k-th read's exit status, where it is not logs_rc
+        self.app_reads = 0                                # `docker logs` reads of the app so far
+        self.app_read_rc: Dict[int, int] = {}             # as mock_read_rc
         self.marker = tmp_path / "twin-control"
         monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(self.marker))
         monkeypatch.delenv("REPO_COMMIT", raising=False)
@@ -1089,9 +1096,11 @@ class World:
         (self.proc / "1" / "comm").write_text("systemd\n", encoding="utf-8")
         self.net = tmp_path / "net"
         (self.net / "vcan0").mkdir(parents=True)
+        (self.net / "vcan0" / "flags").write_text("0xc1\n", encoding="ascii")          # NOARP, RUNNING, UP
         (self.net / "lo").mkdir()
         monkeypatch.setattr(dr, "PROC", str(self.proc))
         monkeypatch.setattr(dr, "NET_SYSFS", str(self.net))
+        monkeypatch.setattr(dr, "LISTEN_S", 0.0)          # nobody else sends here; the cases with a sender say so
         bins = tmp_path / "bin"
         bins.mkdir()
         self.sim_py, self.ota_py = str(bins / "sim-python"), str(bins / "ota-python")
@@ -1131,9 +1140,14 @@ class World:
             self.mock_reads += 1
             for body in self.mock_late.get(self.mock_reads, []):
                 self.mock_line(body)
-            return Done(self.mock_read_rc.get(self.mock_reads, self.logs_rc), "", "".join(line + "\n" for line in self.mock_lines))
+            lines = self.mock_lines
+            if self.off_after and lines[-1:] and lines[-1].endswith("value False") and any(x.endswith("value True") for x in lines):
+                self.off_after -= 1
+                lines = lines[:-1]
+            return Done(self.mock_read_rc.get(self.mock_reads, self.logs_rc), "", "".join(line + "\n" for line in lines))
         if cmd == ["docker", "logs", "sdv-ota-app"]:
-            return Done(self.logs_rc, self.app_log, "")
+            self.app_reads += 1
+            return Done(self.app_read_rc.get(self.app_reads, self.logs_rc), self.app_log, "")
         if cmd[:3] == [self.ota_py, "-B", str(OTA_LITE)]:
             sub = cmd[3:]
             if sub[:2] == ["unit", "start"]:
@@ -1148,6 +1162,10 @@ class World:
                 return Done(0, "ota-lite: unit ota-lite is inactive\n", "")
             if sub == ["teardown", "--docker", "docker"]:
                 return Done(0, "ota-lite teardown: 0 container(s) labelled sdv.ota.app removed, 0 left\n", "")
+        if cmd[:3] == [self.ota_py, "-B", "-c"] and cmd[5:] == ["127.0.0.1:55555", "Vehicle.Speed"]:
+            assert self.procs, "the speed was asked for before the player ran"
+            self.speed_reads_empty -= 1
+            return Done(0, json.dumps({"Vehicle.Speed": 12.5 if self.speed_reads_empty < 0 else None}), "")
         self.unexpected.append(cmd)
         return Done(127, "", "not a call this stand-in knows")
 
@@ -1571,6 +1589,31 @@ def test_a_player_that_cannot_start_is_undone_and_refused(dr: Any, world: World,
     assert world.unit == "inactive"
 
 
+def test_no_record_is_written_before_the_replays_first_speed_is_in_the_databroker(dr: Any, world: World, tmp_path: Path) -> None:
+    """The updater refuses a switch while the databroker holds no speed: the first record waits for one."""
+    manifest, sr = write_manifest(dr, tmp_path, "pc", "amd64")
+    world.speed_reads_empty = 3
+    seen: List[bool] = []
+    sleep = world.sleep
+
+    def watched(s: float) -> None:
+        if world.speed_reads_empty >= 0:
+            seen.append((world.spool / "desired.json").exists())
+        sleep(s)
+    world.sleep = watched                                             # type: ignore[method-assign]
+    assert drill_run(dr, world, run_argv(world, manifest, sr)) == 0
+    assert seen == [False] * 3 and rows(result(world)) == TABLE
+
+
+def test_a_replay_whose_speed_never_reaches_the_databroker_is_undone_and_refused(dr: Any, world: World, tmp_path: Path) -> None:
+    manifest, sr = write_manifest(dr, tmp_path, "pc", "amd64")
+    world.speed_reads_empty = 10 ** 6
+    assert drill_run(dr, world, run_argv(world, manifest, sr)) == 2
+    res = result(world)
+    assert res["steps"] == [] and any("no speed reached the databroker" in p for p in res["problems"])
+    assert not (world.spool / "desired.json").exists() and world.unit == "inactive" and "terminate" in world.named()
+
+
 def test_the_player_plays_the_stacks_recording_on_vcan0_in_a_loop(dr: Any, world: World, tmp_path: Path) -> None:
     manifest, sr = write_manifest(dr, tmp_path, "pc", "amd64")
     world.player_exit_after = 4
@@ -1709,16 +1752,57 @@ def test_run_never_starts_or_stops_the_stack(dr: Any, world: World, tmp_path: Pa
 
 # --- run: the refusals before anything starts ------------------------------------------------------------------------
 
+def another_sender(dr: Any, net: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The drive of a standing sdv/vehicle: vcan0's counter moves while the drill listens."""
+    counter = net / "vcan0" / "statistics" / "rx_packets"
+    counter.parent.mkdir()
+    counter.write_text("41\n", encoding="ascii")
+    monkeypatch.setattr(dr, "LISTEN_S", 0.01)
+    real = dr.time.sleep
+
+    def sleep(seconds: float) -> None:                # one more a call: a thread an earlier test left may sleep before the drill reads
+        counter.write_text("%d\n" % (int(counter.read_text(encoding="ascii") or 41) + 1), encoding="ascii")
+        real(seconds)
+    monkeypatch.setattr(dr.time, "sleep", sleep)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="vehicle.py is Linux's")
+@pytest.mark.parametrize("counts, busy", [(("5", "6"), True), (("5", "5"), False), (("0", "1"), True), (("x", "6"), False), ((None, "6"), False),
+                                          (("5", None), False), (("6", "5"), False)])
+def test_the_drill_and_the_vehicle_find_another_sender_by_one_rule(dr: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  counts: Tuple[Optional[str], Optional[str]], busy: bool) -> None:
+    spec = importlib.util.spec_from_file_location("sdv_vehicle_for_the_drill", REPO / "sdv" / "vehicle" / "vehicle.py")
+    assert spec is not None and spec.loader is not None
+    vehicle: Any = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vehicle)
+    counter = tmp_path / "vcan0" / "statistics" / "rx_packets"
+    counter.parent.mkdir(parents=True)
+
+    def put(text: Optional[str]) -> None:
+        counter.unlink() if counter.exists() else None
+        if text is not None:
+            counter.write_text(text + "\n", encoding="ascii")
+    monkeypatch.setattr(dr, "NET_SYSFS", str(tmp_path))
+    monkeypatch.setattr(vehicle, "NET", tmp_path)
+    monkeypatch.setattr(dr.time, "sleep", lambda seconds: put(counts[1]))
+    said = []
+    for look in (dr.frames_seen, vehicle.frames_seen):
+        put(counts[0])
+        said.append(look(1.0))
+    assert said == [busy, busy]
+
+
 REFUSALS = ["no-stack-manifest", "stack-app-not-external", "stack-not-up", "stack-down", "databroker-not-running",
             "can-provider-not-running", "stack-other-host",
-            "qemu", "ota-app", "unit-active", "marker", "record-exists", "state-not-empty", "spool-record", "no-vcan0",
+            "qemu", "ota-app", "unit-active", "marker", "record-exists", "state-not-empty", "spool-record", "no-vcan0", "vcan0-down", "vcan0-busy",
             "repo-commit", "manifest-not-a-drills", "no-sim-python", "sudo-cannot-run", "unit-activating", "marker-unlookable",
             "marker-relative", "no-ota-python", "state-is-a-file", "step-timeout-zero", "state-in-repo",
             "manifest-holds-the-unknown-id"]
 
 
 @pytest.mark.parametrize("case", REFUSALS)
-def test_run_refuses_before_anything_starts(dr: Any, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+def test_run_refuses_before_anything_starts(dr: Any, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                               capsys: pytest.CaptureFixture[str], case: str) -> None:
     manifest, sr = write_manifest(dr, tmp_path, "pc", "amd64")
     argv = run_argv(world, manifest, sr)
     if case == "no-stack-manifest":
@@ -1756,7 +1840,11 @@ def test_run_refuses_before_anything_starts(dr: Any, world: World, tmp_path: Pat
     elif case == "spool-record":
         (world.spool / "desired.json").write_bytes(b'{"image_id":null,"scenario":"20990101-sigsim-42"}')
     elif case == "no-vcan0":
-        (world.net / "vcan0").rmdir()
+        shutil.rmtree(world.net / "vcan0")
+    elif case == "vcan0-down":
+        (world.net / "vcan0" / "flags").write_text("0x80\n", encoding="ascii")
+    elif case == "vcan0-busy":
+        another_sender(dr, world.net, monkeypatch)
     elif case == "repo-commit":
         monkeypatch.setenv("REPO_COMMIT", "not-a-commit")
     elif case == "manifest-not-a-drills":
@@ -1802,6 +1890,12 @@ def test_run_refuses_before_anything_starts(dr: Any, world: World, tmp_path: Pat
     assert world.record.exists() == before
     if case == "record-exists":
         assert list(world.record.iterdir()) == []
+    if case == "vcan0-busy":
+        cap = capsys.readouterr()
+        assert "something else already sends on vcan0" in cap.out + cap.err and "--without drive" in cap.out + cap.err
+    if case == "spool-record":              # what an earlier run leaves: the refusal says how to clear it
+        cap = capsys.readouterr()
+        assert "an earlier run leaves its last one" in cap.out + cap.err and "remove desired.json" in cap.out + cap.err
 
 
 @pytest.mark.parametrize("transport, cpuset, registry, rc", [
@@ -2065,6 +2159,17 @@ def test_the_hazard_check_adds_steps_7_and_8_and_records_hazard_ok(dr: Any, worl
     assert world.unexpected == []
 
 
+@pytest.mark.parametrize("reads, verdict", [(3, "ok"), (10 ** 6, "not ok")])
+def test_step_8_is_held_on_until_the_held_light_goes_off(dr: Any, world: World, tmp_path: Path, reads: int, verdict: str) -> None:
+    """The app holds its request until the car drives on, in the next play: the light goes off after the play the step waits for."""
+    hazard_world(world)
+    world.off_after = reads
+    rc, _m = hazard_run(dr, world, tmp_path)
+    h = result(world)["hazard"]
+    assert (h["verdict"], rc) == (verdict, 0 if verdict == "ok" else 1), h["why"]
+    assert h["v2"]["played_through"] and h["v2"]["lights"] == ([True, False] if verdict == "ok" else [True])
+
+
 def test_the_hazard_check_runs_on_a_stack_staged_from_a_marked_recording(dr: Any, world: World, tmp_path: Path) -> None:
     """The gate's replay is the moderate stop, a sigsim recording whose manifest line carries the hazard-window marker
     (source.params.hazard_window "none"): `manifest --recording` takes its directory, the marker survives into the
@@ -2135,9 +2240,18 @@ def test_a_failed_second_read_of_the_mocks_log_at_step_8_leaves_its_logs_unread_
     step_8_read_fails(dr, world, tmp_path, 4)
 
 
-def step_8_read_fails(dr: Any, world: World, tmp_path: Path, k: int) -> None:
+def test_a_failed_read_of_the_apps_log_at_step_8_leaves_its_logs_unread_and_no_run_problem(
+        dr: Any, world: World, tmp_path: Path) -> None:
+    """The app's log alone is refused at step 8 (step 7 read it once): the same as the mock's."""
+    step_8_read_fails(dr, world, tmp_path, 2, app=True)
+
+
+def step_8_read_fails(dr: Any, world: World, tmp_path: Path, k: int, app: bool = False) -> None:
     hazard_world(world)
-    world.mock_read_rc = {k: 1}
+    if app:
+        world.app_read_rc = {k: 1}
+    else:
+        world.mock_read_rc = {k: 1}
     rc, _m = hazard_run(dr, world, tmp_path)
     res = result(world)
     h = res["hazard"]

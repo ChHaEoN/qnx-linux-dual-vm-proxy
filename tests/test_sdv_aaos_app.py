@@ -5,16 +5,18 @@ can go wrong without a build, from the text alone, with fixed regular expression
 
 - VhalIds.kt against the Python sources it copies: the six rows' names, properties and ids equal `vhal_map.ROWS`; each
   enum object equals `vhal_map.ENUMS`, code for code; every cockpit entry's key, id, area, kind, allowed codes and
-  settable flag equal `cockpit_table.ENTRIES`, in order (the id through `MANAGER_ID`, `CarPropertyManager`'s id for the
-  one entry where it is not the table's); no Kotlin source names `TEMP_GRID` or holds the ends of AOSP's two reference
+  settable flag equal `cockpit_table.ENTRIES`, in order (but the speed unit's m/s, which the app does not show; the id
+  through `MANAGER_ID`, `CarPropertyManager`'s id for the one entry where it is not the table's); no Kotlin source
+  names `TEMP_GRID` or holds the ends of AOSP's two reference
   grids as a literal, only the model and CarReader's one line from the config build a grid, and no other source holds a
   list of three or six numbers; CarReader takes the grid from the config before the subscription and empties it on
   each new connection, on stop and when CarService is lost, and the settings screen takes the reader's. A line that
   names a constant or an entry but does not have the form the expressions read fails, so nothing is skipped silently.
 - The manifest: the car permissions requested are exactly the lists below (the reads', the writes' and four held for later versions), and no network
-  permission; no hardware feature is required but the automotive type; two activities: the launcher, marked
-  distraction optimised, and the settings screen, not exported, with no intent filter and not marked; no alias, service
-  or provider (the one receiver, the Orin's status, is held by tests/test_sdv_aaos_app_status.py). The priv-app
+  permission; no hardware feature is required but the automotive type; three activities: the launcher, marked
+  distraction optimised, the links and updates page, marked so too, and the settings screen, not marked, the last two not
+  exported and with no intent filter; no alias, service or provider (of the two receivers, the Orin's status is held by
+  tests/test_sdv_aaos_app_status.py and its live record by tests/test_sdv_cockpitpush.py). The priv-app
   allowlist names the same permissions for the same package.
 - The writes: the app's settable set equals the table's (the Kotlin entries' flags, the JVM test's list of keys, the
   settings screen's rows and labels), and the never-written ids equal `vhal_map.ROWS` and `vhal_map.NOT_WRITTEN`. No
@@ -23,7 +25,10 @@ can go wrong without a build, from the text alone, with fixed regular expression
   inject commands). Only the write model makes a write; CarWriter takes nothing else; the settings screen hands one to
   the writer from one place, run only from a button's tap.
 - Reads: CarReader reads R2, R4, R5 and R6, each under its permission, and the cockpit entries by the table; the screen
-  lights the telltale by the model's `lit`, which only ON has.
+  shows them only through the bridge's beat, and lights the telltale, a red triangle, by the model's `lit`, which only
+  ON has.
+- The screens: the settings open only while CarService says no distraction optimised screen is required, and close when
+  it says one is; no text is below 24sp; every backup and transfer section excludes every domain.
 - The tree: the files under cockpit-app/ are exactly the stated list, so a new source set, a Java file or a second
   manifest fails here until this file reads it too; the four build files equal the build contract's text whole; the
   five wrapper and verification files equal, by their SHA-256, the files Gradle wrote; no keystore or key by name or
@@ -61,6 +66,12 @@ ACTIVITY = KT / "MainActivity.kt"
 WRITE_MODEL = KT / "WriteModel.kt"
 WRITER = KT / "CarWriter.kt"
 SETTINGS = KT / "SettingsActivity.kt"
+LINKS = KT / "LinksActivity.kt"
+LIVE_MODEL = KT / "LiveModel.kt"
+UPDATE = KT / "UpdateActivity.kt"
+UPDATE_RECEIVER = KT / "UpdateReceiver.kt"
+BRIDGE_MODEL = KT / "BridgeModel.kt"
+BRIDGE_RECEIVER = KT / "BridgeReceiver.kt"
 WRITE_TEST = KT_TEST / "WriteModelTest.kt"
 RES = APP / "app" / "src" / "main" / "res"
 MANIFEST = APP / "app" / "src" / "main" / "AndroidManifest.xml"
@@ -113,7 +124,7 @@ SHELL_WRITES = re.compile(r"\b(Runtime|ProcessBuilder)\b|set-property-value|inje
 WRAPPER_SHA256 = {
     "gradlew": "b187b4c52e749f5760afdd6fadc31b2a98ad35fb249bf0dff03b72650f320409",
     "gradlew.bat": "1d297e00bd21de3ace22b4d7f2de1f9dfa858883d66bbf7c1ccbecccec8f4f3b",
-    "gradle/verification-metadata.xml": "b326dae3a420f204a96c2057878aa97c54e208f7bd08fc531248767b5d682301",
+    "gradle/verification-metadata.xml": "1d14a989fb0cb2ea3c25b370952710f0b587c1601c72b44d2cb226c688141f6a",
     "gradle/wrapper/gradle-wrapper.jar": "ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0",
     "gradle/wrapper/gradle-wrapper.properties": "eb9bbe99457d938ce090dc9ab678a3db2e5b9f12d19453e54b138988f824321c",
 }
@@ -126,13 +137,43 @@ FILES = set(WRAPPER) | {
     "app/src/main/kotlin/sdv/cockpit/VhalIds.kt", "app/src/main/kotlin/sdv/cockpit/CockpitModel.kt",
     "app/src/main/kotlin/sdv/cockpit/CarReader.kt", "app/src/main/kotlin/sdv/cockpit/MainActivity.kt",
     "app/src/main/kotlin/sdv/cockpit/WriteModel.kt", "app/src/main/kotlin/sdv/cockpit/CarWriter.kt",
-    "app/src/main/kotlin/sdv/cockpit/SettingsActivity.kt",
+    "app/src/main/kotlin/sdv/cockpit/SettingsActivity.kt", "app/src/main/kotlin/sdv/cockpit/RestoreModel.kt",
+    "app/src/test/kotlin/sdv/cockpit/RestoreModelTest.kt",
     "app/src/main/kotlin/sdv/cockpit/StatusModel.kt", "app/src/main/kotlin/sdv/cockpit/StatusReceiver.kt",
+    "app/src/main/kotlin/sdv/cockpit/LiveModel.kt", "app/src/main/kotlin/sdv/cockpit/LiveReceiver.kt",
+    "app/src/main/kotlin/sdv/cockpit/BridgeModel.kt", "app/src/main/kotlin/sdv/cockpit/BridgeReceiver.kt",
+    "app/src/main/res/drawable/hazard_triangle.xml", "app/src/main/res/xml/data_extraction_rules.xml",
+    "app/src/test/kotlin/sdv/cockpit/BridgeModelTest.kt",
+    "app/src/main/kotlin/sdv/cockpit/FaultRecord.kt", "app/src/main/kotlin/sdv/cockpit/FaultKeeper.kt",
+    "app/src/test/kotlin/sdv/cockpit/FaultRecordTest.kt",
+    "app/src/main/kotlin/sdv/cockpit/LinksActivity.kt", "app/src/main/res/layout/activity_links.xml",
     "app/src/main/res/layout/activity_main.xml", "app/src/main/res/layout/activity_settings.xml",
     "app/src/main/res/values/colors.xml", "app/src/main/res/values/strings.xml",
+    "app/src/main/res/color/update_button.xml", "app/src/main/res/color/update_button_open.xml",
     "app/src/test/kotlin/sdv/cockpit/CockpitModelTest.kt", "app/src/test/kotlin/sdv/cockpit/SdkConstantsTest.kt",
     "app/src/test/kotlin/sdv/cockpit/WriteModelTest.kt", "app/src/test/kotlin/sdv/cockpit/StatusModelTest.kt",
+    "app/src/test/kotlin/sdv/cockpit/LiveModelTest.kt", "app/src/test/kotlin/sdv/cockpit/UpdateModelTest.kt",
+    "app/src/main/kotlin/sdv/cockpit/UpdateModel.kt", "app/src/main/kotlin/sdv/cockpit/UpdateReceiver.kt",
+    "app/src/main/kotlin/sdv/cockpit/UpdateActivity.kt", "app/src/main/res/layout/activity_update.xml",
     "device/privapp-permissions-sdv.cockpit.xml",
+}
+# The on-device assistant's files, built only with -PcockpitAssistant=true; tests/test_sdv_aaos_assistant.py holds them.
+FILES |= {
+    "app/src/assistant/kotlin/sdv/cockpit/AssistantActivity.kt",
+    "app/src/assistant/kotlin/sdv/cockpit/AssistantModel.kt",
+    "app/src/assistant/kotlin/sdv/cockpit/AssistantState.kt",
+    "app/src/assistantTest/kotlin/sdv/cockpit/AssistantModelTest.kt",
+    "app/src/assistantTest/kotlin/sdv/cockpit/AssistantStateTest.kt",
+    "assistant/build.gradle.kts", "assistant/src/main/AndroidManifest.xml",
+    "assistant/src/main/kotlin/sdv/cockpit/assistant/Embedder.kt",
+    "assistant/src/main/kotlin/sdv/cockpit/assistant/Evidence.kt",
+    "assistant/src/main/kotlin/sdv/cockpit/assistant/Head.kt",
+    "assistant/src/main/kotlin/sdv/cockpit/assistant/Interpreter.kt",
+    "assistant/src/main/res/values/strings.xml",
+    "assistant/src/main/resources/sdv/cockpit/assistant/head.txt",
+    "assistant/src/test/kotlin/sdv/cockpit/assistant/InterpreterTest.kt",
+    "assistant/src/test/kotlin/sdv/cockpit/assistant/ModelOnHostTest.kt",
+    "assistant/src/test/kotlin/sdv/cockpit/assistant/Phrases.kt",
 }
 IGNORED_DIRS = {"build", ".gradle", ".kotlin"}      # the app's .gitignore keeps them out of the tree
 IGNORED_FILES = {"local.properties"}                # likewise; the build takes the SDK from ANDROID_HOME
@@ -155,6 +196,8 @@ dependencyResolutionManagement {
 }
 rootProject.name = "cockpit-app"
 include(":app")
+// The on-device assistant: off unless the build is given -PcockpitAssistant=true.
+if (providers.gradleProperty("cockpitAssistant").orNull == "true") include(":assistant")
 """,
     "build.gradle.kts": """plugins {
     id("com.android.application") version "8.13.2" apply false
@@ -171,6 +214,9 @@ org.gradle.java.installations.auto-download=false
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// The on-device assistant, only in a build given -PcockpitAssistant=true (settings.gradle.kts).
+val assistant = findProject(":assistant")
 
 android {
     namespace = "sdv.cockpit"
@@ -193,6 +239,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     lint { checkReleaseBuilds = false }
+    if (assistant != null) {
+        sourceSets.getByName("main") { kotlin.srcDir("src/assistant/kotlin") }
+        sourceSets.getByName("test") { kotlin.srcDir("src/assistantTest/kotlin") }
+    }
 }
 
 kotlin {
@@ -201,6 +251,7 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    if (assistant != null) implementation(assistant)
 }
 """,
 }
@@ -356,7 +407,10 @@ def test_each_enum_equals_vhal_maps_code_for_code():
 
 
 def test_the_cockpit_entries_equal_the_table_in_order():
-    want = [(e.key, MANAGER_ID.get(e.prop_id, e.prop_id), e.area, e.kind, e.allowed, e.settable) for e in ct.ENTRIES]
+    """All but one code: the car may hold m/s for the speed's unit and the agent reports it, the app shows no speed in it."""
+    want = [(e.key, MANAGER_ID.get(e.prop_id, e.prop_id), e.area, e.kind,
+             tuple(c for c in e.allowed if (e.prop_id, c) != (0x11400605, 0x01)), e.settable) for e in ct.ENTRIES]
+    assert sum(len(e.allowed) for e in ct.ENTRIES) == sum(len(w[4]) for w in want) + 1
     assert kotlin_entries() == want
 
 
@@ -458,8 +512,8 @@ def test_the_reader_takes_the_grid_from_the_config_once_per_connection_and_no_so
     # the settings screen shows and plans by the reader's grid, taken on each change
     s = code(SETTINGS)
     assert re.findall(r"(?<![\w.])grids = (.*)$", s, re.M) == ["reader.grids"]
-    assert "            grids = reader.grids\n            show(CockpitModel.screen(r, marker, grids))\n" in s
-    assert s.count("CockpitModel.screen(") == 2 and "show(CockpitModel.screen(emptyMap(), null, emptyMap()))" in s
+    assert "            grids = reader.grids\n            show(CockpitModel.screen(r, grids))\n" in s
+    assert s.count("CockpitModel.screen(") == 2 and "show(CockpitModel.screen(emptyMap(), emptyMap()))" in s
 
 
 def test_the_numeric_list_pattern_finds_each_form():
@@ -496,9 +550,16 @@ def test_the_manifest_requests_exactly_the_car_permissions_the_reads_and_writes_
 
 
 def test_the_application_keeps_no_backup_and_does_not_require_the_car_library():
-    """The backup flag and the library's required flag."""
+    """The backup flag, the rules for a transfer to another device, and the library's required flag."""
     app = manifest().find("application")
     assert app is not None and app.get(ANDROID + "allowBackup") == "false"
+    assert app.get(ANDROID + "dataExtractionRules") == "@xml/data_extraction_rules"
+    rules = ET.parse(str(RES / "xml" / "data_extraction_rules.xml")).getroot()
+    assert rules.tag == "data-extraction-rules" and [m.tag for m in rules] == ["cloud-backup", "device-transfer"]
+    domains = {d + k for d in ("", "device_") for k in ("root", "file", "database", "sharedpref")} | {"external"}
+    for mode in rules:
+        assert {r.tag for r in mode} == {"exclude"} and {r.get("path") for r in mode} == {"."}, mode.tag
+        assert sorted(str(r.get("domain")) for r in mode) == sorted(domains), mode.tag
     libs = [(u.get(ANDROID + "name"), u.get(ANDROID + "required")) for u in app.iter("uses-library")]
     assert libs == [("android.car", "false")]
 
@@ -515,14 +576,19 @@ def test_no_hardware_feature_is_required_but_the_automotive_type():
             assert e.get(ANDROID + "name") == "android.hardware.type.automotive"
 
 
-def test_the_launcher_is_distraction_optimised_and_the_settings_screen_is_not():
-    """The launcher is marked distraction optimised. The settings screen is not exported, has no intent filter and is not
-    marked so, and CarService is expected to keep it closed while the car moves (read on the emulator only)."""
+def test_the_launcher_and_the_links_page_are_distraction_optimised_and_the_settings_screen_is_not():
+    """The launcher and the links and updates page are marked distraction optimised; the page is not exported. The
+    settings screen and the update page are not exported, have no intent filter and are not marked so."""
     acts = {a.get(ANDROID + "name"): a for a in manifest().iter("activity")}
-    assert len(list(manifest().iter("activity"))) == 2 and set(acts) == {".MainActivity", ".SettingsActivity"}
-    settings = acts[".SettingsActivity"]
-    assert settings.get(ANDROID + "exported") == "false"
-    assert not settings.findall("intent-filter") and not settings.findall("meta-data")
+    assert len(list(manifest().iter("activity"))) == 4 and set(acts) == {
+        ".MainActivity", ".SettingsActivity", ".LinksActivity", ".UpdateActivity"}
+    for name in (".SettingsActivity", ".UpdateActivity"):
+        assert acts[name].get(ANDROID + "exported") == "false"
+        assert not acts[name].findall("intent-filter") and not acts[name].findall("meta-data")
+    links = acts[".LinksActivity"]
+    assert links.get(ANDROID + "exported") == "false" and not links.findall("intent-filter")
+    assert [(m.get(ANDROID + "name"), m.get(ANDROID + "value")) for m in links.findall("meta-data")] == [
+        ("distractionOptimized", "true")]
     act = acts[".MainActivity"]
     filters = act.findall("intent-filter")
     actions = {a.get(ANDROID + "name") for f in filters for a in f.findall("action")}
@@ -534,7 +600,7 @@ def test_the_launcher_is_distraction_optimised_and_the_settings_screen_is_not():
     assert ANDROID + "sharedUserId" not in manifest().attrib
     for other in ("activity-alias", "service", "provider"):
         assert not list(manifest().iter(other)), other
-    assert [r.get(ANDROID + "name") for r in manifest().iter("receiver")] == [".StatusReceiver"]
+    assert [r.get(ANDROID + "name") for r in manifest().iter("receiver")] == [".StatusReceiver", ".LiveReceiver", ".UpdateReceiver"]
 
 
 def test_the_privapp_allowlist_names_the_same_permissions_for_the_package():
@@ -671,7 +737,8 @@ def test_the_writer_sets_off_the_main_thread_and_reports_on_it():
 def test_no_write_is_made_or_altered_outside_the_model():
     """No Kotlin file makes a WriteResult.Set but the model's two lines (a qualified name, an alias import or a copy()
     would let a tap or the writer name another property), the three taps are the lines above and nothing else calls
-    request(), nothing clicks a button for the user, and the screen overrides no callback but the four."""
+    request(), nothing clicks a button for the user, and the screen overrides no callback but the four and the look at the
+    restore's setting."""
     mains = [p for p in tree_files() if p.suffix == ".kt" and KT in p.parents]
     for p in mains:
         src = code(p)
@@ -682,7 +749,7 @@ def test_no_write_is_made_or_altered_outside_the_model():
         assert line in src, line
     assert len(re.findall(r"\brequest\b", src)) == 4          # its definition and the three taps
     assert "performClick" not in src and "callOnClick" not in src
-    assert sorted(re.findall(r"override fun (\w+)\(", src)) == ["onCreate", "onDestroy", "onStart", "onStop"]
+    assert sorted(re.findall(r"override fun (\w+)\(", src)) == ["onChange", "onCreate", "onDestroy", "onStart", "onStop"]
 
 
 def test_the_status_and_the_rows_say_what_happened():
@@ -723,10 +790,56 @@ def test_the_settings_screen_has_a_row_for_each_settable_entry_and_no_other():
     assert {v[0] for v in SETTINGS_ROWS.values()} <= strings
 
 
-def test_the_main_screen_opens_the_settings_screen_and_writes_nothing():
+def test_the_settings_screen_reads_while_shown_and_its_buttons_are_its_own_entrys():
+    """Each line whole: a dropped start or stop leaves the rows without values or a subscription behind, a dropped
+    `readings = r` refuses every step, and a label of another entry would name a value the tap does not write."""
+    src = code(SETTINGS)
+    for body in ("    override fun onStart() {\n        super.onStart()\n        reader.start()\n",
+                 "        reader.stop()\n        super.onStop()\n    }\n",
+                 "    override fun onDestroy() {\n        writer.close()\n        super.onDestroy()\n    }\n",
+                 "        reader = CarReader(this) { r ->\n            readings = r\n",
+                 "        writer = CarWriter({ reader.propertyManagerToWrite }) { ok ->\n",
+                 "            for (choice in WriteModel.choices(e)) {\n"
+                 "                val b = button(CockpitModel.unitText(e, choice))\n"
+                 "                b.setOnClickListener { request(WriteModel.plan(e.key, choice, grids)) }\n"):
+        assert body in src, body
+    assert "val propertyManager: CarPropertyManager? get() = manager\n" in code(READER)
+
+
+def test_the_settings_screen_says_that_saved_settings_are_not_yet_restored_and_follows_it():
+    """The line stands in the layout, so it shows before anything is read; the setting is the one the board's script writes."""
+    src = code(SETTINGS)
+    start, stop = src.index("override fun onStart()"), src.index("override fun onStop()")
+    assert "registerContentObserver(Settings.Global.getUriFor(RestoreModel.SETTING), false, restore)" in src[start:stop]
+    assert "        showRestore()\n" in src[start:stop] and "unregisterContentObserver(restore)" in src[stop:]
+    assert "override fun onChange(selfChange: Boolean) = showRestore()" in src
+    layout = (APP / "app" / "src" / "main" / "res" / "layout" / "activity_settings.xml").read_text(encoding="utf-8")
+    assert layout.count("@string/not_restored") == 1 and "visibility" not in layout
+    script = (REPO / "sdv" / "aaos" / "device" / "car_units_persist.sh").read_text(encoding="utf-8")
+    model = (KT / "RestoreModel.kt").read_text(encoding="utf-8")
+    assert re.search(r"^APP_MARK=(\S+)$", script, re.M).group(1) == re.search(r'const val SETTING = "([^"]+)"', model).group(1)
+
+
+def test_the_main_screen_opens_the_three_other_screens_and_writes_nothing():
     act = code(ACTIVITY)
     assert "startActivity(Intent(this, SettingsActivity::class.java))" in act
-    assert act.count("setOnClickListener") == 1
+    assert "startActivity(Intent(this, LinksActivity::class.java))" in act
+    assert act.count("setOnClickListener") == 3
+    for screen in ("SettingsActivity", "LinksActivity", "UpdateActivity"):
+        assert re.search(r"setOnClickListener \{[^}]*startActivity\(Intent\(this, %s::class\.java\)\)" % screen, act), \
+            "only a tap opens it"
+    assert act.count("startActivity(") == 3
+    assert code(LINKS).count("setOnClickListener") == 1 and "setOnClickListener { finish() }" in code(LINKS)
+
+
+def test_the_warning_shows_only_while_the_live_model_says_so_and_both_screens_look_again():
+    act = code(ACTIVITY)
+    assert "overspeed.visibility = if (s.overspeed == Live.YES) View.VISIBLE else View.GONE" in act
+    assert "LiveStore.screen(CockpitModel.speedUnit(shown()))" in act
+    assert "LiveStore.screen(speedUnit)" in code(LINKS) and "speedUnit = CockpitModel.speedUnit(readings)" in code(LINKS)
+    for src in (act, code(LINKS)):
+        assert "LiveStore.listen(live)" in src and "LiveStore.unlisten(live)" in src
+        assert ".postDelayed(this, " in src and ".removeCallbacks(tick)" in src
 
 
 # --- reads -----------------------------------------------------------------------------------------------------------
@@ -769,9 +882,134 @@ def test_the_readers_permission_constants_are_the_manifests():
 
 def test_the_screen_lights_the_telltale_by_the_models_lit():
     activity = code(ACTIVITY)
-    assert "if (s.hazard.lit) R.color.telltale_on else R.color.telltale_off" in activity
-    assert activity.count("R.color.telltale_on") == 1 and activity.count("Telltale.ON") == 1
+    assert "telltale.visibility = if (s.hazard.lit) View.VISIBLE else View.INVISIBLE" in activity
+    assert activity.count("telltale.visibility = ") == 1
     assert "    val lit: Boolean get() = this == ON\n" in text(MODEL)
+    # unlit there is nothing: an image with no word, hidden until the first value; a missing value is named beside it
+    image = [v for v in views("activity_main.xml") if v.get(ANDROID + "id") == "@+id/hazard_telltale"]
+    assert [v.tag for v in image] == ["ImageView"] and image[0].get(ANDROID + "visibility") == "invisible"
+    assert "            Telltale.ON, Telltale.OFF -> null\n" in text(ACTIVITY)
+
+
+def test_the_hazard_telltale_is_a_red_triangle_in_a_triangle():
+    """The form and colour only; how the symbol of UN R121 is drawn is seen on a screen, not here."""
+    path = ET.parse(str(RES / "drawable" / "hazard_triangle.xml")).getroot().findall("path")
+    assert len(path) == 1 and path[0].get(ANDROID + "strokeColor") == "@color/hazard"
+    corners = [[tuple(map(int, p.split(","))) for p in re.findall(r"\d+,\d+", part)]
+               for part in str(path[0].get(ANDROID + "pathData")).split("Z") if part.strip()]
+    assert [len(c) for c in corners] == [3, 3]
+    (x0, y0), (x1, y1) = [(min(x for x, _ in c), min(y for _, y in c)) for c in corners]
+    (a0, b0), (a1, b1) = [(max(x for x, _ in c), max(y for _, y in c)) for c in corners]
+    assert x0 < x1 < a1 < a0 and y0 < y1 < b1 < b0
+    colour = {c.get("name"): c.text for c in ET.parse(str(RES / "values" / "colors.xml")).getroot()}["hazard"]
+    m = re.fullmatch(r"#FF([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})", colour or "")
+    assert m and int(m.group(1), 16) > 0xE0 and max(int(m.group(2), 16), int(m.group(3), 16)) < 0x50
+
+
+# --- the bridge's rows, the restrictions and the text size -----------------------------------------------------------
+
+def test_the_main_screen_shows_the_cars_values_only_through_the_bridges_beat():
+    act = code(ACTIVITY)
+    assert act.count("CockpitModel.screen(BridgeStore.live(shown()), reader.grids)") == 1
+    assert act.count("CockpitModel.screen(") == 2 and act.count("showCar()") == 5      # the beat, its end, the tick, the reader
+    start, stop = act.split("fun onStart()", 1)[1].split("fun onStop()", 1)
+    assert "bridge.register(this)" in start and "unregisterReceiver(bridge)" in stop
+    # a return shows the rows from before, taken before the reader forgets them, while CarService connects
+    assert "BridgeModel.returned(readings, before, leftBeat, leftAt, SystemClock.elapsedRealtime())" in act
+    assert stop.index("before = shown()") < stop.index("leftAt = SystemClock.elapsedRealtime()") < stop.index("reader.stop()")
+    # a beat that nothing follows ends at its own time, not at the next tick
+    assert "BridgeStore.leftMs()?.let { overspeed.postDelayed(expiry, it + 1) }" in act and "Runnable { showCar() }" in act
+    assert "overspeed.removeCallbacks(expiry)" in stop
+    assert ("            showCar()\n            showLive()\n            showUpdate()\n            "
+            "showApp()\n            overspeed.postDelayed(this, ") in act
+
+
+def test_the_beats_receiver_is_not_exported_and_lives_only_while_the_screen_is_shown():
+    src = code(BRIDGE_RECEIVER)
+    assert src.count("registerReceiver(") == 1
+    assert ("context.registerReceiver(this, IntentFilter(BridgeChannel.ACTION), Context.RECEIVER_NOT_EXPORTED)") in src
+    assert "if (intent.action != BridgeChannel.ACTION) return" in src
+    assert src.count("Extra") == 3 and "intent.getStringExtra(BridgeChannel.ROWS)" in src
+    assert "intent.getLongExtra(BridgeChannel.UNTIL, -1)" in src
+    assert "SystemClock.elapsedRealtime()" in src and "currentTimeMillis" not in src
+    for p in sorted(KT.glob("*.kt")):
+        assert p == BRIDGE_RECEIVER or "registerReceiver(" not in code(p).replace("unregisterReceiver(", ""), p.name
+
+
+def test_the_links_page_names_the_bridge_and_the_push_apart():
+    """The two are two programs' links: the values can have stopped while the push still sends."""
+    src = code(LINKS)
+    assert '"bridge" to when (b.state) {' in src and "val b = BridgeStore.link()" in src
+    start, stop = src.split("fun onStart()", 1)[1].split("fun onStop()", 1)
+    assert "bridge.register(this)" in start and "unregisterReceiver(bridge)" in stop
+    names = {s.get("name"): s.text for s in ET.parse(str(RES / "values" / "strings.xml")).getroot().iter("string")}
+    assert (names["link_bridge"], names["link_orin"]) == ("Vehicle values", "Orin status link")
+    ids = [str(v.get(ANDROID + "id")) for v in views("activity_links.xml") if v.get(ANDROID + "id")]
+    assert ids.index("@+id/link_bridge_value") < ids.index("@+id/link_orin_value")
+
+
+def test_the_locked_button_says_why():
+    act = code(ACTIVITY)
+    assert "if (reader.restricted == true) R.string.settings_driving else R.string.settings_unknown" in act
+    assert act.count('settingsLocked.text = ""') == 1                                    # not locked, or not said yet
+    names = {s.get("name"): s.text for s in ET.parse(str(RES / "values" / "strings.xml")).getroot().iter("string")}
+    assert "while driving" in str(names["settings_driving"]) and "not known" in str(names["settings_unknown"])
+    ids = [str(v.get(ANDROID + "id")) for v in views("activity_main.xml") if v.get(ANDROID + "id")]
+    assert ids.index("@+id/settings_locked") == ids.index("@+id/open_update") + 1 == ids.index("@+id/open_settings") + 2
+
+
+def test_the_screens_that_write_open_only_when_the_car_asks_for_no_optimised_screen():
+    reader, act = code(READER), code(ACTIVITY)
+    assert "c.getCarManager(Car.CAR_UX_RESTRICTION_SERVICE) as? CarUxRestrictionsManager" in reader
+    assert "tell(m?.currentCarUxRestrictions)" in reader and "m?.registerListener { r ->" in reader
+    assert "said = r?.isRequiresDistractionOptimization" in reader and "onRestricted(restricted)" in reader
+    # judged with the gear, again when only the gear changes
+    assert reader.count("restricted = CockpitModel.restriction(said, readings[GEAR])") == 1
+    assert "if (key == GEAR && CockpitModel.restriction(said, r) != restricted) weigh()" in reader
+    for fun in ("fun stop()", "private fun lost()"):                 # not known without a connection: locked
+        assert "tell(null)" in reader.split(fun, 1)[1].split("\n    }\n", 1)[0], fun
+    told = act.split("reader.onRestricted = {\n", 1)[1].split("\n        }\n", 1)[0]
+    for button in ("openSettings", "openUpdate"):
+        assert "%s.isEnabled = CockpitModel.mayOpenSettings(it)" % button in told
+        assert "%s.isEnabled = CockpitModel.mayOpenSettings(null)" % button in act
+    # an open one closes when the car says so or its state stays unknown, and writes only through the manager that is
+    # null unless the car has said that it may (CockpitModel.mustClose and mayWrite, held by the JVM tests)
+    assistant = code(APP / "app" / "src" / "assistant" / "kotlin" / "sdv" / "cockpit" / "AssistantActivity.kt")
+    for src in (code(SETTINGS), assistant):
+        assert src.count("reader.onLocked = { finish() }") == 1 and "onRestricted" not in src
+        assert src.count("propertyManager") == src.count("CarWriter({ reader.propertyManagerToWrite })") == 1
+    assert "get() = if (CockpitModel.mayWrite(restricted)) manager else null" in reader
+    assert "if (CockpitModel.mustClose(restricted, unknownMs)) onLocked()" in reader
+    # the time without a known state starts with the connecting, is ended by a known one and by stop(), and by no lost()
+    start = reader.split("fun start()", 1)[1].split("\n    }\n", 1)[0]
+    assert start.index("unknownFromNow()") < start.index("Car.createCar(")
+    stop = reader.split("fun stop()", 1)[1].split("\n    }\n", 1)[0]
+    assert stop.index("tell(null)") < stop.index("known()")
+    assert "known()" not in reader.split("private fun lost()", 1)[1].split("\n    }\n", 1)[0]
+    assert "if (restricted == null) unknownFromNow() else known()" in reader and "if (unknownSince != null) return" in reader
+    assert "handler.postDelayed(unknownTooLong, CockpitModel.UNKNOWN_MAX_MS)" in reader
+    assert code(UPDATE).count("reader.onLocked = { finish() }") == 1 and "reader.onRestricted = { mayAnswer(it) }" in code(UPDATE)
+    assert "if (!CockpitModel.mayWrite(reader.restricted)) return" in code(UPDATE).split("private fun answer(", 1)[1].split("\n    }\n", 1)[0]
+
+
+def views(layout):
+    return list(ET.parse(str(RES / "layout" / layout)).getroot().iter())
+
+
+def test_every_text_is_at_least_24_and_no_label_touches_its_value():
+    """24dp is the least text size of Google's design guidance for cars; at the default font scale one sp is one dp."""
+    for name in ("activity_main.xml", "activity_settings.xml", "activity_links.xml", "activity_update.xml"):
+        texts = [v for v in views(name) if v.tag in ("TextView", "Button")]
+        sizes = [re.fullmatch(r"(\d+)sp", v.get(ANDROID + "textSize") or "") for v in texts]
+        assert texts and all(m and int(m.group(1)) >= 24 for m in sizes), name
+        for row in (v for v in views(name) if v.get(ANDROID + "orientation") == "horizontal"):
+            for label, value in zip(row, list(row)[1:]):
+                if label.tag == value.tag == "TextView" and label.get(ANDROID + "layout_width") == "0dp":
+                    assert label.get(ANDROID + "layout_marginEnd") == "16dp", (name, label.get(ANDROID + "text"))
+    sources = [SETTINGS, UPDATE, APP / "app" / "src" / "assistant" / "kotlin" / "sdv" / "cockpit" / "AssistantActivity.kt"]
+    for p in sources:
+        assert "const val TEXT_SP = 24f" in code(p), p.name
+        assert set(re.findall(r"(?:textSize = |setTextSize\()([^\n]*)", code(p))) <= {"TEXT_SP"}, p.name
 
 
 def test_the_reader_does_not_wait_for_car_service_on_the_main_thread():
@@ -781,7 +1019,7 @@ def test_the_reader_does_not_wait_for_car_service_on_the_main_thread():
 
 
 def test_the_model_imports_nothing_from_android():
-    for p in (MODEL, VHAL_IDS):
+    for p in (MODEL, VHAL_IDS, LIVE_MODEL, BRIDGE_MODEL):
         imports = re.findall(r"^import (\S+)", text(p), re.M)
         assert not [i for i in imports if i.split(".")[0] in ("android", "androidx")], p
         assert not re.search(r"\bandroidx?\.", code(p)), p
@@ -935,7 +1173,7 @@ def test_the_reader_forgets_its_readings_on_stop_and_ignores_posts_after_it():
     run after it is dropped, as its manager is null."""
     src = code(READER)
     stop = src.split("fun stop()", 1)[1].split("private fun", 1)[0]
-    assert "        car = null\n        readings.clear()\n        onChange(HashMap(readings), null)\n" in stop
+    assert "        car = null\n        readings.clear()\n        onChange(HashMap(readings))\n" in stop
     # the guard below drops a late reading only because stop() and lost() clear the manager
     assert "        manager?.unsubscribePropertyEvents(callback)\n        manager = null\n" in stop
     assert stop.index("        manager = null\n") < stop.index("        car = null\n")
@@ -945,16 +1183,15 @@ def test_the_reader_forgets_its_readings_on_stop_and_ignores_posts_after_it():
     assert "handler.post { if (manager != null) put(PropKey(propId, areaId), Reading.Unavailable) }" in src
 
 
-def test_the_marker_is_never_read_and_the_screen_gets_null_until_it_is():
-    marks = re.findall(r"onChange\(HashMap\(readings\), (\S+?)\)", code(READER))
-    assert len(marks) >= 4 and set(marks) == {"null"}
-    act = code(ACTIVITY)
-    assert "CockpitModel.screen(emptyMap(), null, emptyMap())" in act
-    assert "CockpitModel.screen(readings, marker, reader.grids)" in act
+def test_the_app_never_names_the_vendor_property_of_the_restore():
+    """An app may not read the vendor property: what it reads is the global setting of RestoreModel."""
+    for p in tree_files():
+        if p.suffix in (".kt", ".xml") and p.name != "verification-metadata.xml":
+            assert not re.search(r"vendor\.sdv|SystemProperties|getprop", text(p)), p
 
 
 def test_the_resources_hold_labels_only():
-    for name in ("activity_main.xml", "activity_settings.xml"):
+    for name in ("activity_main.xml", "activity_settings.xml", "activity_links.xml", "activity_update.xml"):
         layout = text(RES / "layout" / name)
         texts = re.findall(r'android:text="([^"]*)"', layout)
         assert texts and all(t.startswith("@string/") for t in texts), name
@@ -964,9 +1201,60 @@ def test_the_resources_hold_labels_only():
             assert re.sub(r"Row 1", "", s.text or "") and not re.search(r"\d", re.sub(r"Row 1", "", s.text or ""))
         else:
             assert not re.search(r"\d", s.text or ""), s.get("name")
-    by_name = {s.get("name"): s.text or "" for s in strings.iter("string")}
-    assert "not yet" in by_name["settings_not_restored"]
-    assert "not yet" not in by_name["settings_restored"]
+
+
+def test_the_settings_screen_drops_a_tap_made_through_another_window():
+    """On the root view, whose dispatch every row's button goes through."""
+    for name in ("activity_settings.xml", "activity_update.xml"):
+        root = ET.parse(str(RES / "layout" / name)).getroot()
+        assert root.get(ANDROID + "filterTouchesWhenObscured") == "true"
+        assert text(RES / "layout" / name).count("filterTouchesWhenObscured") == 1
+
+
+def test_an_update_is_answered_only_on_a_tap_and_only_for_the_offer_on_the_screen():
+    page = code(UPDATE)
+    assert page.count("answer(Answer.") == 2 and page.count("setOnClickListener") == 3
+    assert "yes.setOnClickListener { answer(Answer.YES) }" in page and "no.setOnClickListener { answer(Answer.NO) }" in page
+    body = page.split("private fun answer(a: Answer) {", 1)[1].split("\n    }\n", 1)[0]
+    assert "val u = update ?: return" in body and "UpdateStore.load(this)?.offer != u.offer" in body and "!UpdateModel.asks(u, " in body
+    # seen is said only by a page that is in front; and nobody else keeps an answer
+    look = page.split("private fun look() {", 1)[1].split("\n    }\n", 1)[0]
+    assert "if (u == null || !resumed || body.isLayoutRequested) return" in look and page.count("UpdateStore.keep(") == 2
+    assert "if (after != said) UpdateStore.keep(this, u, after)" in look and page.count("look()") == 3
+    assert "-> body.post { look() } }" in page            # inside the listener isLayoutRequested still holds, and look() returns
+    store = code(KT / "UpdateReceiver.kt")
+    assert "UpdateModel.toKeep(lines)" in store and "UpdateModel.kept(prefs(context)" in store and "putString(LINES, lines)" not in store
+    # a yes only after the end of the text; another text starts at its top
+    assert "if (a == Answer.YES && !UpdateModel.mayInstall(u, readOffer, reader.restricted)) return" in body
+    assert "if (end) readOffer = u.offer" in look and page.count("readOffer = ") == 1
+    assert "if (UpdateModel.turned(update, u)) scroll.scrollTo(0, 0)" in page.split("private fun show() {", 1)[1]
+    assert [p.name for p in sorted(KT.glob("*.kt")) if "UpdateStore.keep(" in code(p)] == ["UpdateActivity.kt"]
+    src = code(UPDATE_RECEIVER)
+    assert src.index("UpdateStore.save(") < src.rindex("resultCode = StatusChannel.TAKEN")
+    assert "if (intent.action != UpdateChannel.ACTION) return" in src and src.count("Extra") == 2
+
+
+def test_only_the_links_page_names_the_orin_to_the_driver():
+    strings = {s.get("name"): s.text or "" for s in ET.parse(str(RES / "values" / "strings.xml")).getroot().iter("string")}
+    assert [k for k, v in strings.items() if "Orin" in v] == ["link_orin"]
+    for k in ("update_unknown", "update_unknown_never"):
+        assert "no word from the vehicle\\'s computer" in strings[k]
+
+
+def test_the_main_screens_line_of_an_update_is_not_behind_the_lock_and_a_locked_button_is_grey():
+    act = code(ACTIVITY)
+    assert "UpdateModel.notice(it, s.orin)" in act and act.count("updateNotice.visibility = ") == 1
+    for lock in ("reader.onRestricted = {", "reader.onLocked = {"):
+        assert "updateNotice" not in act.split(lock, 1)[1].split("\n        }\n", 1)[0]
+    assert act.count("openUpdate.setTextColor(getColorStateList(") == 1
+    for name in ("update_button", "update_button_open"):
+        first, last = ET.parse(str(RES / "color" / (name + ".xml"))).getroot()
+        assert first.get(ANDROID + "state_enabled") == "false" and last.get(ANDROID + "state_enabled") is None
+    row = {v.get(ANDROID + "id"): v for v in views("activity_main.xml")}
+    for b in ("open_links", "open_settings", "open_update"):
+        assert row["@+id/" + b].get(ANDROID + "paddingHorizontal") == "4dp" and row["@+id/" + b].get(ANDROID + "maxLines") == "1"
+    scroll = next(v for v in views("activity_update.xml") if v.tag == "ScrollView")
+    assert scroll.get(ANDROID + "fadeScrollbars") == "false"
 
 
 def test_each_refusal_has_its_own_text_on_the_settings_screen():

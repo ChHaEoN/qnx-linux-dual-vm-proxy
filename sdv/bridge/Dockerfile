@@ -13,8 +13,8 @@
 # base.python; python:3.12-slim = 3.12.14-slim-trixie). Packages come only from requirements.lock,
 # hash-checked, wheels only.
 #
-# Running it: the scenario lock is the host's file, which must exist before the run (the host's updater
-# creates it, or touch it), bind-mounted at its default path with
+# Running it: the scenario lock is the host's file, which must exist before the run (sdv/stack/stack.py
+# makes it: its docstring, SCENARIO LOCK), bind-mounted at its default path with
 # --mount type=bind,src=/run/lock/sdv-scenario.lock,dst=/run/lock/sdv-scenario.lock (the file itself, not a
 # directory over /run/lock; not -v, which on a missing host file creates a directory there and breaks the
 # host's lock path too), with the container run as the host user (--user UID:GID) so the file opens

@@ -1,6 +1,6 @@
 """The take side of CARLA 1.0's native Autoware path (sdv/carla10: follow10.py, npc10.py, sensors10.py and README.md's
 section on them): SDV Phase 9's CARLA 1.0 switch (the switch's specification, its 5.3, 2.3 and the take-side
-requirements; the project's local design notes, not in this tree).
+requirements; the project's design notes).
 
 What is tested, and how. No CARLA, Docker, ROS or network is used: each tool runs in this process against
 tests/fixtures/carla10take/fake_carla10_take.py, a stand-in for the `carla` 1.0 client module whose fake clock drives a fake
@@ -526,6 +526,13 @@ def test_the_take_ends_when_the_ego_is_gone_and_keeps_every_frame_it_was_in(tmp_
     cap = read_capture(take)
     assert rc == 0 and cap["end"] == "ego-gone" and len(read_steps(take)) == 100
     assert [(w["at"], w["held"]) for w in cap["world_settings"]] == [("attach", "tie"), ("end", "tie")]
+
+
+def test_an_ego_gone_before_the_first_frame_is_an_error_not_a_completed_take(tmp_path):
+    rc, carla, take = run_follow(tmp_path, ego_gone_at=0)
+    cap = read_capture(take)
+    assert rc == 1 and cap["completed"] is False and cap["steps"] == 0 and read_steps(take) == []
+    assert cap["errors"] == ["RuntimeError: the ego was gone before the first frame"]
 
 
 def test_the_project_clients_teardown_ends_a_completed_take_whose_end_read_holds_in_the_teardown_form(tmp_path):
@@ -1317,7 +1324,7 @@ def test_the_readme_has_the_take_side_between_the_client_image_and_what_this_doe
     sec = _section(text, "The take side")
     rows = re.findall(r"^\| ([^|]+) \| ([^|]+) \|$", sec, re.M)
     assert "\n| file | what |\n|---|---|\n" in sec
-    assert rows[0] == ("file", "what") and [r[0].strip() for r in rows[1:]] == ["`follow10.py`", "`npc10.py`", "`sensors10.py`"]
+    assert rows[0] == ("file", "what") and [r[0].strip() for r in rows[1:]] == ["`follow10.py`", "`npc10.py`", "`hold10.py`", "`sensors10.py`"]
     for words in ("does not show", "<yyyymmdd>-carla10-<n>[suffix]", "/proc", "--network host", "LAUNCH_ENV", "127.0.0.1",
                   "vehicle.lincoln.mkz", "sensor.other.vehicle_status", "sensor.other.autoware_gnss", "base_link", "/sdv-takes",
                   "never compared", "teardown form", "`ego-gone`", "`idle`", "`max-frames`", "SIGTERM", "143"):

@@ -11,8 +11,8 @@ What is tested, and how:
 3. The display unit: for all 65536 raw CAN speeds the backup's speed_kmh10 is the primary's (cl_state_from_feed of the
    float the stack serves), in C and in Python.
 4. Freshness on a stepped clock: the value's own age counts; absence at once; a drop changes a counter and nothing else;
-   the order and restart rules. On seeded random streams a shadow kept here says when a value may be fresh, and one long
-   step ends where many small ones do.
+   the order rule, the feed's (tests/test_sdv_cluster_step.py), with the sender's own clock. On seeded random streams a
+   shadow kept here says when a value may be fresh, and one long step ends where many small ones do.
 5. A QCF1, QCF2 or QCS1 datagram is refused here, and a QCB1 one by the feed step and by the link.
 
 Nothing here is a result: every value is a design value of sdv/cluster, a hand case or a simulated vehicle value.
@@ -48,6 +48,7 @@ if str(CLUSTER) not in sys.path:
 import clbackup as cb  # noqa: E402
 import clfeed as cf  # noqa: E402
 import cllink as cl  # noqa: E402
+from cluster_runs import MS, UP_MS, Runs  # noqa: E402
 
 sys.dont_write_bytecode = _saved
 
@@ -80,9 +81,9 @@ def patch(buf, *edits):
 
 
 def ref_kmh10(v_mms):
-    """Tenths of km/h from mm/s, half away from zero, clamped: written here with a whole quotient and its rest."""
+    """Tenths of km/h from mm/s, rounded up, clamped: written here with a whole quotient and its rest."""
     q, r = divmod(abs(v_mms) * 36, 1000)
-    return min(q + (r >= 500), 3000)
+    return min(q + (r > 0), 3000)
 
 
 # ============================================================ 1: the datagram and the drop rules
@@ -91,7 +92,7 @@ def test_the_constants_are_the_design_values():
     assert (cb.MAGIC, cb.VERSION, cb.BACKUP_BYTES, cb.PORT) == (b"QCB1", 1, 32, 7193)
     assert (cb.F_SPEED, cb.F_GEAR, cb.F_RESERVED) == (1, 2, 0xFC)
     assert cb.DROP_CODES == CODES and list(cb.DROP_CODES) == list(CODES)
-    assert (cb.STALE_MS, cb.RESTART_MS, cb.SPEED_KMH10_MAX) == (STALE_MS, RESTART_MS, 3000)
+    assert (cb.STALE_MS, cf.RESTART_MS, cb.SPEED_KMH10_MAX) == (STALE_MS, RESTART_MS, 3000)
     assert cb.SPEED_KMH10_MAX == cf.SPEED_KMH10_MAX
     assert cb.BACKUP_BYTES not in (cf.FEED_BYTES, 64, 72, cf.FEED2_BYTES)
 
@@ -166,8 +167,8 @@ def test_the_rules_are_checked_in_their_numbers_order():
 
 
 def test_the_display_unit_by_hand():
-    for v, want in ((0, 0), (13, 0), (14, 1), (124, 4), (125, 5), (-125, 5), (1000, 36), (-1000, 36), (13890, 500),
-                    (83319, 2999), (83320, 3000), (83347, 3000), (83348, 3000), (90000, 3000), (I32_MAX, 3000), (I32_MIN, 3000)):
+    for v, want in ((0, 0), (1, 1), (27, 1), (28, 2), (125, 5), (-125, 5), (139, 6), (1000, 36), (-1000, 36), (13888, 500),
+                    (13889, 501), (83305, 2999), (83306, 3000), (83347, 3000), (83348, 3000), (90000, 3000), (I32_MAX, 3000), (I32_MIN, 3000)):
         assert cb.speed_kmh10(v) == want == ref_kmh10(v), v
 
 
@@ -191,7 +192,7 @@ def read_vectors():
         elif f[0] == "sender":
             senders.append(f[1])
         else:
-            assert f[0] in ("codes", "fields", "state", "frame", "send", "counts"), f[0]
+            assert f[0] in ("codes", "fields", "state", "empty", "frame", "send", "counts"), f[0]
     return grams, streams, senders
 
 
@@ -238,7 +239,7 @@ def test_clbackup_imports_the_standard_library_only_and_the_files_are_ascii_with
         else:
             continue
         for m in mods:
-            assert m.split(".")[0] in getattr(sys, "stdlib_module_names", (m,)), m
+            assert m == "clfeed" or m.split(".")[0] in getattr(sys, "stdlib_module_names", (m,)), m
     for p in [CLUSTER / n for n in ("cl_backup.h", "cl_backup.c", "clbackup.py")] + [VECTORS, Path(__file__)]:
         raw = p.read_bytes()
         assert b"\r" not in raw and all(b < 0x80 for b in raw), p.name
@@ -487,12 +488,13 @@ def test_the_c_receiver_agrees_with_every_stream_vector(driver):
         assert got[1:] == [s for _ms, _b, s in events], name
 
 
-def rand_datagram(rng, seq=None):
+def rand_datagram(rng, place=None):
     """Mostly honest; some with one byte changed, a rule's own field broken, or another length."""
+    seq, mono = (rng.getrandbits(64) or 1, rng.getrandbits(64)) if place is None else place
     v = rng.choice((None, 0, 1, -1, 125, 13890, -83320, I32_MIN, I32_MAX, rng.randrange(I32_MIN, I32_MAX), rng.randrange(-90000, 90000)))
     gear = rng.choice((None, 0, 1, -1, -128, 127, rng.randrange(-128, 128)))
     age = 0 if v is None and gear is None else rng.choice((0, 1, 20, 249, 250, 251, 499, 500, 501, 0xFFFF, rng.randrange(600)))
-    b = bytearray(dg((rng.getrandbits(64) or 1) if seq is None else seq, rng.getrandbits(64), age, v, gear))
+    b = bytearray(dg(seq, mono, age, v, gear))
     r = rng.random()
     if r < 0.08:
         b[rng.randrange(32)] = rng.choice((0, 1, 2, 0x80, 0xFF, rng.randrange(256)))
@@ -601,8 +603,32 @@ def test_a_dropped_datagram_does_not_hold_off_the_restart(driver):
 
 
 def test_seq_is_compared_over_its_64_bits(driver):
-    got = steps(driver, [at(0, dg(0xFFFFFFFF, v=0)), at(1, dg(1 << 32, v=0)), at(2, dg(U64_MAX, v=0)), at(3, dg(1 << 63, v=0))])
-    assert [g.result for g in got] == [0, 0, 0, ORDER]
+    for a, b in ((0xFFFFFFFF, 1 << 32), (U64_MAX - 1, U64_MAX)):
+        got = steps(driver, [at(0, dg(a, v=0)), at(1, dg(b, v=0)), at(2, dg(a, v=0)), at(3, dg(1, v=0))])
+        assert [g.result for g in got] == [0, 0, ORDER, ORDER]
+
+
+def sent(seq, up_ms, **slots):
+    """A datagram with the sending host's own clock in it."""
+    return dg(seq, round(up_ms * MS), **slots)
+
+
+def test_one_late_datagram_of_the_senders_earlier_run_is_dropped_and_the_running_one_goes_on(driver):
+    events = [at(t, sent(1 + t // 100, UP_MS + t, v=33333)) for t in range(0, 1000, 100)]
+    events += [at(1160 + t, sent(1 + t // 100, UP_MS + 1160 + t, v=8000)) for t in range(0, 500, 100)]
+    events.insert(12, at(1280, sent(11, UP_MS + 1000, v=33333)))
+    got = steps(driver, events)
+    assert [i for i, g in enumerate(got) if g.result] == [12] and got[12].result == ORDER
+    assert {g.values[2] for g in got[10:]} == {288} and got[-1].restarts == 1
+
+
+def test_another_hosts_sender_is_dropped_while_one_sends_and_a_host_that_started_again_waits_restart_ms(driver):
+    for off in (-UP_MS + 5000, UP_MS):
+        got = steps(driver, [e for t in range(0, 2000, 100) for e in (at(t, sent(20 + t // 100, UP_MS + t, v=8000)),
+                                                                      at(t + 50, sent(500 + t // 100, UP_MS + off + t, v=33333)))])
+        assert [g.result for g in got] == [0, ORDER] * 20 and {g.values[2] for g in got} == {288}
+    got = steps(driver, [at(0, sent(900, UP_MS, v=8000)), at(999, sent(1, 20, v=1000)), at(1000, sent(2, 21, v=1000))])
+    assert [g.result for g in got] == [0, ORDER, 0] and got[-1].restarts == 1
 
 
 def test_an_earlier_now_is_taken_at_the_latest_seen_and_the_clocks_end_does_not_wrap(driver):
@@ -617,14 +643,13 @@ def streams(seed, n):
     """n seeded streams of (now_ms, a datagram or None); the clock and the seq mostly go up."""
     rng = random.Random(seed)
     for _ in range(n):
-        now, seq, out = rng.randrange(3000), rng.randrange(1, 50), []
+        now, runs, out = rng.randrange(3000), Runs(rng), []
         for _k in range(rng.randrange(4, 40)):
             now = max(0, now + rng.choice((0, 1, 20, 100, 100, 100, 249, 250, 499, 500, 501, 999, 1000, 1001, -50)))
             if rng.random() < 0.4:
                 out.append((now, None))
             else:
-                seq = max(1, seq + rng.choice((1, 1, 1, 1, 2, 0, -1, -30)))
-                out.append((now, rand_datagram(rng, seq)))
+                out.append((now, rand_datagram(rng, runs.place(now))))
         yield out
 
 
@@ -702,6 +727,6 @@ def test_the_readmes_section_stands_before_the_links_and_says_what_the_source_is
                  "`python3 -B sdv/cluster/clbackup.py vectors tests/fixtures/cluster/qcb1-vectors.txt`",
                  "tests/test_sdv_cluster_backup.py", "tests/test_sdv_clbackup_cpp.py",
                  "do not show: the Orin, a real CAN bus, the cluster drawing",
-                 "a value's true age when the wall clock is set back while its frame waits to be read"):
+                 "a value's true age when its frame came before the kernel had begun to stamp"):
         assert fact in words, fact
     assert "redundan" not in words.lower() and "independent sensor" not in words

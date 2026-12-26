@@ -400,6 +400,24 @@ void Scene::on_remaining(std::int64_t at, const RemainingMsg& m) {
     }
 }
 
+void Scene::on_clock(std::int64_t at, std::int64_t sim) {
+    if (!clock_) {
+        clock_ = Clock{at, sim, at};
+        return;
+    }
+    Clock& c = *clock_;
+    c.last_at = at;
+    const std::int64_t ahead = (sim - c.from_sim) - (at - c.from_at);
+    const bool off = ahead > CLOCK_OFF_NS || ahead < -CLOCK_OFF_NS;
+    if (!off && at - c.from_at < CLOCK_WINDOW_NS) return;
+    c.with_wall = !off;
+    c.from_at = at;
+    c.from_sim = sim;
+}
+
+// T1: whether a second of Autoware's is a second of the wall clock. Without a /clock it is.
+bool Scene::with_wall(std::int64_t now) const { return !clock_ || (clock_->with_wall && now - clock_->last_at <= CLOCK_SILENT_NS); }
+
 // --- the route --------------------------------------------------------------------------------------------------------
 
 // The point of the route's centre lines nearest to (x, y), from from_arc on lane from_lane to to_arc, on segments within
@@ -563,9 +581,15 @@ std::string Scene::tick(std::int64_t now, std::int64_t wall, bool clock_synced) 
     f.mono_ns = static_cast<std::uint64_t>(now);
     f.simulated = true;                                  // S1: nothing clears it
     f.map_id = pack_.map_id;
+    const bool paced = with_wall(now);
     if (pose_ && now - pose_->at <= POSE_MAX_AGE_NS) {   // P1
         f.pose = pose_->wire;
         f.pose->age = age_ms(now, pose_->at);
+        if (!paced) {                                    // T1: the reader moves the car on by them, in wall seconds
+            const auto v = static_cast<std::uint16_t>(f.pose->speed);
+            f.extra.push_back({SEC_SPEED, 1, f.pose->age, {static_cast<char>(v & 0xFF), static_cast<char>(v >> 8), 0, 0}});
+            f.pose->speed = f.pose->yaw = 0;
+        }
         add_path(f, now);
         add_objects(f, now);
     }
@@ -575,7 +599,7 @@ std::string Scene::tick(std::int64_t now, std::int64_t wall, bool clock_synced) 
         if (remaining_ && remaining_at_ >= route_->at) {                             // R1
             f.remaining = remaining_;
             f.remaining->age = age_ms(now, remaining_at_);
-            if (clock_synced && remaining_->time_s < 86400) {                        // R2
+            if (clock_synced && paced && remaining_->time_s < 86400) {                        // R2, T1
                 const std::int64_t then = (wall - (now - remaining_at_)) / NS_PER_S + remaining_->time_s;
                 const std::int64_t minute = (then / 60 + utc_offset_min_) % 1440;
                 f.arrival = static_cast<std::uint16_t>(minute < 0 ? minute + 1440 : minute);

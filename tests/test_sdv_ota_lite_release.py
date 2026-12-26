@@ -51,6 +51,7 @@ import inspect
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -147,6 +148,8 @@ class Rel:
         self.armed = tmp / "ota-armed"
         self.armed.write_bytes(b"")
         self.measurement = tmp / "measurement"
+        self.time_state = tmp / "time-state"
+        self.time_state.write_bytes(b"network\n")
         self.work = tmp / "sign"
         self.work.mkdir()
         host.source = SpeedSource(host)
@@ -162,7 +165,8 @@ class Rel:
         return REGISTRY + "/sdv-twin/" + APP + "@" + img.store_id
 
     def section(self) -> Dict[str, Any]:
-        return {"statements": {"via": "dir", "path": str(self.sdir)},
+        # as-listed: these tests start from images the manifest lists; the signed default is test_sdv_ota_update.py's
+        return {"statements": {"via": "dir", "path": str(self.sdir)}, "listed": "as-listed",
                 "release_key": {"pub": str(self.rel_pub), "pin": self.pins["release"]},
                 "test_key": {"pub": str(self.test_pub), "pin": self.pins["test"]}}
 
@@ -170,6 +174,8 @@ class Rel:
         m = self.h.manifest_dict(role, arch)
         if section is not None:
             m["ota"] = self.section() if section == "default" else section
+            if m["ota"].get("parked") == "held":
+                m.pop("bench", None)
         self.h.write_manifest(m)
 
     def statement(self, img: Any, seq: int = 1, test: bool = True, **over: Any) -> Dict[str, Any]:
@@ -205,7 +211,7 @@ class Rel:
 
     def updater(self, **kw: Any) -> Any:
         args: Dict[str, Any] = dict(host_role="orin", arch="arm64", armed_marker=self.armed, measurement_marker=self.measurement,
-                                    l4t_file=self.l4t, vss_gen=self.vss)
+                                    l4t_file=self.l4t, vss_gen=self.vss, time_state=self.time_state)
         args.update(kw)
         return self.h.updater(**args)
 
@@ -308,7 +314,7 @@ def test_the_validator_agrees_with_jsonschema_on_the_ota_section(ota):
 def test_the_version_constant_and_the_new_defaults(ota):
     lite = ota.lite
     assert ota.release.parse_time("2099-01-01T00:00:00Z")
-    assert lite.OTA_LITE_VERSION == "1.1.0"
+    assert lite.OTA_LITE_VERSION == "1.3.1"
     assert lite.OTA_ARMED_MARKER == "/run/sdv-local/ota-armed"
     assert lite.MEASUREMENT_MARKER == "/run/sdv-local/measurement"
     assert lite.L4T_RELEASE_FILE == "/etc/nv_tegra_release"
@@ -412,6 +418,41 @@ def _statement_refusals() -> List[Any]:
     ]
 
 
+def said_fault(rh):
+    """The code of the updater's word for the board's fault record (sdv/cpp/faultlog), or None when it said nothing."""
+    path = rh.h.status_dir / "fault.json"
+    if not path.exists():
+        return None
+    data = path.read_bytes()
+    word = json.loads(data)
+    assert data == b'{"at":%d,"code":"%s"}' % (word["at"], word["code"].encode()) and len(data) < 64
+    return word["code"]
+
+
+@pytest.mark.parametrize("what", ["moving", "measurement", "pull", "no-l4t", "no-generation", "no-key", "no-room"])
+def test_a_good_statement_that_waits_for_the_car_or_fails_by_the_car_is_no_security_event(rh, what, monkeypatch):
+    rh.put(rh.v4)
+    more: Dict[str, Any] = {}
+    if what == "moving":
+        rh.h.source.speed = 3.5
+    elif what == "measurement":
+        rh.measurement.write_bytes(b"")
+    elif what == "pull":
+        rh.h.docker.pullable.clear()
+    elif what == "no-l4t":
+        rh.l4t.unlink()
+    elif what == "no-generation":
+        more["vss_gen"] = None
+    elif what == "no-key":
+        rh.test_pub.unlink()
+    else:
+        def gone(*_a, **_k):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(rh.ota.release.tempfile, "TemporaryDirectory", gone)
+    assert rh.apply(rh.v4, **more) == "refused"
+    assert said_fault(rh) == ("release-unchecked" if what in ("no-key", "no-room") else None), refusals(rh.h)
+
+
 @pytest.mark.parametrize("what,make,reason", _statement_refusals(), ids=[w for w, _m, _r in _statement_refusals()])
 def test_a_statement_that_fails_is_refused_before_any_pull_of_the_app(rh, what, make, reason):
     make(rh)
@@ -420,6 +461,7 @@ def test_a_statement_that_fails_is_refused_before_any_pull_of_the_app(rh, what, 
     assert len(found) == 1 and found[0][0] == "statement" and reason in found[0][1], found
     assert rh.pulled_app() == [] and rh.h.docker.history == []
     assert rh.h.status() == {"image_id": None, "scenario": None, "result": "refused"}
+    assert said_fault(rh) == (None if "no statement" in reason or "regular file" in reason else "release-refused")
 
 
 def test_a_test_statement_with_no_test_key_pinned_is_refused(rh):
@@ -457,6 +499,7 @@ def test_a_public_key_that_is_not_the_pinned_one_is_refused(rh):
     rh.put(rh.v4)
     assert rh.apply(rh.v4) == "refused"
     assert refusals(rh.h) == [("statement", "the public key is not the pinned key")]
+    assert said_fault(rh) == "release-refused"                 # a sign of tampering, not of a poor car
 
 
 def test_an_openssl_older_than_3_is_named_before_any_verify(rh, tmp_path, ota, monkeypatch):
@@ -466,7 +509,7 @@ def test_an_openssl_older_than_3_is_named_before_any_verify(rh, tmp_path, ota, m
     calls: List[int] = []
     monkeypatch.setattr(ota.release, "verify", lambda *a, **k: calls.append(1))
     rh.put(rh.v4)
-    assert rh.apply(rh.v4, openssl=str(stub)) == "refused"
+    assert rh.apply(rh.v4, openssl=str(stub)) == "refused" and said_fault(rh) == "release-unchecked"
     assert refusals(rh.h) == [("statement", "openssl is older than 3.0: Ed25519 with -rawin needs OpenSSL >= 3.0")]
     assert calls == [] and rh.pulled_app() == []
 
@@ -536,7 +579,7 @@ def _compat_refusals() -> List[Any]:
          "first line is not"),
         ("another VSS generation", lambda r: r.vss.write_bytes(b"{}"), {}, "VSS generation"),
         ("a VSS generation file that is missing", lambda r: r.vss.unlink(), {}, "the VSS generation file cannot be read"),
-        ("an ota_lite_min above this ota-lite", lambda r: None, {"compat": {"ota_lite_min": "1.2.0"}}, "ota_lite_min"),
+        ("an ota_lite_min above this ota-lite", lambda r: None, {"compat": {"ota_lite_min": "1.3.2"}}, "ota_lite_min"),
         ("an ota_lite_min of a higher major", lambda r: None, {"compat": {"ota_lite_min": "2.0.0"}}, "ota_lite_min"),
     ]
 
@@ -574,6 +617,7 @@ def test_a_sequence_below_the_installed_one_is_refused_before_any_pull(rh):
     rh.put(rh.v5, seq=4)
     assert rh.apply(rh.v5) == "refused"
     assert refusals(rh.h) == [("anti-rollback", "the statement's sequence 4 is below the installed sequence 5")]
+    assert said_fault(rh) == "release-refused"
     assert rh.pulled_app() == [rh.app_ref(rh.v4)]
 
 
@@ -597,6 +641,19 @@ def test_a_rollback_is_a_fresh_statement_with_a_higher_sequence_naming_the_older
     assert (rh.release_state()["test"]["sequence"], rh.h.status()["image_id"]) == (3, rh.v4.image_id)
 
 
+def test_the_sequence_is_the_kinds_not_the_apps_so_another_app_needs_a_newer_statement(rh):
+    m = json.loads(rh.h.manifest_path.read_text(encoding="utf-8"))
+    other = next(c for c in m["components"] if c["image_id"] == rh.h.v3.image_id)
+    other["name"] = "overspeed-warning"
+    other["pull"]["ref"] = other["pull"]["ref"].replace("/" + APP + "@", "/overspeed-warning@")
+    rh.h.write_manifest(m)
+    rh.put(rh.v4, seq=2)
+    assert rh.apply(rh.v4) == "applied"
+    rh.put(rh.v5, seq=1, app="overspeed-warning")
+    assert rh.apply(rh.v5) == "refused"
+    assert refusals(rh.h)[-1] == ("anti-rollback", "the statement's sequence 1 is below the installed sequence 2")
+
+
 def test_the_installed_sequence_rises_only_when_the_image_passed_its_check(rh):
     rh.put(rh.v4, seq=1)
     assert rh.apply(rh.v4) == "applied"
@@ -615,7 +672,7 @@ def test_a_broken_statement_image_rolls_back_to_the_statement_image_before_it(rh
     rh.put(rh.v5, seq=2)
     assert rh.apply(rh.v5) == "rolled-back"
     assert rh.h.started() == [rh.v4.image_id, rh.v5.image_id, rh.v4.image_id]
-    assert rh.h.status()["image_id"] == rh.v4.image_id
+    assert rh.h.status()["image_id"] == rh.v4.image_id and said_fault(rh) == "rolled-back"
 
 
 def test_an_admitted_image_is_no_app_entry_once_the_manifest_has_no_ota_section(rh):
@@ -898,13 +955,15 @@ def test_l4_an_absent_tag_is_refused_at_statement_and_never_retried(rh):
     assert st["release"] == {"sequence": 1, "image_id": rh.v4.image_id} and st["spent"]["release"] == 1
     assert rh.updater().poll_once() is None                    # the same record: processed once, no retry
     assert _statement_pulls(rh) == [_tag_ref("rel-0001"), _tag_ref("rel-0002")]
+    assert said_fault(rh) is None                              # nothing was refused: there was no statement
 
 
 def test_l5_a_statement_under_the_next_tag_naming_another_image_is_refused(rh):
     _ecr(rh, ("release",))
     _push(rh, rh.v5, 1, False, "rel-0001")
     assert rh.apply(rh.v4) == "refused"
-    assert refusals(rh.h) == [("statement", "the statement names another image than the record")]
+    assert refusals(rh.h) == [("statement", "the statement names another image than the record, and no statement under the next "
+                               "sequence's tag could be pulled (docker pull: exit 1)")]
     assert rh.pulled_app() == [] and rh.h.docker.history == []
 
 
@@ -918,7 +977,7 @@ def test_l6_a_statement_whose_own_sequence_is_not_its_tags_is_refused(rh, instal
     assert rh.apply(rh.v4) == "refused"
     want = int(tag.split("-")[1])
     assert refusals(rh.h) == [("statement", "the statement's sequence %d is not its tag's %d: a misplaced push" % (seq, want))]
-    assert rh.pulled_app() == []
+    assert rh.pulled_app() == [] and said_fault(rh) == "release-refused"
     assert _spent_of(rh, "release") == installed
 
 
@@ -1104,7 +1163,7 @@ def test_l16_a_statement_that_fails_to_verify_or_names_another_image_spends_noth
     assert _spent_of(rh, "release") is None
     _push(rh, rh.v6, 1, False, "rel-0001")                      # the next record looks up rel-0001 again
     assert rh.apply(rh.v6) == "applied"
-    assert _statement_pulls(rh) == [_tag_ref("rel-0001")] * 2
+    assert _statement_pulls(rh) == [_tag_ref("rel-0001")] + [_tag_ref("rel-0002")] * (how == "another image") + [_tag_ref("rel-0001")]
 
 
 def test_a_statement_that_fails_only_on_not_after_spends_its_sequence_and_is_never_applied(rh):
@@ -1121,6 +1180,99 @@ def test_a_statement_that_fails_only_on_not_after_spends_its_sequence_and_is_nev
     assert rh.apply(rh.v5) == "applied"
     assert _statement_pulls(rh) == [_tag_ref("rel-0001"), _tag_ref("rel-0002")]
     assert rh.release_state()["release"] == {"sequence": 2, "image_id": rh.v5.image_id}
+
+
+@pytest.mark.parametrize("ahead", [True, False], ids=["a clock ahead", "a clock behind"])
+@pytest.mark.parametrize("word", [None, b"", b"own\n", b"own-step\n", b"orin\n", b"none\n", b"networks\n", b"\xff\n"])
+def test_a_statement_is_not_judged_on_a_clock_the_network_did_not_set(rh, word, ahead):
+    """Unless the time gate's word is `network`, nothing is fetched and nothing is spent: a good statement is not lost on a
+    clock ahead, and a lapsed one is not admitted on a clock behind. The same record is taken by its tag once the clock is
+    right."""
+    _ecr(rh, ("release",))
+    _push(rh, rh.v4, 1, False, "rel-0001", **({} if ahead else {"not_after": "2098-01-01T00:00:00Z"}))
+    right = rh.h.clock.wall0
+    if ahead:
+        rh.h.clock.wall0 = 4200000000.0
+    rh.time_state.unlink()
+    if word is not None:
+        rh.time_state.write_bytes(word)
+    assert rh.apply(rh.v4) == "refused"
+    step, reason = refusals(rh.h)[-1]
+    assert step == "may-run" and reason.startswith("the clock is not checked")
+    assert _statement_pulls(rh) == [] and rh.pulled_app() == [] and "sdv-ota-app" not in rh.h.docker.containers
+    assert not (rh.h.state / "release.json").exists()
+    rh.h.clock.wall0 = right if ahead else 4100000000.0       # the clock set right: before, or past, the not_after
+    rh.time_state.write_bytes(b"network\n")
+    (rh.h.state / "processed").unlink()                       # `reprocess`
+    assert rh.apply(rh.v4) == ("applied" if ahead else "refused")
+    assert _statement_pulls(rh) == [_tag_ref("rel-0001")] and rh.release_state()["spent"]["release"] == 1
+
+
+@pytest.mark.parametrize("role,word,taken", [
+    ("orin", "network", True), ("orin", "own", False), ("orin", "own-step", False), ("orin", "orin", False),
+    ("orin", "none", False), ("orin", None, False),
+    ("pi4-linux", "orin", True), ("pi4-linux", "none", False), ("pi4-linux", "own", False),
+    ("pi4-linux", "own-step", False), ("pi4-linux", "network", False),
+    ("pi4-linux", None, False), ("pc", "network", True), ("pc", "orin", False)])
+def test_each_time_state_word_on_each_device(rh, role, word, taken):
+    """The Orin needs its server gate's `network`; the guest that follows the Orin needs its follower gate's `orin`. The
+    statement format names the Orin alone today, so on another role a clock that is taken shows as the next refusal, compat."""
+    rh.write(role)
+    rh.put(rh.v4)
+    rh.time_state.unlink()
+    if word is not None:
+        rh.time_state.write_bytes(word.encode() + b"\n")
+    assert rh.apply(rh.v4, host_role=role) == ("applied" if taken and role == "orin" else "refused")
+    if not taken:
+        assert refusals(rh.h)[-1][0] == "may-run" and rh.pulled_app() == [] and not (rh.h.state / "release.json").exists()
+    elif role != "orin":
+        step, reason = refusals(rh.h)[-1]
+        assert step == "compat" and "host_role" in reason
+
+
+@pytest.mark.skipif(os.name != "posix", reason="runs the gate's sh")
+def test_an_orin_on_its_own_clock_still_serves_and_the_guest_cannot_tell(rh, tmp_path):
+    """The real gate on both hosts, the Orin with no network source: the Orin reads `own` and refuses, but it serves its
+    time, so the guest's gate writes `orin` and the guest's clock counts as checked. The README says to read the
+    Orin's state first."""
+    gate = REPO / "sdv" / "timesync" / "guest" / "sdv-time-gate.sh"
+    words = {}
+    for name, answers, args in (("orin", "false", ["--server", "192.0.2.2", "192.0.2.3"]), ("guest", "true", ["--follower"])):
+        d = tmp_path / name
+        d.mkdir()
+        chronyc = d / "chronyc"
+        chronyc.write_text('#!/bin/sh\necho "$*" >>"%s/calls"\n[ "$1" != waitsync ] || %s\n' % (d, answers), encoding="ascii")
+        chronyc.chmod(0o755)
+        subprocess.run(["sh", str(gate)] + args, check=True, stdout=subprocess.DEVNULL, timeout=60,
+                       env=dict(os.environ, SDV_TIME_CHRONYC=str(chronyc), SDV_TIME_STATE_DIR=str(d)))
+        words[name] = (d / "state").read_text(encoding="ascii")
+    assert words == {"orin": "own\n", "guest": "orin\n"}
+    assert "allow 192.0.2.2" in (tmp_path / "orin" / "calls").read_text(encoding="ascii")       # it serves all the same
+    rh.put(rh.v4)
+    assert rh.apply(rh.v4, time_state=tmp_path / "orin" / "state") == "refused" and refusals(rh.h)[-1][0] == "may-run"
+    rh.write("pi4-linux")
+    (rh.h.state / "processed").unlink()                           # another host: the record is new to it
+    assert rh.apply(rh.v4, host_role="pi4-linux", time_state=tmp_path / "guest" / "state") == "refused"
+    assert refusals(rh.h)[-1][0] == "compat"                      # past the clock: the statement names the Orin
+    readme = " ".join((REPO / "sdv" / "ota" / "README.md").read_text(encoding="utf-8").split())
+    assert "The guest cannot know whether the Orin's own clock was checked" in readme
+
+
+def test_a_manifest_image_and_the_installed_image_need_no_time_state(rh):
+    _ecr(rh, ("release",))
+    _push(rh, rh.v4, 1, False, "rel-0001")
+    assert rh.apply(rh.v4) == "applied"
+    rh.time_state.unlink()
+    assert rh.apply(rh.h.v1) == "applied"
+    assert rh.apply(rh.v4) == "applied"
+
+
+def test_the_time_state_is_the_time_gates_file_and_word(ota):
+    gate = (REPO / "sdv" / "timesync" / "guest" / "sdv-time-gate.sh").read_text(encoding="utf-8")
+    assert "dir=${SDV_TIME_STATE_DIR:-/run/sdv-time}\nstate=$dir/state\n" in gate and "finish network\n" in gate and "finish orin\n" in gate
+    assert (ota.lite.TIME_STATE_FILE, ota.lite.TIME_STATE_NETWORK) == ("/run/sdv-time/state", "network")
+    a = ota.lite.build_parser().parse_args(["run", "--manifest", "m", "--host-role", "orin", "--arch", "arm64", "--state", "s"])
+    assert a.time_state == ota.lite.TIME_STATE_FILE
 
 
 @pytest.mark.parametrize("how", ["another image", "a signature of another key", "another sequence than its tag"])
@@ -1191,6 +1343,23 @@ def test_a_version_3_release_state_with_no_spent_field_stops_the_run(rh):
         rh.updater()
 
 
+@pytest.mark.parametrize("what", ["a key more", "a key less", "a list", "a sequence with no image", "an image with no sequence",
+                                  "a sequence that is a string", "a sequence of 0", "an image id of another form"])
+def test_a_release_state_whose_installed_entry_has_another_shape_stops_the_run(rh, what):
+    _installed(rh, release=(4, rh.v6))
+    rh.updater()                                         # as written it is ota-lite's; each change below is the only fault
+    path = rh.h.state / "release.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    inst = doc["release"]
+    doc["release"] = {"a key more": dict(inst, note=""), "a key less": {"sequence": 4}, "a list": [4, inst["image_id"]],
+                      "a sequence with no image": dict(inst, image_id=None), "an image with no sequence": dict(inst, sequence=None),
+                      "a sequence that is a string": dict(inst, sequence="4"), "a sequence of 0": dict(inst, sequence=0),
+                      "an image id of another form": dict(inst, image_id=inst["image_id"].upper())}[what]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="release state"):
+        rh.updater()
+
+
 @pytest.mark.parametrize("spent", [{"release": None, "test": None}, {"release": 4}], ids=["null while installed", "a kind missing"])
 def test_a_release_state_whose_spent_is_null_or_misses_a_kind_stops_the_run(rh, spent):
     _installed(rh, release=(4, rh.v6), spent=spent)
@@ -1241,18 +1410,43 @@ def test_the_may_run_gate_refuses_before_any_pull_of_the_app(rh, what, setup, re
     assert base.touching(rh.h) == [] and rh.h.docker.history == []
 
 
-def test_the_gate_passes_with_every_condition_met_and_reads_the_speed_once(rh):
+def test_the_gate_passes_with_every_condition_met_and_reads_the_speed_before_the_pull_and_before_the_stop(rh):
     assert rh.apply(rh.h.v2) == "applied"
-    assert rh.h.source.speed_reads == 1
+    assert rh.h.source.speed_reads == 4                  # ... and right before and right after the stop
 
 
-def test_without_an_ota_section_no_gate_applies(rh):
+@pytest.mark.parametrize("change,reason", [
+    (lambda r: r.armed.unlink(), "the ota-armed marker is not set"),
+    (lambda r: setattr(r.h.source, "speed", 3.5), "the vehicle is not parked"),
+    (lambda r: r.measurement.write_bytes(b""), "a measurement session is marked"),
+], ids=["disarmed", "driving", "measuring"])
+@pytest.mark.parametrize("listed", [True, False], ids=["manifest-image", "statement-image"])
+def test_a_gate_that_closes_during_the_pull_and_the_proof_stops_nothing(rh, change, reason, listed):
+    assert rh.apply(rh.h.v1) == "applied"
+    img = rh.h.v2 if listed else rh.v4
+    if not listed:
+        rh.put(rh.v4)
+    real, state = rh.h.docker.save_blobs, (rh.h.state / "state.json").read_bytes()
+
+    def save_blobs(ref):
+        change(rh)
+        return real(ref)
+    rh.h.docker.save_blobs = save_blobs
+    before = len(rh.h.docker.history)
+    assert rh.apply(img) == "refused"
+    step, why = refusals(rh.h)[-1]
+    assert step == "may-run" and why.startswith(reason)
+    assert len(rh.h.docker.history) == before and rh.h.status()["image_id"] == rh.h.v1.image_id
+    assert (rh.h.state / "state.json").read_bytes() == state and _journal(rh.h)["state"] == "settled"
+
+
+def test_without_an_ota_section_no_gate_applies_but_that_there_is_a_speed(rh):
     rh.write(section=None)
     rh.armed.unlink()
     rh.measurement.write_bytes(b"")
     rh.h.source.speed = 9
-    assert rh.apply(rh.h.v2) == "applied"
-    assert rh.h.source.speed_reads == 0
+    assert rh.apply(rh.h.v2) == "applied"          # driving, unarmed and beside a measurement
+    assert rh.h.source.speed_reads == 1
 
 
 def test_a_record_for_the_image_already_running_needs_no_gate(rh):
@@ -1578,7 +1772,7 @@ def test_after_a_cut_switch_the_status_is_written_where_none_exists(host):
     assert host.status() == {"image_id": host.v2.image_id, "scenario": None, "result": "applied"}
 
 
-def test_after_a_plain_reboot_an_existing_status_gets_dockers_image_and_keeps_its_result(host):
+def test_after_a_plain_reboot_an_applied_version_that_gives_way_is_said_to_be_rolled_back(host):
     host.spool(host.v1.image_id)
     assert host.updater().poll_once() == "applied"
     host.spool(host.v2.image_id)
@@ -1586,7 +1780,7 @@ def test_after_a_plain_reboot_an_existing_status_gets_dockers_image_and_keeps_it
     _cut(host)
     host.behaviour[host.v2.image_id] = "silent"          # v2 fails its check at boot: the settled rollback, v1, starts
     assert host.updater().reconcile() == "started"
-    assert host.status() == {"image_id": host.v1.image_id, "scenario": None, "result": "applied"}
+    assert host.status() == {"image_id": host.v1.image_id, "scenario": None, "result": "rolled-back"}
 
 
 def test_reconcile_of_a_cut_statement_switch_raises_the_installed_sequence(rh):
@@ -1748,11 +1942,30 @@ def test_the_reconcile_command_exits_1_when_nothing_could_be_started(host, ota):
 
 def test_unit_start_hands_the_unit_the_new_paths(host, ota):
     r = base.Runner(["inactive", "active"])
-    extra = ["--armed-marker", "/run/x/armed", "--measurement-marker", "/run/x/m", "--l4t-file", "/etc/x", "--vss-gen", "/opt/g.json"]
+    extra = ["--armed-marker", "/run/x/armed", "--measurement-marker", "/run/x/m", "--l4t-file", "/etc/x", "--vss-gen", "/opt/g.json",
+             "--time-state", "/run/x/time", "--feed-peer", "127.0.0.4"]
     assert ota.lite.main(base._unit_args(host, "pc") + extra, runner=r) == 0
     run = r.cmds[5]
     back = ota.lite.build_parser().parse_args(run[run.index("run"):])
     assert (back.armed_marker, back.measurement_marker, back.l4t_file, back.vss_gen) == ("/run/x/armed", "/run/x/m", "/etc/x", "/opt/g.json")
+    assert back.time_state == "/run/x/time" and back.feed_peer == "127.0.0.4"
+
+
+def test_the_updaters_first_line_says_whether_a_feed_peer_is_set_and_never_its_address(host, ota):
+    for extra, said in ((["--feed-peer", "127.0.0.4"], True), ([], False)):
+        args = ["reconcile", "--manifest", str(host.manifest_path), "--host-role", "pc", "--arch", "amd64", "--state", str(host.state),
+                "--status-dir", str(host.status_dir), "--registry-file", str(host.registry_file), "--home", str(host.home)]
+        assert ota.lite.main(args + extra, docker=host.docker, source_factory=lambda: host.source, clock=host.clock.mono,
+                             wall=host.clock.time, sleep=host.clock.sleep, hook=host.hook) == 0
+        assert [e["feed_peer"] for e in host.log() if e["event"] == "updater-start"][-1] is said
+    assert "127.0.0.4" not in json.dumps(host.log())
+
+
+def test_a_feed_peer_off_its_form_is_refused_before_the_unit_or_the_updater_starts(host, ota, capsys):
+    for bad in ("203.0.113.7", "orin", "127.0.0.4/8", ""):
+        r = base.Runner(["inactive", "active"])
+        assert ota.lite.main(base._unit_args(host, "pc") + ["--feed-peer", bad], runner=r) == 2 and r.cmds == []
+        assert "--feed-peer is not an IPv4 literal" in capsys.readouterr().err
 
 
 # --- the boot unit and its installer -------------------------------------------------------------------
@@ -1948,21 +2161,23 @@ README = OTA_DIR / "README.md"
     ("README", "With the `ecr` source the statement is the next one: `sdv-twin/releases:rel-NNNN` (a test-statement day's "
                "`test-NNNN`), NNNN the spent sequence of the manifest's kind + 1, in at least four digits. A rollback is such a "
                "statement naming the older image."),
-    ("README", "A statement that fails to verify, names another image or is absent spends nothing."),
-    ("README", "No statement can be signed under the lost sequence"),
+    ("README", "A statement that fails to verify or is absent spends nothing."),
+    ("README", "No other statement is signed under that sequence."),
     ("README", "Sign from one side only (Windows or WSL)"),
     ("README", "The spent sequence moves only the `ecr`"),
-    ("README", "`compat.ota_lite_min` is at most `OTA_LITE_VERSION` (1.1.0)."),
+    ("README", "`compat.ota_lite_min` is at most `OTA_LITE_VERSION` (1.3.1)."),
     ("module", "sdv-twin/releases:rel-NNNN (a test-statement day's test-NNNN), NNNN the spent sequence of the manifest's kind + 1, in "
                "at least four digits"),
     ("README", "and, with an `ota` section, every switch (may-run)"),
-    ("README", "A record refused at `may-run` is not retried when the condition clears: run `reprocess`, or select again."),
+    ("README", "A record refused at `may-run` is not retried when the condition clears: run `reprocess` on the car. "
+               "Selecting the same image again from the twin sends nothing new."),
     ("README", "A pulled statement image stays in the store"),
-    ("README", "One pull of the app per record, and with the `ecr` statement source one pull of its statement before it."),
+    ("README", "One pull of the app per record, and with the `ecr` statement source at most 16 pulls of statements in one poll before it."),
     ("README", "Reconcile is outside the may-run gate"),
     ("README", "after `teardown`, the next `run` or `unit start` starts the journal's current image again"),
     ("README", "a release-day manifest pins no `test_key`"),
-    ("module", "one pull of the app per record, and with the ecr statement source one pull of its statement before it"),
+    ("module", "one pull of the app per record, and with the ecr statement "
+               "source at most STATEMENT_LOOKUPS pulls of statements in one poll before it"),
     ("module", "the state still names, each kind's installed image and the one being switched to"),
     ("README", "A statement that fails only on `not_after` (its signature, key, kind, sequence, image and app all good) spends "
                "its sequence, so the `ecr` lookup moves to the next tag, and its image is never applied."),
@@ -2208,6 +2423,41 @@ def test_h1_a_test_statement_with_one_companion_hands_over_the_bytes_ota_lite_ve
     assert [(e["event"], e["image_id"], e["payload"], e["result"]) for e in hk.events()] == [
         ("pi5", rh.v4.image_id, hk.digest, "applied")]
     assert p5.SERIAL not in (rh.h.state / "ota-lite.jsonl").read_text(encoding="utf-8")
+
+
+def _payload_release(hk, **over: Any) -> Dict[str, Any]:
+    return dict({"test": False, "companions": [hk.digest], "compat": {"ota_lite_min": "1.3.0"},
+                 "companion_gates": [{"companion": hk.digest, "record": "20991231-payload", "run_id": "run-1"}]}, **over)
+
+
+def test_h1_a_release_with_a_gated_companion_is_handed_over_with_the_release_key(rh, hk, ota):
+    """The push gets the key of the statement's kind and no other."""
+    data, sig = rh.put(rh.v4, seq=1, **_payload_release(hk))
+    hk.write()
+    assert hk.apply(rh.v4) == "applied"
+    [s] = hk.spawns()
+    assert bytes.fromhex(s["stdin"]) == _frame(data, sig)
+    assert hk.arg("--release-key") == str(rh.rel_pub) and "sha256:" + hk.arg("--release-key-pin") == rh.pins["release"]
+    assert "--test-key" not in s["args"] and "--test-key-pin" not in s["args"]
+    assert [(e["event"], e["result"]) for e in hk.events()] == [("pi5", "applied")]
+
+
+def test_h1_a_release_whose_companion_has_no_gate_switches_nothing(rh, hk):
+    rh.put(rh.v4, seq=1, **_payload_release(hk, companion_gates=[{"companion": "sha256:" + "7" * 64, "record": "r", "run_id": "r"}]))
+    hk.write()
+    assert hk.apply(rh.v4) == "refused" and hk.spawns() == []
+
+
+@pytest.mark.parametrize("rule", ["speed", "standstill", "secured"])
+def test_h1_the_push_is_given_the_manifests_rule_of_parked(rh, hk, ota, monkeypatch, rule):
+    monkeypatch.setattr(ota.lite, "is_parked", lambda *_a: True)
+    monkeypatch.setattr(rh, "section", lambda real=rh.section: dict(real(), parked=rule))
+    rh.write()
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied"
+    [s] = hk.spawns()
+    assert ("--parked" in s["args"]) == (rule != "speed") and (rule == "speed" or hk.arg("--parked") == rule)
 
 
 def test_h1_the_push_runs_with_the_fixed_environment_its_own_group_the_state_dir_and_no_serial(rh, hk, monkeypatch):
@@ -2456,6 +2706,8 @@ def test_h10_the_pushs_exit_is_mapped_by_kind_and_the_loop_goes_on(rh, hk, behav
     assert hk.apply(rh.v4) == "applied"
     ev = hk.events()
     assert [(e["event"], e.get("error") or e.get("result")) for e in ev] == [want]
+    if want[0] == "pi5-error":                                  # which companion failed: its image and its payload
+        assert ev[0]["image_id"] == rh.v4.image_id and ev[0]["payload"] == hk.digest, ev
     if behave["exit" if "exit" in behave else "kill"] in (2, 3):
         assert ev[0]["step"] == {2: "handover", 3: "lock"}[behave["exit"]]
     assert hk.apply(rh.h.v2) == "applied"                       # the next record runs
@@ -2855,21 +3107,28 @@ def test_f8_a_push_that_ends_within_the_grace_after_sigterm_is_not_killed(rh, hk
 
 
 def test_f8_the_bound_is_at_least_the_sum_of_the_pushs_own_bounds(ota):
-    """Every step of ota_pi5.py's order at its own bound, for a payload of MAX_FILES files and 32 VHAL rows, with
+    """Every step of ota_pi5.py's order at its own bound, for a payload of MAX_FILES files and MAX_ROWS rows, with
     an earlier trial to roll back first and a confirmation that ends in a rollback: the hook never cuts a push whose every
     step keeps its bound."""
-    p, files, rows = p5._import("ota_pi5"), p5._import("pi5_payload").MAX_FILES, 32
+    p, pl = p5._import("ota_pi5"), p5._import("pi5_payload")
+    files, rows = pl.MAX_FILES, pl.MAX_ROWS
     call, poll = p.ADB_CALL_S, p.CONFIRM_POLL_S
-    gate = 1.0 + p.QUERY_S                                       # the speed (ota_kuksa.RPC_TIMEOUT_S), docker ps
+    [rpc] = re.findall(r"(?m)^RPC_TIMEOUT_S = ([\d.]+)", (REPO / "sdv" / "ota" / "ota_kuksa.py").read_text(encoding="utf-8"))
+    wait = ota.lite.STANDSTILL_S
+    readings = (wait + 1) * max(len(leaves) for leaves in ota.lite.PARKED.values())
+    assert readings == 44
+    gate = wait + readings * float(rpc) + p.QUERY_S                     # the slowest rule of `parked`, docker ps
     server = 3 * p.QUERY_S                                       # find_server's two docker calls, the route
     device = (3 + p.ROOT_CONNECT_TRIES + 1) * call + (p.ROOT_CONNECT_TRIES - 1) * p.ROOT_CONNECT_GAP_S + p.ROOT_WAIT_S
+    order = call                                                 # the Pi 5's record of the highest accepted statement
     wait_exec = p.CONFIRM_S + poll + call                        # its last poll starts within the bound and the gap
     pending = 4 * call + wait_exec
     write = 4 * call + (3 + files) * p.ADB_PUSH_S                # current, previous, its removal, the emptied slot; the files
     verify = (1 + rows) * call
     trial = 3 * call + p.CONFIRM_S + poll + 2 * call + call      # activate, the marker, the restart; the polls; confirm
-    rollback = 3 * call + call                                   # and failed()'s get-state
-    total = gate + server + device + wait_exec + pending + write + verify + trial + rollback
+    state = 3 * call                                             # what became of the trial: id -u, pending, current
+    rollback = state + call + state + 2 * call + call            # it between two reads; reset, restart; failed()'s get-state
+    total = gate + server + device + order + wait_exec + pending + write + verify + trial + rollback
     assert total <= ota.lite.PI5_PUSH_BOUND_S <= 1.25 * total
 
 
@@ -2949,12 +3208,98 @@ def test_the_gate_is_a_module_function_the_updater_calls(rh, ota, monkeypatch):
     seen: List[Any] = []
     real = ota.lite.gate_armed_and_parked
 
-    def spy(armed_marker: Any, source_now: Any, log: Any) -> None:
+    def spy(armed_marker: Any, *rest: Any) -> None:
         seen.append(str(armed_marker))
-        real(armed_marker, source_now, log)
+        real(armed_marker, *rest)
     monkeypatch.setattr(ota.lite, "gate_armed_and_parked", spy)
     assert rh.apply(rh.h.v2) == "applied"
-    assert seen == [str(rh.armed)]
+    assert seen == [str(rh.armed)] * 2                   # before the pull, and again before the stop
+
+
+# --- the rule of parked --------------------------------------------------------------------------------------------
+
+LEAVES = ("Vehicle.Speed", "Vehicle.Powertrain.Transmission.CurrentGear", "Vehicle.DualVm.DriveState.Engagement",
+          "Vehicle.Powertrain.Transmission.IsParkLockEngaged", "Vehicle.Chassis.ParkingBrake.IsEngaged")
+
+
+class Car:
+    """A source whose leaves are given for each second since it was made, the last second's for ever; every read of a leaf is kept."""
+
+    def __init__(self, *seconds: Tuple[Any, ...]) -> None:
+        self.seconds, self.t, self.asked = seconds, 0.0, []             # type: ignore[var-annotated]
+
+    def read(self, paths: Sequence[str]) -> Dict[str, Any]:
+        marks = {p: None for p in paths if p not in LEAVES}             # nobody wrote a mark of the park values
+        paths = [p for p in paths if p in LEAVES]
+        self.asked += [(int(self.t), LEAVES.index(p)) for p in paths]
+        now = self.seconds[min(int(self.t), len(self.seconds) - 1)]
+        if isinstance(now[LEAVES.index(paths[0])], Exception):
+            raise now[LEAVES.index(paths[0])]
+        return dict(marks, **{p: now[LEAVES.index(p)] for p in paths})
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+STILL = (0.0, 0, 0)
+HELD = (0.0, 0, 0, True, True)
+RULES = {"speed": (0,), "standstill": (0, 1), "secured": (0, 1, 2), "held": (0, 3, 4, 2)}
+
+
+@pytest.mark.parametrize("rule, seconds, want, took", [
+    ("speed", [(0.0, 1, 1)], None, 0),                                              # today's rule: a car in a queue is parked
+    ("standstill", [STILL], None, 10), ("secured", [STILL], None, 10),
+    ("standstill", [(0.0, 0, 1)], None, 10), ("secured", [(0.0, 0, 1)], 2, 0),        # the automation holds the car
+    ("secured", [(0.0, 0, 2)], 2, 0), ("secured", [(0.0, 0, None)], 2, 0),            # a request; not known
+    ("standstill", [(0.0, 1, 0)], 1, 0), ("standstill", [(0.0, -1, 0)], 1, 0), ("standstill", [(0.0, None, 0)], 1, 0),
+    ("standstill", [(0.1, 0, 0)], 0, 0), ("secured", [(None, 0, 0)], 0, 0), ("secured", [(0.0, 0, ota_error := RuntimeError("down"))], 2, 0),
+    ("standstill", [STILL] * 10 + [(0.1, 0, 0)], 0, 10), ("standstill", [STILL] * 4 + [(0.0, 1, 0), STILL], 1, 4),
+    ("secured", [STILL] * 9 + [(0.0, 0, 1), STILL], 2, 9), ("secured", [STILL] * 11 + [(9.0, 1, 1)], None, 10),
+    ("held", [HELD], None, 10), ("held", [(0.0, 0, 0, False, True)], 3, 0), ("held", [(0.0, 0, 0, None, True)], 3, 0),  # neutral
+    ("held", [(0.0, 0, 0, 1, True)], 3, 0), ("held", [(0.0, 0, 0, 0, 0)], 3, 0), ("held", [(0.0, 0, 0, True, False)], 4, 0),
+    ("held", [(0.0, 0, 0, True, None)], 4, 0), ("held", [(0.0, 0, 1, True, True)], 2, 0), ("held", [(0.0, 0, None, True, True)], 2, 0),
+    ("held", [(0.1, 0, 0, True, True)], 0, 0), ("held", [(None, 0, 0, True, True)], 0, 0), ("held", [(False, 0, 0, True, True)], 0, 0),
+    ("held", [HELD] * 10 + [(0.0, 0, 0, True, False)], 4, 10), ("held", [HELD] * 3 + [(0.0, 0, 0, False, True), HELD], 3, 3),
+])
+def test_the_rule_of_parked(ota, rule, seconds, want, took):
+    """`want`: the leaf that is not as in a parked car, None for parked; `took`: the seconds until the answer."""
+    car, lines = Car(*seconds), []
+    got = ota.lite.is_parked(lambda: car, lambda event, **f: lines.append((event, f)), rule, car.sleep)
+    assert (got, car.t) == (want is None, took)
+    said = {"parked": got} if rule == "speed" else {"parked": True, "rule": rule} if got else {"parked": False, "rule": rule, "leaf": LEAVES[want]}
+    assert lines[-1] == ("parked", said) and (len(lines) == 2) == any(ota_error in s for s in seconds)
+    if got:
+        assert car.asked == [(s, leaf) for s in range(took + 1) for leaf in RULES[rule]]
+    assert ota.lite.PARKED[rule] == tuple(LEAVES[i] for i in RULES[rule]) and ota.lite.STANDSTILL_S == 10 and set(RULES) == set(ota.lite.PARKED)
+
+
+def test_the_manifest_names_the_rule_and_the_updater_holds_it(rh, ota, monkeypatch):
+    asked: List[Any] = []
+    monkeypatch.setattr(ota.lite, "is_parked", lambda source_now, log, rule, sleep, seconds, _bench: asked.append((rule, sleep, seconds)) or True)
+    for img, rule in ((rh.v4, None), (rh.v5, "speed"), (rh.v6, "secured")):
+        rh.write(section=dict(rh.section(), **({} if rule is None else {"parked": rule})))
+        rh.put(img, seq=len(asked) + 1)
+        u = rh.updater()
+        rh.h.spool(img.image_id)
+        assert u.poll_once() == "applied"
+        assert asked[-4:] == [(rule or "speed", u.sleep, s) for s in (ota.lite.STANDSTILL_S,) * 2 + (0, 0)], \
+            "before the pull, again before the stop, and one look on each side of the stop"
+    assert len(asked) == 12
+    for bad in ("Speed", "", True, None):
+        rh.write(section=dict(rh.section(), parked=bad))
+        with pytest.raises(Exception, match="ota"):
+            rh.updater()
+
+
+@pytest.mark.parametrize("engaged, result", [(0, "applied"), (1, "refused")])
+def test_a_secured_switch_is_refused_while_the_automation_has_the_car(rh, monkeypatch, engaged, result):
+    rh.write(section=dict(rh.section(), parked="secured"))
+    rh.put(rh.v4)
+    plain = type(rh.h.source).read
+    monkeypatch.setattr(type(rh.h.source), "read", lambda self, paths: {LEAVES[1]: 0} if list(paths) == [LEAVES[1]]
+                        else {LEAVES[2]: engaged} if list(paths) == [LEAVES[2]] else plain(self, paths))
+    assert rh.apply(rh.v4) == result
+    assert refusals(rh.h) == ([] if engaged == 0 else [("may-run", "the vehicle is not parked")])
 
 
 # --- the hook and the real push (H1-H18 over the C++ binary) --------------------
@@ -2991,7 +3336,8 @@ class BinHook(Hook):
         self.clock = p5.Clock()
         self.fake = p5.Fake(self.clock)
         self.tools = p5.Tools(self.bin, self.run_tool)
-        self.kuksa = broker.set(p5.Speed)
+        self.broker = broker
+        self.kuksa = broker.set(p5.Speed, p5._wall(self.clock))
         self.held: List[int] = []
         self.hold = False
         self.starts: List[bytes] = []
@@ -3085,6 +3431,10 @@ def test_cppc_the_hook_over_the_real_push(name, params, bk, rh, ota, monkeypatch
     whose push was applied."""
     f = globals()[name]
     have = {"rh": rh, "hk": bk, "ota": ota, "monkeypatch": monkeypatch}
+    if params.get("rule") in ("standstill", "secured"):         # ten seconds of a car that stands, a new value each second
+        still = p5.Speed()
+        still.seconds = {p5.SPEED: [("float", 0.0)], p5.GEAR: [("int32", 0)], p5.ENGAGED: [("uint32", 0)]}
+        bk.broker.set(lambda: still, p5._wall(bk.clock))
     f(**{k: params[k] if k in params else have[k] for k in inspect.signature(f).parameters})
     applied = [e for e in bk.events() if e.get("result") == "applied"]
     dev = bk.fake.dev
@@ -3174,6 +3524,7 @@ def test_cppc_h8_h15_the_binary_refuses_at_its_own_step_with_no_adb_call(rh, bk,
 def test_cppc_the_deployed_binary_run_from_its_descriptor_applies(rh, bk, otapi5):
     """The binary as it is deployed (its own clock, no wrapper), pinned by its sha256 and run by the hook."""
     bk.push.write_bytes(otapi5["sdv-ota-pi5"].read_bytes())
+    bk.broker.set(p5.Speed, None)
     rh.put(rh.v4, seq=1, companions=[bk.digest])
     bk.write()
     assert bk.apply(rh.v4) == "applied"
@@ -3236,3 +3587,222 @@ def test_cppc_f1_what_the_binary_says_at_an_exit_2_or_with_no_status_is_in_ota_l
     bk.behave(exit=1)
     assert bk.apply(rh.h.v1) == "applied"
     assert reason(rh.v4, 3) == "the status could not be written (IsADirectoryError): no result is recorded"
+
+
+# --- the hand-over's end, written beside the status record for the connector ------------------------------------------
+
+def _seen(rh: Rel) -> Any:
+    p = rh.h.status_dir / "pi5-status.json"
+    return json.loads(p.read_bytes()) if p.exists() else None
+
+
+@pytest.mark.parametrize("result", ["applied", "rolled-back", "refused", "unreachable"])
+def test_seen_the_hand_overs_result_is_written_beside_the_status_record_in_two_keys(rh, hk, ota, result):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    if result != "applied":
+        hk.behave(result=result)
+    assert hk.apply(rh.v4) == "applied"
+    data = (rh.h.status_dir / "pi5-status.json").read_bytes()
+    assert data == ('{"image_id":"%s","result":"%s"}' % (rh.v4.image_id, result)).encode("ascii")
+    assert [e.get("result") for e in hk.events()] == [result]
+    _three_keys(rh, "applied")                                   # status.json as it was
+    assert sorted(p.name for p in rh.h.status_dir.iterdir()) == ["pi5-status.json", "status.json"]
+    assert hk.apply(rh.h.v2) == "applied"                        # a record with no hand-over leaves it, naming its own image
+    assert _seen(rh) == {"image_id": rh.v4.image_id, "result": result}
+
+
+def test_seen_two_companions_and_a_refused_binary_are_written_as_refused(rh, hk):
+    rh.put(rh.v4, seq=1, companions=[hk.digest, "sha256:" + "7" * 64])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied"
+    assert _seen(rh) == {"image_id": rh.v4.image_id, "result": "refused"}
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    hk.write(dict(hk.section(), push_sha256="0" * 64))           # the binary fails its pin: refused with no spawn
+    assert hk.apply(rh.v5) == "applied"
+    assert hk.spawns() == [] and _seen(rh) == {"image_id": rh.v5.image_id, "result": "refused"}
+
+
+@pytest.mark.parametrize("behave", [{"exit": 7, "status": False}, {"kill": 9, "status": False}, {"exit": 1, "status": False}],
+                         ids=["exit-7", "signal-9", "no-status"])
+def test_seen_a_hand_over_that_ended_as_an_error_removes_the_earlier_file(rh, hk, behave):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied" and _seen(rh) == {"image_id": rh.v4.image_id, "result": "applied"}
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    hk.behave(**behave)
+    assert hk.apply(rh.v5) == "applied"
+    assert [e["event"] for e in hk.events()][-1] == "pi5-error" and _seen(rh) is None
+    _three_keys(rh, "applied")
+
+
+def test_seen_an_exception_in_the_hand_over_removes_the_file_and_polling_goes_on(rh, hk, ota, monkeypatch):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied" and _seen(rh) is not None
+
+    def boom(*a: Any, **kw: Any) -> Any:
+        raise RuntimeError("x")
+    monkeypatch.setattr(ota.lite, "pi5_spawn", boom)
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    assert hk.apply(rh.v5) == "applied"
+    assert _seen(rh) is None and [e.get("error") for e in hk.events()][-1] == "RuntimeError"
+    assert hk.apply(rh.h.v2) == "applied"
+
+
+def test_seen_no_hand_over_writes_no_file_and_a_write_that_fails_is_logged_by_its_kind(rh, hk, ota, monkeypatch):
+    rh.put(rh.v4, seq=1)                                         # no companion: no hand-over
+    hk.write()
+    assert hk.apply(rh.v4) == "applied" and _seen(rh) is None
+
+    def full(*a: Any, **kw: Any) -> Any:
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(ota.lite, "write_pi5_seen", full)
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    assert hk.apply(rh.v5) == "applied"
+    assert [(e["event"], e["result"]) for e in hk.events()] == [("pi5", "applied")]
+    assert [e["error"] for e in rh.h.log() if e["event"] == "pi5-status-error"] == ["No space left on device"]
+    assert hk.apply(rh.h.v2) == "applied"
+
+
+def test_seen_the_writer_holds_the_file_the_two_keys_and_the_results_the_connector_reads(tmp_path, ota):
+    """The connector's side holds the same literals (tests/test_sdv_connector_pi5.py) and reads these bytes."""
+    L = ota.lite
+    assert L.PI5_SEEN == "pi5-status.json" and L.PI5_SEEN_RESULTS == ("applied", "rolled-back", "refused", "unreachable")
+    image = "sha256:" + "4" * 64
+    for result in L.PI5_SEEN_RESULTS:
+        L.write_pi5_seen(tmp_path, image, result)
+        assert (tmp_path / "pi5-status.json").read_bytes() == ('{"image_id":"%s","result":"%s"}' % (image, result)).encode("ascii")
+        assert os.name != "posix" or (os.stat(str(tmp_path / "pi5-status.json")).st_mode & 0o777) == 0o644
+    with pytest.raises(ValueError):
+        L.write_pi5_seen(tmp_path, image, "done")
+    assert b"unreachable" in (tmp_path / "pi5-status.json").read_bytes(), "a refused value touched no file"
+    L.write_pi5_seen(tmp_path, image, None)
+    L.write_pi5_seen(tmp_path, image, None)                      # removing what is not there is no error
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+# --- the two records after a write that failed, after a reboot, and the two directories kept apart --------------------
+
+def test_seen_a_write_that_fails_removes_the_earlier_file_so_it_never_names_another_hand_overs_end(rh, hk):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    hk.behave(result="unreachable")
+    assert hk.apply(rh.v4) == "applied" and _seen(rh) == {"image_id": rh.v4.image_id, "result": "unreachable"}
+    (rh.h.status_dir / ".pi5-status.json.tmp").mkdir()           # the next write fails at its temporary file
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    hk.behave(result="applied")
+    assert hk.apply(rh.v5) == "applied"
+    assert [e["event"] for e in rh.h.log() if e["event"] == "pi5-status-error"] == ["pi5-status-error"]
+    assert _seen(rh) is None, "the earlier hand-over's end stood after a write that failed"
+    kept = json.loads((rh.h.state / "status-kept.json").read_bytes())
+    assert kept == {"pi5": {"image_id": rh.v5.image_id, "result": "applied"},
+                    "status": {"image_id": rh.v5.image_id, "result": "applied"}}
+
+
+def _reboot(rh: Rel) -> None:
+    for p in list(rh.h.status_dir.iterdir()):
+        p.unlink()
+
+
+def test_seen_after_a_reboot_the_start_writes_both_records_again_from_the_state_directory(rh, hk):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    hk.behave(result="rolled-back")
+    assert hk.apply(rh.v4) == "applied"
+    status, seen = rh.h.status_bytes(), (rh.h.status_dir / "pi5-status.json").read_bytes()
+    assert status is not None and b'"result":"applied"' in status and rh.v4.image_id.encode() in status
+    _reboot(rh)                                                  # /run is empty; the container still runs
+    u = rh.updater(**hk.kw())
+    u.run_start()
+    assert rh.h.status_bytes() == status, "the Orin's own image and result were not reported again after a reboot"
+    assert (rh.h.status_dir / "pi5-status.json").read_bytes() == seen, "the Pi 5's result was gone after a reboot"
+    assert sorted(e["record"] for e in rh.h.log() if e["event"] == "status-restored") == ["pi5", "status"]
+
+
+def test_seen_a_start_without_a_reboot_leaves_both_records_and_one_with_nothing_kept_writes_none(rh, hk):
+    u = rh.updater(**hk.kw())
+    u.run_start()
+    assert rh.h.status_bytes() is None and _seen(rh) is None     # nothing was ever processed: nothing is made up
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied"
+    (rh.h.status_dir / "pi5-status.json").write_bytes(b"left-alone")
+    before = rh.h.status_bytes()
+    rh.updater(**hk.kw()).run_start()
+    assert (rh.h.status_dir / "pi5-status.json").read_bytes() == b"left-alone" and rh.h.status_bytes() == before
+    assert [e for e in rh.h.log() if e["event"] == "status-restored"] == []
+
+
+def test_seen_a_hand_over_that_ended_as_an_error_is_not_written_again_after_a_reboot(rh, hk):
+    rh.put(rh.v4, seq=1, companions=[hk.digest])
+    hk.write()
+    assert hk.apply(rh.v4) == "applied" and _seen(rh) is not None
+    rh.put(rh.v5, seq=2, companions=[hk.digest])
+    hk.behave(exit=7, status=False)
+    assert hk.apply(rh.v5) == "applied" and _seen(rh) is None
+    _reboot(rh)
+    rh.updater(**hk.kw()).run_start()
+    assert _seen(rh) is None and rh.h.status_bytes() is not None
+
+
+def test_seen_what_is_kept_is_read_by_its_form_and_a_damaged_file_reads_as_nothing_kept(ota):
+    L = ota.lite
+    image = "sha256:" + "4" * 64
+    assert L.parse_kept(None) == {"status": None, "pi5": None}
+    both = {"status": {"image_id": None, "result": "rolled-back"}, "pi5": {"image_id": image, "result": "unreachable"}}
+    assert L.parse_kept(json.dumps(both).encode()) == both
+    assert L.parse_kept(json.dumps(dict(both, pi5=None)).encode()) == dict(both, pi5=None)
+    for bad in (b"{", b"[]", b'{"status":{"image_id":null,"result":"done"},"pi5":{"image_id":"x","result":"applied"}}',
+                b'{"result":"applied","status":{"result":"applied"},"pi5":{"image_id":"%s","result":"applied","more":1}}' % image.encode(),
+                b'{"status":{"image_id":"x","result":"applied"},"pi5":null}', b'{"status":"applied","pi5":[]}'):
+        assert L.parse_kept(bad) == {"status": None, "pi5": None}, bad
+
+
+def _empty_run(host: Any) -> None:
+    """A reboot: no container is left (_cut) and /run is empty."""
+    _cut(host)
+    for p in list(host.status_dir.iterdir()):
+        p.unlink()
+
+
+def test_seen_a_result_written_with_no_image_is_not_put_beside_the_image_that_starts_after_a_reboot(host):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    assert u.poll_once() == "applied"
+    was = dict(host.docker.containers)
+    host.docker.containers.clear()                               # the app is left down: the status says so
+    assert u._write_cut_status("rolled-back") and (host.status()["image_id"], host.status()["result"]) == (None, "rolled-back")
+    for f in list(host.status_dir.iterdir()):                    # the reboot empties /run ...
+        f.unlink()
+    host.docker.containers.update(was)                           # ... and v1 is running again when run starts
+    host.updater().run_start()
+    assert host.docker.containers["sdv-ota-app"].image_id == host.v1.image_id
+    got = host.status() if host.status_bytes() is not None else None
+    assert got is None or (got["image_id"], got["result"]) != (host.v1.image_id, "rolled-back"), \
+        "v1 runs and the status calls it rolled-back: the result was another image's"
+    assert [e for e in host.log() if e["event"] == "status-restored"] == []
+
+
+def test_seen_a_result_written_for_an_image_is_not_put_beside_no_image_when_it_fails_after_a_reboot(host):
+    host.spool(host.v1.image_id)
+    assert host.updater().poll_once() == "applied"
+    _empty_run(host)
+    host.behaviour[host.v1.image_id] = "silent"                  # the only image fails its check at the start
+    host.updater().run_start()
+    got = host.status() if host.status_bytes() is not None else None
+    assert got is None or (got["image_id"], got["result"]) != (None, "applied"), "no image runs and the status says applied"
+    assert [e for e in host.log() if e["event"] == "status-restored"] == []
+
+
+@pytest.mark.parametrize("where", ["same", "inside", "around"])
+def test_seen_run_and_reconcile_refuse_a_status_directory_that_is_the_state_directory_or_shares_its_path(rh, ota, where, capsys):
+    h = rh.h
+    (h.state / "sub").mkdir()
+    status = {"same": h.state, "inside": h.state / "sub", "around": h.state.parent}[where]
+    for cmd in (["run", "--once"], ["reconcile"]):
+        args = cmd + ["--manifest", str(h.manifest_path), "--host-role", "pc", "--arch", "amd64", "--state", str(h.state),
+                      "--status-dir", str(status), "--registry-file", str(h.registry_file)]
+        assert ota.lite.main(args, docker=h.docker, source_factory=lambda: h.source) == 2
+        assert "pi5-status.json of its own" in capsys.readouterr().err
+    assert h.docker.calls == [] and ota.lite.status_dir_problems(h.status_dir, h.state) == []

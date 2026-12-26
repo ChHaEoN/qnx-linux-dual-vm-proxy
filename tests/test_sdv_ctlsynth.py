@@ -1,5 +1,5 @@
 """ctlsynth.py, the kind 2 synthetic client (SDV plan Phase 8, WP5; the Phase 8 specification
-spec-2.md, section 8.1; the project's local design notes, not in this tree).
+spec-2.md, section 8.1; the project's design notes).
 
 sdv/ctl/ctlsynth.py drives ctlclient.py's core (the claim node's core, imported) with synthetic Controls at a fixed
 rate against a monitor at --host and --port, writes ctlclient's reply log with its header, and checks each reply
@@ -253,7 +253,8 @@ def test_each_refusal_comes_before_anything_is_sent_or_written(cs, K, tmp_path, 
     if "<stamp>" in extra:
         # The listener is the stamp port the refusal is about: ctlclient's STAMP_PORT moved onto it, so a connection made
         # before the refusal would wait in its backlog and be seen (nothing listens on :7151 itself: one would not be).
-        monkeypatch.setattr(cc, "STAMP_PORT", port)
+        # cs.cc, the copy ctlsynth holds: another test file of the same run may have loaded one of its own since.
+        monkeypatch.setattr(cs.cc, "STAMP_PORT", port)
     (tmp_path / "full").mkdir()
     (tmp_path / "full" / "kept.txt").write_text("x\n", encoding="utf-8")
     (tmp_path / "console.txt").write_text(
@@ -266,7 +267,7 @@ def test_each_refusal_comes_before_anything_is_sent_or_written(cs, K, tmp_path, 
     err = capsys.readouterr().err
     assert rc == 2, (rc, err)
     assert "ctlsynth: refused: " in err and words in err, err
-    if cc.STAMP_PORT == port:
+    if cs.cc.STAMP_PORT == port:
         assert ":%d" % port in err, "the refusal names the listener as the stamp port"
     _nothing_connected(listener)
     assert not (tmp_path / "run").exists(), "nothing is made before every refusal has been checked"

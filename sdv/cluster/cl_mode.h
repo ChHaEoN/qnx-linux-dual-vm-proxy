@@ -8,9 +8,13 @@
  *
  * THE SOURCE, CL_MODE_SRC_*. The primary is the vehicle feed: fresh while its state is live and its last datagram was
  * accepted less than CL_STALE_MS ago. The backup is the second source: fresh while its speed is.
+ * A takeover request ends a hold: with level 1 or 2, or "ending", known from a fresh primary, that primary has been
+ * fresh long enough at its first datagram. A driver who has to take over is told at once. The primary's speed and gear
+ * still wait for CL_MODE_HOLD_MS, so a few old datagrams with a request in them bring no old speed: until then the
+ * backup's are drawn, if it was fresh as long, and else none, and missing names them. CL-E05 waits as they do.
  *   BOOT     from the first step for CL_MODE_BULB_MS, the bulb check: no value, card or chip. The first step at its end
- *            or later gives NO DATA, never a source. Nothing fresh before its end counts; a datagram accepted after it
- *            does, though the step came later.
+ *            or later gives NO DATA, or PRIMARY where a request stands then. No hold begins in it: nothing fresh
+ *            before its end counts; a datagram accepted after it does, though the step came later.
  *   NO DATA  neither source. Left for PRIMARY once the primary was fresh for CL_MODE_HOLD_MS, from the datagram that
  *            began it; for BACKUP once the backup was, while the primary is not fresh. Both held: PRIMARY.
  *   PRIMARY  left at once when the primary is not fresh: for BACKUP if the backup is, for NO DATA if not.
@@ -26,16 +30,26 @@
  * backup, QM and link inputs are taken to stand between two steps.
  *
  * THE DRIVE STATE, CL_MODE_DRIVE_*, under PRIMARY only, from the engagement and the takeover level; MANUAL under every
- * other source. Both must be fresh. "Ending" is taken as a takeover request of level 1 at least.
+ * other source. Both must be fresh, and "engaged, level 0" must be in the last datagram accepted: an autopilot that has
+ * ended is not drawn on for CL_STALE_MS. A request is, since to drop it sooner would be the unsafe side. "Ending" is
+ * taken as a takeover request of level 1 at least.
  *   engaged, level 0      AUTO, from MANUAL and TO1.
  *   level 1               TO1, from MANUAL and AUTO.
  *   level 2               TO2, from any.
  *   manual                MANUAL.
  *   TO2 is left for MANUAL alone: a red request stands until the driver has the car, whatever level follows it.
  *   unknown               MANUAL, at once, with the autopilot's bit in missing until the state is known again: the
- *                         engagement or the level went stale while AUTO, TO1 or TO2 was shown, or the engagement came
+ *                         last datagram had no engagement while AUTO was shown, the engagement or the level went
+ *                         stale while TO1 or TO2 was, or the engagement came
  *                         with no takeover level (the producer's rule broken): the level is never guessed. A feed that
  *                         never carried an engagement (the feed v1) stays MANUAL and says nothing.
+ *
+ * THE POLICY, a bit of the inputs; 0 is the rule above alone. qnx-cluster sets it unless it is told not to
+ * (cl_show_args).
+ *   CL_MODE_ALERT_AFRESH
+ *              Each new request at TO2 is alerted for CL_MODE_ALERT_MS from the step it came: dark is 1 in every
+ *              second CL_MODE_ALERT_HALF_MS, and the red edges are not drawn then. New is a level 2 that was not there
+ *              the step before, also while TO2 still stands from an earlier one. The card and the tag never flash.
  *
  * THE LAYOUT, anim_q: 0 the manual layout, CL_MODE_ANIM_ONE the autopilot's. It moves by the time between the steps,
  * over CL_MODE_ANIM_MS, toward the autopilot's in AUTO and back in every other state, from where it is. It is 0 at once
@@ -80,6 +94,11 @@
 #define CL_MODE_E05_TOL_PCT 5
 #define CL_MODE_ANIM_MS 1000
 #define CL_MODE_ANIM_ONE 1000
+#define CL_MODE_ALERT_MS 3000
+#define CL_MODE_ALERT_HALF_MS 250	/* two flashes a second */
+
+/* The policy's bit (THE POLICY). */
+#define CL_MODE_ALERT_AFRESH 1u
 
 /* The source. cl_state.h has a CL_MODE_NO_DATA of its own, the feed step's: these are another set. */
 #define CL_MODE_SRC_BOOT 0
@@ -139,6 +158,7 @@ typedef struct cl_mode_in {
 	cl_mode_backup backup;
 	uint8_t qm_fresh;		/* 1: the QM feed is fresh, by its own rule */
 	uint8_t link;			/* CL_MODE_LINK_* */
+	uint8_t policy;			/* THE POLICY's bit, the same at every step */
 } cl_mode_in;
 
 /* Since when a thing has held without a break. */
@@ -148,7 +168,7 @@ typedef struct cl_mode_run {
 } cl_mode_run;
 
 /*
- * The mode. The caller reads the fields down to countdown and writes none; the rest is cl_mode_step's own. One set up
+ * The mode. The caller reads the fields down to dark and writes none; the rest is cl_mode_step's own. One set up
  * by cl_mode_init or by memset to 0 is BOOT, not begun: a process that starts again has nothing of the one before.
  */
 typedef struct cl_mode {
@@ -164,6 +184,7 @@ typedef struct cl_mode {
 	uint8_t speed_src;		/* CL_MODE_FROM_* */
 	uint8_t gear_src;
 	uint8_t countdown;		/* 1: the takeover time left may be drawn: it came with the level shown */
+	uint8_t dark;			/* 1: the red edges are in a dark half of an alert */
 
 	uint8_t begun;			/* a step was made */
 	uint64_t now_ms;		/* the latest now_ms seen */
@@ -179,6 +200,7 @@ typedef struct cl_mode {
 	uint8_t e05;
 	uint8_t unknown;		/* the autopilot's state was shown, or sent, and is not known */
 	uint16_t had;			/* the fields received since PRIMARY began that a feed need not carry */
+	cl_mode_run asked;		/* level 2 is received: the alert runs from its beginning */
 } cl_mode;
 
 void cl_mode_init(cl_mode *mode);

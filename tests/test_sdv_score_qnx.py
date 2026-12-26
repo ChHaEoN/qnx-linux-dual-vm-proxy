@@ -20,6 +20,7 @@ import re
 import shutil
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -278,9 +279,13 @@ def test_the_real_library_opens_through_the_loader_and_its_threads_have_the_thre
     p = box.start("driver", "/srv/driver", box.bin / "libcl_score.so", PI4, PI4_SPEC, "wait")
     p.wait_line("open 0 set")
     assert p.lines("main ") == ["main 0001"]
-    box.send(PI4_SPEC, PI4).say(b"hello".hex())
-    p.wait_line("take 1 hello late 0 bad 0")
+    send = box.send(PI4_SPEC, PI4)
+    end = time.monotonic() + ts.WAIT_S
+    while p.p.poll() is None and time.monotonic() < end:    # again and again: one that a loaded host holds up is dropped as late
+        send.say(b"hello".hex())
+        time.sleep(0.05)
     assert p.p.wait(ts.WAIT_S) == 0
+    assert re.fullmatch(r"take 1 hello late \d+ bad 0", *p.lines("take "))
 
 
 def test_every_thread_s_core_starts_under_the_loader_blocks_the_three_signals(box, loader):

@@ -23,7 +23,16 @@
  * A buffer is drawn into only when its pointer is set and aligned for a pixel, its stride is a whole number of pixels
  * and at least the width, and its size is the size set; otherwise the frame fails and qnx-cluster exits 1, so nothing
  * is written outside a buffer. No event is read, and the context, the window and the pixmap go with the process. No
- * window size, position or z-order is set.
+ * window size, position or z-order is set, but for --scene gpu (cl_layer.h): the window's format is then
+ * SCREEN_FORMAT_RGBA8888, its SCREEN_PROPERTY_TRANSPARENCY SCREEN_TRANSPARENCY_SOURCE_OVER and its
+ * SCREEN_PROPERTY_ZORDER BACK_Z_OVER, above the scene's window, and only the window route is taken. No GL library is
+ * linked in either case.
+ *
+ * With --scene gpu the frame is drawn in one buffer of the program's own, and show() copies it whole into the window's
+ * render buffer. The window's buffers are asked for to be written, and a frame reads back what it blends over, which
+ * such buffers are not made for. One buffer is enough for any number of the window's,
+ * since each post writes every pixel.
+ * It is made with the display and freed at the end.
  *
  * THE LINK'S REGION (--source link --link shmem): the vdev-shmem region named cl-qcs1, which qnx-cluster-guest makes
  * through its factory, attached from this host by hyp_shm_create, then hyp_shm_attach_ext by the name, one page asked
@@ -44,6 +53,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -53,10 +64,13 @@
 #include "cl_app.h"
 #include "cl_backup.h"
 #include "cl_feed.h"
+#include "cl_layer.h"
 #include "cl_link.h"
 #include "cl_render.h"
+#include "cl_show.h"
 
 #define BACK_WINDOW_BUFFERS 2	/* window buffers */
+#define BACK_Z_OVER 20		/* above scene/scene_screen.cpp's window (design value) */
 #define BACK_REGION_NAME "cl-qcs1"	/* the link's vdev-shmem region (design value) */
 #define BACK_REGION_PAGES 1u	/* the region asked for: one page */
 #define BACK_PAGE_BYTES 4096u	/* the unit taken for the region's sizes */
@@ -69,6 +83,9 @@ static struct back {
 	screen_buffer_t pbuf;	/* the pixmap's buffer, on the pixmap route */
 	screen_buffer_t wbuf;	/* the window's render buffer of this frame */
 	int route, width, height;
+	int over;	/* --scene gpu: the window lies over the scene's, and */
+	uint32_t *own;	/* the frame is drawn here, width x height, then copied */
+	cl_canvas real;	/* into this frame's window buffer */
 } back;
 
 static int fail(const char *what)
@@ -107,7 +124,22 @@ static int frame(void *impl, cl_canvas *c)
 	b->wbuf = rb[0];
 	if (canvas_of(b, b->route == CL_APP_ROUTE_PIXMAP ? b->pbuf : b->wbuf, c) != 0)
 		return fail("the buffer cannot be drawn into");
+	if (b->over) {
+		b->real = *c;
+		c->pixels = b->own;
+		c->stride = c->width;
+	}
 	return 0;
+}
+
+/* The frame drawn in own, into the window's buffer: written only, never read. */
+static void copy_out(const struct back *b)
+{
+	int y;
+
+	for (y = 0; y < b->height; y++)
+		memcpy(b->real.pixels + (size_t)y * (size_t)b->real.stride, b->own + (size_t)y * (size_t)b->width,
+		       sizeof(uint32_t) * (size_t)b->width);
 }
 
 static int show(void *impl)
@@ -126,6 +158,8 @@ static int show(void *impl)
 			return fail("the window cannot be posted");
 		return 0;
 	}
+	if (b->over)
+		copy_out(b);
 	if (screen_post_window(b->win, b->wbuf, 1, rect, 0) != 0)
 		return fail("the window cannot be posted");
 	return 0;
@@ -133,11 +167,14 @@ static int show(void *impl)
 
 static int open_display(cl_app_display *d, int route, int width, int height)
 {
-	int format = SCREEN_FORMAT_RGBX8888;
+	int format = back.over ? SCREEN_FORMAT_RGBA8888 : SCREEN_FORMAT_RGBX8888;
+	int transparency = SCREEN_TRANSPARENCY_SOURCE_OVER, z = BACK_Z_OVER;
 	int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
 	int size[2];
 	void *pb = NULL;
 
+	if (back.over && route == CL_APP_ROUTE_PIXMAP)
+		return fail("--scene gpu takes --route window only");
 	back.route = route;
 	if (screen_create_context(&back.ctx, SCREEN_APPLICATION_CONTEXT) != 0)
 		return fail("the Screen context cannot be created");
@@ -149,9 +186,17 @@ static int open_display(cl_app_display *d, int route, int width, int height)
 		return fail("the window's buffer size cannot be read");
 	if (size[0] < CL_DESIGN_W || size[0] > CL_CANVAS_MAX || size[1] < CL_DESIGN_H || size[1] > CL_CANVAS_MAX)
 		return fail("the display's buffers are outside the canvas bounds: give --size");
+	if (back.over) {
+		back.own = calloc((size_t)size[0] * (size_t)size[1], sizeof(uint32_t));
+		if (!back.own)
+			return fail("no memory for the frame");
+	}
 	if (screen_set_window_property_iv(back.win, SCREEN_PROPERTY_FORMAT, &format) != 0 ||
 	    screen_set_window_property_iv(back.win, SCREEN_PROPERTY_USAGE, &usage) != 0 ||
 	    screen_set_window_property_iv(back.win, SCREEN_PROPERTY_BUFFER_SIZE, size) != 0 ||
+	    (back.over &&
+	     (screen_set_window_property_iv(back.win, SCREEN_PROPERTY_TRANSPARENCY, &transparency) != 0 ||
+	      screen_set_window_property_iv(back.win, SCREEN_PROPERTY_ZORDER, &z) != 0)) ||
 	    screen_create_window_buffers(back.win, BACK_WINDOW_BUFFERS) != 0)
 		return fail("the window's buffers cannot be created");
 	if (route == CL_APP_ROUTE_PIXMAP) {
@@ -197,7 +242,12 @@ static int open_region(void **data, size_t *bytes)
 int main(int argc, char **argv)
 {
 	cl_app_platform p;
+	int scene = cl_layer_args(&argc, argv), r;
 
+	if (scene < 0 || cl_show_args(&argc, argv) != 0)
+		return 2;
+	cl_show_scene(scene);
+	back.over = scene == CL_SCENE_GPU;
 	p.open = open_display;
 	p.addr = INADDR_ANY;
 	p.port = CL_FEED_PORT;
@@ -209,5 +259,8 @@ int main(int argc, char **argv)
 	p.r2 = &cl_app_r2_ops;
 	p.now_us = NULL;
 	p.clock_min = NULL;
-	return cl_app_main(argc, argv, &p);
+	r = cl_app_main(argc, argv, &p);
+	free(back.own);
+	back.own = NULL;
+	return r;
 }

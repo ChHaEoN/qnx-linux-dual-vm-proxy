@@ -1,0 +1,15 @@
+# sdv-fault-watch.service -- a user unit of the login: the Orin's faults go into its record (sdv/cpp/faultlog/README.md, "On the Orin")
+# @BIN@ is the directory that holds the program. It runs also while no vehicle is up: the end of the last one is a fault too.
+[Unit]
+Description=sdv/cpp/faultlog: the record of this board's faults
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p %h/.local/state/sdv-faults
+ExecStart=@BIN@/sdv-fault-watch --dir %h/.local/state/sdv-faults --board orin --run any --logs %h/.local/state/sdv-vehicle/run/log --status /run/sdv-local/status/v1 --notice /run/sdv-local/spool/v1
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=default.target

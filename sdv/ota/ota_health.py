@@ -1,11 +1,12 @@
-"""ota_health.py -- the updater's health check of an app container it started (sdv/ota; SDV Phase 6 WP1).
+"""ota_health.py -- the updater's health check of an app container it started (sdv/ota).
 
 Standard library only; the AppState validator and schema are the connector's
 (sdv/connector/appstate.py, sdv/apps/hard-brake-hazard/appstate.schema.json), read from the tree and never changed.
 
-THE CHECK (spec section 3 item 7; design values DEADLINE_S, BEATS and POLL_S, here and nowhere else)
+THE CHECK (design values DEADLINE_S, BEATS and POLL_S, here and nowhere else)
   Every POLL_S the container's state is read first: anything but `running` fails at once (a container that exits, or
-  that is gone). Then the app's eight AppState leaves are read from a source and put together into one record by the
+  that is gone); a state that cannot be read this time is neither, so nothing is counted at that read and the check goes
+  on to its deadline. Then the app's eight AppState leaves are read from a source and put together into one record by the
   connector's own assembly (the leaf-to-property map comes from the schema's x-vss-leaf annotations, under
   Vehicle.DualVm.). A record counts only when it is valid against the AppState schema and its app, app_version and
   image_id are the started entry's name, version and config digest: a heartbeat of the old container, or the
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -34,10 +36,20 @@ DEADLINE_S = 30.0       # a design value: thirty 1 s heartbeats' worth of room f
 BEATS = 3               # a design value: three rising heartbeats are a running loop, not one value left behind
 POLL_S = 0.5            # half the heartbeat period, so no heartbeat is missed between two reads
 
+
+
+class NotServed(Exception):
+    """A source's read that a databroker answered: it has not the leaves asked for. Any other failed read is no answer."""
+
+
 REPO = Path(__file__).resolve().parents[2]
 APPSTATE_PY = REPO / "sdv" / "connector" / "appstate.py"
 SCHEMA_FILE = REPO / "sdv" / "apps" / "hard-brake-hazard" / "appstate.schema.json"
 LEAF_ROOT = "Vehicle.DualVm."
+# the databroker's address a token may be sent to: sdv/vssauth/token_run.py's own rule (a test holds them equal)
+LOOPBACK = re.compile(r"(?:127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\]):[0-9]{1,5}")
+BROKER_CERT = "broker.pem"          # beside a token: the databroker's certificate (sdv/vssauth/token_run.py's CERT_NAME)
+ONE_CERT = re.compile(rb"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n")          # its CERT
 
 _cache: Dict[str, Any] = {}
 
@@ -83,15 +95,21 @@ def check(source: Any, name: str, app_version: str, image_id: str, status: Calla
     mod, sch = appstate(), schema()
     t0 = clock()
     count, last_seq, last_state = 0, None, None
-    source_errors = 0
+    source_errors = status_errors = 0
     while True:
-        state = status()
-        if state != "running":
-            return False, "the container is %s" % (state or "gone"), count
+        known = True
         try:
-            values = source.read(paths)
-        except Exception:  # noqa: BLE001 -- a source that cannot be read this time is a read with nothing in it
-            values, source_errors = {}, source_errors + 1
+            state = status()
+        except Exception:  # noqa: BLE001 -- Docker did not answer this time: the container is not known to be gone
+            known, state, status_errors = False, None, status_errors + 1
+        if known and state != "running":
+            return False, "the container is %s" % (state or "gone"), count
+        values: Dict[str, Any] = {}
+        if known:
+            try:
+                values = source.read(paths)
+            except Exception:  # noqa: BLE001 -- a source that cannot be read this time is a read with nothing in it
+                values, source_errors = {}, source_errors + 1
         rec = mod.assemble(fields, branch, values)
         if not mod.validate(sch, rec) and rec["app"] == name and rec["app_version"] == app_version and rec["image_id"] == image_id:
             seq = rec["seq"]
@@ -100,9 +118,10 @@ def check(source: Any, name: str, app_version: str, image_id: str, status: Calla
             elif last_seq is None or seq < last_seq:
                 count = 1
             last_seq, last_state = seq, rec["state"]
-        if count >= BEATS and last_state == "running":
+        if known and count >= BEATS and last_state == "running":
             return True, "%d rising heartbeats of the started image, the last one running" % count, count
         if clock() - t0 >= DEADLINE_S:
-            return False, ("no %d rising heartbeats of the started image ending in running within %g s (%d counted, last state %s%s)"
-                           % (BEATS, DEADLINE_S, count, last_state, ", %d unreadable reads" % source_errors if source_errors else "")), count
+            return False, ("no %d rising heartbeats of the started image ending in running within %g s (%d counted, last state %s%s%s)"
+                           % (BEATS, DEADLINE_S, count, last_state, ", %d unreadable reads" % source_errors if source_errors else "",
+                              ", %d unanswered container inspects" % status_errors if status_errors else "")), count
         sleep(POLL_S)

@@ -27,8 +27,9 @@ std::string reason(int err) {
 
 }  // namespace
 
-CanSource::~CanSource() {
+void CanSource::shut() {
     if (fd_ >= 0) close(fd_);
+    fd_ = -1;
 }
 
 bool CanSource::open(const std::string& ifname, std::string& why) {
@@ -48,6 +49,7 @@ bool CanSource::open(const std::string& ifname, std::string& why) {
         setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof on) != 0 ||
         bind(fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) != 0) {
         why = reason(errno);
+        shut();
         return false;
     }
     return true;

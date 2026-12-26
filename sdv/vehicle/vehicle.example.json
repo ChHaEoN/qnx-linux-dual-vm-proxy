@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "role": "orin",
+  "cpus": "3,5",
+  "bin": "/opt/example/deploy/bin",
+  "addresses": {"orin": "203.0.113.10", "pi4": "203.0.113.11", "pi4_guest": "203.0.113.12", "laptops": ["203.0.113.20"]},
+  "stack": {"venv": "/opt/example/sim-venv", "cache": "/opt/example/cache", "recording": "/opt/example/recordings/drive", "images": "loaded",
+            "app_signals": "overspeed-warning"},
+  "feed": {"kind": "python", "venv": "/opt/example/feeder-venv"},
+  "drive_state": {"recording": "/opt/example/recordings/drive.jsonl"},
+  "car_state": {"state_dir": "/opt/example/car-state", "simulate": "range,temp"},
+  "cockpit": {"serial_file": "/opt/example/pi5-serial", "state_dir": "/opt/example/cockpit-state"},
+  "connector": {"device_dir": "/opt/example/device"}
+}

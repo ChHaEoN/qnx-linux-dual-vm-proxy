@@ -148,10 +148,10 @@ scripts/aws/README.md	no answer within 60 s	remote-ladder.sh G5G_SMI_WAIT_S's de
 scripts/aws/README.md	gives the driver's tool 60 s there too	remote-ladder.sh G5G_SMI_WAIT_S's default, the same limit at the second read.
 sdv/claimrs/README.md	reply deadline (3000 ms by default	link.rs DEFAULT_REPLY_TIMEOUT_MS is the client's configured reply deadline.
 sdv/claimrs/README.md	in the next 200 ms as an error	link.rs TRAILING_WAIT_MS is end_session's configured window for trailing bytes.
-sdv/cloud/README.md	twin's 7 fit its 30 s	twinctl.py ONE_CAR_TIMEOUT_S is the breaker function's configured time-out for one car.
-sdv/cloud/README.md	makes 17, counted at 42 s	twinctl.py's function_timeout: 17 calls times BREAKER_CALL_S plus BREAKER_RESERVE_S, a computed design value.
-sdv/cloud/README.md	45 s (the owner's choice	twinctl.py FLEET_TIMEOUT_S is the configured time-out for two or three cars.
-sdv/cloud/README.md	(30 s for car A alone, 45 s for two or three	twinctl.py ONE_CAR_TIMEOUT_S and FLEET_TIMEOUT_S, the configured time-outs per set.
+sdv/cloud/README.md	One car's 11 fit 30 s, two cars' 18 fit 45 s, three cars' 25 fit 60 s	twinctl.py's TIMEOUTS_S and function_timeout: the configured time-outs per set, over a computed count of calls.
+sdv/cloud/README.md	(30 s for car A alone, 45 s for two cars, 60 s for	twinctl.py TIMEOUTS_S, the configured time-outs per set.
+sdv/cloud/README.md	5000 objects and 1 GiB of rows a call	car_data.py MAX_OBJECTS and MAX_BYTES, the bounds of one call.
+sdv/stack/README.md	`WITNESS_KEEP_BYTES` (32 MiB)	stack.py WITNESS_KEEP_BYTES is the configured size of one of the two log files.
 sdv/stack/README.md	at least 40 s apart	fleet.py MIN_MOVING_S is the design threshold for a car that moves.
 sdv/stack/README.md	one fleet start per 120 s	limits.py START_SPACING_S is the configured spacing between fleet starts.
 sdv/stack/README.md	at least 10 s inside its own bound	fleet.py PLAYER_MARGIN_S is the configured margin between a log's end and its player's bound.
@@ -198,6 +198,10 @@ sdv/cpp/scene/README.md	datagram every 50 ms	sdv_scene_send.cpp TICK_NS, the con
 sdv/cpp/scene/README.md	the 50 ms tick	sdv_scene_send.cpp TICK_NS, the configured sending period.
 sdv/cpp/scene/README.md	One datagram per 50 ms tick	sdv_scene_send.cpp TICK_NS, the configured sending period.
 sdv/cpp/scene/README.md	at most 500 ms old	scene_core.cpp POSE_MAX_AGE_NS, the configured age limit of a pose.
+sdv/cpp/scene/README.md	last two seconds, within 40 ms	scene_core.hpp CLOCK_OFF_NS, the configured tolerance.
+sdv/cpp/scene/README.md	last message must be at most 200 ms old	scene_core.hpp CLOCK_SILENT_NS, the configured age limit of a clock.
+sdv/cpp/scene/README.md	a clock that is 2 % off	CLOCK_OFF_NS over CLOCK_WINDOW_NS, computed from two design values.
+sdv/cpp/scene/README.md	only when it has made 40 ms	scene_core.hpp CLOCK_OFF_NS, the configured tolerance.
 sdv/mappack/README.md	the file is over 128 MiB	The converter's MAX_XML_BYTES, the configured size limit.
 sdv/ota/README.md	It probes again every 5 s	ota_lite.py PROBE_EVERY_S, the configured probe period.
 sdv/ota/README.md	(900 s of wait, two 30 s checks	install-reconcile.sh WAIT_MAX, the configured longest wait.
@@ -211,5 +215,127 @@ sdv/ota/README.md	`REQUEST_WAIT_S` (600 s)	The configured wait for an answer to 
 sdv/ota/README.md	The data disk is 6 GiB	The size the guest's data disk is made with.
 sdv/ota/README.md	not retried every 100 ms	systemd's default RestartSec, from its manual.
 sdv/score/README.md	100 ms it reads the eleven signals	sdv/cpp/clfeed/main.cpp TICK_NS, the configured sending period.
-sdv/timesync/README.md	Waits for a source (90 s, 60 s)	sdv-time-gate.sh, the configured number of tries times their spacing.
+sdv/timesync/README.md	Waits for a source (90 s, 300 s)	sdv-time-gate.sh, the configured number of tries times their spacing.
 sdv/timesync/README.md	its gate ends within 90 s	sdv-time-gate.sh, the configured number of tries times their spacing.
+sdv/timesync/README.md	looks every 60 s, steps nothing	sdv-time-gate.sh, the late look's configured spacing.
+sdv/timesync/README.md	the clock was within 0.5 s of the Orin's	sdv-time-gate.sh, the late look's configured limit, the same as time-check.sh's.
+sdv/timesync/README.md	the clock was within 0.5 s of it	sdv-time-gate.sh, the late look's configured limit, the same as time-check.sh's.
+sdv/timesync/README.md	the clock is 0.5 s or more away	sdv-time-gate.sh, the late look's configured limit, the same as time-check.sh's.
+
+# The Orin's Display egress and the cluster's street scene: configured limits and design sizes.
+sdv/cpp/display/README.md	1.5 s after its last sample a field	telemetry.py MAX_AGE_S and its port telemetry.hpp, the configured freshness limit of a field.
+sdv/cluster/scene/README.md	a 1920 x 1080 design box	cl_r2.h CL_R2_W and CL_R2_H, the settled design canvas.
+sdv/cluster/scene/README.md	no datagram for 500 ms	cl_qm.h CL_QM_FRESH_MS, the configured limit after which the scene data is stale.
+sdv/cluster/scene/README.md	at most 2048 x 2048 bytes	scene_geom.hpp's fixed bound of the distance field.
+sdv/cluster/scene/README.md	the count has moved for 1000 ms	cl_layer.h CL_LAYER_HOLD_MS, a configured limit.
+sdv/cluster/scene/README.md	covered after 500 ms without a change	cl_layer.h CL_LAYER_SILENT_MS, a configured limit.
+
+# The system requirements and the software architecture: limits, steps and sizes that the code sets.
+
+# A number that is no figure.
+tests/fixtures/aaos/conformance/index.md	an enum as `NAME(0x..)`	The form of a printed enum, its hexadecimal digits left out: the x is no unit.
+
+# The updater's own waits.
+sdv/ota/README.md	reconciles every 10 minutes	ota_lite.py UNREADABLE_EVERY_S, a configured wait.
+sdv/ota/README.md	64 MiB free (a design value)	ota_lite.py ROOM_BYTES, the room asked for before the running app is stopped.
+sdv/ota/README.md	every 10 minutes, within the hour's bound	ota_lite.py UNREADABLE_EVERY_S, a configured wait.
+sdv/ota/README.md	`run` tries every 10 minutes	ota_lite.py UNREADABLE_EVERY_S, a configured wait.
+sdv/cloud/README.md	A statement image holds under 32 KiB	The size bound a test holds the statement image to.
+sdv/ota/README.md	looks at the app every 10 s	ota_lite.py, the configured spacing of its look at the running app.
+
+# The driving state and the street scene on their way to the cluster: configured limits and periods.
+sdv/cpp/drivestate/README.md	After 300 ms without a heartbeat	drive_core.hpp HEARTBEAT_MAX_NS, the configured limit, three heartbeat periods.
+sdv/cpp/drivestate/README.md	or did until at most 300 ms	drive_core.hpp HEARTBEAT_MAX_NS, the configured limit.
+sdv/cpp/drivestate/README.md	both paths every 100 ms	sdv_drive_state.cpp TICK_NS, the configured sending period.
+sdv/scenenode/README.md	one QCQ1 datagram every 50 ms	sdv_scene_node.cpp TICK_NS, the configured sending period.
+sdv/vssauth/README.md	24 hours, --hours up to 168	sdv/vssauth/vss_auth.py DEFAULT_HOURS, the configured lifetime of a token.
+sdv/vssauth/README.md	Tokens live 24 hours unless `--hours`	sdv/vssauth/vss_auth.py DEFAULT_HOURS, the configured lifetime of a token.
+
+# The type-approval folder: limits of the regulations, design values, and names of tests.
+# The documentation package for the driving function: limits of the regulations and marks in its forms.
+
+# The R156 test evidence names its tests.
+sdv/ota/README.md	waits 10 minutes (a	ota_lite.py, the configured time for which a user's yes is valid.
+sdv/ota/README.md	for the answer every 2 s	The configured spacing of sdv-cockpit-push's look for an answer.
+sdv/ota/README.md	older than 5 s, from the future	ota_update.py VEHICLE_MAX_AGE_S, the configured age bound of the vehicle's file.
+sdv/ota/README.md	the vehicle 10 s to answer	ota_lite.py, the configured wait for the vehicle's word.
+sdv/ota/README.md	renews its `time` every 2 s	ota_update.py DRIVE_REQUEST_EVERY_S, the configured spacing.
+sdv/ota/README.md	over 15 s old	ota_update.py DRIVE_REQUEST_MAX_AGE_S, the configured age bound.
+sdv/ota/README.md	(#the-raspberry-pi-4s-linux-guest))	The anchor of a heading, not a time.
+
+# The options of the hazard app, the cluster and the update.
+sdv/cluster/README.md	request 2 flash for 3 s	cl_mode.h CL_MODE_ALERT_MS, a design value.
+sdv/ota/README.md	neutral or park) | 10 s	ota_lite.py STANDSTILL_S, a design value.
+sdv/ota/README.md	(disengaged) | 10 s	ota_lite.py STANDSTILL_S, a design value.
+sdv/ota/README.md	the 10 s belong to the update	ota_lite.py STANDSTILL_S, a design value.
+
+sdv/connector/README.md	the same opener as `report.json`: at most 2 KiB of ASCII JSON	cockpit.py OUTCOME_MAX_BYTES, the configured size limit.
+sdv/score/README.md	Every later open would then wait 500 ms	the wait that LoLa's own code sets for a guard file; no measured value.
+sdv/score/README.md	it stood unchanged for 1 s;	cl_score.cpp kGuardNs, the configured time a guard file must stand unchanged.
+sdv/score/README.md	while a guard file stands, 1.5 s at most	cl_score.cpp clear_way: kGuardNs and half of it again, the configured bound of the wait.
+sdv/score/README.md	stopped between the two for over 1 s loses a guard	cl_score.cpp kGuardNs, the configured time a guard file must stand unchanged.
+sdv/score/README.md	no such lease, so 1 s without a change	cl_score.cpp kGuardNs, the configured time a guard file must stand unchanged.
+sdv/score/README.md	stopped inside its open for over 1 s then	cl_score.cpp kGuardNs, the configured time a guard file must stand unchanged.
+sdv/score/README.md	whether four pages (16 KiB) are free	four pages of the usual page size; the check asks for the pages themselves.
+sdv/cloud/README.md	step 5: 1 Hz, and every allowlisted path	sdv/connector/limits.py DEFAULT_RATE_HZ, the configured default.
+sdv/cloud/README.md	version after 48 hours; the new one	The time AWS documents for a deleted shadow's version; no measured value.
+sdv/connector/README.md	60 times in any 300 s at 16 KiB each, shadow publishes at most 10 times in any 300 s at 4 KB each	limits.py LIMITER_WINDOW_S, TELEMETRY_MAX_BYTES and SHADOW_MAX_BYTES, the configured caps.
+sdv/connector/README.md	a publish exactly 300 s old still counts	limits.py LIMITER_WINDOW_S, the configured window.
+sdv/connector/README.md	The worst case in 300 s is 60 telemetry publishes	limits.py LIMITER_WINDOW_S and TELEMETRY_MAX_PER_WINDOW set the per-process telemetry cap.
+sdv/connector/README.md	no shadow publish for 300 s, and no get	limits.py LIMITER_WINDOW_S, the configured window.
+sdv/connector/README.md	a start within 120 s of the	limits.py START_SPACING_S is the startstamp.py refusal interval.
+sdv/connector/README.md	Three starts can fall into one closed 300 s	limits.py LIMITER_WINDOW_S, the configured window.
+sdv/connector/README.md	the refusal of a start within 120 s of it. The second file.	limits.py START_SPACING_S is the startstamp.py refusal interval.
+sdv/connector/README.md	and one comes back every 300 s (`limits.GET_PLACE_S`)	limits.py GET_PLACE_S spaces the places for gets that come back.
+sdv/connector/README.md	waits up to 600 s for its next answer	Two places of limits.py GET_PLACE_S, the wait of a pair of gets with no place left.
+
+# The time budgets of the cluster's paths: limits and their sums.
+sdv/cpp/drivestate/README.md	value older than 300 ms absent	feed.py and feed.hpp DRIVE_AGE_MAX_MS, a configured limit.
+sdv/cpp/hold/README.md	1 s old, in every line of the car and every reading, for 10 s	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	begins the 10 s again	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	not renewed for 15 s, after two hours	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	release switch held, both, for 3 s	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	two of them more than 0.5 s apart	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	a press under 3 s, two short presses	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	controls are not read for 3 s	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	for 200 ms and three lines	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	No new hold begins within 60 s of	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	by H1 for 10 s that begin when	hold_core.hpp's design values; tests/test_sdv_hold.py holds them.
+sdv/cpp/hold/README.md	for at most 1.5 s (`WORD_MAX_AGE_S`)	ota_update.py WORD_MAX_AGE_S and HOLD_KEPT_S, design values.
+sdv/cpp/hold/README.md	for that long and 0.5 s more after the last line of `sdv-hold` (`HOLD_KEPT_S`, 2 s). The 0.5 s cover	ota_update.py WORD_MAX_AGE_S and HOLD_KEPT_S, design values.
+sdv/cpp/hold/README.md	0.1 s, or 0.3 s beside a databroker	TICK_NS and four calls of CALL_TIMEOUT_S in sdv_hold.cpp, design values.
+sdv/cpp/hold/README.md	the word goes 2 s earlier: 1 s after both controls	ota_update.py WORD_MAX_AGE_S and HOLD_KEPT_S, design values.
+sdv/cpp/hold/README.md	pressed, and 2 s before a request runs out	ota_update.py WORD_MAX_AGE_S and HOLD_KEPT_S, design values.
+sdv/cpp/hold/README.md	own word back after 1 s without an answer	sdv_hold.cpp SILENCE_NS, a design value.
+sdv/cpp/hold/README.md	last answer, once, and within 2 s of it	hold_link.hpp NUMBER_LIFE_NS, a design value.
+sdv/cpp/hold/README.md	starts nothing after those 2 s; a younger one can start a hold, which ends 15 s later	NUMBER_LIFE_NS and REQUEST_MAX_AGE_NS, design values.
+sdv/cpp/hold/README.md	ends as after any 15 s without an ask	hold_core.hpp REQUEST_MAX_AGE_NS, a design value.
+sdv/ota/README.md	`drive_inhibited` count for 1.5 s only	ota_update.py WORD_MAX_AGE_S, a design value.
+sdv/ota/README.md	at least every 5 s; `parke	ota_update.py VEHICLE_MAX_AGE_S, a configured limit.
+sdv/cpp/hold/README.md	the speed reads 0 in every snapshot for 2 s (a design value)	hold10.py PARK_AFTER_S, a design value.
+sdv/connector/README.md	made again every 10 s (`limits.SPOOL_RETRY_S`)	limits.py SPOOL_RETRY_S, a design value.
+sdv/cpp/keeper/README.md	or has not answered for 1 s.	sdv_stack_keeper.cpp STANDS_NS, a design value.
+sdv/cpp/keeper/README.md	doubles from 1 s to 16 s.	sdv_stack_keeper.cpp's first wait and WAIT_MAX_NS, design values.
+sdv/cpp/keeper/README.md	A databroker that only stood still goes on by itself; after 30 s it	sdv_stack_keeper.cpp REPLACE_NS, a design value.
+sdv/cpp/keeper/README.md	It does no work for 1 s and the interface	sdv_stack_keeper.cpp STANDS_NS, a design value.
+sdv/cpp/keeper/README.md	stays open, every 200 ms.	link.cpp PING_NS, a design value.
+sdv/ota/README.md	until it is known to be over 3 s old (a design value), longer than the 1 s that	ota_kuksa.py MARK_MAX_AGE_S and MAX_AGE_S, design values.
+sdv/ota/README.md	it is tried again 10 minutes later	ota_lite.py UNREADABLE_EVERY_S, a configured wait.
+sdv/ota/README.md	is started again 10 minutes later	ota_lite.py UNREADABLE_EVERY_S, a configured wait.
+sdv/ota/README.md	age, 15 seconds after the last renewal	ota_update.py DRIVE_REQUEST_MAX_AGE_S, a design value.
+sdv/cpp/hold/README.md	1 s old: both grow old when the car's source stops	ota_kuksa.py MAX_AGE_S, a design value.
+sdv/cpp/faultlog/README.md	of 128 KiB at most each	record.hpp FILE_MAX, a configured size.
+sdv/cpp/keeper/README.md	1, 2, 4 and at most 256 s	tokens.hpp RENEW_WAIT_MAX_NS, a design value.
+sdv/cpp/keeper/README.md	1, 2, 4 and at most 1024 s	sdv_stack_keeper.cpp HANDOVER_WAIT_MAX_NS, a design value.
+sdv/ota/PLATFORM.md	at most 1.5 s old	ota_update.py WORD_MAX_AGE_S, a design value.
+sdv/apps/hard-brake-hazard/README.md	heartbeat has not come for 4 s	mock.py SILENT_S, a design value.
+sdv/apps/hard-brake-hazard/README.md	within those 4 s after a crash	mock.py SILENT_S, a design value.
+sdv/apps/hard-brake-hazard/README.md	next one there within 4 s of it	mock.py SILENT_S, a design value.
+sdv/cluster/QM-FEED.md	this feed's tick of 50 ms	CL_QM_SEND_MS, a design value of cl_qm.h.
+sdv/cluster/QM-FEED.md	taken once 250 ms passed	CL_TAKEOVER_MS, a design value of cl_step.h.
+sdv/cluster/QM-FEED.md	when it has lasted 50 ms	CL_PROVE_MS, a design value of cl_step.h.
+sdv/cluster/QM-FEED.md	objects and path at most 1000 ms	CL_QM_LIST_MS, a design value of cl_qm.h.
+sdv/cluster/QM-FEED.md	dropped, unless 1000 ms passed	CL_QM_RESTART_MS, a design value of cl_qm.h.
+sdv/cluster/QM-FEED.md	is taken once 1000 ms passed	CL_QM_RESTART_MS, a design value of cl_qm.h.
+sdv/cpp/cockpitpush/README.md	again every 10 minutes while the question is open	STRANGE_AGAIN_NS, a design value of the push.
+sdv/cpp/cockpitpush/README.md	of another form or over 30 s old	LINK_MAX_AGE_NS, a design value of the push.

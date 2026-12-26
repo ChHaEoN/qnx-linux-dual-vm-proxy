@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""results_guard.py -- keep measured and functional results out of the public tree.
+"""results_guard.py -- keep measured and functional results out of the tree.
 
     usage: python scripts/ci/results_guard.py [--repo .] [--rev HEAD] [--base REV]
                                               [--commits SPEC] [--audit]
 
     --base REV     flag every figure the tree at --rev adds, against REV, in the
-                   guarded text (a harness's "WHAT IS KNOWN." section, docs/,
-                   and every README below the root)
+                   guarded text (a harness's "WHAT IS KNOWN." section, and
+                   every Markdown file but the root README)
     --commits SPEC flag every figure in the messages of `git rev-list SPEC`,
                    e.g. "BASE..HEAD" or "SHA --not --remotes=origin"
     --audit        list every figure in the guarded text, new or not
@@ -17,11 +17,10 @@ path and line.
 WHY. Clause 4.6(i) of the QNX Development License Agreement (Non-Commercial/
 Academic Licence Class, v7) bars making the results of any performance or
 functional evaluation of the software available to any third party without
-BlackBerry's prior written approval. On 2026-09-27 the owner decided that
-measurement results stay local, and on 2026-09-28 the public tree was scrubbed.
-The scrub found that results had reached main by routes nobody was checking:
-the "what is known" sections of pre-registration headers, the docs, and commit
-messages. claims_gate.py covers README.md; this covers the rest.
+BlackBerry's prior written approval. So no
+measured result is committed. A result can reach the tree by more ways than a
+record: the "what is known" sections of pre-registration headers, the docs, and
+commit messages. claims_gate.py covers README.md; this covers the rest.
 
 WHAT IT CHECKS, all hard:
   1. PATHS    -- a file in the tree where the tooling writes evaluation output:
@@ -29,9 +28,9 @@ WHAT IT CHECKS, all hard:
                  .gitignore keeps them out; `git add -f` would not. Whole tree,
                  every run.
   2. KNOWN    -- (with --base) a figure a harness's "WHAT IS KNOWN." section
-                 gains. That section cites held records by name, never quotes them.
-  3. DOCS     -- (with --base) a figure docs/**/*.md or a README below the root
-                 gains.
+                 gains. That section cites records by name, never quotes them.
+  3. DOCS     -- (with --base) a figure any tracked *.md gains, the root README
+                 excepted (claims_gate.py has it).
   4. COMMITS  -- (with --commits) a figure in a commit message.
 
 WHY A RATCHET FOR 2 AND 3. The scrubbed tree still carries figures that are not
@@ -43,8 +42,11 @@ A figure that is genuinely a design value goes into figure-allowlist.txt with
 its reason; everything else is rewritten to name the record instead. --audit
 prints the whole baseline for review at any time.
 
-A FIGURE is a number with a unit (us, ms, s, %, x, MHz, W, GB, ...) that is not
-glued to a word: "2 ms spacing" is one, "t2ms" and "0x5A" are not.
+A FIGURE is a number with a unit (us, ms, s, minutes, %, x, MHz, W, GB, fps, ...)
+that is not glued to a word: "2 ms spacing" is one, "t2ms" and "0x5A" are not. The
+pattern is claims_lib.FIGURE, read with *, _ and backticks as spaces. A hyphen or a
+table cell's edge may stand between the two. A number at the end of a line with its
+unit on the next is one.
 
 WHAT IT DOES NOT DO. It cannot tell a result from a design value by itself: the
 allowlist and the reviewer carry that judgement. A result written without a unit
@@ -60,10 +62,15 @@ import shlex
 import subprocess
 import sys
 
-FIGURE = re.compile(
-    r"(?<![\w.])(\d+(?:\.\d+)?)\s*(ms|us|µs|ns|s|%|x|×|MB|GB|KB|MiB|GiB|MHz|GHz|mW|W)(?!\w)",
-    re.I,
-)
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # loaded by path, as some tests do
+import claims_lib  # noqa: E402
+
+FIGURE = claims_lib.FIGURE  # one definition for README, the docs and the commit messages
+# A figure split by a line wrap: a number ends one line, its unit starts the next.
+ENDS_IN_NUMBER = re.compile(claims_lib.NUMBER + r"\s*$")
+STARTS_WITH_UNIT = re.compile(r"\s*(?:#+|>)?\s*(?=" + claims_lib.UNIT + ")", re.I)
 
 # Where the tooling writes evaluation output. A tracked file here is a result.
 FORBIDDEN = [
@@ -75,12 +82,15 @@ FORBIDDEN = [
 
 KNOWN_START = re.compile(r"^\s*#\s*WHAT IS KNOWN\b")
 # A section ends at a blank comment line, at a line that is not a comment, or at
-# the next capitalised heading ("THE RUN.", "FEASIBILITY,", "CHANGED AFTER ...").
-KNOWN_END = re.compile(r"^\s*#\s*$|^\s*#\s*[A-Z]{3,}[A-Z0-9 ()'/-]*[.:,](\s|$)")
+# one of the headings these headers use. The list is closed: a prose line that wraps
+# at an acronym ("QEMU, on core 0, ...") is still in the section, and a heading that
+# is not listed only guards more text.
+KNOWN_END = re.compile(
+    r"^\s*#\s*$|^\s*#\s*(?:THE (?:RUN|DESIGN|MANIPULATION|INSTRUMENTS?|INTERVENTION|IMAGES|MAP)"
+    r"|FEASIBILITY|CHANGED AFTER|DESIGN VALUES|PREDICTIONS?|WHERE THE PREDICTION COMES FROM)"
+    r"\b[A-Z0-9 ()'/-]*[.:,](\s|$)")
 HARNESS_GLOBS = ("*.sh", "*.py")
-DOC_GLOBS = ("docs/*.md", "docs/**/*.md", "*/README.md", "*/**/README.md")
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOWLIST = os.path.join(HERE, "figure-allowlist.txt")
 
 
@@ -112,9 +122,14 @@ def read_blobs(repo, rev, paths):
     return texts
 
 
+def squeezed(text):
+    """`text` without markup and with single spaces, so "**412** us" and "412 us" are one figure."""
+    return " ".join(claims_lib.unmarked(text).split())
+
+
 def figures(line):
-    """[(start, end, text)] of every figure on a line."""
-    return [(m.start(), m.end(), m.group(0)) for m in FIGURE.finditer(line)]
+    """[(start, end, text)] of every figure on a line; the text is without its markup."""
+    return [(m.start(), m.end(), squeezed(m.group(0))) for m in FIGURE.finditer(claims_lib.unmarked(line))]
 
 
 def known_sections(text):
@@ -168,7 +183,7 @@ def cleared(path, line, span, allow):
 
 
 def is_doc(path):
-    return path != "README.md" and any(fnmatch.fnmatch(path, g) for g in DOC_GLOBS)
+    return path != "README.md" and path.lower().endswith(".md")
 
 
 def is_harness(path):
@@ -184,8 +199,30 @@ def guarded_lines(path, text):
     return []
 
 
-def occurrences(path, text):
-    return [(n, line, s, e, fig) for n, line in guarded_lines(path, text) for s, e, fig in figures(line)]
+def numbered_figures(lines):
+    """[(lineno, line, start, end, text)] of every figure on [(lineno, line)].
+
+    For a figure split by a line wrap, `line` is the two lines joined, so an
+    allowlist literal can cover it, and the text has one space, as unwrapped.
+    """
+    out = []
+    for i, (n, line) in enumerate(lines):
+        out += [(n, line, s, e, fig) for s, e, fig in figures(line)]
+        if i + 1 == len(lines) or lines[i + 1][0] != n + 1:
+            continue
+        number = ENDS_IN_NUMBER.search(claims_lib.unmarked(line))
+        unit = STARTS_WITH_UNIT.match(claims_lib.unmarked(lines[i + 1][1]))
+        if number and unit:
+            joined = line.rstrip() + " " + lines[i + 1][1][unit.end():]
+            end = len(line.rstrip()) + 1 + len(unit.group(1))
+            out.append((n, joined, number.start(), end, squeezed(joined[number.start():end])))
+    return out
+
+
+def uncleared(path, text, allow):
+    """The figures of `path`'s guarded text that the allowlist does not clear."""
+    return [o for o in numbered_figures(guarded_lines(path, text))
+            if not cleared(path, o[1], (o[2], o[3]), allow)]
 
 
 def check_paths(paths):
@@ -203,13 +240,14 @@ def check_figures(repo, rev, base, paths, allow, audit):
         if p not in head:
             continue
         kind = "DOCS" if is_doc(p) else "KNOWN"
-        before = collections.Counter(fig for *_x, fig in occurrences(p, old.get(p, "")))
-        for n, line, s, e, fig in occurrences(p, head[p]):
+        # Allowlisted figures are out on both sides, so one cannot lend its place
+        # in the baseline to a new figure with the same text.
+        before = collections.Counter(fig for *_x, fig in uncleared(p, old.get(p, ""), allow))
+        for n, line, _s, _e, fig in uncleared(p, head[p], allow):
             if before[fig] > 0:
                 before[fig] -= 1
                 continue
-            if not cleared(p, line, (s, e), allow):
-                found.append("%s  %s:%d  %r in: %s" % (kind, p, n, fig, line.strip()[:140]))
+            found.append("%s  %s:%d  %r in: %s" % (kind, p, n, fig, line.strip()[:140]))
     return found
 
 
@@ -219,9 +257,8 @@ def check_commits(repo, spec):
     found = []
     for sha in shas:
         msg = git(repo, "log", "-1", "--format=%B", sha).decode("utf-8", "replace")
-        for n, line in enumerate(msg.splitlines(), 1):
-            for _s, _e, fig in figures(line):
-                found.append("COMMIT  %s:%d  %r in: %s" % (sha[:8], n, fig, line.strip()[:140]))
+        for n, line, _s, _e, fig in numbered_figures(list(enumerate(msg.splitlines(), 1))):
+            found.append("COMMIT  %s:%d  %r in: %s" % (sha[:8], n, fig, line.strip()[:140]))
     return found
 
 

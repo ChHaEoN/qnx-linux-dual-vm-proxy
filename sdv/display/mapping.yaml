@@ -1,16 +1,18 @@
 # mapping.yaml: where each field of telemetry v2 comes from on the vehicle.
 #
-# Nothing writes from this file: it is the table the Orin's read-only egress (C++, not written yet) is to
-# implement, and the record of what is confirmed. Sources are the kuksa databroker's VSS paths, which the ROS->VSS
+# Nothing reads this file at run time: it is the table the Orin's read-only egress (sdv/cpp/display, record.cpp)
+# implements, and the record of what is confirmed. Sources are the kuksa databroker's VSS paths, which the ROS->VSS
 # feeder (sdv/rosvss/mapping.py, planning-sim) or the CAN path (carla-autoware) writes; the egress reads them and never
-# writes. A field whose status is not "confirmed" is left out of the record (the pages show "—"), never filled
+# writes. A field whose status is "no-source" is left out of the record (the pages show "—"), never filled
 # with zero, a guess or another board's value.
 #
 # status:  confirmed    the path is written in the stack today, with the unit given
+#          on-change    as confirmed, but its writer writes it when it changes and at no other time
+#          option       read only when the egress is started with the option that "convert" names
 #          by-design    not in the stack today: the egress's own value, by its design
 #          no-source    nothing in the stack writes it; the field stays out until a source is named
-# sampled: what the egress is to put in sampled_at: the databroker's timestamp of the datapoint, never
-#          the egress's read time
+# sampled: what the egress puts in sampled_at: the databroker's timestamp of the datapoint, never
+#          the egress's read time; the rows that say otherwise say why
 # Plain two-level YAML on purpose: tests/test_sdv_display_pages.py reads it without a YAML library.
 
 speed_kmh:
@@ -46,12 +48,12 @@ steering_target_deg:
   never: shown in the measured angle's place
 
 mode:
-  status: no-source
-  vss: none (Autoware's /vehicle/status/control_mode is not fed to VSS)
-  unit: manual | autonomous
-  convert: needs a feeder row first
-  sampled: datapoint timestamp
-  never: autonomous inferred from a ControlCommand being present
+  status: option
+  vss: Vehicle.DualVm.DriveState.Engagement and .TakeoverLevel (sdv-drive-state writes both ten times a second)
+  unit: manual | autonomous | takeover
+  convert: --drive-state; the rules M1 to M4 of README.md (The driving mode)
+  sampled: the later of the two datapoint timestamps
+  never: autonomous inferred from a ControlCommand being present; a takeover shown as autonomous or as nothing
 
 estop:
   status: no-source
@@ -60,6 +62,14 @@ estop:
   convert: needs a named e-stop source first; until then the pages say unknown, not safe
   sampled: datapoint timestamp
   never: released inferred from speed or from the absence of a fault
+
+hazard:
+  status: on-change
+  vss: Vehicle.Body.Lights.Hazard.IsSignaling
+  unit: "on | off"
+  convert: true -> on, false -> off, no value -> left out
+  sampled: "the read time, and this is the hazard lights' own freshness rule: the path is written again every second (sdv/stack/mock/mock.py), and that age is not judged here; it is current for as long as the databroker answers, also when its writer has ended, and ages like any field once the reads fail"
+  never: off for a value that is missing
 
 battery_pct:
   status: no-source
@@ -73,7 +83,7 @@ orin_c:
   status: no-source
   vss: none (would be read on the Orin itself, not from VSS)
   unit: degrees Celsius
-  convert: the Orin's own thermal zone, only on the owner's word (a system figure)
+  convert: the Orin's own thermal zone (a system figure)
   sampled: read time on the Orin
   never: a Pi's temperature shown as the Orin's
 
@@ -86,17 +96,25 @@ heartbeat.orin:
   never: refreshed by the laptop
 
 heartbeat.pi5:
-  status: no-source
-  vss: none (the AAOS bridge's sink on the Orin sends to the Pi 5; no reply path is named yet)
+  status: option
+  vss: none (the cockpit agent's report.json on the Orin, sdv/aaos/cockpit_agent.py)
   unit: Unix seconds
-  convert: needs a named Pi 5 liveness source
-  sampled: that source's time
-  never: the Pi 5 joining any Wi-Fi
+  convert: --cockpit-report; cockpit_link "up" in a report no older than three of the agent's polls
+  sampled: the read that found the report so
+  never: alive from a report that is old, missing, unreadable or says "down"; the Pi 5 joining any Wi-Fi
 
 heartbeat.pi4:
-  status: no-source
-  vss: none (the QNX cluster link is one way, Orin to Pi 4)
+  status: option
+  vss: none (QCH1, the datagram of cl-sign on the Pi 4's QNX host, sdv/cluster/cl_sign.h, or the host's answer to an echo request)
   unit: Unix seconds
-  convert: needs a return path from the QNX side
-  sampled: that source's time
+  convert: --pi4, any QCH1 from the named address; or --pi4-echo, the answer to the last request, one a second, and 0 when three in a row had none
+  sampled: the read after it came in
   never: assumed alive because frames are sent to it
+
+heartbeat.cluster:
+  status: option
+  vss: none (as heartbeat.pi4)
+  unit: Unix seconds
+  convert: --pi4; a QCH1 that says the cluster has posted a picture since the one before; 0 for one that says it has not
+  sampled: the read after it came in; left out with --pi4-echo, which cannot tell
+  never: assumed shown because the board answers; said to be gone while the board itself is not heard

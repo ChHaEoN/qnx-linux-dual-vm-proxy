@@ -101,7 +101,9 @@ the venv; a number past a double's range is not finite); a ControlCommand layer
 that adds anything but its own entries under Vehicle.<branch>.ControlCommand, changes another node,
 carries a dbc2vss block, does not reach the catalogue as written, or whose databroker catalogue differs
 from the CAN mapping by more than its branch; a kind 2 slot that is missing or not a sensor of the wire's
-datatype; a forbidden kind 2 digest.
+datatype; a forbidden kind 2 digest. Also an input file (or this file) that changed during the run, since the
+manifest names the bytes that were read; and a missing --out beside a .<name>.old-<pid> directory, which a run killed
+in the middle of its swap leaves (it holds the previous outputs).
 
 DOES NOT DEMONSTRATE. That the databroker or the CAN provider load these files, that any value
 reaches the QNX guest, or that any limit is right. The digest binds two builds to one catalogue;
@@ -193,8 +195,8 @@ SKEW_ROW_RUN_TYPES = ("planning-sim",)
 # specification (2.4) words it.
 ENVELOPE_META_KEYS = ("budget", "margin_target", "stand_in", "wheelbase_mm")
 
-# Vehicle.Speed is a magnitude in km/h and never negative: the owner's decision, written into
-# overlay.vspec. It is not a kind 4 slot, so the digest does not cover it; the generator does.
+# Vehicle.Speed is a magnitude in km/h and never negative, as overlay.vspec
+# says. It is not a kind 4 slot, so the digest does not cover it; the generator does.
 SPEED_UNIT = "km/h"
 BASELINE_NAME = "uid-baseline.txt"
 BASELINE_HEADER = (
@@ -1498,19 +1500,48 @@ def write_outputs(out, files):
             raise Refusal("%s holds files generate.py did not write (%s); refusing to replace it" % (out, ", ".join(extra)))
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".%s.staging-" % out.name, dir=str(out.parent)))
+    old = out.parent / (".%s.old-%d" % (out.name, os.getpid()))
+    moved = False
     try:
         for name, data in files.items():
             (staging / name).write_bytes(data)
-        if out.exists():
-            old = out.parent / (".%s.old-%d" % (out.name, os.getpid()))
-            os.rename(out, old)
+        try:
+            if out.exists():
+                os.rename(out, old)
+                moved = True
             os.rename(staging, out)
-            shutil.rmtree(old)
-        else:
-            os.rename(staging, out)
+        except BaseException as e:
+            if moved and not out.exists():
+                try:
+                    os.rename(old, out)
+                except OSError as e2:
+                    raise Refusal("cannot swap the new outputs into %s (%s) nor put the old ones back (%s): they are in %s"
+                                  % (out, e, e2, old)) from e
+            if isinstance(e, OSError):
+                raise Refusal("cannot swap the new outputs into %s: %s" % (out, e)) from e
+            raise
     finally:
         if staging.exists():
             shutil.rmtree(staging)
+    if moved:
+        try:
+            shutil.rmtree(old)
+        except OSError as e:        # the new outputs are in place: a leftover is no failure
+            print("generate.py: note: the previous outputs' directory %s was not removed: %s" % (old, e), file=sys.stderr)
+
+
+def refuse_interrupted_swap(out):
+    """--out missing beside a directory write_outputs moved it to: a run was killed between its two renames."""
+    if not out.exists():
+        left = sorted(str(p) for p in out.parent.glob(".%s.old-*" % out.name))
+        if left:
+            raise Refusal("%s is missing but %s holds the outputs of a run that was interrupted: rename it back (or remove it) first"
+                          % (out, ", ".join(left)))
+
+
+def input_hashes(inputs):
+    """The sha256 of every input file and of this file, as the manifest's inputs lists them."""
+    return {label: sha256_file(path) for label, path in sorted([*inputs.items(), ("generate.py", Path(__file__).resolve())])}
 
 
 # ================================================================ main
@@ -1552,6 +1583,8 @@ def generate(a):
     for label, path in inputs.items():
         if not path.is_file():
             raise Refusal("%s not found at %s" % (label, path))
+    refuse_interrupted_swap(a.out)
+    hashes = input_hashes(inputs)           # before the first read; compared again just before anything is written
 
     # 1. The archive: sha256 and commit before anything else reads it.
     archive = a.archive or (a.cache / ARCHIVE_NAME)
@@ -1799,8 +1832,7 @@ def generate(a):
         "vehicle_layers": {rt: {k: run_layers[rt][k] for k in LAYER_KEYS} for rt in VEHICLE_RUN_TYPES},
         "databroker_catalogues": {rt: DATABROKER_CATALOGUES[rt] for rt in VEHICLE_RUN_TYPES},
         "venv": venv_pins,
-        "inputs": dict(sorted([(label, sha256_file(path)) for label, path in inputs.items()]
-                              + [("generate.py", sha256_file(Path(__file__).resolve()))])),
+        "inputs": hashes,
         "project_branch": branch_path(branch),
         "commands": ["vspec " + " ".join(c).replace(rel, "<v6.0>/")
                      for c in [cmd_ids, cmd_json, cmd_stock, cmd_ctl_ids, cmd_ctl_json] + cmd_others],
@@ -1809,7 +1841,7 @@ def generate(a):
                   "catalog_digest": "0x%08X" % digest, "kind4_units_in_stock_units_yaml": list(KIND4_UNITS)},
         # The kind 2 contract (Phase 8 specification 2.2), in exactly this shape; its two files are in outputs.
         "ctl_contract": {"format": CTL_FORMAT, "digest": "0x%08X" % ctl_dig, "files": list(CTL_FILES),
-                         "profiles_ctl_sha256": sha256_file(a.profiles_ctl)},
+                         "profiles_ctl_sha256": hashes[CTL_PROFILES_FILE]},
         "checks": ["archive sha256 and embedded commit", "units.yaml and quantities.yaml sha256", "no .fidl input",
                    "venv equals requirements.lock", "vss-tools --strict without warnings",
                    "every staticUID matches ^0x[0-9A-F]{8}$", "standard nodes' UIDs equal the overlay-free build except Vehicle.Speed",
@@ -1831,6 +1863,10 @@ def generate(a):
         "outputs": {name: {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)} for name, data in sorted(files.items())},
     }
     files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    now = input_hashes(inputs)
+    changed_inputs = [label for label in hashes if now[label] != hashes[label]]
+    if changed_inputs:
+        raise Refusal("changed while the run read them: %s; run again" % ", ".join(changed_inputs))
     write_outputs(a.out, files)
     if baseline_lines:          # only reached under --accept-uid-change; a refusal above wrote nothing at all
         write_baseline(a.uid_baseline, render_baseline(digest, scope))

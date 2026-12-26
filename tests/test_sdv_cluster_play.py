@@ -583,7 +583,7 @@ FEED_ADDR = "127.0.0.2"  # the guest's feed socket, which feed.py play sends to 
 LINK_ADDR = "127.0.0.1"  # the host's --bind and --peer and the guest's --to on the udp form; feed.py's --bind
 REGION_BYTES = 4096      # the region the test makes: CL_GUEST_REGION_PAGES (one) of the factory's 4096-byte pages
 SMALL = (320, 120)
-HOP_SOURCES = ("cl_guest.c", "cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c")
+HOP_SOURCES = ("cl_guest.c", "cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c", "cl_layer.c")
 
 # The lines a pass-strings file copies, N for each number: the guest's and the host's, as cl_guest.c and cl_app.c
 # print them (the text test builds the counts lines from their format strings and name arrays).

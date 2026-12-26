@@ -1,0 +1,19 @@
+{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "keep the newest 10 test statements; a release statement never expires",
+      "selection": {
+        "tagStatus": "tagged",
+        "tagPrefixList": [
+          "test-"
+        ],
+        "countType": "imageCountMoreThan",
+        "countNumber": "@@LIFECYCLE_KEEP@@"
+      },
+      "action": {
+        "type": "expire"
+      }
+    }
+  ]
+}

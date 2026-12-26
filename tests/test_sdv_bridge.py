@@ -20,7 +20,7 @@ the monitor; sdv/bridge/reasonsets.py holds Phase 2 step 3's event-to-reason com
   takes for an invalid reply; the two pause sequences, read off both the
   bridge's reply log and the monitor's console, and the frame queued when the tick pauses, which is dropped
   rather than sent inside the pause (white-box in each order the claim thread's next pass can come: a paused
-  tick, the outstanding frame's reply, a stop's drain; and the review's S11 schedule: monitor stopped, bridge in
+  tick, the outstanding frame's reply, a stop's drain; and one more schedule: monitor stopped, bridge in
   its backoff, tick paused, monitor restarted) (P8); the scenario lock at every transition, through an observer
   the claim thread calls at the moment of each connect and close, and the updater's check as its double (P16); the
   demo-ODD window with honest cruise frames rejected 23 inside it only (P17); and a stalled stream, with the
@@ -42,7 +42,7 @@ the monitor; sdv/bridge/reasonsets.py holds Phase 2 step 3's event-to-reason com
   file (/dev/null, a FIFO) refused; with SDV_SCENARIO_LOCK_MUST_EXIST=1 (the image's setting) only the designated
   path, existing, a regular file and a mount point -- here a tmp path and a mountinfo file standing in for
   /run/lock and /proc/self/mountinfo -- so a missing file (never created), --lock or SDV_SCENARIO_LOCK naming
-  /dev/null or another file (the previous round's private lock, also through the command line), and a file that
+  /dev/null or another file (a private lock, also through the command line), and a file that
   is not a mount point are each refused at start, with a hint chosen by errno.
 - The import graph (P11) and the event-to-reason sets (P13).
 
@@ -57,6 +57,8 @@ tests/test_sdv_bridge_sources.py).
 
 Needs the generated contract (sdv-out/gen); the native tests also need gcc on Linux (WSL Ubuntu-24.04 or CI's
 tooling job).
+
+"kind4-spec" and "spec 14.2" name the wire specification, "Phase 2" and "WP6" a phase and a package, of the project's design notes.
 """
 import ast
 import copy
@@ -584,7 +586,7 @@ def test_p6_injection_against_the_native_vss_monitor(live):
         assert got == [(1, reason)] * frames, (mode, got)
         last_injected = max(r["seq"] for r in replies(b) if r["inject"] == mode)
         assert last_injected > before
-        # keep sending (reason 21 included: owner, 2026-10-01): the next honest frames are judged and accepted
+        # keep sending (reason 21 included): the next honest frames are judged and accepted
         wait_until(lambda s=last_injected: len(accepted_after(b, s)) >= 2, what="ACCEPTs after %s" % mode)
     s = ended(b)
     n = s["counters"]
@@ -704,7 +706,7 @@ DEAD_END = ("recv failed", "peer closed", "peer-closed", "send failed", "short s
 
 def test_p7_a_frame_in_flight_when_the_monitor_dies_is_lost_on_reconnect(live):
     """The frame outstanding when the monitor is killed is the first frame lost, by the connection's death and never by the reply
-    timeout, and the bridge reconnects to the monitor that comes back. K4 (NIT package 8): a killed monitor's listening socket can
+    timeout, and the bridge reconnects to the monitor that comes back. A killed monitor's listening socket can
     outlive its connection for a moment, as the process is torn down after the reset, so the bridge's at-once reconnect can complete
     into it, send the next frame and be reset with it. So what the bridge controls is held, not one loss and one reconnect: every loss
     and every close but the stop's is a dead end's, no frame is lost but at such a close (no more losses than closes, each for a
@@ -874,7 +876,7 @@ class SendFailsOnce:
 
 @pytest.mark.parametrize("how, why", [("epipe", "send failed: EPIPE"), ("short", "short send of 32 bytes")], ids=["epipe", "short-send"])
 def test_p7_a_send_that_fails_closes_the_connection_and_its_frame_is_lost_not_dropped(lock, how, why):
-    """DK2 (NIT package 8), white-box: a send that fails (EPIPE, or a short count) closes the connection by that reason with nothing
+    """White-box: a send that fails (EPIPE, or a short count) closes the connection by that reason with nothing
     outstanding, and its frame is lost for the same reason, never dropped; the next frame goes to a new connection, where it is
     answered, and the run holds spec 14.2's identity."""
     fake = FakeMonitor(accept_all)
@@ -1232,7 +1234,7 @@ def test_p8_a_reply_that_comes_before_the_first_paused_tick_releases_nothing(loc
 
 
 def test_p8_a_frame_queued_in_the_backoff_when_the_tick_pauses_is_not_sent_once_the_monitor_returns(live):
-    """The review's S11 schedule against the native monitor: the monitor stopped, the bridge in its backoff with a
+    """Against the native monitor: the monitor stopped, the bridge in its backoff with a
     frame queued, the tick paused, the monitor restarted 2.5 s later. The frame queued at the pause is dropped at the
     claim thread's first pass after it (a paused tick or the backoff's end: 'paused'), so nothing reconnects and
     nothing is sent while the tick stays paused (unfixed, it went out once the backoff allowed, seconds after its
@@ -1660,7 +1662,7 @@ def test_p16_with_must_exist_a_missing_lock_file_is_refused_and_never_created(de
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a mode-0 file")
 def test_p16_with_must_exist_a_file_this_user_cannot_open_is_refused_with_the_user_hint(designated):
-    """The hint follows the errno (the critic's NIT): a mounted file this user cannot open read-write names --user,
+    """The hint follows the errno: a mounted file this user cannot open read-write names --user,
     not the mount it already has."""
     designated.path.write_bytes(b"")
     designated.path.chmod(0o444)
@@ -1687,7 +1689,7 @@ def test_p16_with_must_exist_the_designated_mounted_lock_file_is_held_while_conn
 @pytest.mark.parametrize("via", ["--lock", "SDV_SCENARIO_LOCK"])
 @pytest.mark.parametrize("other", ["/dev/null", "an ordinary file"])
 def test_p16_with_must_exist_no_lock_but_the_designated_one_is_taken(designated, tmp_path, monkeypatch, via, other):
-    """The previous round's critic: under SDV_SCENARIO_LOCK_MUST_EXIST=1, --lock or SDV_SCENARIO_LOCK naming another file
+    """Under SDV_SCENARIO_LOCK_MUST_EXIST=1, --lock or SDV_SCENARIO_LOCK naming another file
     the bridge can open read-write -- /dev/null, or an existing ordinary file (in a container, one on another mount) --
     was taken: a private lock the host's updater never sees, while the bridge connected and sent. Now the designated
     path is the only one: anything else is refused at start, before any connection, and the file is left as it was."""
@@ -1711,7 +1713,7 @@ def test_p16_with_must_exist_no_lock_but_the_designated_one_is_taken(designated,
 
 
 def test_p16_with_must_exist_lock_dev_null_never_runs_from_the_command_line(designated, tmp_path, capsys):
-    """The critic's reproduction, through the command line (as the image's entry point takes it): `--lock /dev/null`
+    """The same, through the command line (as the image's entry point takes it): `--lock /dev/null`
     under SDV_SCENARIO_LOCK_MUST_EXIST=1 exits 2 with the refusal, makes no run directory and opens no connection
     (unfixed, it ran, connected and got replies while the host's updater saw its own file free)."""
     designated.path.write_bytes(b"")
@@ -2183,6 +2185,102 @@ def test_the_claim_thread_is_the_logs_only_file_writer_while_it_runs(tmp_path, l
     assert {w for w, _e in during} == {"vss-bridge-claim"}, sorted(set(during))
     lines = [json.loads(x) for x in (tmp_path / "run" / "bridge.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(r["event"], r["t_mono"]) for r in lines] == [(r["event"], r["t_mono"]) for r in b.log.records]
+
+
+@pytest.mark.parametrize("ending", ["the log", "summary.json"])
+def test_cli_a_run_file_that_cannot_be_written_ends_the_run_with_exit_1(tmp_path, lock, monkeypatch, capsys, ending):
+    """A full disk while connected (/dev/full stands in for it). The log: the claim thread's next record ends the run by
+    itself, without --seconds, through on_end, and the summary says why. summary.json alone: exit 1 at the run's end."""
+    fake = FakeMonitor(accept_all)
+    seen, box = [], {}
+    real = vb.Bridge.start
+
+    def start(self):
+        seen.append(self)
+        return real(self)
+
+    monkeypatch.setattr(vb.Bridge, "start", start)
+    out = tmp_path / "run"
+    argv = _cli_args(fake.port, out, lock, *(["--seconds", "1.0"] if ending == "summary.json" else []))
+    th = threading.Thread(target=lambda: box.update(rc=vb.main(argv, source=LiveSource().start())), daemon=True)
+    try:
+        th.start()
+        wait_until(lambda: seen and len(replies(seen[0])) >= 2, what="two replies")
+        if ending == "summary.json":
+            (out / "summary.json").symlink_to("/dev/full")
+        else:
+            seen[0].log._f.close()
+            seen[0].log._f = open("/dev/full", "a", encoding="utf-8", buffering=1)
+            seen[0].inject("nan", 1)                     # its record is the claim thread's next write
+        th.join(10.0)
+        assert not th.is_alive(), "main() still waits after the log could not be written"
+    finally:
+        fake.close()
+    err = capsys.readouterr().err
+    assert box.get("rc") == 1 and err.count("could not be written whole") == 1, (box, err)
+    if ending == "the log":
+        s = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        assert s["fatal"].startswith("OSError: [Errno %d]" % errno.ENOSPC) and s["identity"]["holds"], s
+        assert not s["threads"]["claim_alive"] and err.count("fatal:") == 1, (s["threads"], err)
+
+
+def test_a_stop_writes_the_newest_queued_record_and_counts_the_older_ones_as_dropped():
+    """The sink is still in the first record when the stop comes: the last record (IsConnected false, at a normal stop) is
+    written, and offered = written + dropped + failed."""
+    entered, gate, got = threading.Event(), threading.Event(), []
+
+    def sink(rec):
+        entered.set()
+        gate.wait(5.0)
+        got.append(rec["n"])
+
+    wb = vb.WriteBack(sink)
+    wb.start()
+    wb.offer({"n": 1})
+    assert entered.wait(5.0)
+    wb.offer({"n": 2})
+    wb.offer({"n": 3})
+    box = {}
+    th = threading.Thread(target=lambda: box.update(ok=wb.stop(5.0)), daemon=True)
+    th.start()
+    wait_until(wb._stop.is_set, what="the stop")
+    gate.set()
+    th.join(6.0)
+    assert box == {"ok": True} and got == [1, 3]
+    assert wb.n == {"offered": 3, "written": 2, "dropped": 1, "failed": 0}
+
+
+def test_a_stop_that_gives_up_on_a_held_sink_counts_what_is_queued_as_dropped():
+    entered, gate = threading.Event(), threading.Event()
+
+    def sink(_rec):
+        entered.set()
+        gate.wait(5.0)
+
+    wb = vb.WriteBack(sink)
+    wb.start()
+    wb.offer({"n": 1})
+    assert entered.wait(5.0)
+    wb.offer({"n": 2})
+    try:
+        assert wb.stop(0.1) is False
+        assert wb.n == {"offered": 2, "written": 0, "dropped": 1, "failed": 0}      # the first is still in the sink
+    finally:
+        gate.set()
+
+
+@pytest.mark.parametrize("start", ["inf", "1e400", "1e300", "nan", "9223372037"])
+def test_cli_a_demo_window_start_beyond_the_clock_is_refused_with_no_run_directory(tmp_path, lock, capsys, start):
+    argv = _cli_args(1, tmp_path / "run", lock, "--seconds", "0.1", "--demo-odd", start + ",1")
+    assert vb.main(argv, source=vb.QueueSource()) == 2
+    assert "demo_odd_window start_s" in capsys.readouterr().err and not (tmp_path / "run").exists()
+
+
+def test_cli_an_empty_demo_window_is_refused(tmp_path, lock, capsys):
+    """--demo-odd "$WIN" with WIN unset is a malformed window, not a run without one."""
+    argv = _cli_args(1, tmp_path / "run", lock, "--seconds", "0.1", "--demo-odd", "")
+    assert vb.main(argv, source=vb.QueueSource()) == 2
+    assert "could not convert string to float" in capsys.readouterr().err and not (tmp_path / "run").exists()
 
 
 def test_cli_without_a_source_refuses_and_names_the_adapters_command_line(tmp_path, lock, capsys):

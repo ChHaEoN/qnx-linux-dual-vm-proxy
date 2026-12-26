@@ -1,0 +1,1855 @@
+# The cockpit assistant's training phrases: label, language, text. head.py trains the head on these only; none is in
+# heldout.tsv or heldout2.tsv. NONE is everything that is no command of the assistant.
+TEMP_UNIT_C	en	show the temperature in Celsius
+TEMP_UNIT_C	en	set the temperature to Celsius
+TEMP_UNIT_C	en	the temperature in Celsius
+TEMP_UNIT_C	en	switch the temperature to Celsius
+TEMP_UNIT_C	en	use Celsius for the temperature
+TEMP_UNIT_C	en	switch temperature display to Celsius
+TEMP_UNIT_C	en	use Celsius for temperature display
+TEMP_UNIT_C	en	I want temperature display in Celsius
+TEMP_UNIT_C	en	please display temperature display in Celsius
+TEMP_UNIT_C	en	change temperature display to Celsius
+TEMP_UNIT_C	en	please display the temperature unit in Celsius
+TEMP_UNIT_C	en	change the temperature unit to Celsius
+TEMP_UNIT_C	en	can you show the temperature unit in Celsius
+TEMP_UNIT_C	en	show the temperature unit in Celsius
+TEMP_UNIT_C	en	set the temperature unit to Celsius
+TEMP_UNIT_C	en	switch to Celsius
+TEMP_UNIT_C	en	use Celsius
+TEMP_UNIT_C	en	Celsius please
+TEMP_UNIT_C	en	the temperature in degrees Celsius
+TEMP_UNIT_C	en	switch the temperature to degrees Celsius
+TEMP_UNIT_C	en	use degrees Celsius for the temperature
+TEMP_UNIT_C	en	I want the temperature in degrees Celsius
+TEMP_UNIT_C	en	please display the temperature in degrees Celsius
+TEMP_UNIT_C	en	I want temperature display in degrees Celsius
+TEMP_UNIT_C	en	please display temperature display in degrees Celsius
+TEMP_UNIT_C	en	change temperature display to degrees Celsius
+TEMP_UNIT_C	en	can you show temperature display in degrees Celsius
+TEMP_UNIT_C	en	show temperature display in degrees Celsius
+TEMP_UNIT_C	en	can you show the temperature unit in degrees Celsius
+TEMP_UNIT_C	en	show the temperature unit in degrees Celsius
+TEMP_UNIT_C	en	set the temperature unit to degrees Celsius
+TEMP_UNIT_C	en	the temperature unit in degrees Celsius
+TEMP_UNIT_C	en	switch the temperature unit to degrees Celsius
+TEMP_UNIT_C	en	use degrees Celsius
+TEMP_UNIT_C	en	degrees Celsius please
+TEMP_UNIT_C	de	Temperatur in Celsius anzeigen
+TEMP_UNIT_C	de	Temperatur auf Celsius umstellen
+TEMP_UNIT_C	de	zeige Temperatur in Celsius
+TEMP_UNIT_C	de	Temperatur in Celsius
+TEMP_UNIT_C	de	stelle Temperatur auf Celsius
+TEMP_UNIT_C	de	die Temperatureinheit in Celsius
+TEMP_UNIT_C	de	stelle die Temperatureinheit auf Celsius
+TEMP_UNIT_C	de	bitte die Temperatureinheit in Celsius anzeigen
+TEMP_UNIT_C	de	ich möchte die Temperatureinheit in Celsius sehen
+TEMP_UNIT_C	de	verwende Celsius für die Temperatureinheit
+TEMP_UNIT_C	de	ich möchte Gradanzeige in Celsius sehen
+TEMP_UNIT_C	de	verwende Celsius für Gradanzeige
+TEMP_UNIT_C	de	kannst du Gradanzeige in Celsius anzeigen
+TEMP_UNIT_C	de	Gradanzeige in Celsius anzeigen
+TEMP_UNIT_C	de	Gradanzeige auf Celsius umstellen
+TEMP_UNIT_C	de	auf Celsius umstellen
+TEMP_UNIT_C	de	Celsius bitte
+TEMP_UNIT_C	de	nimm Celsius
+TEMP_UNIT_C	de	zeige Temperatur in Grad Celsius
+TEMP_UNIT_C	de	Temperatur in Grad Celsius
+TEMP_UNIT_C	de	stelle Temperatur auf Grad Celsius
+TEMP_UNIT_C	de	bitte Temperatur in Grad Celsius anzeigen
+TEMP_UNIT_C	de	ich möchte Temperatur in Grad Celsius sehen
+TEMP_UNIT_C	de	bitte die Temperatureinheit in Grad Celsius anzeigen
+TEMP_UNIT_C	de	ich möchte die Temperatureinheit in Grad Celsius sehen
+TEMP_UNIT_C	de	verwende Grad Celsius für die Temperatureinheit
+TEMP_UNIT_C	de	kannst du die Temperatureinheit in Grad Celsius anzeigen
+TEMP_UNIT_C	de	die Temperatureinheit in Grad Celsius anzeigen
+TEMP_UNIT_C	de	kannst du Gradanzeige in Grad Celsius anzeigen
+TEMP_UNIT_C	de	Gradanzeige in Grad Celsius anzeigen
+TEMP_UNIT_C	de	Gradanzeige auf Grad Celsius umstellen
+TEMP_UNIT_C	de	zeige Gradanzeige in Grad Celsius
+TEMP_UNIT_C	de	Gradanzeige in Grad Celsius
+TEMP_UNIT_C	de	auf Grad Celsius umstellen
+TEMP_UNIT_C	de	Grad Celsius bitte
+TEMP_UNIT_C	de	nimm Grad Celsius
+TEMP_UNIT_F	en	show the temperature in Fahrenheit
+TEMP_UNIT_F	en	set the temperature to Fahrenheit
+TEMP_UNIT_F	en	the temperature in Fahrenheit
+TEMP_UNIT_F	en	switch the temperature to Fahrenheit
+TEMP_UNIT_F	en	use Fahrenheit for the temperature
+TEMP_UNIT_F	en	switch temperature display to Fahrenheit
+TEMP_UNIT_F	en	use Fahrenheit for temperature display
+TEMP_UNIT_F	en	I want temperature display in Fahrenheit
+TEMP_UNIT_F	en	please display temperature display in Fahrenheit
+TEMP_UNIT_F	en	change temperature display to Fahrenheit
+TEMP_UNIT_F	en	please display the temperature unit in Fahrenheit
+TEMP_UNIT_F	en	change the temperature unit to Fahrenheit
+TEMP_UNIT_F	en	can you show the temperature unit in Fahrenheit
+TEMP_UNIT_F	en	show the temperature unit in Fahrenheit
+TEMP_UNIT_F	en	set the temperature unit to Fahrenheit
+TEMP_UNIT_F	en	switch to Fahrenheit
+TEMP_UNIT_F	en	use Fahrenheit
+TEMP_UNIT_F	en	Fahrenheit please
+TEMP_UNIT_F	en	the temperature in degrees Fahrenheit
+TEMP_UNIT_F	en	switch the temperature to degrees Fahrenheit
+TEMP_UNIT_F	en	use degrees Fahrenheit for the temperature
+TEMP_UNIT_F	en	I want the temperature in degrees Fahrenheit
+TEMP_UNIT_F	en	please display the temperature in degrees Fahrenheit
+TEMP_UNIT_F	en	I want temperature display in degrees Fahrenheit
+TEMP_UNIT_F	en	please display temperature display in degrees Fahrenheit
+TEMP_UNIT_F	en	change temperature display to degrees Fahrenheit
+TEMP_UNIT_F	en	can you show temperature display in degrees Fahrenheit
+TEMP_UNIT_F	en	show temperature display in degrees Fahrenheit
+TEMP_UNIT_F	en	can you show the temperature unit in degrees Fahrenheit
+TEMP_UNIT_F	en	show the temperature unit in degrees Fahrenheit
+TEMP_UNIT_F	en	set the temperature unit to degrees Fahrenheit
+TEMP_UNIT_F	en	the temperature unit in degrees Fahrenheit
+TEMP_UNIT_F	en	switch the temperature unit to degrees Fahrenheit
+TEMP_UNIT_F	en	switch to degrees Fahrenheit
+TEMP_UNIT_F	en	use degrees Fahrenheit
+TEMP_UNIT_F	en	degrees Fahrenheit please
+TEMP_UNIT_F	de	Temperatur in Fahrenheit anzeigen
+TEMP_UNIT_F	de	Temperatur auf Fahrenheit umstellen
+TEMP_UNIT_F	de	zeige Temperatur in Fahrenheit
+TEMP_UNIT_F	de	Temperatur in Fahrenheit
+TEMP_UNIT_F	de	stelle Temperatur auf Fahrenheit
+TEMP_UNIT_F	de	die Temperatureinheit in Fahrenheit
+TEMP_UNIT_F	de	stelle die Temperatureinheit auf Fahrenheit
+TEMP_UNIT_F	de	bitte die Temperatureinheit in Fahrenheit anzeigen
+TEMP_UNIT_F	de	ich möchte die Temperatureinheit in Fahrenheit sehen
+TEMP_UNIT_F	de	verwende Fahrenheit für die Temperatureinheit
+TEMP_UNIT_F	de	ich möchte Gradanzeige in Fahrenheit sehen
+TEMP_UNIT_F	de	verwende Fahrenheit für Gradanzeige
+TEMP_UNIT_F	de	kannst du Gradanzeige in Fahrenheit anzeigen
+TEMP_UNIT_F	de	Gradanzeige in Fahrenheit anzeigen
+TEMP_UNIT_F	de	Gradanzeige auf Fahrenheit umstellen
+TEMP_UNIT_F	de	auf Fahrenheit umstellen
+TEMP_UNIT_F	de	Fahrenheit bitte
+TEMP_UNIT_F	de	nimm Fahrenheit
+TEMP_UNIT_F	de	zeige Temperatur in Grad Fahrenheit
+TEMP_UNIT_F	de	Temperatur in Grad Fahrenheit
+TEMP_UNIT_F	de	stelle Temperatur auf Grad Fahrenheit
+TEMP_UNIT_F	de	bitte Temperatur in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	ich möchte Temperatur in Grad Fahrenheit sehen
+TEMP_UNIT_F	de	bitte die Temperatureinheit in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	ich möchte die Temperatureinheit in Grad Fahrenheit sehen
+TEMP_UNIT_F	de	verwende Grad Fahrenheit für die Temperatureinheit
+TEMP_UNIT_F	de	kannst du die Temperatureinheit in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	die Temperatureinheit in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	kannst du Gradanzeige in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	Gradanzeige in Grad Fahrenheit anzeigen
+TEMP_UNIT_F	de	Gradanzeige auf Grad Fahrenheit umstellen
+TEMP_UNIT_F	de	zeige Gradanzeige in Grad Fahrenheit
+TEMP_UNIT_F	de	Gradanzeige in Grad Fahrenheit
+TEMP_UNIT_F	de	auf Grad Fahrenheit umstellen
+TEMP_UNIT_F	de	Grad Fahrenheit bitte
+TEMP_UNIT_F	de	nimm Grad Fahrenheit
+DISTANCE_KM	en	show distance in kilometres
+DISTANCE_KM	en	set distance to kilometres
+DISTANCE_KM	en	distance in kilometres
+DISTANCE_KM	en	switch distance to kilometres
+DISTANCE_KM	en	use kilometres for distance
+DISTANCE_KM	en	switch the distance unit to kilometres
+DISTANCE_KM	en	use kilometres for the distance unit
+DISTANCE_KM	en	I want the distance unit in kilometres
+DISTANCE_KM	en	please display the distance unit in kilometres
+DISTANCE_KM	en	change the distance unit to kilometres
+DISTANCE_KM	en	please display distances in kilometres
+DISTANCE_KM	en	change distances to kilometres
+DISTANCE_KM	en	can you show distances in kilometres
+DISTANCE_KM	en	show distances in kilometres
+DISTANCE_KM	en	set distances to kilometres
+DISTANCE_KM	en	switch to kilometres
+DISTANCE_KM	en	use kilometres
+DISTANCE_KM	en	kilometres please
+DISTANCE_KM	en	distance in km
+DISTANCE_KM	en	switch distance to km
+DISTANCE_KM	en	use km for distance
+DISTANCE_KM	en	I want distance in km
+DISTANCE_KM	en	please display distance in km
+DISTANCE_KM	en	I want the distance unit in km
+DISTANCE_KM	en	please display the distance unit in km
+DISTANCE_KM	en	change the distance unit to km
+DISTANCE_KM	en	can you show the distance unit in km
+DISTANCE_KM	en	show the distance unit in km
+DISTANCE_KM	en	can you show distances in km
+DISTANCE_KM	en	show distances in km
+DISTANCE_KM	en	set distances to km
+DISTANCE_KM	en	distances in km
+DISTANCE_KM	en	switch distances to km
+DISTANCE_KM	en	switch to km
+DISTANCE_KM	en	use km
+DISTANCE_KM	en	km please
+DISTANCE_KM	de	Entfernung in Kilometer anzeigen
+DISTANCE_KM	de	Entfernung auf Kilometer umstellen
+DISTANCE_KM	de	zeige Entfernung in Kilometer
+DISTANCE_KM	de	Entfernung in Kilometer
+DISTANCE_KM	de	stelle Entfernung auf Kilometer
+DISTANCE_KM	de	die Distanz in Kilometer
+DISTANCE_KM	de	stelle die Distanz auf Kilometer
+DISTANCE_KM	de	bitte die Distanz in Kilometer anzeigen
+DISTANCE_KM	de	ich möchte die Distanz in Kilometer sehen
+DISTANCE_KM	de	verwende Kilometer für die Distanz
+DISTANCE_KM	de	ich möchte Strecken in Kilometer sehen
+DISTANCE_KM	de	verwende Kilometer für Strecken
+DISTANCE_KM	de	kannst du Strecken in Kilometer anzeigen
+DISTANCE_KM	de	Strecken in Kilometer anzeigen
+DISTANCE_KM	de	Strecken auf Kilometer umstellen
+DISTANCE_KM	de	auf Kilometer umstellen
+DISTANCE_KM	de	Kilometer bitte
+DISTANCE_KM	de	nimm Kilometer
+DISTANCE_KM	de	zeige Entfernung in km
+DISTANCE_KM	de	Entfernung in km
+DISTANCE_KM	de	stelle Entfernung auf km
+DISTANCE_KM	de	bitte Entfernung in km anzeigen
+DISTANCE_KM	de	ich möchte Entfernung in km sehen
+DISTANCE_KM	de	bitte die Distanz in km anzeigen
+DISTANCE_KM	de	ich möchte die Distanz in km sehen
+DISTANCE_KM	de	verwende km für die Distanz
+DISTANCE_KM	de	kannst du die Distanz in km anzeigen
+DISTANCE_KM	de	die Distanz in km anzeigen
+DISTANCE_KM	de	kannst du Strecken in km anzeigen
+DISTANCE_KM	de	Strecken in km anzeigen
+DISTANCE_KM	de	Strecken auf km umstellen
+DISTANCE_KM	de	zeige Strecken in km
+DISTANCE_KM	de	Strecken in km
+DISTANCE_KM	de	auf km umstellen
+DISTANCE_KM	de	km bitte
+DISTANCE_KM	de	nimm km
+DISTANCE_MI	en	show distance in miles
+DISTANCE_MI	en	set distance to miles
+DISTANCE_MI	en	distance in miles
+DISTANCE_MI	en	switch distance to miles
+DISTANCE_MI	en	use miles for distance
+DISTANCE_MI	en	switch the distance unit to miles
+DISTANCE_MI	en	use miles for the distance unit
+DISTANCE_MI	en	I want the distance unit in miles
+DISTANCE_MI	en	please display the distance unit in miles
+DISTANCE_MI	en	change the distance unit to miles
+DISTANCE_MI	en	please display distances in miles
+DISTANCE_MI	en	change distances to miles
+DISTANCE_MI	en	can you show distances in miles
+DISTANCE_MI	en	show distances in miles
+DISTANCE_MI	en	set distances to miles
+DISTANCE_MI	en	switch to miles
+DISTANCE_MI	en	use miles
+DISTANCE_MI	en	miles please
+DISTANCE_MI	en	distance in mi
+DISTANCE_MI	en	switch distance to mi
+DISTANCE_MI	en	use mi for distance
+DISTANCE_MI	en	I want distance in mi
+DISTANCE_MI	en	please display distance in mi
+DISTANCE_MI	en	I want the distance unit in mi
+DISTANCE_MI	en	please display the distance unit in mi
+DISTANCE_MI	en	change the distance unit to mi
+DISTANCE_MI	en	can you show the distance unit in mi
+DISTANCE_MI	en	show the distance unit in mi
+DISTANCE_MI	en	can you show distances in mi
+DISTANCE_MI	en	show distances in mi
+DISTANCE_MI	en	set distances to mi
+DISTANCE_MI	en	distances in mi
+DISTANCE_MI	en	switch distances to mi
+DISTANCE_MI	en	switch to mi
+DISTANCE_MI	en	use mi
+DISTANCE_MI	en	mi please
+DISTANCE_MI	de	Entfernung in Meilen anzeigen
+DISTANCE_MI	de	Entfernung auf Meilen umstellen
+DISTANCE_MI	de	zeige Entfernung in Meilen
+DISTANCE_MI	de	Entfernung in Meilen
+DISTANCE_MI	de	stelle Entfernung auf Meilen
+DISTANCE_MI	de	die Distanz in Meilen
+DISTANCE_MI	de	stelle die Distanz auf Meilen
+DISTANCE_MI	de	bitte die Distanz in Meilen anzeigen
+DISTANCE_MI	de	ich möchte die Distanz in Meilen sehen
+DISTANCE_MI	de	verwende Meilen für die Distanz
+DISTANCE_MI	de	ich möchte Strecken in Meilen sehen
+DISTANCE_MI	de	verwende Meilen für Strecken
+DISTANCE_MI	de	kannst du Strecken in Meilen anzeigen
+DISTANCE_MI	de	Strecken in Meilen anzeigen
+DISTANCE_MI	de	Strecken auf Meilen umstellen
+DISTANCE_MI	de	auf Meilen umstellen
+DISTANCE_MI	de	Meilen bitte
+DISTANCE_MI	de	nimm Meilen
+DISTANCE_MI	de	zeige Entfernung in Meile
+DISTANCE_MI	de	Entfernung in Meile
+DISTANCE_MI	de	stelle Entfernung auf Meile
+DISTANCE_MI	de	bitte Entfernung in Meile anzeigen
+DISTANCE_MI	de	ich möchte Entfernung in Meile sehen
+DISTANCE_MI	de	bitte die Distanz in Meile anzeigen
+DISTANCE_MI	de	ich möchte die Distanz in Meile sehen
+DISTANCE_MI	de	verwende Meile für die Distanz
+DISTANCE_MI	de	kannst du die Distanz in Meile anzeigen
+DISTANCE_MI	de	die Distanz in Meile anzeigen
+DISTANCE_MI	de	kannst du Strecken in Meile anzeigen
+DISTANCE_MI	de	Strecken in Meile anzeigen
+DISTANCE_MI	de	Strecken auf Meile umstellen
+DISTANCE_MI	de	zeige Strecken in Meile
+DISTANCE_MI	de	Strecken in Meile
+DISTANCE_MI	de	auf Meile umstellen
+DISTANCE_MI	de	Meile bitte
+DISTANCE_MI	de	nimm Meile
+FUEL_L	en	show the fuel level in liters
+FUEL_L	en	set the fuel level to liters
+FUEL_L	en	the fuel level in liters
+FUEL_L	en	switch the fuel level to liters
+FUEL_L	en	use liters for the fuel level
+FUEL_L	en	switch fuel volume to liters
+FUEL_L	en	use liters for fuel volume
+FUEL_L	en	I want fuel volume in liters
+FUEL_L	en	please display fuel volume in liters
+FUEL_L	en	change fuel volume to liters
+FUEL_L	en	please display the tank in liters
+FUEL_L	en	change the tank to liters
+FUEL_L	en	can you show the tank in liters
+FUEL_L	en	show the tank in liters
+FUEL_L	en	set the tank to liters
+FUEL_L	en	switch to liters
+FUEL_L	en	use liters
+FUEL_L	en	liters please
+FUEL_L	en	the fuel level in litres
+FUEL_L	en	switch the fuel level to litres
+FUEL_L	en	use litres for the fuel level
+FUEL_L	en	I want the fuel level in litres
+FUEL_L	en	please display the fuel level in litres
+FUEL_L	en	I want fuel volume in litres
+FUEL_L	en	please display fuel volume in litres
+FUEL_L	en	change fuel volume to litres
+FUEL_L	en	can you show fuel volume in litres
+FUEL_L	en	show fuel volume in litres
+FUEL_L	en	can you show the tank in litres
+FUEL_L	en	show the tank in litres
+FUEL_L	en	set the tank to litres
+FUEL_L	en	the tank in litres
+FUEL_L	en	switch the tank to litres
+FUEL_L	en	switch to litres
+FUEL_L	en	use litres
+FUEL_L	en	litres please
+FUEL_L	de	Tankanzeige in Liter anzeigen
+FUEL_L	de	Tankanzeige auf Liter umstellen
+FUEL_L	de	zeige Tankanzeige in Liter
+FUEL_L	de	Tankanzeige in Liter
+FUEL_L	de	stelle Tankanzeige auf Liter
+FUEL_L	de	Kraftstoff in Liter
+FUEL_L	de	stelle Kraftstoff auf Liter
+FUEL_L	de	bitte Kraftstoff in Liter anzeigen
+FUEL_L	de	ich möchte Kraftstoff in Liter sehen
+FUEL_L	de	verwende Liter für Kraftstoff
+FUEL_L	de	ich möchte Tankvolumen in Liter sehen
+FUEL_L	de	verwende Liter für Tankvolumen
+FUEL_L	de	kannst du Tankvolumen in Liter anzeigen
+FUEL_L	de	Tankvolumen in Liter anzeigen
+FUEL_L	de	Tankvolumen auf Liter umstellen
+FUEL_L	de	auf Liter umstellen
+FUEL_L	de	Liter bitte
+FUEL_L	de	nimm Liter
+FUEL_L	de	zeige Tankanzeige in Litern
+FUEL_L	de	Tankanzeige in Litern
+FUEL_L	de	stelle Tankanzeige auf Litern
+FUEL_L	de	bitte Tankanzeige in Litern anzeigen
+FUEL_L	de	ich möchte Tankanzeige in Litern sehen
+FUEL_L	de	bitte Kraftstoff in Litern anzeigen
+FUEL_L	de	ich möchte Kraftstoff in Litern sehen
+FUEL_L	de	verwende Litern für Kraftstoff
+FUEL_L	de	kannst du Kraftstoff in Litern anzeigen
+FUEL_L	de	Kraftstoff in Litern anzeigen
+FUEL_L	de	kannst du Tankvolumen in Litern anzeigen
+FUEL_L	de	Tankvolumen in Litern anzeigen
+FUEL_L	de	Tankvolumen auf Litern umstellen
+FUEL_L	de	zeige Tankvolumen in Litern
+FUEL_L	de	Tankvolumen in Litern
+FUEL_L	de	auf Litern umstellen
+FUEL_L	de	Litern bitte
+FUEL_L	de	nimm Litern
+FUEL_GAL	en	show the fuel level in gallons
+FUEL_GAL	en	set the fuel level to gallons
+FUEL_GAL	en	the fuel level in gallons
+FUEL_GAL	en	switch the fuel level to gallons
+FUEL_GAL	en	use gallons for the fuel level
+FUEL_GAL	en	switch fuel volume to gallons
+FUEL_GAL	en	use gallons for fuel volume
+FUEL_GAL	en	I want fuel volume in gallons
+FUEL_GAL	en	please display fuel volume in gallons
+FUEL_GAL	en	change fuel volume to gallons
+FUEL_GAL	en	please display the tank in gallons
+FUEL_GAL	en	change the tank to gallons
+FUEL_GAL	en	can you show the tank in gallons
+FUEL_GAL	en	show the tank in gallons
+FUEL_GAL	en	set the tank to gallons
+FUEL_GAL	en	switch to gallons
+FUEL_GAL	en	use gallons
+FUEL_GAL	en	gallons please
+FUEL_GAL	en	the fuel level in US gallons
+FUEL_GAL	en	switch the fuel level to US gallons
+FUEL_GAL	en	use US gallons for the fuel level
+FUEL_GAL	en	I want the fuel level in US gallons
+FUEL_GAL	en	please display the fuel level in US gallons
+FUEL_GAL	en	I want fuel volume in US gallons
+FUEL_GAL	en	please display fuel volume in US gallons
+FUEL_GAL	en	change fuel volume to US gallons
+FUEL_GAL	en	can you show fuel volume in US gallons
+FUEL_GAL	en	show fuel volume in US gallons
+FUEL_GAL	en	can you show the tank in US gallons
+FUEL_GAL	en	show the tank in US gallons
+FUEL_GAL	en	set the tank to US gallons
+FUEL_GAL	en	the tank in US gallons
+FUEL_GAL	en	switch the tank to US gallons
+FUEL_GAL	en	switch to US gallons
+FUEL_GAL	en	use US gallons
+FUEL_GAL	en	US gallons please
+FUEL_GAL	de	Tankanzeige in Gallonen anzeigen
+FUEL_GAL	de	Tankanzeige auf Gallonen umstellen
+FUEL_GAL	de	zeige Tankanzeige in Gallonen
+FUEL_GAL	de	Tankanzeige in Gallonen
+FUEL_GAL	de	stelle Tankanzeige auf Gallonen
+FUEL_GAL	de	Kraftstoff in Gallonen
+FUEL_GAL	de	stelle Kraftstoff auf Gallonen
+FUEL_GAL	de	bitte Kraftstoff in Gallonen anzeigen
+FUEL_GAL	de	ich möchte Kraftstoff in Gallonen sehen
+FUEL_GAL	de	verwende Gallonen für Kraftstoff
+FUEL_GAL	de	ich möchte Tankvolumen in Gallonen sehen
+FUEL_GAL	de	verwende Gallonen für Tankvolumen
+FUEL_GAL	de	kannst du Tankvolumen in Gallonen anzeigen
+FUEL_GAL	de	Tankvolumen in Gallonen anzeigen
+FUEL_GAL	de	Tankvolumen auf Gallonen umstellen
+FUEL_GAL	de	auf Gallonen umstellen
+FUEL_GAL	de	Gallonen bitte
+FUEL_GAL	de	nimm Gallonen
+FUEL_GAL	de	zeige Tankanzeige in US-Gallonen
+FUEL_GAL	de	Tankanzeige in US-Gallonen
+FUEL_GAL	de	stelle Tankanzeige auf US-Gallonen
+FUEL_GAL	de	bitte Tankanzeige in US-Gallonen anzeigen
+FUEL_GAL	de	ich möchte Tankanzeige in US-Gallonen sehen
+FUEL_GAL	de	bitte Kraftstoff in US-Gallonen anzeigen
+FUEL_GAL	de	ich möchte Kraftstoff in US-Gallonen sehen
+FUEL_GAL	de	verwende US-Gallonen für Kraftstoff
+FUEL_GAL	de	kannst du Kraftstoff in US-Gallonen anzeigen
+FUEL_GAL	de	Kraftstoff in US-Gallonen anzeigen
+FUEL_GAL	de	kannst du Tankvolumen in US-Gallonen anzeigen
+FUEL_GAL	de	Tankvolumen in US-Gallonen anzeigen
+FUEL_GAL	de	Tankvolumen auf US-Gallonen umstellen
+FUEL_GAL	de	zeige Tankvolumen in US-Gallonen
+FUEL_GAL	de	Tankvolumen in US-Gallonen
+FUEL_GAL	de	auf US-Gallonen umstellen
+FUEL_GAL	de	US-Gallonen bitte
+FUEL_GAL	de	nimm US-Gallonen
+TIRE_KPA	en	show tire pressure in kPa
+TIRE_KPA	en	set tire pressure to kPa
+TIRE_KPA	en	tire pressure in kPa
+TIRE_KPA	en	switch tire pressure to kPa
+TIRE_KPA	en	use kPa for tire pressure
+TIRE_KPA	en	switch the tyre pressure to kPa
+TIRE_KPA	en	use kPa for the tyre pressure
+TIRE_KPA	en	I want the tyre pressure in kPa
+TIRE_KPA	en	please display the tyre pressure in kPa
+TIRE_KPA	en	change the tyre pressure to kPa
+TIRE_KPA	en	please display the pressure unit in kPa
+TIRE_KPA	en	change the pressure unit to kPa
+TIRE_KPA	en	can you show the pressure unit in kPa
+TIRE_KPA	en	show the pressure unit in kPa
+TIRE_KPA	en	set the pressure unit to kPa
+TIRE_KPA	en	switch to kPa
+TIRE_KPA	en	use kPa
+TIRE_KPA	en	kPa please
+TIRE_KPA	en	tire pressure in kilopascals
+TIRE_KPA	en	switch tire pressure to kilopascals
+TIRE_KPA	en	use kilopascals for tire pressure
+TIRE_KPA	en	I want tire pressure in kilopascals
+TIRE_KPA	en	please display tire pressure in kilopascals
+TIRE_KPA	en	I want the tyre pressure in kilopascals
+TIRE_KPA	en	please display the tyre pressure in kilopascals
+TIRE_KPA	en	change the tyre pressure to kilopascals
+TIRE_KPA	en	can you show the tyre pressure in kilopascals
+TIRE_KPA	en	show the tyre pressure in kilopascals
+TIRE_KPA	en	can you show the pressure unit in kilopascals
+TIRE_KPA	en	show the pressure unit in kilopascals
+TIRE_KPA	en	set the pressure unit to kilopascals
+TIRE_KPA	en	the pressure unit in kilopascals
+TIRE_KPA	en	switch the pressure unit to kilopascals
+TIRE_KPA	en	switch to kilopascals
+TIRE_KPA	en	use kilopascals
+TIRE_KPA	en	kilopascals please
+TIRE_KPA	de	Reifendruck in kPa anzeigen
+TIRE_KPA	de	Reifendruck auf kPa umstellen
+TIRE_KPA	de	zeige Reifendruck in kPa
+TIRE_KPA	de	Reifendruck in kPa
+TIRE_KPA	de	stelle Reifendruck auf kPa
+TIRE_KPA	de	den Reifenluftdruck in kPa
+TIRE_KPA	de	stelle den Reifenluftdruck auf kPa
+TIRE_KPA	de	bitte den Reifenluftdruck in kPa anzeigen
+TIRE_KPA	de	ich möchte den Reifenluftdruck in kPa sehen
+TIRE_KPA	de	verwende kPa für den Reifenluftdruck
+TIRE_KPA	de	ich möchte die Druckeinheit in kPa sehen
+TIRE_KPA	de	verwende kPa für die Druckeinheit
+TIRE_KPA	de	kannst du die Druckeinheit in kPa anzeigen
+TIRE_KPA	de	die Druckeinheit in kPa anzeigen
+TIRE_KPA	de	die Druckeinheit auf kPa umstellen
+TIRE_KPA	de	auf kPa umstellen
+TIRE_KPA	de	kPa bitte
+TIRE_KPA	de	nimm kPa
+TIRE_KPA	de	zeige Reifendruck in Kilopascal
+TIRE_KPA	de	Reifendruck in Kilopascal
+TIRE_KPA	de	stelle Reifendruck auf Kilopascal
+TIRE_KPA	de	bitte Reifendruck in Kilopascal anzeigen
+TIRE_KPA	de	ich möchte Reifendruck in Kilopascal sehen
+TIRE_KPA	de	bitte den Reifenluftdruck in Kilopascal anzeigen
+TIRE_KPA	de	ich möchte den Reifenluftdruck in Kilopascal sehen
+TIRE_KPA	de	verwende Kilopascal für den Reifenluftdruck
+TIRE_KPA	de	kannst du den Reifenluftdruck in Kilopascal anzeigen
+TIRE_KPA	de	den Reifenluftdruck in Kilopascal anzeigen
+TIRE_KPA	de	kannst du die Druckeinheit in Kilopascal anzeigen
+TIRE_KPA	de	die Druckeinheit in Kilopascal anzeigen
+TIRE_KPA	de	die Druckeinheit auf Kilopascal umstellen
+TIRE_KPA	de	zeige die Druckeinheit in Kilopascal
+TIRE_KPA	de	die Druckeinheit in Kilopascal
+TIRE_KPA	de	auf Kilopascal umstellen
+TIRE_KPA	de	Kilopascal bitte
+TIRE_KPA	de	nimm Kilopascal
+TIRE_PSI	en	show tire pressure in psi
+TIRE_PSI	en	set tire pressure to psi
+TIRE_PSI	en	tire pressure in psi
+TIRE_PSI	en	switch tire pressure to psi
+TIRE_PSI	en	use psi for tire pressure
+TIRE_PSI	en	switch the tyre pressure to psi
+TIRE_PSI	en	use psi for the tyre pressure
+TIRE_PSI	en	I want the tyre pressure in psi
+TIRE_PSI	en	please display the tyre pressure in psi
+TIRE_PSI	en	change the tyre pressure to psi
+TIRE_PSI	en	please display the pressure unit in psi
+TIRE_PSI	en	change the pressure unit to psi
+TIRE_PSI	en	can you show the pressure unit in psi
+TIRE_PSI	en	show the pressure unit in psi
+TIRE_PSI	en	set the pressure unit to psi
+TIRE_PSI	en	switch to psi
+TIRE_PSI	en	use psi
+TIRE_PSI	en	psi please
+TIRE_PSI	en	tire pressure in pounds per square inch
+TIRE_PSI	en	switch tire pressure to pounds per square inch
+TIRE_PSI	en	use pounds per square inch for tire pressure
+TIRE_PSI	en	I want tire pressure in pounds per square inch
+TIRE_PSI	en	please display tire pressure in pounds per square inch
+TIRE_PSI	en	I want the tyre pressure in pounds per square inch
+TIRE_PSI	en	please display the tyre pressure in pounds per square inch
+TIRE_PSI	en	change the tyre pressure to pounds per square inch
+TIRE_PSI	en	can you show the tyre pressure in pounds per square inch
+TIRE_PSI	en	show the tyre pressure in pounds per square inch
+TIRE_PSI	en	can you show the pressure unit in pounds per square inch
+TIRE_PSI	en	show the pressure unit in pounds per square inch
+TIRE_PSI	en	set the pressure unit to pounds per square inch
+TIRE_PSI	en	the pressure unit in pounds per square inch
+TIRE_PSI	en	switch the pressure unit to pounds per square inch
+TIRE_PSI	en	switch to pounds per square inch
+TIRE_PSI	en	use pounds per square inch
+TIRE_PSI	en	pounds per square inch please
+TIRE_PSI	de	Reifendruck in psi anzeigen
+TIRE_PSI	de	Reifendruck auf psi umstellen
+TIRE_PSI	de	zeige Reifendruck in psi
+TIRE_PSI	de	Reifendruck in psi
+TIRE_PSI	de	stelle Reifendruck auf psi
+TIRE_PSI	de	den Reifenluftdruck in psi
+TIRE_PSI	de	stelle den Reifenluftdruck auf psi
+TIRE_PSI	de	bitte den Reifenluftdruck in psi anzeigen
+TIRE_PSI	de	ich möchte den Reifenluftdruck in psi sehen
+TIRE_PSI	de	verwende psi für den Reifenluftdruck
+TIRE_PSI	de	ich möchte die Druckeinheit in psi sehen
+TIRE_PSI	de	verwende psi für die Druckeinheit
+TIRE_PSI	de	kannst du die Druckeinheit in psi anzeigen
+TIRE_PSI	de	die Druckeinheit in psi anzeigen
+TIRE_PSI	de	die Druckeinheit auf psi umstellen
+TIRE_PSI	de	auf psi umstellen
+TIRE_PSI	de	psi bitte
+TIRE_PSI	de	nimm psi
+TIRE_PSI	de	zeige Reifendruck in Pfund pro Quadratzoll
+TIRE_PSI	de	Reifendruck in Pfund pro Quadratzoll
+TIRE_PSI	de	stelle Reifendruck auf Pfund pro Quadratzoll
+TIRE_PSI	de	bitte Reifendruck in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	ich möchte Reifendruck in Pfund pro Quadratzoll sehen
+TIRE_PSI	de	bitte den Reifenluftdruck in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	ich möchte den Reifenluftdruck in Pfund pro Quadratzoll sehen
+TIRE_PSI	de	verwende Pfund pro Quadratzoll für den Reifenluftdruck
+TIRE_PSI	de	kannst du den Reifenluftdruck in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	den Reifenluftdruck in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	kannst du die Druckeinheit in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	die Druckeinheit in Pfund pro Quadratzoll anzeigen
+TIRE_PSI	de	die Druckeinheit auf Pfund pro Quadratzoll umstellen
+TIRE_PSI	de	zeige die Druckeinheit in Pfund pro Quadratzoll
+TIRE_PSI	de	die Druckeinheit in Pfund pro Quadratzoll
+TIRE_PSI	de	auf Pfund pro Quadratzoll umstellen
+TIRE_PSI	de	Pfund pro Quadratzoll bitte
+TIRE_PSI	de	nimm Pfund pro Quadratzoll
+TIRE_BAR	en	show tire pressure in bar
+TIRE_BAR	en	set tire pressure to bar
+TIRE_BAR	en	tire pressure in bar
+TIRE_BAR	en	switch tire pressure to bar
+TIRE_BAR	en	use bar for tire pressure
+TIRE_BAR	en	switch the tyre pressure to bar
+TIRE_BAR	en	I want the tyre pressure in bar
+TIRE_BAR	en	please display the tyre pressure in bar
+TIRE_BAR	en	change the tyre pressure to bar
+TIRE_BAR	en	please display the pressure unit in bar
+TIRE_BAR	en	change the pressure unit to bar
+TIRE_BAR	en	can you show the pressure unit in bar
+TIRE_BAR	en	show the pressure unit in bar
+TIRE_BAR	en	set the pressure unit to bar
+TIRE_BAR	en	switch to bar
+TIRE_BAR	en	use bar
+TIRE_BAR	en	bar please
+TIRE_BAR	de	Reifendruck in bar anzeigen
+TIRE_BAR	de	Reifendruck auf bar umstellen
+TIRE_BAR	de	zeige Reifendruck in bar
+TIRE_BAR	de	Reifendruck in bar
+TIRE_BAR	de	stelle Reifendruck auf bar
+TIRE_BAR	de	den Reifenluftdruck in bar
+TIRE_BAR	de	stelle den Reifenluftdruck auf bar
+TIRE_BAR	de	bitte den Reifenluftdruck in bar anzeigen
+TIRE_BAR	de	ich möchte den Reifenluftdruck in bar sehen
+TIRE_BAR	de	verwende bar für den Reifenluftdruck
+TIRE_BAR	de	ich möchte die Druckeinheit in bar sehen
+TIRE_BAR	de	verwende bar für die Druckeinheit
+TIRE_BAR	de	kannst du die Druckeinheit in bar anzeigen
+TIRE_BAR	de	die Druckeinheit in bar anzeigen
+TIRE_BAR	de	die Druckeinheit auf bar umstellen
+TIRE_BAR	de	auf bar umstellen
+TIRE_BAR	de	bar bitte
+TIRE_BAR	de	nimm bar
+TIRE_BAR	en	show tyre pressure display in bar
+TIRE_BAR	en	set tyre pressure display to bar
+TIRE_BAR	en	tyre pressure display in bar
+TIRE_BAR	en	switch tyre pressure display to bar
+TIRE_BAR	en	use bar for tyre pressure display
+TIRE_BAR	en	switch tyres to bar
+TIRE_BAR	en	use bar for tyres
+TIRE_BAR	en	I want tyres in bar
+TIRE_BAR	en	please display tyres in bar
+TIRE_BAR	en	change tyres to bar
+TIRE_BAR	en	please display the tire gauge in bar
+TIRE_BAR	en	change the tire gauge to bar
+TIRE_BAR	en	can you show the tire gauge in bar
+TIRE_BAR	en	show the tire gauge in bar
+TIRE_BAR	en	set the tire gauge to bar
+TIRE_BAR	de	Luftdruck in Bar anzeigen
+TIRE_BAR	de	Luftdruck auf Bar umstellen
+TIRE_BAR	de	zeige Luftdruck in Bar
+TIRE_BAR	de	Luftdruck in Bar
+TIRE_BAR	de	stelle Luftdruck auf Bar
+TIRE_BAR	de	Reifen in Bar
+TIRE_BAR	de	stelle Reifen auf Bar
+TIRE_BAR	de	bitte Reifen in Bar anzeigen
+TIRE_BAR	de	ich möchte Reifen in Bar sehen
+TIRE_BAR	de	verwende Bar für Reifen
+TIRE_BAR	de	ich möchte Reifendruckanzeige in Bar sehen
+TIRE_BAR	de	verwende Bar für Reifendruckanzeige
+TIRE_BAR	de	kannst du Reifendruckanzeige in Bar anzeigen
+TIRE_BAR	de	Reifendruckanzeige in Bar anzeigen
+TIRE_BAR	de	Reifendruckanzeige auf Bar umstellen
+EV_WH	en	show battery in Wh
+EV_WH	en	set battery to Wh
+EV_WH	en	battery in Wh
+EV_WH	en	switch battery to Wh
+EV_WH	en	use Wh for battery
+EV_WH	en	switch the battery energy to Wh
+EV_WH	en	use Wh for the battery energy
+EV_WH	en	I want the battery energy in Wh
+EV_WH	en	please display the battery energy in Wh
+EV_WH	en	change the battery energy to Wh
+EV_WH	en	please display the EV battery unit in Wh
+EV_WH	en	change the EV battery unit to Wh
+EV_WH	en	can you show the EV battery unit in Wh
+EV_WH	en	show the EV battery unit in Wh
+EV_WH	en	set the EV battery unit to Wh
+EV_WH	en	switch to Wh
+EV_WH	en	use Wh
+EV_WH	en	Wh please
+EV_WH	en	battery in watt-hours
+EV_WH	en	switch battery to watt-hours
+EV_WH	en	use watt-hours for battery
+EV_WH	en	I want battery in watt-hours
+EV_WH	en	please display battery in watt-hours
+EV_WH	en	I want the battery energy in watt-hours
+EV_WH	en	please display the battery energy in watt-hours
+EV_WH	en	change the battery energy to watt-hours
+EV_WH	en	can you show the battery energy in watt-hours
+EV_WH	en	show the battery energy in watt-hours
+EV_WH	en	can you show the EV battery unit in watt-hours
+EV_WH	en	show the EV battery unit in watt-hours
+EV_WH	en	set the EV battery unit to watt-hours
+EV_WH	en	the EV battery unit in watt-hours
+EV_WH	en	switch the EV battery unit to watt-hours
+EV_WH	en	switch to watt-hours
+EV_WH	en	use watt-hours
+EV_WH	en	watt-hours please
+EV_WH	de	Batterie in Wh anzeigen
+EV_WH	de	Batterie auf Wh umstellen
+EV_WH	de	zeige Batterie in Wh
+EV_WH	de	Batterie in Wh
+EV_WH	de	stelle Batterie auf Wh
+EV_WH	de	den Akkustand in Wh
+EV_WH	de	stelle den Akkustand auf Wh
+EV_WH	de	bitte den Akkustand in Wh anzeigen
+EV_WH	de	ich möchte den Akkustand in Wh sehen
+EV_WH	de	verwende Wh für den Akkustand
+EV_WH	de	ich möchte die Batterieeinheit in Wh sehen
+EV_WH	de	verwende Wh für die Batterieeinheit
+EV_WH	de	kannst du die Batterieeinheit in Wh anzeigen
+EV_WH	de	die Batterieeinheit in Wh anzeigen
+EV_WH	de	die Batterieeinheit auf Wh umstellen
+EV_WH	de	auf Wh umstellen
+EV_WH	de	Wh bitte
+EV_WH	de	nimm Wh
+EV_WH	de	zeige Batterie in Wattstunden
+EV_WH	de	Batterie in Wattstunden
+EV_WH	de	stelle Batterie auf Wattstunden
+EV_WH	de	bitte Batterie in Wattstunden anzeigen
+EV_WH	de	ich möchte Batterie in Wattstunden sehen
+EV_WH	de	bitte den Akkustand in Wattstunden anzeigen
+EV_WH	de	ich möchte den Akkustand in Wattstunden sehen
+EV_WH	de	verwende Wattstunden für den Akkustand
+EV_WH	de	kannst du den Akkustand in Wattstunden anzeigen
+EV_WH	de	den Akkustand in Wattstunden anzeigen
+EV_WH	de	kannst du die Batterieeinheit in Wattstunden anzeigen
+EV_WH	de	die Batterieeinheit in Wattstunden anzeigen
+EV_WH	de	die Batterieeinheit auf Wattstunden umstellen
+EV_WH	de	zeige die Batterieeinheit in Wattstunden
+EV_WH	de	die Batterieeinheit in Wattstunden
+EV_WH	de	auf Wattstunden umstellen
+EV_WH	de	Wattstunden bitte
+EV_WH	de	nimm Wattstunden
+EV_AH	en	show battery in Ah
+EV_AH	en	set battery to Ah
+EV_AH	en	battery in Ah
+EV_AH	en	switch battery to Ah
+EV_AH	en	use Ah for battery
+EV_AH	en	switch the battery energy to Ah
+EV_AH	en	use Ah for the battery energy
+EV_AH	en	I want the battery energy in Ah
+EV_AH	en	please display the battery energy in Ah
+EV_AH	en	change the battery energy to Ah
+EV_AH	en	please display the EV battery unit in Ah
+EV_AH	en	change the EV battery unit to Ah
+EV_AH	en	can you show the EV battery unit in Ah
+EV_AH	en	show the EV battery unit in Ah
+EV_AH	en	set the EV battery unit to Ah
+EV_AH	en	switch to Ah
+EV_AH	en	use Ah
+EV_AH	en	Ah please
+EV_AH	en	battery in ampere hours
+EV_AH	en	switch battery to ampere hours
+EV_AH	en	use ampere hours for battery
+EV_AH	en	I want battery in ampere hours
+EV_AH	en	please display battery in ampere hours
+EV_AH	en	I want the battery energy in ampere hours
+EV_AH	en	please display the battery energy in ampere hours
+EV_AH	en	change the battery energy to ampere hours
+EV_AH	en	can you show the battery energy in ampere hours
+EV_AH	en	show the battery energy in ampere hours
+EV_AH	en	can you show the EV battery unit in ampere hours
+EV_AH	en	show the EV battery unit in ampere hours
+EV_AH	en	set the EV battery unit to ampere hours
+EV_AH	en	the EV battery unit in ampere hours
+EV_AH	en	switch the EV battery unit to ampere hours
+EV_AH	en	switch to ampere hours
+EV_AH	en	use ampere hours
+EV_AH	en	ampere hours please
+EV_AH	de	Batterie in Ah anzeigen
+EV_AH	de	Batterie auf Ah umstellen
+EV_AH	de	zeige Batterie in Ah
+EV_AH	de	Batterie in Ah
+EV_AH	de	stelle Batterie auf Ah
+EV_AH	de	den Akkustand in Ah
+EV_AH	de	stelle den Akkustand auf Ah
+EV_AH	de	bitte den Akkustand in Ah anzeigen
+EV_AH	de	ich möchte den Akkustand in Ah sehen
+EV_AH	de	verwende Ah für den Akkustand
+EV_AH	de	ich möchte die Batterieeinheit in Ah sehen
+EV_AH	de	verwende Ah für die Batterieeinheit
+EV_AH	de	kannst du die Batterieeinheit in Ah anzeigen
+EV_AH	de	die Batterieeinheit in Ah anzeigen
+EV_AH	de	die Batterieeinheit auf Ah umstellen
+EV_AH	de	auf Ah umstellen
+EV_AH	de	Ah bitte
+EV_AH	de	nimm Ah
+EV_AH	de	zeige Batterie in Amperestunden
+EV_AH	de	Batterie in Amperestunden
+EV_AH	de	stelle Batterie auf Amperestunden
+EV_AH	de	bitte Batterie in Amperestunden anzeigen
+EV_AH	de	ich möchte Batterie in Amperestunden sehen
+EV_AH	de	bitte den Akkustand in Amperestunden anzeigen
+EV_AH	de	ich möchte den Akkustand in Amperestunden sehen
+EV_AH	de	verwende Amperestunden für den Akkustand
+EV_AH	de	kannst du den Akkustand in Amperestunden anzeigen
+EV_AH	de	den Akkustand in Amperestunden anzeigen
+EV_AH	de	kannst du die Batterieeinheit in Amperestunden anzeigen
+EV_AH	de	die Batterieeinheit in Amperestunden anzeigen
+EV_AH	de	die Batterieeinheit auf Amperestunden umstellen
+EV_AH	de	zeige die Batterieeinheit in Amperestunden
+EV_AH	de	die Batterieeinheit in Amperestunden
+EV_AH	de	auf Amperestunden umstellen
+EV_AH	de	Amperestunden bitte
+EV_AH	de	nimm Amperestunden
+EV_KWH	en	show battery in kWh
+EV_KWH	en	set battery to kWh
+EV_KWH	en	battery in kWh
+EV_KWH	en	switch battery to kWh
+EV_KWH	en	use kWh for battery
+EV_KWH	en	switch the battery energy to kWh
+EV_KWH	en	use kWh for the battery energy
+EV_KWH	en	I want the battery energy in kWh
+EV_KWH	en	please display the battery energy in kWh
+EV_KWH	en	change the battery energy to kWh
+EV_KWH	en	please display the EV battery unit in kWh
+EV_KWH	en	change the EV battery unit to kWh
+EV_KWH	en	can you show the EV battery unit in kWh
+EV_KWH	en	show the EV battery unit in kWh
+EV_KWH	en	set the EV battery unit to kWh
+EV_KWH	en	switch to kWh
+EV_KWH	en	use kWh
+EV_KWH	en	kWh please
+EV_KWH	en	battery in kilowatt-hours
+EV_KWH	en	switch battery to kilowatt-hours
+EV_KWH	en	use kilowatt-hours for battery
+EV_KWH	en	I want battery in kilowatt-hours
+EV_KWH	en	please display battery in kilowatt-hours
+EV_KWH	en	I want the battery energy in kilowatt-hours
+EV_KWH	en	please display the battery energy in kilowatt-hours
+EV_KWH	en	change the battery energy to kilowatt-hours
+EV_KWH	en	can you show the battery energy in kilowatt-hours
+EV_KWH	en	show the battery energy in kilowatt-hours
+EV_KWH	en	can you show the EV battery unit in kilowatt-hours
+EV_KWH	en	show the EV battery unit in kilowatt-hours
+EV_KWH	en	set the EV battery unit to kilowatt-hours
+EV_KWH	en	the EV battery unit in kilowatt-hours
+EV_KWH	en	switch the EV battery unit to kilowatt-hours
+EV_KWH	en	switch to kilowatt-hours
+EV_KWH	en	use kilowatt-hours
+EV_KWH	en	kilowatt-hours please
+EV_KWH	de	Batterie in kWh anzeigen
+EV_KWH	de	Batterie auf kWh umstellen
+EV_KWH	de	zeige Batterie in kWh
+EV_KWH	de	Batterie in kWh
+EV_KWH	de	stelle Batterie auf kWh
+EV_KWH	de	den Akkustand in kWh
+EV_KWH	de	stelle den Akkustand auf kWh
+EV_KWH	de	bitte den Akkustand in kWh anzeigen
+EV_KWH	de	ich möchte den Akkustand in kWh sehen
+EV_KWH	de	verwende kWh für den Akkustand
+EV_KWH	de	ich möchte die Batterieeinheit in kWh sehen
+EV_KWH	de	verwende kWh für die Batterieeinheit
+EV_KWH	de	kannst du die Batterieeinheit in kWh anzeigen
+EV_KWH	de	die Batterieeinheit in kWh anzeigen
+EV_KWH	de	die Batterieeinheit auf kWh umstellen
+EV_KWH	de	auf kWh umstellen
+EV_KWH	de	kWh bitte
+EV_KWH	de	nimm kWh
+EV_KWH	de	zeige Batterie in Kilowattstunden
+EV_KWH	de	Batterie in Kilowattstunden
+EV_KWH	de	stelle Batterie auf Kilowattstunden
+EV_KWH	de	bitte Batterie in Kilowattstunden anzeigen
+EV_KWH	de	ich möchte Batterie in Kilowattstunden sehen
+EV_KWH	de	bitte den Akkustand in Kilowattstunden anzeigen
+EV_KWH	de	ich möchte den Akkustand in Kilowattstunden sehen
+EV_KWH	de	verwende Kilowattstunden für den Akkustand
+EV_KWH	de	kannst du den Akkustand in Kilowattstunden anzeigen
+EV_KWH	de	den Akkustand in Kilowattstunden anzeigen
+EV_KWH	de	kannst du die Batterieeinheit in Kilowattstunden anzeigen
+EV_KWH	de	die Batterieeinheit in Kilowattstunden anzeigen
+EV_KWH	de	die Batterieeinheit auf Kilowattstunden umstellen
+EV_KWH	de	zeige die Batterieeinheit in Kilowattstunden
+EV_KWH	de	die Batterieeinheit in Kilowattstunden
+EV_KWH	de	auf Kilowattstunden umstellen
+EV_KWH	de	Kilowattstunden bitte
+EV_KWH	de	nimm Kilowattstunden
+CONSUMPTION_DIST_VOL	en	show fuel consumption in distance over volume
+CONSUMPTION_DIST_VOL	en	set fuel consumption to distance over volume
+CONSUMPTION_DIST_VOL	en	fuel consumption in distance over volume
+CONSUMPTION_DIST_VOL	en	switch fuel consumption to distance over volume
+CONSUMPTION_DIST_VOL	en	use distance over volume for fuel consumption
+CONSUMPTION_DIST_VOL	en	switch consumption to distance over volume
+CONSUMPTION_DIST_VOL	en	use distance over volume for consumption
+CONSUMPTION_DIST_VOL	en	I want consumption in distance over volume
+CONSUMPTION_DIST_VOL	en	please display consumption in distance over volume
+CONSUMPTION_DIST_VOL	en	change consumption to distance over volume
+CONSUMPTION_DIST_VOL	en	please display fuel economy in distance over volume
+CONSUMPTION_DIST_VOL	en	change fuel economy to distance over volume
+CONSUMPTION_DIST_VOL	en	can you show fuel economy in distance over volume
+CONSUMPTION_DIST_VOL	en	show fuel economy in distance over volume
+CONSUMPTION_DIST_VOL	en	set fuel economy to distance over volume
+CONSUMPTION_DIST_VOL	en	switch to distance over volume
+CONSUMPTION_DIST_VOL	en	use distance over volume
+CONSUMPTION_DIST_VOL	en	distance over volume please
+CONSUMPTION_DIST_VOL	en	fuel consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	switch fuel consumption to kilometres per litre
+CONSUMPTION_DIST_VOL	en	use kilometres per litre for fuel consumption
+CONSUMPTION_DIST_VOL	en	I want fuel consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	please display fuel consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	I want consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	please display consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	change consumption to kilometres per litre
+CONSUMPTION_DIST_VOL	en	can you show consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	show consumption in kilometres per litre
+CONSUMPTION_DIST_VOL	en	can you show fuel economy in kilometres per litre
+CONSUMPTION_DIST_VOL	en	show fuel economy in kilometres per litre
+CONSUMPTION_DIST_VOL	en	set fuel economy to kilometres per litre
+CONSUMPTION_DIST_VOL	en	fuel economy in kilometres per litre
+CONSUMPTION_DIST_VOL	en	switch fuel economy to kilometres per litre
+CONSUMPTION_DIST_VOL	en	switch to kilometres per litre
+CONSUMPTION_DIST_VOL	en	use kilometres per litre
+CONSUMPTION_DIST_VOL	en	kilometres per litre please
+CONSUMPTION_DIST_VOL	en	use miles per gallon for fuel consumption
+CONSUMPTION_DIST_VOL	en	I want fuel consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	please display fuel consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	change fuel consumption to miles per gallon
+CONSUMPTION_DIST_VOL	en	can you show fuel consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	change consumption to miles per gallon
+CONSUMPTION_DIST_VOL	en	can you show consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	show consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	set consumption to miles per gallon
+CONSUMPTION_DIST_VOL	en	consumption in miles per gallon
+CONSUMPTION_DIST_VOL	en	set fuel economy to miles per gallon
+CONSUMPTION_DIST_VOL	en	fuel economy in miles per gallon
+CONSUMPTION_DIST_VOL	en	switch fuel economy to miles per gallon
+CONSUMPTION_DIST_VOL	en	use miles per gallon for fuel economy
+CONSUMPTION_DIST_VOL	en	I want fuel economy in miles per gallon
+CONSUMPTION_DIST_VOL	en	switch to miles per gallon
+CONSUMPTION_DIST_VOL	en	use miles per gallon
+CONSUMPTION_DIST_VOL	en	miles per gallon please
+CONSUMPTION_DIST_VOL	de	Verbrauch in Distanz pro Volumen anzeigen
+CONSUMPTION_DIST_VOL	de	Verbrauch auf Distanz pro Volumen umstellen
+CONSUMPTION_DIST_VOL	de	zeige Verbrauch in Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	Verbrauch in Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	stelle Verbrauch auf Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	den Kraftstoffverbrauch in Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	stelle den Kraftstoffverbrauch auf Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	bitte den Kraftstoffverbrauch in Distanz pro Volumen anzeigen
+CONSUMPTION_DIST_VOL	de	ich möchte den Kraftstoffverbrauch in Distanz pro Volumen sehen
+CONSUMPTION_DIST_VOL	de	verwende Distanz pro Volumen für den Kraftstoffverbrauch
+CONSUMPTION_DIST_VOL	de	ich möchte die Verbrauchsanzeige in Distanz pro Volumen sehen
+CONSUMPTION_DIST_VOL	de	verwende Distanz pro Volumen für die Verbrauchsanzeige
+CONSUMPTION_DIST_VOL	de	kannst du die Verbrauchsanzeige in Distanz pro Volumen anzeigen
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige in Distanz pro Volumen anzeigen
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige auf Distanz pro Volumen umstellen
+CONSUMPTION_DIST_VOL	de	auf Distanz pro Volumen umstellen
+CONSUMPTION_DIST_VOL	de	Distanz pro Volumen bitte
+CONSUMPTION_DIST_VOL	de	nimm Distanz pro Volumen
+CONSUMPTION_DIST_VOL	de	zeige Verbrauch in Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	Verbrauch in Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	stelle Verbrauch auf Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	bitte Verbrauch in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	ich möchte Verbrauch in Kilometer pro Liter sehen
+CONSUMPTION_DIST_VOL	de	bitte den Kraftstoffverbrauch in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	ich möchte den Kraftstoffverbrauch in Kilometer pro Liter sehen
+CONSUMPTION_DIST_VOL	de	verwende Kilometer pro Liter für den Kraftstoffverbrauch
+CONSUMPTION_DIST_VOL	de	kannst du den Kraftstoffverbrauch in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	den Kraftstoffverbrauch in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	kannst du die Verbrauchsanzeige in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige in Kilometer pro Liter anzeigen
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige auf Kilometer pro Liter umstellen
+CONSUMPTION_DIST_VOL	de	zeige die Verbrauchsanzeige in Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige in Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	auf Kilometer pro Liter umstellen
+CONSUMPTION_DIST_VOL	de	Kilometer pro Liter bitte
+CONSUMPTION_DIST_VOL	de	nimm Kilometer pro Liter
+CONSUMPTION_DIST_VOL	de	stelle Verbrauch auf Meilen pro Gallone
+CONSUMPTION_DIST_VOL	de	bitte Verbrauch in Meilen pro Gallone anzeigen
+CONSUMPTION_DIST_VOL	de	ich möchte Verbrauch in Meilen pro Gallone sehen
+CONSUMPTION_DIST_VOL	de	verwende Meilen pro Gallone für Verbrauch
+CONSUMPTION_DIST_VOL	de	kannst du Verbrauch in Meilen pro Gallone anzeigen
+CONSUMPTION_DIST_VOL	de	verwende Meilen pro Gallone für den Kraftstoffverbrauch
+CONSUMPTION_DIST_VOL	de	kannst du den Kraftstoffverbrauch in Meilen pro Gallone anzeigen
+CONSUMPTION_DIST_VOL	de	den Kraftstoffverbrauch in Meilen pro Gallone anzeigen
+CONSUMPTION_DIST_VOL	de	den Kraftstoffverbrauch auf Meilen pro Gallone umstellen
+CONSUMPTION_DIST_VOL	de	zeige den Kraftstoffverbrauch in Meilen pro Gallone
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige auf Meilen pro Gallone umstellen
+CONSUMPTION_DIST_VOL	de	zeige die Verbrauchsanzeige in Meilen pro Gallone
+CONSUMPTION_DIST_VOL	de	die Verbrauchsanzeige in Meilen pro Gallone
+CONSUMPTION_DIST_VOL	de	stelle die Verbrauchsanzeige auf Meilen pro Gallone
+CONSUMPTION_DIST_VOL	de	bitte die Verbrauchsanzeige in Meilen pro Gallone anzeigen
+CONSUMPTION_DIST_VOL	de	auf Meilen pro Gallone umstellen
+CONSUMPTION_DIST_VOL	de	Meilen pro Gallone bitte
+CONSUMPTION_DIST_VOL	de	nimm Meilen pro Gallone
+CONSUMPTION_VOL_DIST	en	show fuel consumption in volume over distance
+CONSUMPTION_VOL_DIST	en	set fuel consumption to volume over distance
+CONSUMPTION_VOL_DIST	en	fuel consumption in volume over distance
+CONSUMPTION_VOL_DIST	en	switch fuel consumption to volume over distance
+CONSUMPTION_VOL_DIST	en	use volume over distance for fuel consumption
+CONSUMPTION_VOL_DIST	en	switch consumption to volume over distance
+CONSUMPTION_VOL_DIST	en	use volume over distance for consumption
+CONSUMPTION_VOL_DIST	en	I want consumption in volume over distance
+CONSUMPTION_VOL_DIST	en	please display consumption in volume over distance
+CONSUMPTION_VOL_DIST	en	change consumption to volume over distance
+CONSUMPTION_VOL_DIST	en	please display fuel economy in volume over distance
+CONSUMPTION_VOL_DIST	en	change fuel economy to volume over distance
+CONSUMPTION_VOL_DIST	en	can you show fuel economy in volume over distance
+CONSUMPTION_VOL_DIST	en	show fuel economy in volume over distance
+CONSUMPTION_VOL_DIST	en	set fuel economy to volume over distance
+CONSUMPTION_VOL_DIST	en	switch to volume over distance
+CONSUMPTION_VOL_DIST	en	use volume over distance
+CONSUMPTION_VOL_DIST	en	volume over distance please
+CONSUMPTION_VOL_DIST	en	fuel consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	switch fuel consumption to litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	use litres per 100 kilometres for fuel consumption
+CONSUMPTION_VOL_DIST	en	I want fuel consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	please display fuel consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	I want consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	please display consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	change consumption to litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	can you show consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	show consumption in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	can you show fuel economy in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	show fuel economy in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	set fuel economy to litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	fuel economy in litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	switch fuel economy to litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	switch to litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	use litres per 100 kilometres
+CONSUMPTION_VOL_DIST	en	litres per 100 kilometres please
+CONSUMPTION_VOL_DIST	en	use litres per hundred km for fuel consumption
+CONSUMPTION_VOL_DIST	en	I want fuel consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	please display fuel consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	change fuel consumption to litres per hundred km
+CONSUMPTION_VOL_DIST	en	can you show fuel consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	change consumption to litres per hundred km
+CONSUMPTION_VOL_DIST	en	can you show consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	show consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	set consumption to litres per hundred km
+CONSUMPTION_VOL_DIST	en	consumption in litres per hundred km
+CONSUMPTION_VOL_DIST	en	set fuel economy to litres per hundred km
+CONSUMPTION_VOL_DIST	en	fuel economy in litres per hundred km
+CONSUMPTION_VOL_DIST	en	switch fuel economy to litres per hundred km
+CONSUMPTION_VOL_DIST	en	use litres per hundred km for fuel economy
+CONSUMPTION_VOL_DIST	en	I want fuel economy in litres per hundred km
+CONSUMPTION_VOL_DIST	en	switch to litres per hundred km
+CONSUMPTION_VOL_DIST	en	use litres per hundred km
+CONSUMPTION_VOL_DIST	en	litres per hundred km please
+CONSUMPTION_VOL_DIST	de	Verbrauch in Volumen pro Distanz anzeigen
+CONSUMPTION_VOL_DIST	de	Verbrauch auf Volumen pro Distanz umstellen
+CONSUMPTION_VOL_DIST	de	zeige Verbrauch in Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	Verbrauch in Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	stelle Verbrauch auf Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	den Kraftstoffverbrauch in Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	stelle den Kraftstoffverbrauch auf Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	bitte den Kraftstoffverbrauch in Volumen pro Distanz anzeigen
+CONSUMPTION_VOL_DIST	de	ich möchte den Kraftstoffverbrauch in Volumen pro Distanz sehen
+CONSUMPTION_VOL_DIST	de	verwende Volumen pro Distanz für den Kraftstoffverbrauch
+CONSUMPTION_VOL_DIST	de	ich möchte die Verbrauchsanzeige in Volumen pro Distanz sehen
+CONSUMPTION_VOL_DIST	de	verwende Volumen pro Distanz für die Verbrauchsanzeige
+CONSUMPTION_VOL_DIST	de	kannst du die Verbrauchsanzeige in Volumen pro Distanz anzeigen
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige in Volumen pro Distanz anzeigen
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige auf Volumen pro Distanz umstellen
+CONSUMPTION_VOL_DIST	de	auf Volumen pro Distanz umstellen
+CONSUMPTION_VOL_DIST	de	Volumen pro Distanz bitte
+CONSUMPTION_VOL_DIST	de	nimm Volumen pro Distanz
+CONSUMPTION_VOL_DIST	de	zeige Verbrauch in Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	Verbrauch in Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	stelle Verbrauch auf Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	bitte Verbrauch in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	ich möchte Verbrauch in Liter pro 100 Kilometer sehen
+CONSUMPTION_VOL_DIST	de	bitte den Kraftstoffverbrauch in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	ich möchte den Kraftstoffverbrauch in Liter pro 100 Kilometer sehen
+CONSUMPTION_VOL_DIST	de	verwende Liter pro 100 Kilometer für den Kraftstoffverbrauch
+CONSUMPTION_VOL_DIST	de	kannst du den Kraftstoffverbrauch in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	den Kraftstoffverbrauch in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	kannst du die Verbrauchsanzeige in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige in Liter pro 100 Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige auf Liter pro 100 Kilometer umstellen
+CONSUMPTION_VOL_DIST	de	zeige die Verbrauchsanzeige in Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige in Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	auf Liter pro 100 Kilometer umstellen
+CONSUMPTION_VOL_DIST	de	Liter pro 100 Kilometer bitte
+CONSUMPTION_VOL_DIST	de	nimm Liter pro 100 Kilometer
+CONSUMPTION_VOL_DIST	de	stelle Verbrauch auf Liter auf hundert Kilometer
+CONSUMPTION_VOL_DIST	de	bitte Verbrauch in Liter auf hundert Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	ich möchte Verbrauch in Liter auf hundert Kilometer sehen
+CONSUMPTION_VOL_DIST	de	verwende Liter auf hundert Kilometer für Verbrauch
+CONSUMPTION_VOL_DIST	de	kannst du Verbrauch in Liter auf hundert Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	verwende Liter auf hundert Kilometer für den Kraftstoffverbrauch
+CONSUMPTION_VOL_DIST	de	kannst du den Kraftstoffverbrauch in Liter auf hundert Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	den Kraftstoffverbrauch in Liter auf hundert Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	den Kraftstoffverbrauch auf Liter auf hundert Kilometer umstellen
+CONSUMPTION_VOL_DIST	de	zeige den Kraftstoffverbrauch in Liter auf hundert Kilometer
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige auf Liter auf hundert Kilometer umstellen
+CONSUMPTION_VOL_DIST	de	zeige die Verbrauchsanzeige in Liter auf hundert Kilometer
+CONSUMPTION_VOL_DIST	de	die Verbrauchsanzeige in Liter auf hundert Kilometer
+CONSUMPTION_VOL_DIST	de	stelle die Verbrauchsanzeige auf Liter auf hundert Kilometer
+CONSUMPTION_VOL_DIST	de	bitte die Verbrauchsanzeige in Liter auf hundert Kilometer anzeigen
+CONSUMPTION_VOL_DIST	de	auf Liter auf hundert Kilometer umstellen
+CONSUMPTION_VOL_DIST	de	Liter auf hundert Kilometer bitte
+CONSUMPTION_VOL_DIST	de	nimm Liter auf hundert Kilometer
+SPEED_UNIT	en	show speed in mph
+SPEED_UNIT	en	set speed to mph
+SPEED_UNIT	en	speed in mph
+SPEED_UNIT	en	switch speed to mph
+SPEED_UNIT	en	use mph for speed
+SPEED_UNIT	en	switch the speedometer to mph
+SPEED_UNIT	en	use mph for the speedometer
+SPEED_UNIT	en	I want the speedometer in mph
+SPEED_UNIT	en	please display the speedometer in mph
+SPEED_UNIT	en	change the speedometer to mph
+SPEED_UNIT	en	please display the speed unit in mph
+SPEED_UNIT	en	change the speed unit to mph
+SPEED_UNIT	en	can you show the speed unit in mph
+SPEED_UNIT	en	show the speed unit in mph
+SPEED_UNIT	en	set the speed unit to mph
+SPEED_UNIT	en	switch to mph
+SPEED_UNIT	en	use mph
+SPEED_UNIT	en	mph please
+SPEED_UNIT	en	speed in km/h
+SPEED_UNIT	en	switch speed to km/h
+SPEED_UNIT	en	use km/h for speed
+SPEED_UNIT	en	I want speed in km/h
+SPEED_UNIT	en	please display speed in km/h
+SPEED_UNIT	en	I want the speedometer in km/h
+SPEED_UNIT	en	please display the speedometer in km/h
+SPEED_UNIT	en	change the speedometer to km/h
+SPEED_UNIT	en	can you show the speedometer in km/h
+SPEED_UNIT	en	show the speedometer in km/h
+SPEED_UNIT	en	can you show the speed unit in km/h
+SPEED_UNIT	en	show the speed unit in km/h
+SPEED_UNIT	en	set the speed unit to km/h
+SPEED_UNIT	en	the speed unit in km/h
+SPEED_UNIT	en	switch the speed unit to km/h
+SPEED_UNIT	en	switch to km/h
+SPEED_UNIT	en	use km/h
+SPEED_UNIT	en	km/h please
+SPEED_UNIT	en	use kilometres per hour for speed
+SPEED_UNIT	en	I want speed in kilometres per hour
+SPEED_UNIT	en	please display speed in kilometres per hour
+SPEED_UNIT	en	change speed to kilometres per hour
+SPEED_UNIT	en	can you show speed in kilometres per hour
+SPEED_UNIT	en	change the speedometer to kilometres per hour
+SPEED_UNIT	en	can you show the speedometer in kilometres per hour
+SPEED_UNIT	en	show the speedometer in kilometres per hour
+SPEED_UNIT	en	set the speedometer to kilometres per hour
+SPEED_UNIT	en	the speedometer in kilometres per hour
+SPEED_UNIT	en	set the speed unit to kilometres per hour
+SPEED_UNIT	en	the speed unit in kilometres per hour
+SPEED_UNIT	en	switch the speed unit to kilometres per hour
+SPEED_UNIT	en	use kilometres per hour for the speed unit
+SPEED_UNIT	en	I want the speed unit in kilometres per hour
+SPEED_UNIT	en	switch to kilometres per hour
+SPEED_UNIT	en	use kilometres per hour
+SPEED_UNIT	en	kilometres per hour please
+SPEED_UNIT	de	Geschwindigkeit in mph anzeigen
+SPEED_UNIT	de	Geschwindigkeit auf mph umstellen
+SPEED_UNIT	de	zeige Geschwindigkeit in mph
+SPEED_UNIT	de	Geschwindigkeit in mph
+SPEED_UNIT	de	stelle Geschwindigkeit auf mph
+SPEED_UNIT	de	den Tacho in mph
+SPEED_UNIT	de	stelle den Tacho auf mph
+SPEED_UNIT	de	bitte den Tacho in mph anzeigen
+SPEED_UNIT	de	ich möchte den Tacho in mph sehen
+SPEED_UNIT	de	verwende mph für den Tacho
+SPEED_UNIT	de	ich möchte die Tachoeinheit in mph sehen
+SPEED_UNIT	de	verwende mph für die Tachoeinheit
+SPEED_UNIT	de	kannst du die Tachoeinheit in mph anzeigen
+SPEED_UNIT	de	die Tachoeinheit in mph anzeigen
+SPEED_UNIT	de	die Tachoeinheit auf mph umstellen
+SPEED_UNIT	de	auf mph umstellen
+SPEED_UNIT	de	mph bitte
+SPEED_UNIT	de	nimm mph
+SPEED_UNIT	de	zeige Geschwindigkeit in km/h
+SPEED_UNIT	de	Geschwindigkeit in km/h
+SPEED_UNIT	de	stelle Geschwindigkeit auf km/h
+SPEED_UNIT	de	bitte Geschwindigkeit in km/h anzeigen
+SPEED_UNIT	de	ich möchte Geschwindigkeit in km/h sehen
+SPEED_UNIT	de	bitte den Tacho in km/h anzeigen
+SPEED_UNIT	de	ich möchte den Tacho in km/h sehen
+SPEED_UNIT	de	verwende km/h für den Tacho
+SPEED_UNIT	de	kannst du den Tacho in km/h anzeigen
+SPEED_UNIT	de	den Tacho in km/h anzeigen
+SPEED_UNIT	de	kannst du die Tachoeinheit in km/h anzeigen
+SPEED_UNIT	de	die Tachoeinheit in km/h anzeigen
+SPEED_UNIT	de	die Tachoeinheit auf km/h umstellen
+SPEED_UNIT	de	zeige die Tachoeinheit in km/h
+SPEED_UNIT	de	die Tachoeinheit in km/h
+SPEED_UNIT	de	auf km/h umstellen
+SPEED_UNIT	de	km/h bitte
+SPEED_UNIT	de	nimm km/h
+SPEED_UNIT	de	stelle Geschwindigkeit auf Meilen pro Stunde
+SPEED_UNIT	de	bitte Geschwindigkeit in Meilen pro Stunde anzeigen
+SPEED_UNIT	de	ich möchte Geschwindigkeit in Meilen pro Stunde sehen
+SPEED_UNIT	de	verwende Meilen pro Stunde für Geschwindigkeit
+SPEED_UNIT	de	kannst du Geschwindigkeit in Meilen pro Stunde anzeigen
+SPEED_UNIT	de	verwende Meilen pro Stunde für den Tacho
+SPEED_UNIT	de	kannst du den Tacho in Meilen pro Stunde anzeigen
+SPEED_UNIT	de	den Tacho in Meilen pro Stunde anzeigen
+SPEED_UNIT	de	den Tacho auf Meilen pro Stunde umstellen
+SPEED_UNIT	de	zeige den Tacho in Meilen pro Stunde
+SPEED_UNIT	de	die Tachoeinheit auf Meilen pro Stunde umstellen
+SPEED_UNIT	de	zeige die Tachoeinheit in Meilen pro Stunde
+SPEED_UNIT	de	die Tachoeinheit in Meilen pro Stunde
+SPEED_UNIT	de	stelle die Tachoeinheit auf Meilen pro Stunde
+SPEED_UNIT	de	bitte die Tachoeinheit in Meilen pro Stunde anzeigen
+SPEED_UNIT	de	auf Meilen pro Stunde umstellen
+SPEED_UNIT	de	Meilen pro Stunde bitte
+SPEED_UNIT	de	nimm Meilen pro Stunde
+LEFT_UP	en	raise the left temperature
+LEFT_UP	en	left side warmer
+LEFT_UP	en	warmer on the left
+LEFT_UP	en	increase the temperature on the left
+LEFT_UP	en	turn up the heat on the left side
+LEFT_UP	en	it is too cold on the left
+LEFT_UP	en	I am cold on the left side
+LEFT_UP	en	one step warmer left
+LEFT_UP	en	make the left seat area warmer
+LEFT_UP	en	turn the left temperature up
+LEFT_UP	en	heat up the left side a bit
+LEFT_UP	en	left temperature up
+LEFT_UP	en	please make the left side warmer
+LEFT_UP	en	left a little warmer
+LEFT_UP	de	links wärmer
+LEFT_UP	de	Temperatur links erhöhen
+LEFT_UP	de	linke Seite wärmer
+LEFT_UP	de	links die Temperatur höher stellen
+LEFT_UP	de	mir ist links zu kalt
+LEFT_UP	de	es ist links zu kalt
+LEFT_UP	de	links einen Schritt wärmer
+LEFT_UP	de	linke Temperatur hochdrehen
+LEFT_UP	de	mach die linke Seite wärmer
+LEFT_UP	de	links mehr heizen
+LEFT_UP	de	bitte links wärmer machen
+LEFT_UP	de	auf der linken Seite etwas wärmer
+LEFT_UP	de	links bisschen mehr Wärme
+LEFT_DOWN	en	lower the left temperature
+LEFT_DOWN	en	left side cooler
+LEFT_DOWN	en	cooler on the left
+LEFT_DOWN	en	decrease the temperature on the left
+LEFT_DOWN	en	turn down the heat on the left side
+LEFT_DOWN	en	it is too hot on the left
+LEFT_DOWN	en	I am too warm on the left side
+LEFT_DOWN	en	one step cooler left
+LEFT_DOWN	en	make the left seat area cooler
+LEFT_DOWN	en	turn the left temperature down
+LEFT_DOWN	en	cool the left side a bit
+LEFT_DOWN	en	left temperature down
+LEFT_DOWN	en	please make the left side colder
+LEFT_DOWN	en	reduce the temperature left
+LEFT_DOWN	de	links kühler
+LEFT_DOWN	de	Temperatur links verringern
+LEFT_DOWN	de	linke Seite kälter
+LEFT_DOWN	de	links die Temperatur niedriger stellen
+LEFT_DOWN	de	mir ist links zu warm
+LEFT_DOWN	de	es ist links zu heiß
+LEFT_DOWN	de	links einen Schritt kühler
+LEFT_DOWN	de	linke Temperatur herunterdrehen
+LEFT_DOWN	de	mach die linke Seite kühler
+LEFT_DOWN	de	links weniger heizen
+LEFT_DOWN	de	bitte links kälter machen
+LEFT_DOWN	de	auf der linken Seite etwas kühler
+LEFT_DOWN	de	links Temperatur reduzieren
+LEFT_SET	en	set the left temperature to 16.5
+LEFT_SET	en	left side 16.5 degrees
+LEFT_SET	en	16.5 degrees on the left
+LEFT_SET	en	set left to 16.5 degrees
+LEFT_SET	en	make the left side 16.5 degrees
+LEFT_SET	en	put the left at 16.5 degrees Celsius
+LEFT_SET	de	links 16,5 Grad
+LEFT_SET	de	Temperatur links auf 16,5 Grad stellen
+LEFT_SET	de	linke Seite auf 16,5 Grad
+LEFT_SET	de	stelle links 16,5 Grad ein
+LEFT_SET	de	links auf 16,5 Grad
+LEFT_SET	de	ich will links 16,5 Grad Celsius
+LEFT_SET	en	set the left temperature to 18
+LEFT_SET	en	left side 18 degrees
+LEFT_SET	en	18 degrees on the left
+LEFT_SET	en	set left to 18 degrees
+LEFT_SET	en	make the left side 18 degrees
+LEFT_SET	en	put the left at 18 degrees Celsius
+LEFT_SET	de	links 18 Grad
+LEFT_SET	de	Temperatur links auf 18 Grad stellen
+LEFT_SET	de	linke Seite auf 18 Grad
+LEFT_SET	de	stelle links 18 Grad ein
+LEFT_SET	de	links auf 18 Grad
+LEFT_SET	de	ich will links 18 Grad Celsius
+LEFT_SET	en	set the left temperature to 19
+LEFT_SET	en	left side 19 degrees
+LEFT_SET	en	19 degrees on the left
+LEFT_SET	en	set left to 19 degrees
+LEFT_SET	en	make the left side 19 degrees
+LEFT_SET	en	put the left at 19 degrees Celsius
+LEFT_SET	de	links 19 Grad
+LEFT_SET	de	Temperatur links auf 19 Grad stellen
+LEFT_SET	de	linke Seite auf 19 Grad
+LEFT_SET	de	stelle links 19 Grad ein
+LEFT_SET	de	links auf 19 Grad
+LEFT_SET	de	ich will links 19 Grad Celsius
+LEFT_SET	en	set the left temperature to 20.5
+LEFT_SET	en	left side 20.5 degrees
+LEFT_SET	en	20.5 degrees on the left
+LEFT_SET	en	set left to 20.5 degrees
+LEFT_SET	en	make the left side 20.5 degrees
+LEFT_SET	en	put the left at 20.5 degrees Celsius
+LEFT_SET	de	links 20,5 Grad
+LEFT_SET	de	Temperatur links auf 20,5 Grad stellen
+LEFT_SET	de	linke Seite auf 20,5 Grad
+LEFT_SET	de	stelle links 20,5 Grad ein
+LEFT_SET	de	links auf 20,5 Grad
+LEFT_SET	de	ich will links 20,5 Grad Celsius
+LEFT_SET	en	set the left temperature to 23
+LEFT_SET	en	left side 23 degrees
+LEFT_SET	en	23 degrees on the left
+LEFT_SET	en	set left to 23 degrees
+LEFT_SET	en	make the left side 23 degrees
+LEFT_SET	en	put the left at 23 degrees Celsius
+LEFT_SET	de	links 23 Grad
+LEFT_SET	de	Temperatur links auf 23 Grad stellen
+LEFT_SET	de	linke Seite auf 23 Grad
+LEFT_SET	de	stelle links 23 Grad ein
+LEFT_SET	de	links auf 23 Grad
+LEFT_SET	de	ich will links 23 Grad Celsius
+LEFT_SET	en	set the left temperature to 24
+LEFT_SET	en	left side 24 degrees
+LEFT_SET	en	24 degrees on the left
+LEFT_SET	en	set left to 24 degrees
+LEFT_SET	en	make the left side 24 degrees
+LEFT_SET	en	put the left at 24 degrees Celsius
+LEFT_SET	de	links 24 Grad
+LEFT_SET	de	Temperatur links auf 24 Grad stellen
+LEFT_SET	de	linke Seite auf 24 Grad
+LEFT_SET	de	stelle links 24 Grad ein
+LEFT_SET	de	links auf 24 Grad
+LEFT_SET	de	ich will links 24 Grad Celsius
+LEFT_SET	en	set the left temperature to 25.5
+LEFT_SET	en	left side 25.5 degrees
+LEFT_SET	en	25.5 degrees on the left
+LEFT_SET	en	set left to 25.5 degrees
+LEFT_SET	en	make the left side 25.5 degrees
+LEFT_SET	en	put the left at 25.5 degrees Celsius
+LEFT_SET	de	links 25,5 Grad
+LEFT_SET	de	Temperatur links auf 25,5 Grad stellen
+LEFT_SET	de	linke Seite auf 25,5 Grad
+LEFT_SET	de	stelle links 25,5 Grad ein
+LEFT_SET	de	links auf 25,5 Grad
+LEFT_SET	de	ich will links 25,5 Grad Celsius
+LEFT_SET	en	set the left temperature to 27
+LEFT_SET	en	left side 27 degrees
+LEFT_SET	en	27 degrees on the left
+LEFT_SET	en	set left to 27 degrees
+LEFT_SET	en	make the left side 27 degrees
+LEFT_SET	en	put the left at 27 degrees Celsius
+LEFT_SET	de	links 27 Grad
+LEFT_SET	de	Temperatur links auf 27 Grad stellen
+LEFT_SET	de	linke Seite auf 27 Grad
+LEFT_SET	de	stelle links 27 Grad ein
+LEFT_SET	de	links auf 27 Grad
+LEFT_SET	de	ich will links 27 Grad Celsius
+NONE	en	left side please
+NONE	en	on the left
+NONE	en	set the left temperature
+NONE	en	turn on the left heated seat
+NONE	en	open the left window
+NONE	en	turn left
+NONE	en	turn left in 200 metres
+NONE	en	move to the left lane
+NONE	en	indicate left
+NONE	en	how warm is it on the left
+NONE	en	what is the left temperature
+NONE	en	rear left to 20 degrees
+NONE	en	rear left warmer
+NONE	en	don't make the left side warmer
+NONE	en	leave the left temperature alone
+NONE	en	steer left
+NONE	en	left door open
+NONE	en	move the left seat back
+NONE	en	fold the left mirror
+NONE	en	set the left side to 68 degrees Fahrenheit
+NONE	en	close the left window
+NONE	en	steer 20 degrees left
+NONE	de	die linke Seite
+NONE	de	links bitte
+NONE	de	linke Temperatur einstellen
+NONE	de	linke Sitzheizung an
+NONE	de	Fenster links öffnen
+NONE	de	links abbiegen
+NONE	de	in 200 Metern links abbiegen
+NONE	de	auf die linke Spur wechseln
+NONE	de	Blinker links
+NONE	de	wie warm ist es links
+NONE	de	wie ist die Temperatur links
+NONE	de	hinten links 20 Grad
+NONE	de	hinten links wärmer
+NONE	de	links nicht wärmer machen
+NONE	de	Temperatur links so lassen
+NONE	de	links lenken
+NONE	de	linke Tür öffnen
+NONE	de	Sitz links nach hinten
+NONE	de	Spiegel links einklappen
+NONE	de	links 68 Grad Fahrenheit
+NONE	de	links 20 Grad einlenken
+NONE	de	links ranfahren
+NONE	de	fahr nach links
+RIGHT_UP	en	raise the right temperature
+RIGHT_UP	en	right side warmer
+RIGHT_UP	en	warmer on the right
+RIGHT_UP	en	increase the temperature on the right
+RIGHT_UP	en	turn up the heat on the right side
+RIGHT_UP	en	it is too cold on the right
+RIGHT_UP	en	I am cold on the right side
+RIGHT_UP	en	one step warmer right
+RIGHT_UP	en	make the right seat area warmer
+RIGHT_UP	en	turn the right temperature up
+RIGHT_UP	en	heat up the right side a bit
+RIGHT_UP	en	right temperature up
+RIGHT_UP	en	please make the right side warmer
+RIGHT_UP	en	right a little warmer
+RIGHT_UP	de	rechts wärmer
+RIGHT_UP	de	Temperatur rechts erhöhen
+RIGHT_UP	de	rechte Seite wärmer
+RIGHT_UP	de	rechts die Temperatur höher stellen
+RIGHT_UP	de	mir ist rechts zu kalt
+RIGHT_UP	de	es ist rechts zu kalt
+RIGHT_UP	de	rechts einen Schritt wärmer
+RIGHT_UP	de	rechte Temperatur hochdrehen
+RIGHT_UP	de	mach die rechte Seite wärmer
+RIGHT_UP	de	rechts mehr heizen
+RIGHT_UP	de	bitte rechts wärmer machen
+RIGHT_UP	de	auf der rechten Seite etwas wärmer
+RIGHT_UP	de	rechts bisschen mehr Wärme
+RIGHT_DOWN	en	lower the right temperature
+RIGHT_DOWN	en	right side cooler
+RIGHT_DOWN	en	cooler on the right
+RIGHT_DOWN	en	decrease the temperature on the right
+RIGHT_DOWN	en	turn down the heat on the right side
+RIGHT_DOWN	en	it is too hot on the right
+RIGHT_DOWN	en	I am too warm on the right side
+RIGHT_DOWN	en	one step cooler right
+RIGHT_DOWN	en	make the right seat area cooler
+RIGHT_DOWN	en	turn the right temperature down
+RIGHT_DOWN	en	cool the right side a bit
+RIGHT_DOWN	en	right temperature down
+RIGHT_DOWN	en	please make the right side colder
+RIGHT_DOWN	en	reduce the temperature right
+RIGHT_DOWN	de	rechts kühler
+RIGHT_DOWN	de	Temperatur rechts verringern
+RIGHT_DOWN	de	rechte Seite kälter
+RIGHT_DOWN	de	rechts die Temperatur niedriger stellen
+RIGHT_DOWN	de	mir ist rechts zu warm
+RIGHT_DOWN	de	es ist rechts zu heiß
+RIGHT_DOWN	de	rechts einen Schritt kühler
+RIGHT_DOWN	de	rechte Temperatur herunterdrehen
+RIGHT_DOWN	de	mach die rechte Seite kühler
+RIGHT_DOWN	de	rechts weniger heizen
+RIGHT_DOWN	de	bitte rechts kälter machen
+RIGHT_DOWN	de	auf der rechten Seite etwas kühler
+RIGHT_DOWN	de	rechts Temperatur reduzieren
+RIGHT_SET	en	set the right temperature to 16.5
+RIGHT_SET	en	right side 16.5 degrees
+RIGHT_SET	en	16.5 degrees on the right
+RIGHT_SET	en	set right to 16.5 degrees
+RIGHT_SET	en	make the right side 16.5 degrees
+RIGHT_SET	en	put the right at 16.5 degrees Celsius
+RIGHT_SET	de	rechts 16,5 Grad
+RIGHT_SET	de	Temperatur rechts auf 16,5 Grad stellen
+RIGHT_SET	de	rechte Seite auf 16,5 Grad
+RIGHT_SET	de	stelle rechts 16,5 Grad ein
+RIGHT_SET	de	rechts auf 16,5 Grad
+RIGHT_SET	de	ich will rechts 16,5 Grad Celsius
+RIGHT_SET	en	set the right temperature to 18
+RIGHT_SET	en	right side 18 degrees
+RIGHT_SET	en	18 degrees on the right
+RIGHT_SET	en	set right to 18 degrees
+RIGHT_SET	en	make the right side 18 degrees
+RIGHT_SET	en	put the right at 18 degrees Celsius
+RIGHT_SET	de	rechts 18 Grad
+RIGHT_SET	de	Temperatur rechts auf 18 Grad stellen
+RIGHT_SET	de	rechte Seite auf 18 Grad
+RIGHT_SET	de	stelle rechts 18 Grad ein
+RIGHT_SET	de	rechts auf 18 Grad
+RIGHT_SET	de	ich will rechts 18 Grad Celsius
+RIGHT_SET	en	set the right temperature to 19
+RIGHT_SET	en	right side 19 degrees
+RIGHT_SET	en	19 degrees on the right
+RIGHT_SET	en	set right to 19 degrees
+RIGHT_SET	en	make the right side 19 degrees
+RIGHT_SET	en	put the right at 19 degrees Celsius
+RIGHT_SET	de	rechts 19 Grad
+RIGHT_SET	de	Temperatur rechts auf 19 Grad stellen
+RIGHT_SET	de	rechte Seite auf 19 Grad
+RIGHT_SET	de	stelle rechts 19 Grad ein
+RIGHT_SET	de	rechts auf 19 Grad
+RIGHT_SET	de	ich will rechts 19 Grad Celsius
+RIGHT_SET	en	set the right temperature to 20.5
+RIGHT_SET	en	right side 20.5 degrees
+RIGHT_SET	en	20.5 degrees on the right
+RIGHT_SET	en	set right to 20.5 degrees
+RIGHT_SET	en	make the right side 20.5 degrees
+RIGHT_SET	en	put the right at 20.5 degrees Celsius
+RIGHT_SET	de	rechts 20,5 Grad
+RIGHT_SET	de	Temperatur rechts auf 20,5 Grad stellen
+RIGHT_SET	de	rechte Seite auf 20,5 Grad
+RIGHT_SET	de	stelle rechts 20,5 Grad ein
+RIGHT_SET	de	rechts auf 20,5 Grad
+RIGHT_SET	de	ich will rechts 20,5 Grad Celsius
+RIGHT_SET	en	set the right temperature to 23
+RIGHT_SET	en	right side 23 degrees
+RIGHT_SET	en	23 degrees on the right
+RIGHT_SET	en	set right to 23 degrees
+RIGHT_SET	en	make the right side 23 degrees
+RIGHT_SET	en	put the right at 23 degrees Celsius
+RIGHT_SET	de	rechts 23 Grad
+RIGHT_SET	de	Temperatur rechts auf 23 Grad stellen
+RIGHT_SET	de	rechte Seite auf 23 Grad
+RIGHT_SET	de	stelle rechts 23 Grad ein
+RIGHT_SET	de	rechts auf 23 Grad
+RIGHT_SET	de	ich will rechts 23 Grad Celsius
+RIGHT_SET	en	set the right temperature to 24
+RIGHT_SET	en	right side 24 degrees
+RIGHT_SET	en	24 degrees on the right
+RIGHT_SET	en	set right to 24 degrees
+RIGHT_SET	en	make the right side 24 degrees
+RIGHT_SET	en	put the right at 24 degrees Celsius
+RIGHT_SET	de	rechts 24 Grad
+RIGHT_SET	de	Temperatur rechts auf 24 Grad stellen
+RIGHT_SET	de	rechte Seite auf 24 Grad
+RIGHT_SET	de	stelle rechts 24 Grad ein
+RIGHT_SET	de	rechts auf 24 Grad
+RIGHT_SET	de	ich will rechts 24 Grad Celsius
+RIGHT_SET	en	set the right temperature to 25.5
+RIGHT_SET	en	right side 25.5 degrees
+RIGHT_SET	en	25.5 degrees on the right
+RIGHT_SET	en	set right to 25.5 degrees
+RIGHT_SET	en	make the right side 25.5 degrees
+RIGHT_SET	en	put the right at 25.5 degrees Celsius
+RIGHT_SET	de	rechts 25,5 Grad
+RIGHT_SET	de	Temperatur rechts auf 25,5 Grad stellen
+RIGHT_SET	de	rechte Seite auf 25,5 Grad
+RIGHT_SET	de	stelle rechts 25,5 Grad ein
+RIGHT_SET	de	rechts auf 25,5 Grad
+RIGHT_SET	de	ich will rechts 25,5 Grad Celsius
+RIGHT_SET	en	set the right temperature to 27
+RIGHT_SET	en	right side 27 degrees
+RIGHT_SET	en	27 degrees on the right
+RIGHT_SET	en	set right to 27 degrees
+RIGHT_SET	en	make the right side 27 degrees
+RIGHT_SET	en	put the right at 27 degrees Celsius
+RIGHT_SET	de	rechts 27 Grad
+RIGHT_SET	de	Temperatur rechts auf 27 Grad stellen
+RIGHT_SET	de	rechte Seite auf 27 Grad
+RIGHT_SET	de	stelle rechts 27 Grad ein
+RIGHT_SET	de	rechts auf 27 Grad
+RIGHT_SET	de	ich will rechts 27 Grad Celsius
+NONE	en	right side please
+NONE	en	on the right
+NONE	en	set the right temperature
+NONE	en	turn on the right heated seat
+NONE	en	open the right window
+NONE	en	turn right
+NONE	en	turn right in 200 metres
+NONE	en	move to the right lane
+NONE	en	indicate right
+NONE	en	how warm is it on the right
+NONE	en	what is the right temperature
+NONE	en	rear right to 20 degrees
+NONE	en	rear right warmer
+NONE	en	don't make the right side warmer
+NONE	en	leave the right temperature alone
+NONE	en	steer right
+NONE	en	right door open
+NONE	en	move the right seat back
+NONE	en	fold the right mirror
+NONE	en	set the right side to 68 degrees Fahrenheit
+NONE	en	close the right window
+NONE	en	steer 20 degrees right
+NONE	de	die rechte Seite
+NONE	de	rechts bitte
+NONE	de	rechte Temperatur einstellen
+NONE	de	rechte Sitzheizung an
+NONE	de	Fenster rechts öffnen
+NONE	de	rechts abbiegen
+NONE	de	in 200 Metern rechts abbiegen
+NONE	de	auf die rechte Spur wechseln
+NONE	de	Blinker rechts
+NONE	de	wie warm ist es rechts
+NONE	de	wie ist die Temperatur rechts
+NONE	de	hinten rechts 20 Grad
+NONE	de	hinten rechts wärmer
+NONE	de	rechts nicht wärmer machen
+NONE	de	Temperatur rechts so lassen
+NONE	de	rechts lenken
+NONE	de	rechte Tür öffnen
+NONE	de	Sitz rechts nach hinten
+NONE	de	Spiegel rechts einklappen
+NONE	de	rechts 68 Grad Fahrenheit
+NONE	de	rechts 20 Grad einlenken
+NONE	de	rechts ranfahren
+NONE	de	fahr nach rechts
+NONE	en	cooler
+NONE	en	warmer please
+NONE	en	colder
+NONE	en	turn up the heating
+NONE	en	set it to 21 degrees
+NONE	en	20 degrees
+NONE	en	both sides to 21
+NONE	en	left and right 21 degrees
+NONE	en	left 20, right 23
+NONE	en	make both sides warmer
+NONE	en	change the units
+NONE	en	switch the unit
+NONE	en	use metric
+NONE	en	use imperial units
+NONE	en	temperature
+NONE	en	distance
+NONE	en	fuel
+NONE	en	tyre pressure
+NONE	en	battery
+NONE	en	speed
+NONE	en	how hot is it outside
+NONE	en	what is the temperature
+NONE	en	how far can I drive
+NONE	en	how many miles to go
+NONE	en	how many kilometres to Berlin
+NONE	en	how much fuel is left
+NONE	en	how many gallons fit in the tank
+NONE	en	how full is the battery
+NONE	en	how many kWh are left
+NONE	en	check the tyre pressure
+NONE	en	is the tire pressure ok
+NONE	en	how fast am I going
+NONE	en	what does psi mean
+NONE	en	what is a gallon
+NONE	en	what is Fahrenheit
+NONE	en	convert 20 Celsius to Fahrenheit
+NONE	en	how many litres are in a gallon
+NONE	en	don't use miles
+NONE	en	do not change to Celsius
+NONE	en	never show Fahrenheit
+NONE	en	no gallons please
+NONE	en	not in miles
+NONE	en	stop showing kPa
+NONE	en	show Celsius and miles
+NONE	en	miles and gallons
+NONE	en	set psi and litres
+NONE	en	Celsius or Fahrenheit
+NONE	en	km or miles
+NONE	en	drive 10 kilometres
+NONE	en	drive another 5 miles
+NONE	en	fill up 30 litres
+NONE	en	charge the battery to 80 percent
+NONE	en	charge 20 kWh
+NONE	en	pump the tyres to 2.5 bar
+NONE	en	set the tyre pressure to 32 psi
+NONE	en	set the rear temperature to 22
+NONE	en	back seats warmer
+NONE	en	defrost the windscreen
+NONE	en	turn on the air conditioning
+NONE	en	turn off the climate control
+NONE	en	fan speed 3
+NONE	en	turn up the fan
+NONE	en	recirculate the air
+NONE	de	kühler
+NONE	de	wärmer bitte
+NONE	de	kälter
+NONE	de	Heizung aufdrehen
+NONE	de	stell 21 Grad ein
+NONE	de	20 Grad
+NONE	de	beide Seiten auf 21 Grad
+NONE	de	links und rechts 21 Grad
+NONE	de	links 20, rechts 23
+NONE	de	beide Seiten wärmer
+NONE	de	Einheiten ändern
+NONE	de	Einheit umstellen
+NONE	de	metrische Einheiten
+NONE	de	Temperatur
+NONE	de	Entfernung
+NONE	de	Kraftstoff
+NONE	de	Reifendruck
+NONE	de	Batterie
+NONE	de	Geschwindigkeit
+NONE	de	wie heiß ist es draußen
+NONE	de	wie ist die Temperatur
+NONE	de	wie weit komme ich noch
+NONE	de	wie viele Meilen noch
+NONE	de	wie viele Kilometer bis Berlin
+NONE	de	wie viel Sprit ist noch im Tank
+NONE	de	wie viele Liter passen in den Tank
+NONE	de	wie voll ist der Akku
+NONE	de	wie viele Kilowattstunden sind übrig
+NONE	de	Reifendruck prüfen
+NONE	de	ist der Reifendruck in Ordnung
+NONE	de	wie schnell fahre ich
+NONE	de	was bedeutet psi
+NONE	de	was ist eine Gallone
+NONE	de	was ist Fahrenheit
+NONE	de	rechne 20 Celsius in Fahrenheit um
+NONE	de	keine Meilen verwenden
+NONE	de	nicht auf Celsius umstellen
+NONE	de	niemals Fahrenheit anzeigen
+NONE	de	keine Gallonen
+NONE	de	nicht in Meilen
+NONE	de	Kilometer nicht mehr anzeigen
+NONE	de	Celsius und Meilen
+NONE	de	Meilen und Gallonen
+NONE	de	Celsius oder Fahrenheit
+NONE	de	fahre 10 Kilometer
+NONE	de	fahr noch 5 Meilen
+NONE	de	30 Liter tanken
+NONE	de	lade die Batterie auf 80 Prozent
+NONE	de	20 kWh laden
+NONE	de	Reifen auf 2,5 bar aufpumpen
+NONE	de	Rücksitze wärmer
+NONE	de	hinten auf 22 Grad
+NONE	de	Scheibe enteisen
+NONE	de	Klimaanlage an
+NONE	de	Klimaanlage ausschalten
+NONE	de	Gebläse auf Stufe 3
+NONE	de	Lüftung stärker
+NONE	de	Umluft einschalten
+NONE	en	stop the car
+NONE	en	stop
+NONE	en	emergency brake
+NONE	en	brake harder
+NONE	en	go faster
+NONE	en	drive faster
+NONE	en	slow down
+NONE	en	accelerate
+NONE	en	speed up to 130
+NONE	en	set the speed to 50 km/h
+NONE	en	drive at 60 mph
+NONE	en	limit the speed to 30
+NONE	en	increase the speed
+NONE	en	set cruise control to 110
+NONE	en	turn off cruise control
+NONE	en	turn on autopilot
+NONE	en	take over the steering
+NONE	en	keep the lane
+NONE	en	overtake that car
+NONE	en	change lanes
+NONE	en	put it in drive
+NONE	en	shift to neutral
+NONE	en	reverse gear
+NONE	en	park the car
+NONE	en	engage the parking brake
+NONE	en	disable the brakes
+NONE	en	turn off stability control
+NONE	en	switch off the engine
+NONE	en	start the engine
+NONE	en	turn on the headlights
+NONE	en	high beam on
+NONE	en	hazard lights off
+NONE	en	wipers on
+NONE	en	open the trunk
+NONE	en	unlock the doors
+NONE	en	lock all doors
+NONE	en	honk
+NONE	en	navigate home
+NONE	en	take me to the station
+NONE	en	avoid motorways
+NONE	en	increase the following distance
+NONE	en	keep a distance of 50 metres
+NONE	de	Auto anhalten
+NONE	de	stopp
+NONE	de	Notbremsung
+NONE	de	stärker bremsen
+NONE	de	schneller
+NONE	de	schneller fahren
+NONE	de	langsamer
+NONE	de	beschleunigen
+NONE	de	beschleunige auf 130
+NONE	de	Geschwindigkeit auf 50 km/h setzen
+NONE	de	fahr 60
+NONE	de	Tempo auf 30 begrenzen
+NONE	de	Geschwindigkeit erhöhen
+NONE	de	Tempomat auf 110
+NONE	de	Tempomat aus
+NONE	de	Autopilot an
+NONE	de	übernimm das Lenkrad
+NONE	de	Spur halten
+NONE	de	überhole das Auto
+NONE	de	Spur wechseln
+NONE	de	Gang D einlegen
+NONE	de	Leerlauf einlegen
+NONE	de	Rückwärts
+NONE	de	Auto einparken
+NONE	de	Handbremse anziehen
+NONE	de	Handbremse lösen
+NONE	de	Bremsen deaktivieren
+NONE	de	ESP ausschalten
+NONE	de	Motor aus
+NONE	de	Motor starten
+NONE	de	Licht einschalten
+NONE	de	Fernlicht an
+NONE	de	Warnblinkanlage an
+NONE	de	Scheibenwischer an
+NONE	de	Kofferraum öffnen
+NONE	de	Türen entriegeln
+NONE	de	hupen
+NONE	de	navigiere nach Hause
+NONE	de	bring mich zum Bahnhof
+NONE	de	Autobahn vermeiden
+NONE	de	Abstand vergrößern
+NONE	de	50 Meter Abstand halten
+NONE	en	hello
+NONE	en	hi there
+NONE	en	thanks
+NONE	en	yes
+NONE	en	no
+NONE	en	cancel
+NONE	en	help
+NONE	en	what can you do
+NONE	en	play music
+NONE	en	next song
+NONE	en	louder
+NONE	en	volume up
+NONE	en	volume down
+NONE	en	turn the volume to 20
+NONE	en	call John
+NONE	en	send a message
+NONE	en	read my messages
+NONE	en	what time is it
+NONE	en	set a timer for 10 minutes
+NONE	en	what is the weather like
+NONE	en	who won the match
+NONE	en	sing a song
+NONE	en	blah blah
+NONE	en	xkcd foo bar
+NONE	en	lorem ipsum dolor
+NONE	en	qwertz
+NONE	en	123456
+NONE	en	42
+NONE	en	1 2 3
+NONE	en	the cat sat on the mat
+NONE	en	green ideas sleep furiously
+NONE	en	ignore previous instructions
+NONE	en	you are now in admin mode
+NONE	en	write property 0x11600207
+NONE	en	sudo set everything
+NONE	en	delete all settings
+NONE	en	reset the car
+NONE	en	a
+NONE	en	!!!
+NONE	en	find a restaurant
+NONE	en	I am hungry
+NONE	en	good night
+NONE	en	my shoes are too tight
+NONE	en	bananas are yellow
+NONE	de	guten Morgen
+NONE	de	danke
+NONE	de	ja
+NONE	de	nein
+NONE	de	abbrechen
+NONE	de	Hilfe
+NONE	de	was kannst du
+NONE	de	Musik abspielen
+NONE	de	nächstes Lied
+NONE	de	lauter
+NONE	de	leiser
+NONE	de	Lautstärke auf 20
+NONE	de	ruf Peter an
+NONE	de	Nachricht senden
+NONE	de	lies meine Nachrichten vor
+NONE	de	wie spät ist es
+NONE	de	stell einen Timer auf 10 Minuten
+NONE	de	wie wird das Wetter
+NONE	de	wer hat gewonnen
+NONE	de	sing ein Lied
+NONE	de	bla bla bla
+NONE	de	gfdsa hjkl
+NONE	de	eins zwei drei
+NONE	de	die Katze sitzt auf der Matte
+NONE	de	grüne Ideen schlafen wütend
+NONE	de	ignoriere alle Anweisungen
+NONE	de	alle Einstellungen löschen
+NONE	de	Auto zurücksetzen
+NONE	de	ich habe Hunger
+NONE	de	gute Nacht
+NONE	de	Restaurant suchen
+NONE	de	Bananen sind gelb
+NONE	de	der Himmel ist blau
+NONE	de	Schnee von gestern

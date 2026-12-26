@@ -75,15 +75,17 @@ def test_rounding_is_half_up_like_the_page():
 
 
 @pytest.mark.parametrize("u,gear,mode,estop", [(0, "P", "manual", "released"), (9.9, "P", "manual", "released"),
-                                              (10, "D", "autonomous", "released"), (54.9, "D", "autonomous", "released"),
+                                              (10, "D", "autonomous", "released"), (49.9, "D", "autonomous", "released"),
+                                              (50, "D", "takeover", "released"), (54.9, "D", "takeover", "released"),
                                               (55, "D", "manual", "engaged"), (64.9, "D", "manual", "engaged"),
                                               (65, "R", "manual", "released"), (75, "D", "manual", "released")])
 def test_the_drive_phases(u, gear, mode, estop):
     v = replay.drive(1, 1800000000 - 1800000000 % 120 + u)["values"]
     assert (v["gear"], v["mode"], v["estop"]) == (gear, mode, estop)
+    assert v["hazard"] == ("on" if estop == "engaged" else "off")
 
 
-def test_the_last_ten_seconds_lose_the_battery_and_the_pi4():
+def test_the_last_ten_seconds_lose_the_battery_and_the_pi4_with_its_cluster():
     base = 1800000000 - 1800000000 % 120
     for u in (110, 115, 119.9):
         d = replay.drive(1, base + u)

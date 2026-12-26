@@ -8,7 +8,7 @@
  * the shared memory factory, and main; this half is C99 and POSIX, so the same code runs on Linux in the tests behind
  * a region of their own. The feed step and the link's record are cl_step.c, cl_feed.c and cl_link.c, taken unchanged.
  *
- *   qnx-cluster-guest [--link shmem|udp] [--to ADDR] [--selftest]
+ *   qnx-cluster-guest [--link shmem|udp] [--to ADDR] [--selftest] [--feed-bind ADDR] [--feed-peer ADDR]
  *
  * THE COMMAND LINE. --link picks the link, shmem by default. --to is the host's address on the UDP form: required with
  * --link udp and refused with shmem; an IPv4 literal in dotted decimal, each of its four parts 0..255 with no leading
@@ -31,6 +31,11 @@
  * publishes nor the stop. Each period calls cl_tick and publishes the state at that time, whether a datagram came or
  * not: a feed that falls silent is published as its stale slots and then as NO DATA (CL_STALE_MS), never as its last
  * values.
+ *
+ * --feed-bind ADDR binds the feed socket to ADDR instead. With --feed-peer ADDR a datagram whose source address is not
+ * ADDR is dropped before the step sees it, but counts for the pass's bound, and one line more at the end says how many
+ * there were, "qnx-cluster-guest: foreign feed N". It is a filter, not authentication. Without it a datagram from any
+ * sender is taken. Both are as --to's address and are refused with --selftest.
  *
  * --selftest (the link's first check on a board): no feed socket is opened. The state published each period is the
  * moving-d golden's (tests/fixtures/cluster/render/manifest-1920x1080.sha256): the state cl_feed_step makes at time 0
@@ -80,9 +85,10 @@ int cl_guest_main(int argc, char **argv, const cl_guest_platform *platform);
  * One pass of the feed's read: up to CL_GUEST_DRAIN_MAX datagrams waiting on fd, which is non-blocking, each passed
  * with its own length to cl_feed_step on CLOCK_MONOTONIC in ms less start_ms, read at its own receive; none once
  * *stop is set. Returns how many were read, or -1 when a receive or the clock fails. buf holds size bytes, more than
- * any datagram.
+ * any datagram. With a peer (an IPv4 address in host order, not 0) one from another source is dropped and counted in
+ * *foreign, but read; with 0 no source is looked at.
  */
 int cl_guest_drain(int fd, cl_step *ctx, unsigned char *buf, size_t size, uint64_t start_ms,
-		   const volatile sig_atomic_t *stop);
+		   const volatile sig_atomic_t *stop, uint32_t peer, uint64_t *foreign);
 
 #endif /* CL_GUEST_H */

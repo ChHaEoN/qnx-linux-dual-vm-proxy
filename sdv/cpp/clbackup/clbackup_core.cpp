@@ -12,6 +12,8 @@ constexpr std::uint8_t VERSION = 1;
 constexpr std::uint8_t F_SPEED = 0x01;
 constexpr std::uint8_t F_GEAR = 0x02;
 constexpr std::int64_t AGE_FIELD_MAX = 0xFFFF;
+constexpr std::int64_t FRAME_NS = 10 * NS_PER_MS;          // half of the speed frame's cycle (sdv/vss/slice.dbc, 20 ms)
+constexpr std::int64_t AHEAD_MAX_NS = AGE_MAX_MS * NS_PER_MS / 2;          // the frames of AGE_MAX_MS, half a cycle each
 
 void put(Datagram& d, std::size_t at, std::size_t n, std::uint64_t v) {
     for (std::size_t k = 0; k < n; k++) d[at + k] = static_cast<std::uint8_t>(v >> (8 * k));
@@ -21,7 +23,7 @@ bool all_zero(const std::uint8_t* p, std::size_t n) {
     return std::all_of(p, p + n, [](std::uint8_t b) { return b == 0; });
 }
 
-// An age never below 0: a stamp ahead of the clock, or a tick read before the frame, counts as no wait.
+// An age never below 0: a tick read before the frame counts as no wait.
 std::int64_t since(std::int64_t then, std::int64_t now) { return std::max<std::int64_t>(0, now - then); }
 
 }  // namespace
@@ -45,6 +47,11 @@ Datagram encode(std::uint64_t seq, std::uint64_t mono_ns, std::int64_t age_ms, s
     return d;
 }
 
+void Core::empty(std::int64_t wall_ns, std::int64_t mono_ns) {
+    empty_wall_ns_ = wall_ns;
+    empty_mono_ns_ = mono_ns;
+}
+
 Taken Core::frame(const Frame& f, std::int64_t wall_ns, std::int64_t mono_ns) {
     const bool speed = f.id == SPEED_ID && f.len == CAN_LENGTH;
     const bool gear = f.id == GEAR_ID && f.len == CAN_LENGTH && all_zero(f.data + GEAR_OFFSET + 1, CAN_LENGTH - 1);
@@ -57,9 +64,18 @@ Taken Core::frame(const Frame& f, std::int64_t wall_ns, std::int64_t mono_ns) {
         counts_.unstamped++;
         return Taken::Unstamped;
     }
-    const std::int64_t rx_mono_ns = mono_ns - since(*f.stamp_wall_ns, wall_ns);
+    const std::int64_t set_back = (mono_ns - empty_mono_ns_) - (wall_ns - empty_wall_ns_);
+    const std::int64_t rx_mono_ns = *f.stamp_wall_ns > wall_ns || set_back >= NS_PER_MS
+                                        ? std::min(empty_mono_ns_, mono_ns)
+                                        : mono_ns - (wall_ns - *f.stamp_wall_ns);
     if (speed) {
         const std::uint16_t u = static_cast<std::uint16_t>(f.data[SPEED_OFFSET] | (f.data[SPEED_OFFSET + 1] << 8));
+        // by the kernel's stamps, since frames that waited while the clock was set back all have one rx_mono_ns; never more than the
+        // monotonic clock allows, when it was set on
+        const std::int64_t passed = speed_ ? std::min(since(speed_stamp_ns_, *f.stamp_wall_ns), since(speed_empty_ns_, mono_ns)) : 0;
+        ahead_ns_ = std::min(2 * AHEAD_MAX_NS, std::max<std::int64_t>(0, ahead_ns_ - passed) + FRAME_NS);
+        speed_stamp_ns_ = *f.stamp_wall_ns;
+        speed_empty_ns_ = empty_mono_ns_;
         speed_ = Held<std::int32_t>{static_cast<std::int16_t>(u) * MMS_PER_RAW, rx_mono_ns};
         counts_.speed++;
         return Taken::Speed;
@@ -74,11 +90,12 @@ Datagram Core::datagram(std::int64_t mono_ns) {
     std::optional<std::int8_t> g;
     std::int64_t oldest = 0;
 
-    if (speed_ && since(speed_->rx_mono_ns, mono_ns) <= AGE_MAX_MS * NS_PER_MS) {
+    const bool old = ahead_ns_ > AHEAD_MAX_NS;          // until a frame comes at the car's own pace
+    if (!old && speed_ && since(speed_->rx_mono_ns, mono_ns) <= AGE_MAX_MS * NS_PER_MS) {
         v = speed_->value;
         oldest = std::max(oldest, since(speed_->rx_mono_ns, mono_ns));
     }
-    if (gear_ && since(gear_->rx_mono_ns, mono_ns) <= AGE_MAX_MS * NS_PER_MS) {
+    if (!old && gear_ && since(gear_->rx_mono_ns, mono_ns) <= AGE_MAX_MS * NS_PER_MS) {
         g = gear_->value;
         oldest = std::max(oldest, since(gear_->rx_mono_ns, mono_ns));
     }

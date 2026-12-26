@@ -7,12 +7,10 @@
 #include <ctime>
 #include <fcntl.h>
 #include <poll.h>
-#include <spawn.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-extern char** environ;
 
 namespace sdv {
 namespace run {
@@ -41,6 +39,7 @@ const char* errno_name(int e) {
         case EMFILE: return "EMFILE";
         case ELOOP: return "ELOOP";
         case EPERM: return "EPERM";
+        case ECHILD: return "ECHILD";
         default: return "EOTHER";
     }
 }
@@ -86,12 +85,82 @@ void take(std::string& into, const char* buf, std::size_t n, std::size_t bound, 
     into.append(buf, n < room ? n : room);
 }
 
+// The child's half of spawn, after the fork: async-signal-safe calls only. It returns the errno of the call that failed.
+int child(char* const* av, char* const* ev, const std::string& cwd, const int (&std_fds)[3], pid_t parent, int nfds) {
+    if (setpgid(0, 0) != 0) return errno;                 // a process group of its own, named by the child's pid
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) return errno;
+    if (getppid() != parent) _exit(127);                  // the caller died before the line above took hold
+    struct sigaction dfl {};
+    dfl.sa_handler = SIG_DFL;
+    for (int s = 1; s < NSIG; ++s) sigaction(s, &dfl, nullptr);    // SIGKILL's, SIGSTOP's and libc's own answer EINVAL
+    for (int k = 0; k < 3; ++k) if (dup2(std_fds[k], k) < 0) return errno;
+    // a descriptor the binary inherited never reaches the program
+    if (close_range(3, ~0u, CLOSE_RANGE_CLOEXEC) != 0)
+        for (int fd = 3; fd < nfds; ++fd) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (!cwd.empty() && chdir(cwd.c_str()) != 0) return errno;
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    execve(av[0], av, ev);
+    return errno;
+}
+
+// fork and exec: 0 and the child's pid, or the errno of what failed in the child, which is then reaped. posix_spawn has
+// no way to ask for PR_SET_PDEATHSIG. Every signal is blocked across the fork, so no handler of the caller runs in the child.
+int spawn(char* const* av, char* const* ev, const std::string& cwd, int in, int out, int err, pid_t& pid) {
+    int fds[4] = {-1, -1, -1, -1}, why[2] = {-1, -1};     // above 2: the dup2s cannot overwrite one another's source
+    int rc = pipe2(why, O_CLOEXEC) == 0 ? 0 : errno;
+    const int from[4] = {in, out, err, why[1]};
+    for (int k = 0; k < 4 && rc == 0; ++k)
+        if ((fds[k] = fcntl(from[k], F_DUPFD_CLOEXEC, 3)) < 0) rc = errno;
+    close_fd(why[1]);
+    if (rc == 0) {
+        const int std_fds[3] = {fds[0], fds[1], fds[2]};
+        const pid_t parent = getpid();
+        const int nfds = static_cast<int>(sysconf(_SC_OPEN_MAX));
+        sigset_t all, old;
+        sigfillset(&all);
+        pthread_sigmask(SIG_BLOCK, &all, &old);
+        pid = fork();
+        if (pid == 0) {
+            int e = child(av, ev, cwd, std_fds, parent, nfds);
+            ssize_t w = ::write(fds[3], &e, sizeof e);
+            (void)w;
+            _exit(127);
+        }
+        if (pid < 0) rc = errno;
+        pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    }
+    for (int& fd : fds) close_fd(fd);
+    if (rc == 0) {
+        int e = 0;
+        ssize_t got;
+        do {
+            got = ::read(why[0], &e, sizeof e);           // the end of the pipe: the program runs
+        } while (got < 0 && errno == EINTR);
+        if (got == static_cast<ssize_t>(sizeof e)) {
+            rc = e;
+            waitpid(pid, nullptr, 0);
+        }
+    }
+    close_fd(why[0]);
+    return rc;
+}
+
 }  // namespace
+
+void keep_child_ends() { std::signal(SIGCHLD, SIG_DFL); }
 
 Result run(const Options& o) {
     Result r;
     if (o.argv.empty() || o.argv[0].empty() || o.argv[0][0] != '/') {
         r.spawn_errno = o.argv.empty() ? EINVAL : o.argv[0].empty() ? EACCES : ENOENT;    // a program is named by its full path
+        return r;
+    }
+    struct sigaction chld {};
+    sigaction(SIGCHLD, nullptr, &chld);
+    if (chld.sa_handler == SIG_IGN || (chld.sa_flags & SA_NOCLDWAIT) != 0) {
+        r.spawn_errno = ECHILD;                           // the kernel would drop how the program ended, and free its pid
         return r;
     }
     std::vector<std::string> argv = o.argv;
@@ -101,32 +170,13 @@ Result run(const Options& o) {
         for (int* p : {in, out, err}) { close_fd(p[0]); close_fd(p[1]); }
         return r;
     }
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_adddup2(&fa, in[0], 0);
-    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
-    posix_spawn_file_actions_adddup2(&fa, o.merge_stderr ? out[1] : err[1], 2);
-    posix_spawn_file_actions_addclosefrom_np(&fa, 3);     // after the dup2s: a descriptor the binary inherited never reaches the child
-    if (!o.cwd.empty()) posix_spawn_file_actions_addchdir_np(&fa, o.cwd.c_str());
-    posix_spawnattr_t at;
-    posix_spawnattr_init(&at);
-    sigset_t none, all;
-    sigemptyset(&none);
-    sigfillset(&all);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
-    posix_spawnattr_setpgroup(&at, 0);                    // a process group of its own, named by the child's pid
-    posix_spawnattr_setsigmask(&at, &none);
-    posix_spawnattr_setsigdefault(&at, &all);
     std::vector<char*> av, ev;
     for (const auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);
     for (const auto& e : o.env) ev.push_back(const_cast<char*>(e.c_str()));
     ev.push_back(nullptr);
-    char* const* envp = ev.data();
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, av[0], &fa, &at, av.data(), envp);
-    posix_spawn_file_actions_destroy(&fa);
-    posix_spawnattr_destroy(&at);
+    int rc = spawn(av.data(), ev.data(), o.cwd, in[0], out[1], o.merge_stderr ? out[1] : err[1], pid);
     close_fd(in[0]);
     close_fd(out[1]);
     close_fd(err[1]);
@@ -182,7 +232,7 @@ Result run(const Options& o) {
         }
     }
     if (timed_out) {
-        ::kill(-pid, SIGKILL);                            // the whole group: nothing the run started outlives it
+        ::kill(-pid, SIGKILL);                            // the whole group; work it handed to a daemon (systemd, docker) goes on
         if (!reaped) waitpid(pid, &status, 0);
         r.how = Result::How::TimedOut;
     } else if (WIFEXITED(status)) {

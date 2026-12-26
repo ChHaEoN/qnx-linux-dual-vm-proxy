@@ -14,13 +14,14 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 import telemetry as tm
@@ -30,6 +31,8 @@ PORT = 8080
 POLL_S = 0.05
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+FRAME_ORIGIN = re.compile(r"http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})", re.ASCII)
+MAX_FRAME_ORIGINS = 4
 HTML = "text/html; charset=utf-8"
 ASSETS: Dict[str, Tuple[str, str]] = {
     "/": ("static/index.html", HTML),
@@ -60,11 +63,24 @@ def check_bind(text: str) -> ipaddress.IPv4Address:
     return addr
 
 
+def check_frame_origin(text: str) -> str:
+    """One origin whose page may show these pages in a frame: a page the browser's own host serves, by its exact port."""
+    m = FRAME_ORIGIN.fullmatch(text)
+    if m is None or int(m.group(1)) > 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} is not http://127.0.0.1:PORT or http://localhost:PORT")
+    return text
+
+
+def csp_for(origins: List[str]) -> str:
+    """CSP, with frame-ancestors naming these origins in place of 'none' when there are any."""
+    return CSP.replace("frame-ancestors 'none'", "frame-ancestors " + " ".join(origins)) if origins else CSP
+
+
 class State:
     """The telemetry state the reader writes and every listener reads, behind one lock."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(self, path: Path, wall: Callable[[], float] = time.time) -> None:
+        self.path, self.wall = path, wall            # `wall`: the clock the writer of `path` stamps its records with
         self.lock = threading.Lock()
         self.telemetry = tm.Telemetry()
         self.stop = threading.Event()
@@ -80,7 +96,7 @@ class State:
             return "unchanged"
         self._last = raw
         with self.lock:
-            return self.telemetry.ingest(raw, time.time(), time.monotonic())
+            return self.telemetry.ingest(raw, self.wall(), time.monotonic())
 
     def run_reader(self) -> None:
         while not self.stop.is_set():
@@ -89,7 +105,7 @@ class State:
 
     def snapshot(self) -> Tuple[int, bytes]:
         with self.lock:
-            status, body = self.telemetry.snapshot(time.monotonic(), time.time())
+            status, body = self.telemetry.snapshot(time.monotonic(), self.wall())
         return status, json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii")
 
 
@@ -108,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", self.server.app.csp)  # type: ignore[attr-defined]
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in extra or []:
             self.send_header(k, v)
@@ -173,9 +189,10 @@ class Server(ThreadingHTTPServer):
 
 
 class App:
-    def __init__(self, state: State, assets: Dict[str, Tuple[bytes, str]]) -> None:
+    def __init__(self, state: State, assets: Dict[str, Tuple[bytes, str]], csp: str = CSP) -> None:
         self.state = state
         self.assets = assets
+        self.csp = csp
         self.hosts: Set[str] = set()   # the Host values served: each bound address with its port, and localhost's
 
 
@@ -204,12 +221,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="an IPv4 of this host to listen on; repeat for loopback and one LAN address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=PORT)
     p.add_argument("--file", type=Path, default=Path("telemetry.json"), help="the input record (default ./telemetry.json)")
+    p.add_argument("--frame-origin", type=check_frame_origin, action="append", default=[],
+                   help="http://127.0.0.1:PORT or http://localhost:PORT whose page may show these in a frame; repeat for more (default none)")
     args = p.parse_args(argv)
     if not 1 <= args.port <= 65535:
         p.error("--port must be 1..65535")
+    if len(args.frame_origin) > MAX_FRAME_ORIGINS:
+        p.error(f"--frame-origin is given more than {MAX_FRAME_ORIGINS} times")
     binds = list(dict.fromkeys(args.bind or [ipaddress.IPv4Address("127.0.0.1")]))
     state = State(args.file)
-    app = App(state, load_assets(HERE))
+    app = App(state, load_assets(HERE), csp_for(args.frame_origin))
     try:
         servers = make_servers(app, binds, args.port)
     except OSError as e:

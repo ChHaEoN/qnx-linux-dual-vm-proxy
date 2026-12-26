@@ -1,4 +1,4 @@
-// broker.cpp -- the C++ claim bridge's databroker client (sdv/cpp/bridge; the cpp-rewrite plan's CPP-B): bridge.hpp's
+// broker.cpp -- the C++ claim bridge's databroker client (sdv/cpp/bridge): bridge.hpp's
 // KuksaBroker, bridge_sources.py's KuksaBroker in C++.
 #include <algorithm>
 #include <cctype>
@@ -8,6 +8,7 @@
 #include "bridge.hpp"
 #include "kuksa/val/v2/types.pb.h"
 #include "kuksa/val/v2/val.grpc.pb.h"
+#include "sdvcpp/channel.hpp"
 #include "sdvcpp/kuksa.hpp"
 
 namespace bridgecpp {
@@ -18,7 +19,12 @@ namespace {
 constexpr double BROKER_TIMEOUT_S = 10.0;
 constexpr double WRITEBACK_RPC_TIMEOUT_S = 2.0;
 
-void deadline(grpc::ClientContext& ctx, double s) {
+void authorize(grpc::ClientContext& ctx, const std::string& target) {      // kuksa.hpp's THE TOKEN
+    const std::string b = sdv::kuksa::bearer(target);
+    if (!b.empty()) ctx.AddMetadata("authorization", b);
+}
+void deadline(grpc::ClientContext& ctx, const std::string& target, double s) {
+    authorize(ctx, target);
     ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::microseconds(static_cast<std::int64_t>(s * 1e6)));
 }
 std::string code(const grpc::Status& s) { return sdv::kuksa::code_name(static_cast<int>(s.error_code())); }
@@ -60,6 +66,7 @@ std::string lower_type(int dt) {
 }  // namespace
 
 struct KuksaBroker::Impl {
+    std::string target;
     std::shared_ptr<grpc::Channel> channel;
     std::unique_ptr<pb::VAL::Stub> stub;
     std::mutex mu;
@@ -76,7 +83,9 @@ KuksaBroker::KuksaBroker(const std::string& target) : impl_(new Impl) {
         throw BridgeError("the databroker address " + pystr_repr(target) + " is not HOST:PORT");
     grpc::ChannelArguments args;
     args.SetInt(GRPC_ARG_ENABLE_HTTP_PROXY, 0);
-    impl_->channel = grpc::CreateCustomChannel(sdv::kuksa::channel_target(target), grpc::InsecureChannelCredentials(), args);
+    args.SetInt(GRPC_ARG_MAX_RECONNECT_BACKOFF_MS, sdv::kuksa::RECONNECT_MAX_MS);
+    impl_->target = target;
+    impl_->channel = grpc::CreateCustomChannel(sdv::kuksa::channel_target(target), sdv::kuksa::channel_credentials(), args);
     impl_->stub = pb::VAL::NewStub(impl_->channel);
 }
 
@@ -86,7 +95,7 @@ std::map<std::string, std::string> KuksaBroker::value_types(const std::vector<st
     std::map<std::string, std::string> out;
     for (const auto& p : paths) {
         grpc::ClientContext ctx;
-        deadline(ctx, BROKER_TIMEOUT_S);
+        deadline(ctx, impl_->target, BROKER_TIMEOUT_S);
         ctx.set_wait_for_ready(true);
         pb::ListMetadataRequest req;
         req.set_root(p);
@@ -105,7 +114,7 @@ std::map<std::string, std::string> KuksaBroker::value_types(const std::vector<st
 
 std::pair<bool, Value> KuksaBroker::get_value(const std::string& path) {
     grpc::ClientContext ctx;
-    deadline(ctx, BROKER_TIMEOUT_S);
+    deadline(ctx, impl_->target, BROKER_TIMEOUT_S);
     ctx.set_wait_for_ready(true);
     pb::GetValueRequest req;
     req.mutable_signal_id()->set_path(path);
@@ -124,7 +133,7 @@ void KuksaBroker::publish(const std::vector<std::tuple<std::string, Value, std::
         req.mutable_signal_id()->set_path(std::get<0>(it));
         to_pb(std::get<1>(it), std::get<2>(it), *req.mutable_data_point()->mutable_value());
         grpc::ClientContext ctx;
-        deadline(ctx, WRITEBACK_RPC_TIMEOUT_S);
+        deadline(ctx, impl_->target, WRITEBACK_RPC_TIMEOUT_S);
         pb::PublishValueResponse rsp;
         grpc::Status s = impl_->stub->PublishValue(&ctx, req, &rsp);
         if (!s.ok()) throw BrokerError("PublishValue " + std::get<0>(it) + ": " + code(s));
@@ -133,6 +142,7 @@ void KuksaBroker::publish(const std::vector<std::tuple<std::string, Value, std::
 
 void KuksaBroker::subscribe(const std::vector<std::string>& paths, std::int64_t buffer_size, const std::function<void(const Note&)>& on_note) {
     grpc::ClientContext ctx;
+    authorize(ctx, impl_->target);
     ctx.set_wait_for_ready(true);
     pb::SubscribeRequest req;
     for (const auto& p : paths) req.add_signal_paths(p);
@@ -148,8 +158,7 @@ void KuksaBroker::subscribe(const std::vector<std::string>& paths, std::int64_t 
         Note note;
         for (const auto& kv : rsp.entries()) {
             std::optional<std::int64_t> t;
-            if (kv.second.has_timestamp())
-                t = static_cast<std::int64_t>(kv.second.timestamp().seconds()) * 1000000000 + kv.second.timestamp().nanos();
+            if (kv.second.has_timestamp()) t = sdv::kuksa::stamp_ns(kv.second.timestamp().seconds(), kv.second.timestamp().nanos());
             note.entries.push_back({kv.first, {kv.second.has_value() ? from_pb(kv.second.value()) : Vnull(), t}});
         }
         on_note(note);

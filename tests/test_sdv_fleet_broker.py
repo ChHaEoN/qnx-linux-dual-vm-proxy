@@ -351,7 +351,14 @@ def test_three_cars_at_the_local_broker_each_on_its_own_topic_with_its_own_witne
     shim, calls = nopull_shim(tmp_path)
     runs = keep if keep is not None else tmp_path / "runs"
     state = tmp_path / "state"
-    env = dict(base_env, SDV_CONNECTOR_IMAGE=image, SDV_STATE=str(state), SDV_RUNS=str(runs), PATH="%s:%s" % (shim, os.environ.get("PATH", "")),
+    consents = {L: tmp_path / ("consent-%s" % L) for L in LABELS}
+    for d in consents.values():
+        d.mkdir()
+        (d / "consent.json").write_text(json.dumps({"format": 1, "purposes": {
+            p: {"state": "given", "at": 1} for p in ("drive", "cockpit", "remote", "recorder")}}), encoding="ascii")
+    env = dict(base_env, **{"SDV_CONSENT_DIR_%s" % L: str(d) for L, d in consents.items()},
+               SDV_CA_PIN=str(CB.ca_pin(devices[LABELS[0]])),          # the cars' one CA
+               SDV_CONNECTOR_IMAGE=image, SDV_STATE=str(state), SDV_RUNS=str(runs), PATH="%s:%s" % (shim, os.environ.get("PATH", "")),
                **{"SDV_DEVICE_DIR_%s" % L: str(devices[L]) for L in LABELS})
     before_vcan = vcan_interfaces()
     before_runs = set(runs.glob("*-%s" % NAME))          # SDV_FLEET_KEEP may hold an earlier day's run of this name

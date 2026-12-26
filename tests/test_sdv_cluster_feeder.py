@@ -13,8 +13,9 @@ What is tested, and how:
   outside int8, a periodic value with no stamp or a non-finite one makes its slot absent. A failing stretch logs each
   kind of failure once, however the kinds alternate, and one line when reads succeed again.
 - The age bound, with a stepped clock and a held databroker value: each periodic slot is sent absent once its stamp
-  is more than FEED_AGE_MAX_MS old, by kind 4's rule (now less the stamp, truncated to ms; a stamp ahead of now is age
-  0), and the hazard is still sent; the age field is the oldest present periodic value's, and the hazard never enters it.
+  is more than FEED_AGE_MAX_MS old, by kind 4's rule (now less the stamp, truncated to ms), or lies
+  ahead of now, and the hazard once its stamp is more than SLOW_AGE_MAX_MS old; the age field is
+  the oldest present periodic value's, and the hazard never enters it.
 - The socket: bound to its address and then connected, before the first read; on Linux a connected UDP socket is
   no listener (ESTABLISHED in /proc/net/udp, so `ss -l` lists it not); a send the receiver refuses is counted and the
   feeder goes on. The hosts are IPv4 literals in loopback or RFC 1918, the databroker a loopback literal with a port.
@@ -315,32 +316,35 @@ def test_a_non_finite_value_makes_its_slot_absent(slot, value):
 
 
 @pytest.mark.parametrize("value, byte", [(True, 1), (False, 0)])
-def test_the_hazard_is_sent_as_its_value_with_or_without_a_stamp(value, byte):
-    for stamp in (S, None, S - 3600 * NS):
-        rig = Rig(Reader(pts(hazard=value, stamps={"hazard": stamp})))
+def test_the_hazard_is_sent_until_its_provider_has_written_nothing_for_five_seconds(value, byte):
+    """Its provider writes it every second, so an older stamp is a provider that is gone."""
+    for age_ms, why in ((0, None), (5000, None), (5001, "over_age"), (3_600_000, "over_age"), (-1, "age_negative"), (None, "untimed")):
+        rig = Rig(Reader(pts(hazard=value, stamps={"hazard": None if age_ms is None else S - age_ms * MS})))
         d = rig.tick()
-        assert "hazard" in present(d) and d[41] == byte
+        assert ("hazard" in present(d)) is (why is None) and d[41] == (byte if why is None else 0), age_ms
+        assert why is None or rig.feeder.n[why] == 1
         assert cf.decode(d).age_ms == 0, "the hazard never enters the age"
 
 
 # ============================================================ the age bound
 
-def test_the_age_bound_with_a_stepped_clock_and_a_held_value_sends_each_periodic_slot_absent_and_the_hazard_still():
-    """The databroker holds its values with the stamp S; the feeder's clock steps one tick at a time past the bound."""
+def test_the_age_bound_with_a_stepped_clock_and_a_held_value_sends_each_slot_absent_by_its_own_bound():
+    """The databroker holds its values with the stamp S; the feeder's two clocks step together past the bound."""
     rig = Rig(Reader(pts(stamp=S)))
     steps = [(0, 0), (100 * MS, 100), (200 * MS, 200), (400 * MS, 400), (500 * MS, 500), (500 * MS + 999_999, 500),
-             (501 * MS, None), (600 * MS, None), (700 * MS, None), (60 * NS, None)]
+             (501 * MS, None), (600 * MS, None), (700 * MS, None), (5 * NS, None), (60 * NS, None)]
     for offset, age in steps:
-        rig.rt = S + offset
+        rig.rt, rig.mono = S + offset, 7 * NS + offset
         d = rig.tick()
         f = cf.decode(d)
         if age is not None:
             assert present(d) == set(SLOTS) and f.age_ms == age, offset
         else:
-            assert present(d) == {"hazard"} and f.hazard == 1 and f.age_ms == 0, offset
+            known = offset <= 5 * NS
+            assert present(d) == ({"hazard"} if known else set()) and f.hazard == (1 if known else None) and f.age_ms == 0, offset
             assert d[24:41] == bytes(17), "every periodic slot all zero bytes"
-    assert len(rig.sent) == len(steps), "a frozen stack still sends: the hazard, held"
-    assert rig.feeder.n["over_age"] == 4 * len(PERIODIC), "four ticks past the bound"
+    assert len(rig.sent) == len(steps), "a frozen stack still sends"
+    assert rig.feeder.n["over_age"] == 5 * len(PERIODIC) + 1, "five ticks past the bound, the last past the hazard's too"
 
 
 def test_the_age_bound_takes_each_slot_by_its_own_stamp_and_the_age_is_the_oldest_present_one():
@@ -362,11 +366,15 @@ def test_each_periodic_slot_in_turn_as_the_oldest_present_one_sets_the_age_field
     assert present(d) == set(SLOTS) and cf.decode(d).age_ms == 400
 
 
-def test_a_stamp_ahead_of_the_feeders_clock_is_age_zero_by_kind_4s_rule():
-    rig = Rig(Reader(pts(stamp=S + 2 * NS)), rt=S)
+@pytest.mark.parametrize("ahead", [1, 2 * NS, 3600 * NS])
+def test_a_stamp_ahead_of_the_feeders_clock_is_no_value(ahead):
+    """The clock was set back after the stamp: a stopped value must not count as fresh until the clock has passed it."""
+    rig = Rig(Reader(pts(stamp=S + ahead)), rt=S)
     d = rig.tick()
-    assert present(d) == set(SLOTS) and cf.decode(d).age_ms == 0
-    assert rig.feeder.n["age_negative"] == len(PERIODIC)
+    assert present(d) == set() and cf.decode(d).age_ms == 0
+    assert rig.feeder.n["age_negative"] == len(SLOTS)
+    rig = Rig(Reader(pts(stamp=S)), rt=S)
+    assert present(rig.tick()) == set(SLOTS) and rig.feeder.n["age_negative"] == 0
 
 
 def test_the_age_field_never_passes_the_bound_so_the_receivers_backstop_never_fires():
@@ -472,6 +480,70 @@ def test_a_failed_read_closes_its_channel_and_the_next_read_opens_a_new_one_with
     assert r.opened == 2
 
 
+def test_a_channel_that_is_still_opening_outlives_a_read_that_ran_into_its_deadline_and_no_other(monkeypatch):
+    """With TLS a connection may take longer to open than a read may last. It is given up at one second all the same."""
+    now = [0]
+    monkeypatch.setattr(fd.time, "monotonic_ns", lambda: now[0])
+    late, refused = FakeRpcError("DEADLINE_EXCEEDED"), FakeRpcError("UNAVAILABLE")
+
+    def reads(*replies, step=100_000_000):
+        g = FakeGrpc(*replies)
+        r = fd.GetValuesReader("127.0.0.1:55555", modules=g.modules())
+        for reply in replies:
+            if isinstance(reply, Exception):
+                with pytest.raises(fd.ReadFailed):          # no values, whatever becomes of the channel
+                    r.read()
+            else:
+                r.read()
+            now[0] += step
+        return [g.channels.index(c[0]) for c in g.calls]
+    assert reads(late, late, six_dps(), late, late) == [0, 0, 0, 0, 1], "once it has answered, a late answer closes it"
+    assert reads(late, refused, late) == [0, 0, 1]
+    assert reads(*[late] * 13) == [0] * 11 + [1, 1]
+
+
+def test_the_feeder_reads_through_a_connection_that_takes_longer_to_open_than_a_read(grpc_python, tmp_path):
+    drv = tmp_path / "slow.py"
+    drv.write_text(SLOW_DRIVER, encoding="ascii")
+    r = subprocess.run([grpc_python, "-I", "-B", str(drv), str(CLUSTER), str(Path(__file__).parent)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-3000:]
+    reads, connections = json.loads(r.stdout)
+    assert reads[0] == "DEADLINE_EXCEEDED" and reads[-1] == "ok" and connections == 1, reads
+
+
+SLOW_DRIVER = r'''
+import json, sys, time
+from concurrent import futures
+sys.path[:0] = sys.argv[1:3]
+import grpc
+from kuksa.val.v2 import types_pb2, val_pb2, val_pb2_grpc
+import feed as fd
+from slow_port import SlowPort
+
+
+class Stub(val_pb2_grpc.VALServicer):
+    def GetValues(self, request, context):
+        return val_pb2.GetValuesResponse(data_points=[types_pb2.Datapoint() for _ in request.signal_ids])
+
+
+server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+val_pb2_grpc.add_VALServicer_to_server(Stub(), server)
+slow = SlowPort(server.add_insecure_port("127.0.0.1:0"), 0.25)
+server.start()
+reader, reads = fd.GetValuesReader("127.0.0.1:%d" % slow.port), []
+while len(reads) < 12 and "ok" not in reads:
+    try:
+        reader.read()
+        reads.append("ok")
+    except fd.ReadFailed as err:
+        reads.append(err.code)
+    time.sleep(0.05)
+reader.close()
+print(json.dumps([reads, slow.connections]))
+server.stop(0)
+'''
+
+
 def test_a_reply_that_does_not_hold_six_data_points_is_a_failed_read():
     g = FakeGrpc(six_dps()[:5], six_dps() + six_dps()[:1], six_dps())
     r = fd.GetValuesReader("127.0.0.1:55555", modules=g.modules())
@@ -523,12 +595,16 @@ def test_the_socket_is_bound_to_its_address_and_then_connected(monkeypatch):
         def connect(self, addr):
             calls.append(("connect", addr))
 
+        def setblocking(self, flag):
+            calls.append(("setblocking", flag))
+
         def close(self):
             calls.append(("close",))
 
     monkeypatch.setattr(fd.socket, "socket", FakeSocket)
     fd.open_socket("192.0.2.1", "192.0.2.2", 7190)
-    assert calls == [("socket", socket.AF_INET, socket.SOCK_DGRAM), ("bind", ("192.0.2.1", 0)), ("connect", ("192.0.2.2", 7190))]
+    assert calls == [("socket", socket.AF_INET, socket.SOCK_DGRAM), ("bind", ("192.0.2.1", 0)), ("connect", ("192.0.2.2", 7190)),
+                     ("setblocking", False)]
 
 
 def test_a_connected_socket_sends_to_its_peer_from_its_bound_address():
@@ -641,6 +717,126 @@ def test_the_broker_opens_its_socket_before_its_first_read(monkeypatch):
     finally:
         rx.close()
     assert events[:2] == ["socket", "read"] and out["sent"] == 2
+
+
+# ============================================================ more than one receiver
+
+def _bound(addr, port=0):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((addr, port))
+    s.settimeout(5)
+    return s
+
+
+linux_loopback = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="127.0.0.0/8 and its refusals as Linux has them")
+
+
+@linux_loopback
+def test_every_receiver_gets_the_same_bytes_and_the_first_one_s_do_not_change(monkeypatch):
+    def run(to):
+        got = []
+        n = fd.run_broker("127.0.0.1", to, port, reader=(r := Reader(pts())), should_stop=lambda: r.reads >= 3, log=lambda _m: None)
+        for rx in (one, two)[:len(to)]:
+            got.append([rx.recv(200) for _ in range(3)])
+        return got, n
+
+    one = _bound("127.0.0.2")
+    port = one.getsockname()[1]
+    two = _bound("127.0.0.3", port)
+    monkeypatch.setattr(fd.Feeder.__init__, "__defaults__", (lambda: S, lambda: NS, fd._log, "v1"))
+    try:
+        (alone,), n1 = run(["127.0.0.2"])
+        (first, second), n2 = run(["127.0.0.2", "127.0.0.3"])
+    finally:
+        one.close()
+        two.close()
+    assert first == second == alone and [cf.decode(d).seq for d in first] == [1, 2, 3]
+    assert not [k for k in n1 if k.startswith("to")]
+    assert (n2["sent"], n2["to2_sent"], n2["to2_refused"], n2["to2_send_failed"]) == (3, 3, 0, 0)
+
+
+@linux_loopback
+@pytest.mark.parametrize("dead", [0, 1])
+def test_a_receiver_that_refuses_costs_the_other_nothing_and_gets_the_feed_once_it_listens(dead):
+    to = ["127.0.0.2", "127.0.0.3"]
+    live = _bound(to[1 - dead])
+    port = live.getsockname()[1]
+    peers = fd.Peers("127.0.0.1", to, port)
+    n = {"sent": 0, "refused": 0, "send_failed": 0}
+    try:
+        for k in range(6):
+            fd.deliver(peers.send, b"%d" % k, n)
+            assert live.recv(9) == b"%d" % k
+        counts = [n, {k[4:]: v for k, v in peers.counts().items()}]
+        assert counts[1 - dead] == {"sent": 6, "refused": 0, "send_failed": 0}
+        assert counts[dead]["refused"] >= 1 and sum(counts[dead].values()) == 6
+        late = _bound(to[dead], port)
+        try:
+            for k in (b"x", b"y"):                     # the first one may only bring the last refusal
+                fd.deliver(peers.send, k, n)
+            assert late.recv(9) in (b"x", b"y")
+        finally:
+            late.close()
+    finally:
+        peers.close()
+        live.close()
+
+
+@linux_loopback
+def test_four_receivers_each_get_every_datagram_while_one_of_them_refuses():
+    """PEERS_MAX of them; a fifth is refused at the command line (test_play_refuses_a_bad_target_before_sending_and_echoes_no_address)."""
+    to = ["127.0.0.%d" % k for k in range(2, 2 + fd.PEERS_MAX)]
+    assert len(to) == 4
+    first = _bound(to[0])
+    port = first.getsockname()[1]
+    live = [first, _bound(to[1], port), _bound(to[3], port)]          # the third one is absent
+    peers = fd.Peers("127.0.0.1", to, port)
+    n = {"sent": 0, "refused": 0, "send_failed": 0}
+    try:
+        for k in range(6):
+            fd.deliver(peers.send, b"%d" % k, n)
+            assert [rx.recv(9) for rx in live] == [b"%d" % k] * 3
+        assert n == {"sent": 6, "refused": 0, "send_failed": 0}
+    finally:
+        peers.close()
+        for rx in live:
+            rx.close()
+
+
+@pytest.mark.parametrize("dead", [0, 1])
+@pytest.mark.parametrize("why", [OSError(101, "unreachable"), BlockingIOError(11, "the send buffer is full")])
+def test_a_receiver_that_cannot_be_reached_is_tried_again_and_the_other_goes_on(monkeypatch, dead, why):
+    """At the start (no route: no socket) and at a send (a full buffer): counted for that one alone."""
+    to, sent, up = ["127.0.0.2", "127.0.0.3"], [], []
+
+    def opened(_bind, addr, _port):
+        def send(d):
+            if addr == to[dead] and up == ["route"]:
+                raise why
+            sent.append((addr, d))
+        if addr == to[dead] and not up:
+            raise why
+        return SimpleNamespace(send=send, close=lambda: None)
+
+    monkeypatch.setattr(fd, "open_socket", opened)
+    peers = fd.Peers("127.0.0.1", to, 7190)
+    n = {"sent": 0, "refused": 0, "send_failed": 0}
+    for k, state in enumerate(([], ["route"], ["route", "room"])):
+        up[:] = state
+        fd.deliver(peers.send, b"%d" % k, n)
+    assert [d for a, d in sent if a == to[1 - dead]] == [b"0", b"1", b"2"]
+    assert [d for a, d in sent if a == to[dead]] == [b"2"]
+    counts = [n, {k[4:]: v for k, v in peers.counts().items()}]
+    assert counts[dead] == {"sent": 1, "refused": 0, "send_failed": 2} and counts[1 - dead]["sent"] == 3
+
+
+def test_a_start_that_opens_no_receiver_s_socket_fails(monkeypatch):
+    def opened(*_a):
+        raise OSError(99, "no such address")
+    monkeypatch.setattr(fd, "open_socket", opened)
+    for to in (["127.0.0.2"], ["127.0.0.2", "127.0.0.3"]):
+        with pytest.raises(OSError):
+            fd.Peers("127.0.0.1", to, 7190)
 
 
 # ============================================================ the tick loop
@@ -838,6 +1034,9 @@ def test_play_end_to_end_over_loopback_sends_the_files_states_in_turn(tmp_path):
 @pytest.mark.parametrize("args, word", [
     (["--bind", "127.0.0.1", "--to", "203.0.113.5"], "--to"),
     (["--bind", "198.51.100.7", "--to", "127.0.0.1"], "--bind"),
+    (["--bind", "127.0.0.1", "--to", "127.0.0.1", "--to", "203.0.113.5"], "--to"),
+    (["--bind", "127.0.0.1", "--to", "127.0.0.2", "--to", "127.0.0.2"], "twice"),
+    (["--bind", "127.0.0.1", *[w for k in range(5) for w in ("--to", "127.0.0.%d" % (k + 2))]], "more than 4"),
     (["--bind", "127.0.0.1", "--to", "127.0.0.1", "--port", "0"], "--port"),
     (["--bind", "127.0.0.1", "--to", "127.0.0.1", "--port", "65536"], "--port"),
 ])
@@ -1231,6 +1430,10 @@ def test_the_start_line_runs_feed_py_broker_in_the_venv_under_taskset_on_the_sta
     lines = out.read_text().split("\n")
     assert lines[:10] == ["-I", "-B", str(FEED), "broker", "--bind", "192.0.2.1", "--to", "192.0.2.2", "--port", "7191"]
     assert lines[10] == "Cpus_allowed_list:\t%d" % cpu
+    for second, more in (("", []), ("192.0.2.3", ["--to", "192.0.2.3"])):
+        r = subprocess.run(["sh", str(START)], env=dict(env, FEED_TO2=second), capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert out.read_text().split("\n")[3:-2] == ["broker", "--bind", "192.0.2.1", "--to", "192.0.2.2", *more]
 
 
 @pytest.mark.parametrize("cpuset", ["", "0", "1", "2", "4", "3,4", "0,5", "3,3", "03", "3-5", "3 5", " 3", "3,", ",3", "a", "3,,5",

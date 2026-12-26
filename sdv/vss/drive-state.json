@@ -1,0 +1,46 @@
+{
+  "Vehicle": {
+    "type": "branch",
+    "description": "High-level vehicle data.",
+    "children": {
+      "DualVm": {
+        "type": "branch",
+        "description": "Project overlay.",
+        "children": {
+          "DriveState": {
+            "type": "branch",
+            "description": "What the instrument cluster is told of the automated driving, written by sdv-drive-state only.",
+            "children": {
+              "Engagement": {
+                "type": "sensor",
+                "datatype": "uint8",
+                "min": 0,
+                "max": 2,
+                "description": "0 manual, 1 engaged, 2 ending: a takeover request stands."
+              },
+              "TakeoverLevel": {
+                "type": "sensor",
+                "datatype": "uint8",
+                "min": 0,
+                "max": 2,
+                "description": "0 no request, 1 a request that is coming (never written), 2 take over now."
+              }
+            }
+          },
+          "ParkState": {
+            "type": "branch",
+            "description": "Whose word the park lock and the parking brake are, written beside them by sdv-hold and, for a planning simulator's park lock, the ROS feeder. Read by the updater and the push to the cockpit board.",
+            "children": {
+              "Source": {
+                "type": "sensor",
+                "datatype": "string",
+                "allowed": ["simulated"],
+                "description": "simulated: both come from a simulator or a made-up car. No other word exists yet."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

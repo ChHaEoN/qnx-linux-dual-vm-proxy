@@ -15,6 +15,7 @@ from pinned inputs whenever they are needed, into the ignored `sdv-out/gen/`.
 | `generate.py` | The generator (below). |
 | `requirements.lock` | vss-tools 6.0.0 and everything pip resolves for it, pinned exactly, with hashes. |
 | `overlay-ctl.vspec`, `units-project.yaml`, `quantities-project.yaml` | The `ControlCommand` layer and the units it needs (rad and m/s^3, the quantity jerk; D5). From Phase 8 on `generate.py` loads them for the databroker catalogues and the kind 2 contract only; `vss-ids.vspec` and `vss-can-mapping.json` stay on the overlay and the stock VSS 6.0 unit and quantity files (below). The kind 2 section describes the exports. |
+| `drive-state.json` | A databroker catalogue of three leaves, `Vehicle.DualVm.DriveState.Engagement`, `.TakeoverLevel` and `Vehicle.DualVm.ParkState.Source`, written by hand and given to the databroker beside a generated one (`--vss A,B`). [sdv-drive-state](../cpp/drivestate/README.md) writes the first two and the instrument cluster's feeder reads them. [sdv-hold](../cpp/hold/README.md) writes the third beside the park lock and the parking brake, and the [ROS feeder](../rosvss/README.md) beside a planning simulator's park lock: `simulated`. The updater then takes neither outside a bench. `generate.py` does not read it: no staticUID, digest or output depends on it. |
 | `profiles-ctl.toml` | The kind 2 profile table and the constants of its rules (Phase 8): rule 11's `dt_max_ms`, rule 17's `tol17`, rules 18 and 19's constants, profile 1 READ from the planning stack's gate and profile 2 the demo profile. Every value is READ (marked so, each naming its parameter) or a design value with its reason; its header lists every refusal. |
 
 ## What it generates, and from what
@@ -159,12 +160,12 @@ changed:
   freeze answer it with reason 8), and the carla vehicle layer carries its L;
 - its L and `delta_max`, and the `carla` envelope's four rows (the three its rule-26 budget rests on
   and the launch acceleration `v_tol` covers), are marked `PROBED` in `profiles.toml`. The envelope
-  rows were fitted locally; the readings are not published. Each row is the smallest one-decimal
+  rows were fitted locally. Each row is the smallest one-decimal
   value at least 1.1 times its largest fitting input. Each is held only on its line there and once in
   `tests/test_sdv_vss.py`'s `PROBED`, and a re-read changes those two places and regenerates. The
   understeer row was read only below the a_y bound; the joint grid extrapolates it linearly up to the
   bound;
-- its a_y bound is the owner's value, which the rule in its comment narrows only as far as the
+- its a_y bound is a design value, which the rule in its comment narrows only as far as the
   joint-grid budget needs to keep the envelope's `margin_target` (on the probed rows it needs no
   narrowing); tol, the window, `v_max`, `a_max` and `v_tol` did not move, and the generator now
   refuses any profile whose budget keeps less than its envelope's margin;
@@ -234,11 +235,11 @@ it stayed Python-only. The freeze changed:
   (P3), with the road-wheel angle from the 0.10.0 law the recordings use. The budget's two skew rows,
   the steering rate and the acceleration while steering, were read inside rule 26's window only,
   the speeds at which the joint grid evaluates them, and the launch row without the interface's first
-  steps from rest; that reading of the rule is the owner's choice, made after the reads were seen. The rows were
-  fitted locally; the readings are not published. Each row is held only on its line there and once in
+  steps from rest; that reading of the rule was chosen after the reads were seen. The rows were
+  fitted locally. Each row is held only on its line there and once in
   `tests/test_sdv_vss.py`'s
   `PROBED`; the envelope has no `stand_in` list any more;
-- its a_y bound is the owner's value, which the narrowing rule keeps: on the frozen rows the joint-grid
+- its a_y bound is a design value, which the narrowing rule keeps: on the frozen rows the joint-grid
   budget keeps the envelope's `margin_target` without narrowing. Tol, the window, `v_max`, `a_max` and
   `v_tol` did not move. Its attribution spread is now one CARLA step (two on the stand-ins), which the
   bridge reads per profile;
@@ -301,11 +302,11 @@ it stayed Python-only. The freeze changed:
   budget's two skew rows, the steering rate and the acceleration while steering, were read inside
   rule 26's window only, the speeds at which the joint grid evaluates them, and the launch row without
   the steps below the window; that reading of the rule was chosen before the reads were seen. The rows
-  were fitted locally; the readings are not published. Each row's comment names the local read it
+  were fitted locally. Each row's comment names the read it
   comes from, and each is held only on its line there and once in `tests/test_sdv_vss.py`'s `PROBED`;
   the envelope has no `stand_in` list any more;
-- its a_y bound is the owner's value as the narrowing rule leaves it: on the frozen rows the joint-grid
-  budget kept less than the envelope's `margin_target` at the owner's value, so the rule narrowed the
+- its a_y bound is a design value as the narrowing rule leaves it: on the frozen rows the joint-grid
+  budget kept less than the envelope's `margin_target` at the design value, so the rule narrowed the
   bound in its quarter steps until the budget kept it, and stopped there. Tol, the window, `v_max`,
   `a_max` and `v_tol` did not move. Its attribution spread is now one CARLA step (two on the
   stand-ins), which the bridge reads per profile;

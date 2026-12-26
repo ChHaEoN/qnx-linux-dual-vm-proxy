@@ -31,7 +31,7 @@ import json
 import os
 import re
 
-# Files that exist on the owner's machine and in no clone: gitignored, so CI
+# Files that a working copy may hold and no clone does: gitignored, so CI
 # never sees them. Every prose scan must exclude them, or a local run fails on
 # text Actions cannot see -- the worst failure shape available. This tuple was
 # duplicated in claims_gate.py and twice in tests/test_prose_gate.py until
@@ -110,6 +110,22 @@ def close_enough(claimed, recomputed, decimals):
     return round(float(recomputed), decimals) == round(float(claimed), decimals)
 
 
+def written_decimals(number):
+    """How many decimals a number has as written: "12.34" has 2, "40" has 0."""
+    return len(number.partition(".")[2])
+
+
+def is_derived(value, unit, derived):
+    """Is this figure, `value` as written, one of the (value, unit) pairs in `derived`?
+
+    Compared at the written precision, and never at less than two decimals, so
+    extra digits ("12.304" for a derived 12.3) do not round away.
+    """
+    decimals = max(2, written_decimals(value))
+    return any(close_enough(value, dv, decimals) and unit.lower() == (du or "").lower()
+               for dv, du in derived)
+
+
 # --------------------------------------------------------------------------
 # parsers
 # --------------------------------------------------------------------------
@@ -120,7 +136,9 @@ _RUN_RE = re.compile(r"^run\s+(\d+):\s*(\d+)\s*(ms|s|us|ns)\b", re.M)
 def parse_boot_times(path):
     """Parse a boot-times series ("run N: <value> <unit>" lines).
 
-    Returns (values, unit). Comment lines beginning '#' are skipped, which
+    Returns (values, unit). A "run" line in any other form (a decimal, "1,000",
+    an indented line) raises: dropping it would check a claim against part of
+    the data. Comment lines beginning '#' are skipped, which
     matters because those headers quote *other* runs' medians in prose and a
     naive number-grab would pick them up as data.
     """
@@ -129,6 +147,11 @@ def parse_boot_times(path):
     matches = _RUN_RE.findall(body)
     if not matches:
         raise ValueError("no 'run N: <value> <unit>' lines in %s" % path)
+    runs = [ln for ln in body.splitlines() if re.match(r"\s*run\b", ln, re.I)]
+    bad = [ln for ln in runs if not _RUN_RE.match(ln)]
+    if bad:
+        raise ValueError("%d 'run' line(s) not of the form 'run N: <integer> <unit>' in %s, first %r"
+                         % (len(bad), path, bad[0][:80]))
     units = {u for _, _, u in matches}
     if len(units) != 1:
         raise ValueError("mixed units %s in %s" % (sorted(units), path))
@@ -321,10 +344,11 @@ def serial_bytes_on_the_wire(path):
     gives the same answer on every platform and matches the `### serial bytes:`
     markers recorded inside the captures themselves.
     """
-    with io.open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
-        text = fh.read()
+    # Bytes, not text: a capture can hold line noise that is not UTF-8.
+    with io.open(path, "rb") as fh:
+        data = fh.read()
     # Collapse whatever the checkout produced, then restore the wire form.
-    return len(text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
+    return len(data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
 
 # --------------------------------------------------------------------------
@@ -437,10 +461,29 @@ PINNED_BLOCK = re.compile(r"```text\n(.*?)```", re.S)
 # followed them: "+12.3%" ending a phrase, or a ratio written with that sign,
 # was never a figure at all. (?!\w) keeps what \b was for ("5 msg" and "0x5A"
 # are not figures) without that blind spot.
-FIGURE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(ms|us|\u00b5s|ns|s|%|x|\u00d7|MB|GB|KB|MHz|GHz)(?!\w)",
-    re.I,
+# The one definition: results_guard.py uses it too. NUMBER is not glued to a word
+# or a version ("t2ms", "R36.4.7"); ".5 ms", "4.1e2 us" and "...412 us" are figures.
+NUMBER = r"(?<![^\W_])(?<!\d\.)(\d+(?:\.\d+)?(?:e[+-]?\d+)?|(?<!\.)\.\d+)"
+UNIT = (
+    r"(ms|us|\u00b5s|\u03bcs|ns|s|[mun\u00b5\u03bc]?secs?|(?:milli|micro|nano)?seconds?"
+    r"|mins?|minutes?|hrs?|hours?|%|per ?cent|x|\u00d7|[KMGT]i?B|[kMG]?Hz|mW|W|\u00b0C"
+    r"|[kMG]?bit/s|[kMG]bps|fps|(?:tok|tokens?|frames?)(?:/s| per second))(?!\w)"
 )
+# Between the two: space, a hyphen ("412-us"), or one table cell's edge. A unit in
+# a table's heading is not seen, nor are words that count things ("3 times", "4
+# cycles") and a lone "h".
+SEP = r"(?:\s*|-|&nbsp;|\s*\|\s*)"
+FIGURE = re.compile(NUMBER + SEP + UNIT, re.I)
+# The claims gate takes any digits before a unit, glued to a word or not: its texts
+# are two short ones, and a figure it misses is worse than a version it questions.
+LOOSE_FIGURE = re.compile(r"(\d+(?:\.\d+)?)" + SEP + UNIT, re.I)
+
+_MARKUP = str.maketrans("*_`", "   ")
+
+
+def unmarked(text):
+    """`text` with *, _ and backticks as spaces, every offset kept: "**412** us" and "p99_412us" hold figures."""
+    return text.translate(_MARKUP)
 
 
 def read_pinned_description(path):
@@ -479,8 +522,14 @@ def extract_figures(text):
     The description is not exempt from the rule the README lives under: a
     number in it is a claim, and a claim has to be re-derivable from committed
     data. Versions are excluded by construction -- they have no unit.
+
+    Both patterns are read, over the text without its markup; of two matches one
+    inside the other, the longer is the figure ("4.1e2 us", not "2 us").
     """
-    return [(m.group(1), m.group(2)) for m in FIGURE.finditer(text)]
+    plain = unmarked(text)
+    found = {m.span(): (m.group(1), m.group(2)) for rx in (LOOSE_FIGURE, FIGURE) for m in rx.finditer(plain)}
+    return [found[s, e] for s, e in sorted(found)
+            if not any((a, b) != (s, e) and a <= s and e <= b for a, b in found)]
 
 
 def load_exemptions(path):
@@ -648,7 +697,7 @@ def _read(path):
 
     The status table uses emoji; on a cp950/cp1252 console the default encoding
     raises UnicodeDecodeError or mangles them. CI runs UTF-8, so a default-
-    encoding bug here would pass in Actions and fail only on the owner's Windows
+    encoding bug here would pass in Actions and fail only on a Windows
     machine -- the worst failure shape available.
     """
     with io.open(path, "r", encoding="utf-8") as fh:
@@ -659,7 +708,7 @@ def github_description(repo_slug, timeout=10):
 
     THIS IS THE GATE'S ONE NETWORK CALL, and it is deliberately best-effort.
     A repo description is the most-exposed sentence about a project -- GitHub
-    search, the owner's profile, and every link preview -- and it is the one
+    search, the profile page, and every link preview -- and it is the one
     surface this gate structurally could not see, because it is GitHub
     metadata rather than a file in the tree. On 2026-09-20 it was asserting a
     cloud leg on AWS Graviton that README says in three places was never

@@ -16,7 +16,8 @@
  *   qnx-cluster --source score --score-lib FILE --score-config FILE [the third's options]
  *   qnx-cluster --budget-check 0|1|2|all [--renderer v2] [--route window|pixmap] [--size WxH] [--swap-rb]
  *   and --renderer v1|v2 with the first and the third; with v2 also --level 0|1|2, and --clock with the third;
- *   and --heartbeat with the second to the fifth
+ *   and --heartbeat with the second to the fifth; and --feed-bind ADDR and --feed-peer ADDR, or --feed-ends FILE,
+ *   with the third and --source score
  *
  * THE RENDERER. --renderer v1, the default, draws by cl_render as below, and every frame and dump of v1 is unchanged.
  * --renderer v2 draws by the back end's cl_app_r2 table (cl_show.h, which holds the cluster's mode, its backup source
@@ -124,6 +125,18 @@
  * Both --score options are needed with --source score and refused without it, and --source score is taken with neither
  * --render-state nor --pattern. A back end whose platform has no score_open (NULL) refuses it: not built in.
  *
+ * THE FEED'S ENDS. By default the feed's socket and the backup source's are bound to the back end's address and take a
+ * datagram from any sender. --feed-bind ADDR binds both to ADDR instead. With --feed-peer ADDR a datagram whose source
+ * address is not ADDR is dropped before the step or the backup source sees it, so it moves no value, no order rule and
+ * no count of theirs; it counts for the pass's bound, and one line more at the end says how many there were:
+ *   qnx-cluster: foreign feed N backup N
+ * One address for both, because both senders are the Orin's. It is a filter, not authentication: a sender on the same
+ * network can write another's address. Each option is taken alone or with the other, with --source feed, and with
+ * --source score, where only the backup source has a socket; ADDR is as --bind's.
+ * --feed-ends FILE is the two in one, from the file the host writes at its start (../score/cl_ends.h), so that a start
+ * line holds no address: HOST_ADDR for --feed-bind and PEER_ADDR for --feed-peer. A FILE that does not give both is
+ * refused, never passed over: the feed is not taken without the filter the start line asks for.
+ *
  * --bind and --peer are IPv4 literals in loopback (127.0.0.0/8) or RFC 1918, as feed.py takes them, and are given
  * with --link udp only; --link, --bind and --peer only with --source link, and --source link with neither
  * --render-state nor --pattern. Even so the host carries one application process, this client.
@@ -195,8 +208,8 @@ typedef struct cl_app_r2 {
 	 * swapped when swap_rb is 1, nothing received: the renderer, or NULL. */
 	void *(*create)(int width, int height, int swap_rb, int level);
 	void (*destroy)(void *r2);
-	/* A datagram of the backup source, received at now_ms. */
-	void (*backup)(void *r2, uint64_t now_ms, const unsigned char *buf, size_t len);
+	/* A datagram of the backup source, received at now_ms from the sender from. */
+	void (*backup)(void *r2, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len);
 	/* The frame at now_ms into canvas, whole or by its dirty rectangles. 0, or -1. */
 	int (*draw)(void *r2, const cl_canvas *canvas, const cl_step *step, uint64_t longest_gap_ms, int clock_min,
 		    uint64_t now_ms);
@@ -246,19 +259,22 @@ typedef struct cl_app_platform {
 int cl_app_main(int argc, char **argv, const cl_app_platform *platform);
 
 /*
- * One datagram of the feed at now_ms, from whatever brought it: cl_feed_step, with *longest_gap_ms raised to the time
- * since the datagram accepted before it, when this one is accepted (cl_mode.h's longest_gap_ms). Returns
- * cl_feed_step's result.
+ * One datagram of the feed at now_ms, from whatever brought it: cl_feed_step_live, with *longest_gap_ms raised to the time
+ * since the datagram accepted before it, when this one is accepted (cl_mode.h's longest_gap_ms). from tells its sender;
+ * 0 for S-CORE's way in, where an instance has one. Returns cl_feed_step_live's result.
  */
-int cl_app_take(cl_step *ctx, uint64_t *longest_gap_ms, uint64_t now_ms, const unsigned char *buf, size_t len);
+int cl_app_take(cl_step *ctx, uint64_t *longest_gap_ms, uint64_t now_ms, uint64_t from, const unsigned char *buf,
+		size_t len);
 
 /*
  * One pass of the cluster's read: up to CL_APP_DRAIN_MAX datagrams waiting on fd, which is non-blocking, each passed
  * to cl_app_take on CLOCK_MONOTONIC in ms less start_ms, read at its own receive; none once *stop is set. Returns how
- * many were read, or -1 when a receive or the clock fails. buf holds size bytes, more than any datagram.
+ * many were read, or -1 when a receive or the clock fails. buf holds size bytes, more than any datagram. With a peer
+ * (an IPv4 address in host order, not 0) one from another source is dropped and counted in *foreign, but read. The
+ * source's address and port tell cl_app_take one sender from another.
  */
 int cl_app_drain(int fd, cl_step *ctx, uint64_t *longest_gap_ms, unsigned char *buf, size_t size, uint64_t start_ms,
-		 const volatile sig_atomic_t *stop);
+		 const volatile sig_atomic_t *stop, uint32_t peer, uint64_t *foreign);
 
 /*
  * One pass of the link's read: up to CL_APP_DRAIN_MAX datagrams waiting on fd, which is non-blocking; none once *stop

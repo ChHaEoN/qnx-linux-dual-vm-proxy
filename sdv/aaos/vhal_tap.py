@@ -13,13 +13,16 @@ WHAT IT DOES
   and wait_for_ready, on an insecure channel of its own, as the witness and the twin connector's source make it. Each
   value that arrives is one JSON line on stdout, in the witness's value record shape without its clocks:
 
-      {"event": "value", "initial": true|false, "path": PATH, "value": VALUE}
+      {"event": "value", "initial": true|false, "path": PATH, "ts": SECONDS, "value": VALUE}
 
+  ts is the databroker's own time stamp of the value, in seconds since 1970 on this host's clock; null when it gave none.
   A response's values are written in the order of their paths. The first response of every stream carries the
   databroker's current values, and its values are written first and marked initial. A datapoint with no value is
   skipped; a path that was not asked for is dropped, whatever the databroker sent. A stream that ends is one line
   {"event": "stream-ended"}, one that fails {"event": "subscription-error", "code": NAME} (grpc's status name, or the
-  exception's class), and the stream is opened again after RETRY_S. SIGTERM, SIGINT or SIGHUP cancels the call; the
+  exception's class), and the stream is opened again after RETRY_S; one that had given values first at once, as its end is
+  mostly its token's (sdv/vssauth), and the next token is there; the next
+  one again so only if it held for longer than RETRY_S. SIGTERM, SIGINT or SIGHUP cancels the call; the
   tap then writes {"event": "stop"} and exits 0. A stdout that is closed (the sink has gone) ends it at once, with no
   retry, when the tap runs outside a container; in the container its stdout is Docker's stream, which does not close
   when the sink goes, and the launcher stops it.
@@ -53,6 +56,7 @@ PATHS: Tuple[str, ...] = (
 )
 BUFFER_SIZE = 500
 RETRY_S = 1.0
+RECONNECT_MAX = ("grpc.max_reconnect_backoff_ms", 2000)          # design: gRPC's own bound is two minutes
 USAGE = "usage: vhal_tap.py HOST:PORT"
 STOP_SIGNALS = tuple(s for s in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)) if s is not None)
 
@@ -67,6 +71,11 @@ def value_of(dp: Any) -> Any:
     if not fields:
         return None
     return getattr(dp.value, fields[0][0].name)
+
+
+def stamp_of(dp: Any) -> Optional[float]:
+    """The databroker's time stamp of a Datapoint in seconds, or None without one."""
+    return dp.timestamp.seconds + dp.timestamp.nanos / 1e9 if dp.HasField("timestamp") else None
 
 
 class Tap:
@@ -103,11 +112,13 @@ class Tap:
             raise _OutClosed() from exc
 
     def run(self) -> int:
-        channel = self._grpc.insecure_channel(self.target)
+        channel = self._grpc.insecure_channel(self.target, options=[RECONNECT_MAX])
         stub = self._stubs.VALStub(channel)
         wanted = frozenset(PATHS)
+        lately = False
         try:
             while not self._stopped():
+                first, began = True, time.monotonic()
                 try:
                     call = stub.Subscribe(self._val.SubscribeRequest(signal_paths=list(PATHS), buffer_size=BUFFER_SIZE),
                                           wait_for_ready=True)
@@ -117,14 +128,14 @@ class Tap:
                     if stopping:
                         call.cancel()
                         break
-                    first = True
                     for resp in call:
                         for path in sorted(resp.entries):
                             if path not in wanted:
                                 continue
                             value = value_of(resp.entries[path])
                             if value is not None:
-                                self._write({"event": "value", "path": path, "value": value, "initial": first})
+                                self._write({"event": "value", "path": path, "value": value, "initial": first,
+                                             "ts": stamp_of(resp.entries[path])})
                         first = False
                     if self._stopped():
                         break
@@ -138,7 +149,12 @@ class Tap:
                     self._write({"event": "subscription-error", "code": str(code)})
                 with self._lock:
                     self._call = None
+                # it gave values: its token ended, and the next one is there (sdv/vssauth)
+                if not first and (not lately or time.monotonic() - began > RETRY_S):
+                    lately = True
+                    continue
                 self.sleep(RETRY_S)
+                lately = False
             self._write({"event": "stop"})
         except _OutClosed:
             pass

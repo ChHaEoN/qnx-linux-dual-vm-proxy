@@ -117,6 +117,24 @@ def test_values_reach_the_page_through_text_only():
     assert "$('gauge').innerHTML = svg" in JS["laptop.js"]
 
 
+def test_the_laptop_page_names_the_dial_s_end_in_every_state_and_draws_it_by_the_same_number():
+    js = JS["laptop.js"]
+    assert "const scale = DS.scale\n" in js
+    hint = js[js.index("set($('hint')"):js.index("set($('speed')")]
+    assert hint.rstrip().endswith(") + ' · 速度刻度上限 ' + scale + ' km/h')")          # after the choice of the state's own words
+    assert "(i / 5) * scale / 10" in js and "100 * x.speed_kmh / scale" in js
+
+
+def test_the_laptop_page_prints_a_snapshot_s_source_and_time_and_never_as_live():
+    js = JS["laptop.js"]
+    status = js[js.index("status.className ="):js.index("set($('hint')")]
+    assert "v.kind === 'snapshot' ? 'replay' : 'live'" in status                        # not the live colour
+    # the snapshot's words come before, and in place of, the connection's quality
+    assert status.index("DS.KIND.snapshot + ' · ' + v.snapshot") < status.index("DS.QUALITY[v.quality]")
+    assert "snapshot: '快照（非即時、非車端） · ' + v.snapshot" in js
+    assert "v.snapshot || ''" in JS["cluster.js"] and "#src.snapshot" in CSS["cluster.css"]
+
+
 def test_the_cluster_page_has_no_entertainment_or_input():
     html = HTML["cluster.html"]
     for word in ("<audio", "<video", "<input", "<form", "<a ", "<iframe"):
@@ -139,6 +157,13 @@ def test_both_pages_say_unknown_when_there_is_no_estop():
     assert "無有效狀態，不代表安全" in JS["cluster.js"] and "無有效狀態，不代表安全" in JS["laptop.js"]
     assert "無有效狀態，不代表安全" in HTML["cluster.html"] and "無有效狀態，不代表安全" in HTML["index.html"]
     assert "狀態未知" in JS["cluster.js"] and "急停狀態未知" in JS["laptop.js"]
+
+
+def test_both_pages_draw_a_takeover_in_the_alarm_colour_and_say_when_it_is_old():
+    for page in ("cluster", "laptop"):
+        assert "#mode.takeover{background:#d6332a" in CSS[page + ".css"] and "#hazard.on{" in CSS[page + ".css"]
+        assert "v.takeoverOld ? DS.OLD" in JS[page + ".js"]
+        assert 'id="hazard"' in HTML[{"cluster": "cluster.html", "laptop": "index.html"}[page]]
 
 
 def test_a_missing_value_is_a_dash_never_zero():
@@ -186,7 +211,7 @@ def test_mapping_names_every_field_and_board_once():
     assert set(m) == set(tm.V2_FIELDS) | {"heartbeat." + b for b in tm.BOARDS}
     for name, row in m.items():
         assert set(row) == {"status", "vss", "unit", "convert", "sampled", "never"}, name
-        assert row["status"] in ("confirmed", "by-design", "no-source"), name
+        assert row["status"] in ("confirmed", "on-change", "option", "by-design", "no-source"), name
 
 
 def test_mapping_confirms_only_what_the_stack_writes():
@@ -194,6 +219,8 @@ def test_mapping_confirms_only_what_the_stack_writes():
     confirmed = {k for k, r in m.items() if r["status"] == "confirmed"}
     assert confirmed == {"speed_kmh", "gear", "steering_deg", "steering_target_deg"}
     assert {k for k, r in m.items() if r["status"] == "by-design"} == {"heartbeat.orin"}
+    assert {k for k, r in m.items() if r["status"] == "on-change"} == {"hazard"}
+    assert {k for k, r in m.items() if r["status"] == "option"} == {"mode", "heartbeat.pi5", "heartbeat.pi4", "heartbeat.cluster"}
     assert m["steering_target_deg"]["unit"].startswith("rad")
     for k in confirmed:
         assert m[k]["vss"].startswith("Vehicle."), k

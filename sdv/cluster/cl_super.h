@@ -17,7 +17,15 @@
  * be run ends with 127, as a shell says it.
  *
  * THE BUDGET. At most `starts` starts within any window_ms, the first one among them. When the next would be one
- * more, the child stays down for good, and one line says so. The others go on; with none left cl_super_run returns 1.
+ * more, the child stays down for good, and one line says so. The others go on; with none left cl_super_run returns 1:
+ * what started the supervisor then takes another set of programs, or starts it again (host/sdv-set.sh).
+ *
+ * THE SIGN. With --sign FILE the supervisor keeps a file for a second party on the same host: as long as a
+ * child is given up it is there, with a line for each such child. It appears whole, under its name, by a rename.
+ * It outlives the supervisor, since a supervisor whose children are all given up ends: one started later with the same
+ * FILE leaves it until each of its children has run for window_ms without an end. So it is there from the moment a
+ * program is given up until one is known to last again. A file that cannot be written is one line on stderr and changes
+ * nothing else. What the driver is shown is not decided here.
  *
  * THE STOP. SIGTERM, SIGINT or SIGHUP: no child is started any more, each one that runs is sent SIGTERM, then SIGKILL
  * after term_ms, all are reaped, and cl_super_run returns 0.
@@ -26,11 +34,14 @@
  * spent`, CAUSE being `exit CODE` or `signal NUMBER`, after `no heartbeat, ` when that is why it was ended.
  *
  * Every descriptor the supervisor was started with, the standard three apart, is closed in the children, up to the soft
- * limit on open files and at most 65535: one above either is passed on. A supervisor that is itself killed leaves its
- * children running: what starts it has to see to that.
+ * limit on open files and at most 65535: one above either is passed on.
+ *
+ * A SUPERVISOR THAT IS KILLED takes its children with it on Linux: the kernel sends each one SIGKILL when the
+ * supervisor ends, however that was. A program that a child itself started is not covered. QNX has no
+ * such call: there the children go on, and what starts the supervisor ends them (host/sdv-set.sh).
  *
  * The life of one child (cl_super_life) is kept apart from the system calls and reads no clock, so that its bounds
- * can be held to the millisecond. C99 and POSIX only, integers only.
+ * can be held to the millisecond. C99 and POSIX only, but for that one call; integers only.
  */
 #ifndef CL_SUPER_H
 #define CL_SUPER_H
@@ -44,6 +55,7 @@
 #define CL_SUPER_HEARTBEAT_FD 3
 #define CL_SUPER_SILENT_MS 1000		/* design value: the heartbeat to give a renderer on the command line */
 #define CL_SUPER_SILENT_MAX_MS 60000
+#define CL_SUPER_SIGN_MAX 200
 
 /* The supervisor's values; cl_super_design holds the design's, and a test gives its own. */
 typedef struct cl_super_values {
@@ -116,5 +128,7 @@ int cl_super_parse(int argc, char **argv, cl_super_spec *specs, int max);
  * SIGTERM, SIGINT, SIGHUP and SIGCHLD, ignores SIGPIPE, and marks every inherited descriptor above 2 close-on-exec.
  */
 int cl_super_run(const cl_super_values *v, const cl_super_spec *specs, int n);
+/* The same with THE SIGN at path sign, 1 to CL_SUPER_SIGN_MAX characters; NULL is none. */
+int cl_super_run_signed(const cl_super_values *v, const cl_super_spec *specs, int n, const char *sign);
 
 #endif /* CL_SUPER_H */

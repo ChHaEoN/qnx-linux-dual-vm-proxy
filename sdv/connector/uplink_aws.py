@@ -17,7 +17,11 @@ EVERY SETTING IS GIVEN TO THE SDK HERE; none is left to its default (prep gap k)
     tcp_connect_timeout_ms     5 s                         5 s
     the SDK's reconnect timer  3600 s at both ends         5 s to 60 s: the SDK's own reconnecting, which this
                                                            module never uses (THE CHOICE, c, e and g)
-    ca_filepath                the device directory's CA   the system's trust store
+    ca_bytes                   the device directory's CA,  the system's trust store
+                               read once and held to
+                               ca.json's sha256 before
+                               anything is opened; those
+                               bytes at every connection
     enable_metrics_collection  False                       True: the SDK's name, version and features ride in the
                                                            CONNECT packet's user name
     client_id                  the thing's name            none (the builder refuses to build without one)
@@ -107,7 +111,8 @@ when it was asked; the far end may still read it later. That is arrival, and it 
     (drop a batch, try the shadow topics again a spacing later, with what is then due) is connector.py's, and every
     such try passes the limiter again.
     WHAT THE LIMITER DOES NOT COUNT, because it is no publish: a new connection's one CONNECT and its SUBSCRIBE
-    packets (five, the connector's reply topics). They are bounded by e and f: at most one connection attempt per
+    packets (one for each of the connector's reply topics: five, seven with the orders in `wish`). They are
+    bounded by e and f: at most one connection attempt per
     back-off wait, one at a time, and only when the connector has something to send. An attempt is at most one
     CONNECT whether the SDK answers in time or late; a late connection costs that CONNECT and a DISCONNECT and
     nothing else. A new connection also makes the connector read its `config` again and report once more
@@ -151,14 +156,17 @@ timing.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
+import json
 import os
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import limits
-from uplink import Callback, UplinkError
+from uplink import Callback, TrustError, UplinkError
 
 ENV_ENDPOINT = "SDV_TWIN_ENDPOINT"
 ENV_CERT = "SDV_TWIN_CERT"
@@ -166,6 +174,7 @@ ENV_KEY = "SDV_TWIN_KEY"
 ENV_CA = "SDV_TWIN_CA"
 DEVICE_DIR = "/run/sdv-local/device"          # where the stack mounts the device directory, read-only
 DEFAULT_FILES = {ENV_CERT: DEVICE_DIR + "/device.crt", ENV_KEY: DEVICE_DIR + "/device.key", ENV_CA: DEVICE_DIR + "/ca.pem"}
+CA_PIN_FILE = Path(__file__).with_name("ca.json")          # beside this module, so in the image and not in the device directory
 
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST = re.compile(r"%s(?:\.%s)*" % (_LABEL, _LABEL))
@@ -178,7 +187,26 @@ class Settings(NamedTuple):
     endpoint: str
     cert: str
     key: str
-    ca: str
+    ca: bytes          # what check_ca compared, never the file's name: the file may be another one by the next connection
+
+
+def check_ca(path: str) -> bytes:
+    """The root certificate file's bytes; TrustError unless the root certificate file has the sha256 pinned in ca.json. Whoever can write the device
+    directory can put another root there, and with it a server of their own; the pin comes with the program instead."""
+    try:
+        pin = json.loads(CA_PIN_FILE.read_text(encoding="ascii"))["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pin = None
+    if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin):
+        raise TrustError("%s holds no sha256 to compare the root certificate (%s) with" % (CA_PIN_FILE.name, ENV_CA))
+    try:
+        root = Path(path).read_bytes()
+    except OSError:
+        raise UplinkError("%s names no file that can be read (by default a file of the device directory)" % ENV_CA) from None
+    if hashlib.sha256(root).hexdigest() != pin:
+        raise TrustError("the root certificate %s names (by default ca.pem of the device directory) is not the one pinned in %s"
+                         % (ENV_CA, CA_PIN_FILE.name))
+    return root
 
 
 def settings_from(env: Mapping[str, str]) -> Settings:
@@ -192,7 +220,7 @@ def settings_from(env: Mapping[str, str]) -> Settings:
         if not os.path.isabs(path) or not os.path.isfile(path) or not os.access(path, os.R_OK):
             raise UplinkError("%s names no file that can be read (by default a file of the device directory)" % name)
         files[name] = path
-    return Settings(endpoint, files[ENV_CERT], files[ENV_KEY], files[ENV_CA])
+    return Settings(endpoint, files[ENV_CERT], files[ENV_KEY], check_ca(files[ENV_CA]))
 
 
 def connection_options(settings: Settings, client_id: str) -> Dict[str, Any]:
@@ -209,7 +237,7 @@ def connection_options(settings: Settings, client_id: str) -> Dict[str, Any]:
         "tcp_connect_timeout_ms": limits.TCP_CONNECT_TIMEOUT_S * 1000,
         "reconnect_min_timeout_secs": limits.SDK_RECONNECT_HOLD_S,          # the SDK's own timer, held: THE CHOICE, c.
         "reconnect_max_timeout_secs": limits.SDK_RECONNECT_HOLD_S,          # The uplink's back-off is its own (e).
-        "ca_filepath": settings.ca,
+        "ca_bytes": settings.ca,
         "enable_metrics_collection": False,
     }
 
@@ -269,12 +297,18 @@ class AwsUplink:
 
     def connect(self, on_resumed: Optional[Callable[[], None]] = None) -> None:
         """Open the connection. UplinkError when it cannot be opened within CONNECT_WAIT_S, or when the SDK has not
-        answered an earlier connect yet (THE CHOICE, f)."""
+        answered an earlier connect yet (THE CHOICE, f). A connection that is there already, whose subscriptions did not all
+        succeed, is given up first and its subscriptions are forgotten: the caller makes them all again."""
         if self._closed:
             raise UplinkError("the uplink is closed")
         if self._unanswered():
             self.counters["not_connected"] += 1
             raise UplinkError("not connected: an earlier connect is unanswered")
+        with self._lock:
+            old = self._link
+        if old is not None:
+            self._give_up(old)
+        self._subs, self._opened = [], False
         self._on_resumed = on_resumed
         self._open()
         self._opened = True
@@ -295,6 +329,11 @@ class AwsUplink:
             raise UplinkError("not connected")
         self._subscribe(link, topic, callback)
         self._subs.append((topic, callback))
+
+    def linked(self) -> bool:
+        """Whether a connection is in use. When it is given up after this, no other is opened for limits.RECONNECT_MIN_S
+        (_give_up), so a publish right after a True goes on that connection or fails."""
+        return self._in_use() is not None
 
     def close(self) -> None:
         """End the connection; safe on an uplink that was never connected, and safe to repeat. Never raises."""

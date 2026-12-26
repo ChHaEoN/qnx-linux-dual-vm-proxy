@@ -28,8 +28,10 @@
  * The card is set under NO DATA alone, so that none can cover a live value. There is one chip, by the order CL-E01,
  * CL-E05, CL-E02, CL-E03. The clock and the trail are not the mode's: cl_show_step adds them.
  *
- * NOT HERE. CL-E04 is not shown: no network link state is read (CL_MODE_LINK_NOT_EXPOSED), and a lost link is the
- * CL-E01 card, or the backup source, once CL_STALE_MS has passed. qm_fresh is 0: no scene feed comes to this program.
+ * THE LINK. cl_app_r2_ops's draw reads the network link of the interface --feed-link names (cl_net.h) before the step;
+ * under NO DATA a link that is down is the card CL-E04, and one that is up or not known is CL-E01 or CL-E02 as before.
+ *
+ * NOT HERE. qm_fresh is 0: no scene feed comes to this program.
  *
  * A cl_show begins at cl_show_init with nothing: a process started again has no mode, no value and no trail of the one
  * before. Integer C99; no clock, socket, signal or Screen call, and no file name.
@@ -41,7 +43,9 @@
 #include <stdio.h>
 
 #include "cl_backup.h"
+#include "cl_layer.h"
 #include "cl_mode.h"
+#include "cl_net.h"
 #include "cl_r2.h"
 #include "cl_step.h"
 
@@ -54,16 +58,38 @@ typedef struct cl_show {
 	int level;
 	cl_mode mode;
 	cl_backup_rx backup;		/* the second source, zeroed while no socket feeds it */
+	uint8_t policy;			/* cl_mode_in's */
+	cl_net net;			/* the network link; no name in a show that reads none */
 	uint8_t qm_fresh;		/* the scene feed's; 0 in every program today */
 	uint8_t n_trail;
 	int16_t trail_ax[CL_V_TRAIL_MAX];	/* the last frames' points, oldest first */
 	int16_t trail_ay[CL_V_TRAIL_MAX];
+	int scene;			/* cl_show_scene's CL_SCENE_* */
+	cl_layer layer;			/* CL_SCENE_GPU: the scene below, by its count, */
+	const volatile uint32_t *beat;	/* read here, NULL while there is none, */
+	volatile uint32_t *layout;	/* the layout it reads, */
+	const volatile uint32_t *speed;	/* and its speed, as beat; */
+	int beat_fd, layout_fd, speed_fd;	/* their objects, open while the pointers are not NULL */
+	cl_match match;			/* whether it is of the speed that is shown; */
+	int open;			/* the picture is open over it */
 	uint8_t said;			/* a "shows" line was printed, for this source and card */
 	uint8_t said_source;
 	uint8_t said_card;
 } cl_show;
 
 void cl_show_init(cl_show *s, cl_r2 *r2, int level);
+
+/* Which scene the shows made by cl_app_r2_ops from now on have (cl_layer.h): CL_SCENE_CPU until it is called. A back
+ * end calls it before cl_app_main. */
+void cl_show_scene(int scene);
+
+/*
+ * Take two options out of the arguments, before cl_app_main sees them, for the shows made by cl_app_r2_ops from now on:
+ * --takeover-alert steady|afresh (cl_mode.h, THE POLICY), where afresh is the default with --renderer v2 and is taken
+ * with that only, and --feed-link NAME (cl_net.h), with --renderer v2 only; NAME stays argv's. 0, or -1 after a line on
+ * stderr. The one shot has neither.
+ */
+int cl_show_args(int *argc, char **argv);
 
 /* The view of the mode m, made from in: the one mapping (THE MAPPING). The clock and the trail are left out of it. */
 void cl_show_view(const cl_mode *m, const cl_mode_in *in, cl_view *v);

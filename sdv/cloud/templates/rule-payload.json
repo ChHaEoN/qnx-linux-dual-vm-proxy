@@ -1,5 +1,5 @@
 {
-  "sql": "SELECT *, topic(1) AS thing, timestamp() AS rx_ms",
+  "sql": "SELECT v, batch, paths, rows, appstate, topic(1) AS thing, timestamp() AS rx_ms",
   "awsIotSqlVersion": "2016-03-23",
   "ruleDisabled": true,
   "actions": [

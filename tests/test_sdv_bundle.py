@@ -23,7 +23,7 @@ reads the real images.json or python-aarch64.json):
   extra, a name listed twice, a name the upload does not accept; the image tar's manifest whose config digest is not
   the pin's, a pin the tar's index does not list, an image the index lists beyond the pins, a layer blob that does not
   hash to its digest; the generation against the bridge's labels, the tarball against python-aarch64.json.
-- The review's findings (WP12fix): the image tar is exactly what a save by ID writes (a name twice with the good copy
+- The image tar is exactly what a save by ID writes (a name twice with the good copy
   last, an unreferenced blob, a stray file, a directory other than blobs/ and blobs/sha256/, a repositories file
   naming a tag, a legacy manifest.json naming another
   config, a tag or other layers, a link: each refused by name); bundle.json's `pins` against the repo's pin files; each
@@ -61,7 +61,9 @@ bundle under ~/sdv-bundle/ (SDV_BUNDLE_OUT), verifies it, removes the three arm6
 --loaded, and tags the pins again; every other image is unchanged.
 
 What this does NOT show: that the carry holds from the PC's Docker Engine to the instance's, or that the instance's
-store is containerd's (V1); that the images run on the instance; anything about the guest; any timing.
+store is containerd's; that the images run on the instance; anything about the guest; any timing.
+
+"SDV Phase 7", "WP3b" and "spec-2 2.1" name phases, packages and sections of the project's design notes.
 """
 import ast
 import gzip
@@ -1392,11 +1394,12 @@ def test_verify_refuses_a_bundle_whose_generation_is_not_the_connector_pins_when
 def test_the_real_images_json_gives_the_connectors_arm64_pin_and_its_three_labels():
     pin, labels = bundle.connector_pin(json.loads((STACK_DIR / "images.json").read_text(encoding="utf-8")))
     real = json.loads((STACK_DIR / "images.json").read_text(encoding="utf-8"))["connector"]
-    assert pin == real["arm64"] and pin["tag"].endswith("-arm64") and labels == real["labels"]
+    assert pin == real["arm64"] and pin["tag"].endswith("-arm64") and labels == {k: real["labels"][k] for k in bundle.CONNECTOR_LABELS}
     assert sorted(labels) == ["sdv.twin.allowlist_digest", "sdv.twin.allowlist_version", "sdv.twin.catalogue_sha256"]
     for broken in ({}, {"connector": {"arm64": {"id": "x", "config_digest": "y"}, "labels": labels}},
                    {"connector": {"arm64": dict(pin, config_digest="y"), "labels": labels}},
                    {"connector": {"arm64": dict(pin, id="x"), "labels": labels}},
+                   {"connector": {"arm64": dict(pin, id=pin["id"] + "x"), "labels": labels}},
                    {"connector": {"arm64": pin, "labels": {}}},
                    {"connector": {"arm64": pin, "labels": {k: v for k, v in labels.items() if k != "sdv.twin.catalogue_sha256"}}}):
         with pytest.raises(bundle.BundleError, match="images.json"):

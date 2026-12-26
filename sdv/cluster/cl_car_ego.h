@@ -5,12 +5,12 @@
  * `python3 -B sdv/cluster/clcar.py write sdv/cluster/cl_car_ego.h` (numpy is needed). The stamp is of the
  * two programs and of this file without it; tests/test_sdv_cluster_r2.py fails while either differs.
  *
- * STAMP bdc27ddd10f6c892db8ef52d797c61e5 aaffc6eb887693b5426622e9d6391115
+ * STAMP 2ef274cf1424ec5be954092a8b130ef8 1b1c65e7108885eca43382d66b87c8eb
  *
  * A picture a camera (cl_r2_layout.h's CAM_M_*, CAM_A_*): the left half of a symmetric car, w x h pixels,
  * its right edge on the camera's centre column, its top y0 below the camera's horizon. Two planes, each
  * run-length coded (n < 128: n + 1 bytes as they are; n >= 128: the next byte n - 125 times): the colour,
- * an index into cl_car_pal, and the opacity, 0..255. Included by cl_r2_static.c only.
+ * an index into cl_car_pal, and the opacity, 0..255. Included by cl_r2_static.c and scene/scene_car.cpp.
  */
 #ifndef CL_CAR_EGO_H
 #define CL_CAR_EGO_H

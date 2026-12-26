@@ -11,6 +11,8 @@ Every number below is a design value, a threshold or a property of a file format
 
 UDP over IPv4, port 7194, little-endian, integers only, no float. A fixed head of 128 bytes, then sections: at least 128 and at
 most 1200 bytes, so never a fragment. One datagram per 50 ms. Everything in the head survives whatever the lists do.
+That tick and a real clock are part of the form: a sender that sends faster, or that writes anything but its own monotonic clock of that moment
+into bytes 16..23, is shut out by the order rule for up to a second after a few lost datagrams.
 
 Map frame: x east, y north, centimetres, heading counter-clockwise from +x. Car frame: base_link at this datagram's pose (x
 ahead, y left, centimetres).
@@ -21,12 +23,12 @@ ahead, y left, centimetres).
 | 5 | u8 number of sections, 0..8 | |
 | 6..7 | u16 flags: b0 pose, b1 map, b2 route, b3 turn, b4 remaining, b5 arrival, b6 street, b7 limit, b8 simulated, b9 a list was cut; b10..b15 zero | |
 | 8..15 | u64 seq, from 1 at each sender start | |
-| 16..23 | u64 the sender's monotonic clock [ns], for logs only | |
+| 16..23 | u64 the sender's monotonic clock [ns], for the order rule of a socket's reader | |
 | 24..27 | u32 map id, not 0 | b1 |
 | 28..31 | u32 route id, not 0 | b2 |
 | 32..35, 36..39 | i32 x, i32 y in the map frame [cm], within +-10,000,000 | b0 |
 | 40..41 | u16 heading [0.01 degree], 0..35999 | b0 |
-| 42..43 | i16 speed along the car [cm/s], only to move the scene between datagrams | b0 |
+| 42..43 | i16 speed along the car [cm/s], only to move the scene between datagrams; 0 too when the sender's seconds are not the wall's (T1 of [the sender](../cpp/scene/README.md)) | b0 |
 | 44..45 | i16 yaw rate [mrad/s], left positive, same use | b0 |
 | 46..47 | u16 age of the pose [ms] | b0 |
 | 48..51 | u32 distance to the turn [dm] | b3 |
@@ -49,7 +51,8 @@ u16 zero. Types are in rising order, each at most once; type 0 is not a type.
 |---|---|---|
 | 1 path | per point i16 x, i16 y in the car frame [cm]; first point nearest | 2..60 points |
 | 2 objects | per object, 12 bytes: u8 class (0 other, 1 car, 2 truck, 3 bus, 4 motorbike, 5 bicycle), u8 zero, i16 x, i16 y (box centre, car frame, cm), u16 heading relative to the car [0.01 degree, 0..35999], u8 length, u8 width, u8 height [dm, 1..255], u8 zero | 0..32 objects, nearest first |
-| 3..255 | skipped by its length | free for later |
+| 3 speed | i16 the car's speed [cm/s], u16 zero; sent only while the head's speed is 0 by T1; for the comparison with the vehicle feed, never to move the scene | count 1; with another count, length or a non-zero u16 it is skipped |
+| 4..255 | skipped by its length | free for later |
 
 A present objects section with count 0 means "the source is alive and sees nothing"; no section means "no source". A class above
 5 is taken as 0, so a later sender may add classes without breaking a frozen reader. A new list is a new section type under
@@ -67,9 +70,20 @@ nothing but its counter.
 
 ### The reader's step
 
-`cl_qm_step` and `cl_qm_tick` run on the caller's clock and read none of their own.
+`cl_qm_step_live`, `cl_qm_step` and `cl_qm_tick` run on the caller's clock and read none of their own.
 
-- Rule 18: a seq not above the last accepted one is dropped, unless 1000 ms passed with nothing accepted: a sender restart.
+- Rule 18, for a socket (`cl_qm_step_live`, which `qnx-cluster-scene` calls): one sender is followed, by the vehicle feed's rule
+  ([README.md](README.md), the order rule) at this feed's tick of 50 ms. A sender is its address and port.
+  - While it sends, every datagram of another sender is dropped and counted, whatever its seq. So are a repeat, a late one, and
+    one whose seq or clock is further on than the time that passed allows.
+  - A sender that started again on the same host is taken once 250 ms passed since the last accepted datagram.
+  - One whose clock began anew, since its host started again, is taken once 1000 ms passed. It is shown when it has lasted 50 ms:
+    with its second or third datagram. So is the first sender of all.
+  - Another sender's datagrams are counted in `others` too, once the one followed is heard again: a restart alone counts none.
+    `qnx-cluster-scene` then says "a datagram of another sender is refused", at most once a minute, which the fault record takes
+    as `sender-refused` (security).
+- Rule 18 for datagrams that are one sender's, a file's or a test's (`cl_qm_step`): a seq not above the last accepted one is
+  dropped, unless 1000 ms passed with nothing accepted. Never for a socket: whoever counts higher would be followed.
 - QM fresh: the last accepted datagram has a pose, arrived less than 500 ms ago, and its pose age plus the time since it arrived
   is at most 500 ms. This is the bit the cluster's mode logic takes.
 - Each part has its own age plus time since arrival: objects and path at most 1000 ms, the remaining values (remaining, time,
@@ -77,7 +91,11 @@ nothing but its counter.
   lives with the pose. Nothing is held over from an older datagram.
 - A map id that differs from the loaded pack's, or no pack: lanes and buildings are not drawn, the path and the objects are, and
   the reader is told by one bit (`map_ok`). Never another map.
-- Rule 18 has no run id: a datagram of an earlier run that arrives after a restart is taken as new.
+- Of two senders at once the one accepted first holds the feed, so one left over from an earlier run keeps a new one out until
+  it ends. That is meant: a rule by which a newer sender takes over a live one would let any sender do so. End the old one.
+- The rule does not tell who is the right sender. Which address may send is the filter's (`--peer`, `--ends`). A program on the
+  sender's own host, or one that forges its address, can still be the first, come into a silence, or go on from the right one's
+  port with its next seq and clock. Only an authenticated datagram would keep those out; the form has none.
 - The simulated and cut flags follow the last accepted datagram and have no age of their own: once set they stay set when the
   feed stops. A reader shows the cut mark only beside a list it draws.
 - A list or the remaining values can outlive the pose, so do not apply the datagram's rules between fields to the view.

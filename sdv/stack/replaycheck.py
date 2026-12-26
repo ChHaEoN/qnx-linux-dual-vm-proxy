@@ -592,7 +592,8 @@ def recorder_light_view(rows: Sequence[Dict[str, Any]], t_anchor: Optional[float
     """The recorder's rows of the hazard light, the databroker's kuksa.val.v1 view of it: the current
     value's changes mapped onto recording time through the recorder's own anchor (t_anchor, the time
     of its first non-zero velocity), whether they switch once in each window, and `consistent`: its
-    current rows against the mock provider's writes and its target rows against the app's actuations,
+    current value's changes (the provider writes the light again every second and logs no repeat) against the mock provider's
+    logged writes and its target rows against the app's actuations,
     each a subsequence of them (compare_values) with no more rows missing than allowed_misses, the
     updates the databroker says its capacity-1 subscribers missed that the recorder's other rows did
     not already account for. Reported, never part of a replay's verdict. Windows that are not to be judged
@@ -608,7 +609,7 @@ def recorder_light_view(rows: Sequence[Dict[str, Any]], t_anchor: Optional[float
         in_windows = (len(on) == 1 and len(off) == 1 and in_window(on[0]["t_rec_ms"], windows["on_window_ms"])
                       and in_window(off[0]["t_rec_ms"], windows["off_window_ms"]) and changes[0]["value"] is False)
     consistent = compare_values({"current": [m["value"] for m in mock_writes], "target": [a["value"] for a in actuations]},
-                                {"current": 0.0, "target": 0.0}, {"current": [v for _t, v in current], "target": targets},
+                                {"current": 0.0, "target": 0.0}, {"current": [x["value"] for x in changes], "target": targets},
                                 allowed_misses)
     return {"in_window": in_windows, "changes": changes, "targets": targets, "consistent": consistent,
             "note": "the recorder's kuksa.val.v1 rows (a buffer of one, lossy): reported, never part of the verdict"}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The assistant's texts. The examples hold a sentence of each kind, German ones among them. -->
+<resources>
+    <string name="assistant_name">SDV assistant</string>
+    <string name="assistant_hint">Type a setting, in English or German</string>
+    <string name="assistant_ask">Read it</string>
+    <string name="assistant_yes">Confirm</string>
+    <string name="assistant_no">Cancel</string>
+    <string name="assistant_loading">Loading the model on this device</string>
+    <string name="assistant_ready">Ready. Nothing is set before you confirm it</string>
+    <string name="assistant_unavailable">Assistant not available: no usable model on this device</string>
+    <string name="assistant_reading">Reading the sentence</string>
+    <string name="assistant_not_understood">Not understood. Nothing is set</string>
+    <string name="assistant_confirm">Set %1$s to %2$s?</string>
+    <string name="assistant_check">Nothing is set before you confirm it</string>
+    <string name="assistant_writing">%1$s to %2$s: asking the car</string>
+    <string name="assistant_taken">%1$s to %2$s: the car took the request</string>
+    <string name="assistant_failed">%1$s to %2$s: not written, the car refused it, is not connected or has not said that it is parked</string>
+    <string name="assistant_dropped">Dropped. Nothing is set</string>
+    <string-array name="assistant_examples">
+        <item>Show the temperature in Celsius</item>
+        <item>Zeige Entfernungen in Kilometern</item>
+        <item>Tyre pressure in bar</item>
+        <item>Links etwas w\u00e4rmer</item>
+        <item>Set the right side to 21 degrees</item>
+        <item>Show the speed in mph</item>
+        <item>Turn left</item>
+    </string-array>
+</resources>

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""fleet.py -- two or three simulated cars replayed at once on the PC, one stack instance a car (video 3's fleet, package P1).
+"""fleet.py -- two or three simulated cars replayed at once on the PC, one stack instance a car (sdv/stack).
 
 Runs in WSL Ubuntu-24.04 with the sim venv's Python, from the repo root:
 
     ~/sdv-sim-venv/bin/python sdv/stack/fleet.py check --car A=REC_DIR --car B=REC_DIR [--car C=REC_DIR]
     SDV_CONNECTOR_IMAGE=<id> SDV_DEVICE_DIR_A=<dir> SDV_DEVICE_DIR_B=<dir> [SDV_DEVICE_DIR_C=<dir>] \\
+      SDV_CONSENT_DIR_A=<dir> SDV_CONSENT_DIR_B=<dir> [SDV_CONSENT_DIR_C=<dir>] \\
       ~/sdv-sim-venv/bin/python sdv/stack/fleet.py run --name NAME --car A=REC_DIR --car B=REC_DIR [--car C=REC_DIR]
 
 Standard library only, beside stack.py, which it imports and whose rules it calls: recording_identity, resolve_dbc, the
@@ -19,20 +20,22 @@ CHECK  writes nothing. For each car: the recording as the stack identifies it (i
   DBC from the cache (a DBC that is not there is refused without the cache being touched), a run type the stack takes (the
   generation's pair for it, and a generation made from the recording's DBC and the overlay as it is now); moves: the
   stack's V_PATH decoded from the log as the stack decodes it, its first and its last sample with |v| > 0.1 m/s
-  (trip_summary.py's rule) at least MIN_MOVING_S apart by the log's own times; distinct: the recording's sha256 is no other
+  at least MIN_MOVING_S apart by the log's own times; distinct: the recording's sha256 is no other
   car's. One line a car, `<label> <recording name> <run type> moves: yes|no distinct: yes|no`, and no other value. Exit 0
   when every car moves and all are distinct, 1 otherwise, 2 for a command line or a recording the stack refuses (nothing on
   stdout then).
 
 RUN  Refused (exit 2, before anything is written, made or started; each refusal names the variable or the car, never a
-  value): SDV_STACK_INSTANCE, SDV_STACK_FEED_GATE, SDV_DEVICE_DIR, SDV_SPOOL_DIR or SDV_STATUS_DIR in its own environment
+  value): SDV_STACK_INSTANCE, SDV_STACK_FEED_GATE, SDV_DEVICE_DIR, SDV_CONSENT_DIR, SDV_SPOOL_DIR or SDV_STATUS_DIR in its own environment
   (set at all); a NAME that is not one word of [A-Za-z0-9._-] beginning with a letter or a digit; a car check would not
   pass; a car whose bound on its player the stack refuses (stack.py's player_bound_s for the car's own log: a bound over
   PLAYER_BOUND_MAX_S, no frame, not in time order, unreadable), or whose log (its first to its last frame, as the stack
   decodes it) ends less than PLAYER_MARGIN_S inside that bound, or past it (such a replay would end at the bound, not at
   the log's end); SDV_CONNECTOR_IMAGE unset or empty, or an image the stack's own rule refuses (connector_image:
   an ID sha256:<64 hex>, in the store, of this generation, not root; the ID is never printed); SDV_HOST_ROLE other than pc
-  (host_role's); a car's SDV_DEVICE_DIR_<L> unset, or one the stack's device directory rule refuses (not absolute, not a
+  (host_role's); a car's SDV_CONSENT_DIR_<L> (the directory of its own user's consent record) unset, or refused by the
+  stack's rule (host_consent), or two cars with one: one user's yes is no other's;
+  a car's SDV_DEVICE_DIR_<L> unset, or one the stack's device directory rule refuses (not absolute, not a
   directory, inside the repo, no connector.env), or whose connector.env sets SDV_TWIN_DATABROKER (the stack sets each car's
   own) or names no SDV_TWIN_THING; two cars with one device directory, or with one SDV_TWIN_THING (compared, never printed);
   the state directory inside the repo; the run directory SDV_RUNS/<YYYYMMDD>-<NAME> inside the repo, or existing; any
@@ -47,10 +50,11 @@ RUN  Refused (exit 2, before anything is written, made or started; each refusal 
   1. the fleet stamp, <STATE>/fleet/started.json, through startstamp.mark: one fleet start per START_SPACING_S;
   2. one car process at a time, in a process group of its own, `stack.py replay --name <NAME>-<L> --feed vcan --bridge none
      --connector`, with SDV_STACK_INSTANCE=<k>, SDV_STACK_FEED_GATE=<run>/gate, SDV_RECORDING, SDV_RUNS=<run>/car-<L>,
-     SDV_DEVICE_DIR (the car's), SDV_CONNECTOR_IMAGE and SDV_STATE: car A's the caller's (unset, the stack's default), so car
+     SDV_DEVICE_DIR and SDV_CONSENT_DIR (the car's), SDV_CONNECTOR_IMAGE and SDV_STATE: car A's the caller's (unset, the stack's default), so car
      A and a one-car run on the same device directory hold each other START_SPACING_S apart; B's and C's
-     <STATE>/fleet/car-<L>, each its own stack stamp. The five refused variables and every SDV_DEVICE_DIR_<L> are not in its
-     environment. Its stdout and stderr go to <run>/car-<L>/stack.log with every device directory's path, the names of the
+     <STATE>/fleet/car-<L>, each its own stack stamp. The other refused variables, every SDV_DEVICE_DIR_<L>
+     and every SDV_CONSENT_DIR_<L> are not in its environment.
+     Its stdout and stderr go to <run>/car-<L>/stack.log with every device directory's path, the names of the
      files in it and the values of its connector.env masked (SDV_TWIN_THING's, SDV_TWIN_ENDPOINT's and SDV_TWIN_RULE's
      whatever their length, every other one of MASK_MIN characters or more; a NAME line alone by the value docker passes
      through, the fleet's own). Car k+1 starts only once <run>/gate/ready-<k> exists, so no two prepares overlap;
@@ -68,9 +72,9 @@ RUN  Refused (exit 2, before anything is written, made or started; each refusal 
   fleet.json: {"v": 1, "fleet", "utc_start", "utc_end", "cars": [{"label", "instance", "recording": {"name", "sha256",
   "run_type"}, "run", "result", "witness", "stack_exit", "ready_ms", "gates", "connector": {"ok", "exit", "exit_means"}}],
   "gate": {"go_ms", "abort"}, "window": {"day", "from_ms", "to_ms", "day_at_stop"}, "ok"}. Every path is relative to the
-  run directory: run is car-<L>, result and witness the car's replay's result.json and vss-witness.jsonl (the input to
-  trip_summary.py --local), null when there is none. gate.abort is the abort's reason, or after go the interrupt's (no
-  abort file then: the cars are past the gate). window means what video 3's window.txt means: the UTC day and the wall
+  run directory: run is car-<L>, result and witness the car's replay's result.json and vss-witness.jsonl,
+  null when there is none. gate.abort is the abort's reason, or after go the interrupt's (no
+  abort file then: the cars are past the gate). window: the UTC day and the wall
   clock in ms at the fleet's start, and after the last car's exit. ok: no abort, every stack_exit 0, every gate of
   replay_gates true, and none of the masked words anywhere under the run directory (searched after the cars end).
   stdout: per car its label and `gates:` with replay_gates' JSON (null when it has none), then `fleet: ok` or
@@ -79,8 +83,8 @@ RUN  Refused (exit 2, before anything is written, made or started; each refusal 
   of connector.env.
 
 DESIGN VALUES (none a claim): MIN_MOVING_S (40 s: the fleet's shortest drive moves for longer than
-  MIN_MOVING_S, and 40 s still refuses a parked car or a drive that barely moves), GATE_WAIT_S (stack.py's, 600 s), CAR_TIMEOUT_S (1800 s, video 3's
-  one-car upload's), STOP_GRACE_S, POLL_S, MASK_MIN, PLAYER_MARGIN_S (10 s: python-can's own start before the log's first
+  MIN_MOVING_S, and 40 s still refuses a parked car or a drive that barely moves), GATE_WAIT_S (stack.py's, 600 s), CAR_TIMEOUT_S (1800 s),
+  STOP_GRACE_S, POLL_S, MASK_MIN, PLAYER_MARGIN_S (10 s: python-can's own start before the log's first
   frame, inside the stack's own PLAYER_HEADROOM_S). While stack.py's PLAYER_HEADROOM_S is larger than PLAYER_MARGIN_S, no
   log the stack takes ends less than PLAYER_MARGIN_S inside its bound, so run's refusal of such a car is a guard against
   a later change of the headroom, not a refusal a recording meets.
@@ -117,15 +121,16 @@ LABELS = ("A", "B", "C")
 MIN_MOVING_S = 40                             # a car moves when its first and last moving samples are this far apart (a design value:
                                               # the fleet's shortest drive moves for longer than MIN_MOVING_S, and 40 s still refuses a
                                               # parked car or a drive that barely moves)
-MOVING_MPS = 0.1                              # |v| above this is moving (trip_summary.py's MOVING)
-GATE_WAIT_S = stack.GATE_WAIT_S               # how long a car may take from its start to its ready (the stack's own wait for go)
-CAR_TIMEOUT_S = 1800.0                        # each car's process, from its start (video 3's one-car upload's bound)
+MOVING_MPS = 0.1                              # |v| above this is moving
+GATE_WAIT_S = stack.GATE_WAIT_S               # how long a car may take from its start to its ready (a ready car waits three times that for go)
+CAR_TIMEOUT_S = 1800.0                        # each car's process, from its start
 STOP_GRACE_S = 120.0                          # after a SIGINT to a car past its bound, before a SIGKILL
 POLL_S = 0.2
 MASK_MIN = 6                                  # a connector.env value this long or longer is masked in the cars' logs and searched for
 PLAYER_MARGIN_S = 10                          # a log must end this far inside the stack's bound on its player (a design value)
 DEVICE_ENV = "SDV_DEVICE_DIR_%s"              # each car's device directory
-REFUSED_ENV = (stack.INSTANCE_ENV, stack.FEED_GATE_ENV, stack.DEVICE_DIR_ENV, stack.SPOOL_DIR_ENV, stack.STATUS_DIR_ENV)
+CONSENT_ENV = stack.CONSENT_DIR_ENV + "_%s"    # and its user's consent record's
+REFUSED_ENV = (stack.INSTANCE_ENV, stack.FEED_GATE_ENV, stack.DEVICE_DIR_ENV, stack.CONSENT_DIR_ENV, stack.SPOOL_DIR_ENV, stack.STATUS_DIR_ENV)
 THING_ENV, DATABROKER_ENV = "SDV_TWIN_THING", "SDV_TWIN_DATABROKER"        # the connector's names (sdv/connector/connector.py)
 IDENTITY_ENV = (THING_ENV, "SDV_TWIN_ENDPOINT", "SDV_TWIN_RULE")           # the identity: masked and searched for whatever their length
 NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -211,17 +216,7 @@ def check_main(a: argparse.Namespace) -> int:
 
 # --- run's refusals -------------------------------------------------------------------------------------------------------
 
-def env_file(path: Path) -> Dict[str, Optional[str]]:
-    """An --env-file's names and values as docker reads them: a line's leading blanks dropped, empty and # lines skipped,
-    NAME=value (the value as written), or NAME alone (passed through from the caller: None). The last line of a name wins."""
-    out: Dict[str, Optional[str]] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.lstrip()
-        if not s or s.startswith("#"):
-            continue
-        name, sep, value = s.partition("=")
-        out[name] = value if sep else None
-    return out
+env_file = stack.env_file                     # docker's reading of an --env-file
 
 
 def device_of(label: str) -> Tuple[Path, Dict[str, Optional[str]]]:
@@ -249,6 +244,24 @@ def device_of(label: str) -> Tuple[Path, Dict[str, Optional[str]]]:
     if not env.get(THING_ENV):
         raise Refused("car %s: the %s of %s names no %s: a car is one device identity" % (label, stack.CONNECTOR_ENV_FILE, var, THING_ENV))
     return d, env
+
+
+def consent_of(label: str) -> Path:
+    """The directory of a car's own consent record, by stack.py's rule (host_consent), as device_of() reads the device's."""
+    var = CONSENT_ENV % label
+    raw = os.environ.get(var)
+    if not raw:
+        raise Refused("car %s: set %s to the directory of its user's consent record (sdv/connector/consent.py): without one nobody "
+                      "was asked, and nothing of the car may be sent" % (label, var))
+    os.environ[stack.CONSENT_DIR_ENV] = raw
+    try:
+        d = stack.host_consent()
+    except stack.StackError as exc:
+        raise Refused("car %s: %s" % (label, str(exc).replace(stack.CONSENT_DIR_ENV, var))) from None
+    finally:
+        os.environ.pop(stack.CONSENT_DIR_ENV, None)
+    assert d is not None
+    return Path(d)
 
 
 def stamp_reading(directory: Path, now_ms: int) -> Tuple[str, int]:
@@ -363,6 +376,13 @@ def refusals(a: argparse.Namespace) -> Dict[str, Any]:
     if not os.environ.get(stack.CONNECTOR_IMAGE_ENV):
         raise Refused("%s is not set: every car runs the one connector image, by its ID" % stack.CONNECTOR_IMAGE_ENV)
     image_and_role_refusal()
+    consents = [consent_of(c["label"]) for c in checked]
+    for i, d in enumerate(consents):
+        for j in range(i):
+            if d.resolve() == consents[j].resolve():
+                lj, li = checked[j]["label"], checked[i]["label"]
+                raise Refused("car %s and car %s have one consent record (%s, %s): one user's yes is no other's"
+                              % (lj, li, CONSENT_ENV % lj, CONSENT_ENV % li))
     devices = [device_of(c["label"]) for c in checked]
     for i, (di, ei) in enumerate(devices):
         for j in range(i):
@@ -409,7 +429,7 @@ def refusals(a: argparse.Namespace) -> Dict[str, Any]:
         for what, port in (("databroker", stack.FLEET_BROKER_PORT_BASE + k), ("mock provider", stack.FLEET_MOCK_PORT_BASE + k)):
             if port in listening:
                 raise Refused("car %s: its %s port %d is already listened on" % (c["label"], what, port))
-    return {"checked": checked, "devices": devices, "run": run}
+    return {"checked": checked, "devices": devices, "consents": consents, "run": run}
 
 
 # --- run ------------------------------------------------------------------------------------------------------------------
@@ -505,8 +525,8 @@ class Signals:
 class Car:
     """One car's process and what the fleet saw of it."""
 
-    def __init__(self, k: int, check: Dict[str, Any], device: Path) -> None:
-        self.k, self.check, self.device = k, check, device
+    def __init__(self, k: int, check: Dict[str, Any], device: Path, consent: Path) -> None:
+        self.k, self.check, self.device, self.consent = k, check, device, consent
         self.label = check["label"]
         self.proc: Optional["subprocess.Popen[bytes]"] = None
         self.log: Optional[CarLog] = None
@@ -516,9 +536,10 @@ class Car:
         self.killed = False
 
     def env(self, run: Path) -> Dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k not in REFUSED_ENV and not any(k == DEVICE_ENV % L for L in LABELS)}
+        env = {k: v for k, v in os.environ.items() if k not in REFUSED_ENV and k not in [e % L for e in (DEVICE_ENV, CONSENT_ENV) for L in LABELS]}
         env.update({stack.INSTANCE_ENV: str(self.k), stack.FEED_GATE_ENV: str(run / "gate"), "SDV_RECORDING": str(self.check["dir"]),
-                    "SDV_RUNS": str(run / ("car-%s" % self.label)), stack.DEVICE_DIR_ENV: str(self.device)})
+                    "SDV_RUNS": str(run / ("car-%s" % self.label)), stack.DEVICE_DIR_ENV: str(self.device),
+                    stack.CONSENT_DIR_ENV: str(self.consent)})
         state = car_state(self.label)
         if state is not None:
             env[stack.STATE_ENV] = str(state)
@@ -760,7 +781,7 @@ def run_main(a: argparse.Namespace) -> int:
     for c in checked:
         (run / ("car-%s" % c["label"])).mkdir()
     masks = masks_of(devices)
-    cars = [Car(k, c, devices[k - 1][0]) for k, c in enumerate(checked, 1)]
+    cars = [Car(k, c, devices[k - 1][0], ready["consents"][k - 1]) for k, c in enumerate(checked, 1)]
     with Signals() as signals:          # from the first car's start to the record: an interrupt is read, never raised
         abort, go_ms, failure = drive(cars, a.name, run, gate, masks, signals)
         code = write_record(a.name, run, cars, masks, abort, go_ms, start)

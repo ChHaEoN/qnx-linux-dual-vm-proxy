@@ -6,9 +6,13 @@ The Raspberry Pi 4's Linux guest runs ota-lite (the unit sdv-ota.service) and a 
 (`docker build`, `docker save`), and this tool puts it there and asks the updater to switch to it. `ssh` and `scp` do the
 transfer; only their order and the two small JSON files are this tool's.
 
-    guest_push.py install --guest ADDR [--databroker-image REF [--databroker-tar FILE]] [connection options]
-    guest_push.py push    --guest ADDR --tar FILE --version X.Y.Z [--no-request] [connection options]
-    guest_push.py request --guest ADDR --image-id sha256:<64 hex> [connection options]
+    guest_push.py install --guest ADDR [--release-key KEY.pub.pem | --test-key KEY.pub.pem | --bench]
+                          [--databroker-image REF [--databroker-tar FILE]]
+                          [--hold BIN --hold-key FILE --hold-vehicle ADDR:PORT] [connection options]
+    guest_push.py push    --guest ADDR --tar FILE --version X.Y.Z
+                          (--statement FILE --signature FILE --public-key KEY.pub.pem [--bench [--held]] | --unsigned --bench)
+                          [--no-request] [connection options]
+    guest_push.py request --guest ADDR --image-id sha256:<64 hex> [--bench [--held]] [connection options]
     guest_push.py status  --guest ADDR [connection options]
 
   connection options: --user NAME (default root), --identity FILE, --known-hosts FILE, --port N. ADDR is an IPv4 literal;
@@ -21,7 +25,21 @@ transfer; only their order and the two small JSON files are this tool's.
            --databroker-tar also loads that tar into the guest's Docker; then restarts sdv-databroker.service and requires it
            active. Run it once, and again when the updater's files change; it never touches the manifest, the images or the
            updater's state.
-  push     1. reads the guest's manifest (none on a first install), adds this image's entry and checks the result with
+           --release-key, --test-key or --bench says, at the first install, what the guest takes: it stands in keys/word from then on,
+           beside the public key, and the updater refuses every manifest that does not fit it. So no push chooses the key, the first
+           one included. A guest that has no word yet is refused without one of the three; a later install leaves it out or gives
+           the same; another key means a new data disk. --release-key is taken only when it is the key that release-key.pin names,
+           which is unset until the release key is made. --bench: a guest with no key, for a bench; never in a vehicle, and refused beside --hold.
+           --hold puts the guest's sdv-hold (sdv/cpp/hold) there with the vehicle's key and the address of its other side; ota/run
+           starts it. The key is the vehicle's own: --hold-key names its file, which is made here, mode 0600, when it is not there
+           yet, and the same file goes to the Orin. Another vehicle gets another file. The key is never printed.
+  push     With a release statement, its signature and the public key (sign_release.py's; host role pi4-linux), all three checked
+           here first. The guest's updater then verifies them again itself, from /data/sdv/statements, and switches only to an
+           image whose statement verifies. The key is the one the guest was installed with, from the first push on; a push under
+           another key is refused, and a guest that was given none takes no push at all.
+           --unsigned is the push without a statement. No switch then asks for the vehicle, so it is for a bench only: it takes
+           --bench beside it, which writes "bench": true into the manifest, and a guest that was installed with --bench.
+           1. reads the guest's manifest (none on a first install), adds this image's entry and checks the result with
               ota_manifest.check for host role pi4-linux, arch arm64;
            2. copies the tar to /data/sdv/images and the manifest to /data/sdv/manifest.json (through a rename), each copy read
               back by sha256sum;
@@ -37,13 +55,22 @@ transfer; only their order and the two small JSON files are this tool's.
            rolled-back or refused, 3 when no answer appeared within REQUEST_WAIT_S, 2 when a step failed: the message names
            it. Before the copy nothing has changed; after it the manifest may already list the new image, and the same push can
            be run again. Nothing removes an old tar or image: the data disk is 6 GiB (see the README).
+           --bench with a statement: no vehicle is there to say that it cannot be driven, which a signed switch asks. The push then writes
+           `bench` into the manifest's ota.vehicle, without which the updater refuses a stand-in's word. It takes a test
+           statement: a manifest with a release key and `bench` is refused, here and by the updater. The next signed push
+           without --bench takes it out. For the time of the request the guest has the ota-armed marker and
+           sdv/ota/vehicle_standin.py, copied into /run for it (no guest image carries it); all go with the answer, or when
+           the stand-in's time is over. Never on a guest in a vehicle.
+           --held beside --bench: the word comes from the car's side through sdv-hold, installed before, and no stand-in is copied.
+           A guest whose sdv-hold has written no word refuses the request.
   request  Steps 5 and 6 alone, for any image ID: one the manifest lacks is the updater's to refuse.
   status   Prints the guest's status.json.
 
-The update is NOT signed. What admits it is that its writer holds the SSH key, and the manifest names the tar and the image by
-sha256; the updater proves the image's config digest before it touches the running container.
+What a signature is worth here: the guest's updater holds an image to it, and whoever holds the SSH key is root on the guest and
+can write its manifest. In every push the manifest names the tar and the image by sha256, and the updater proves the image's
+config digest before it touches the running container.
 
-Does not demonstrate: that the guest is reachable, any timing, or secure OTA.
+Does not demonstrate: that the guest is reachable, any timing, that a vehicle prevents driving, or a hardware root of trust.
 """
 from __future__ import annotations
 
@@ -53,7 +80,9 @@ import hashlib
 import io
 import ipaddress
 import json
+import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -68,6 +97,8 @@ sys.path.insert(0, str(HERE.parent))
 
 import ota_docker  # noqa: E402
 import ota_manifest  # noqa: E402
+import release  # noqa: E402
+import sign_release  # noqa: E402
 
 APP = "vehicle-view"
 HOST_ROLE = "pi4-linux"
@@ -83,6 +114,14 @@ BROKER_UNIT = "sdv-databroker.service"
 OTA_LITE = ROOT + "/repo/sdv/ota/ota_lite.py"
 STATE = ROOT + "/state"
 LOG = STATE + "/ota-lite.jsonl"
+STATEMENTS = ROOT + "/statements"          # ota.statements: {"via": "dir"}
+KEYS = ROOT + "/keys"
+WORD = KEYS + "/word"                      # what the guest was installed with: a key's kind and pin, or bench (ota_manifest.key_word)
+VEHICLE_FILE = "/run/sdv-local/vehicle.json"
+ARMED = "/run/sdv-local/ota-armed"         # ota_lite.OTA_ARMED_MARKER
+HOLD = "hold"                              # under ROOT: sdv-hold, key, vehicle (ota-run.sh)
+STANDIN = "/run/sdv-local/vehicle_standin.py"        # only while --bench plays the vehicle
+MODULES = ROOT + "/repo/sdv/ota"
 FAKE_HWCLOCK_DEFAULTS = "/etc/default/fake-hwclock"
 TIME_STATE = "/run/sdv-time/state"       # the guest time gate's word: "orin" = synchronised to the Orin
 SCENARIO = "none"                  # the manifest needs one defined scenario for an app entry; a request never names it
@@ -95,7 +134,7 @@ MAX_COMPONENTS = 64                # the manifest schema's limit
 
 # What `install` unpacks, from the repo root: (path in the repo, path under /data/sdv). ota_lite imports these (a test reads its
 # imports) and ota_health reads the other two by their place under repo/.
-OTA_FILES = ("ota_lite.py", "ota_docker.py", "ota_health.py", "ota_kuksa.py", "ota_manifest.py", "release.py",
+OTA_FILES = ("ota_lite.py", "ota_docker.py", "ota_health.py", "ota_kuksa.py", "ota_manifest.py", "ota_update.py", "release.py",
              "manifest.schema.json", "release.schema.json")
 EXECUTABLE = frozenset(("ota/run", "databroker/run"))     # the two files the image's units name; every other member is 0644
 INSTALL_FILES = tuple(("sdv/ota/" + f, "repo/sdv/ota/" + f) for f in OTA_FILES) + (
@@ -231,13 +270,59 @@ def scenario_entry() -> Dict[str, Any]:
             "profile_id": 1, "ownership": {"file": ROOT + "/none.json", "sha256": empty}}
 
 
+class Signed(NamedTuple):
+    """A statement that verified here: its bytes, its signature, the public key's PEM and pin, and whether it is a test's."""
+    data: bytes
+    sig: bytes
+    pub: bytes
+    pin: str
+    kind: str
+
+
+def read_signed(statement: Path, signature: Path, pub: Path, version: str, image_id: str, now: float) -> Signed:
+    """The statement for this push, verified here before anything is copied; PushError naming the first check that fails."""
+    try:
+        data, sig, pem = (p.read_bytes() for p in (statement, signature, pub))
+        pin = release.key_pin(pub)
+        st = release.verify(data, sig, pub, datetime.datetime.fromtimestamp(now, datetime.timezone.utc), pin, allow_test=True)
+    except OSError as exc:
+        raise PushError("the statement, the signature or the key cannot be read (%s)" % (exc.strerror or "error")) from None
+    except release.ReleaseRefused as exc:
+        raise PushError("the statement is refused: %s" % exc) from None
+    want = {"app": APP, "version": version, "image_id": image_id, "host_role": HOST_ROLE, "arch": ARCH, "allowed_scenarios": [SCENARIO]}
+    differ = [k for k, v in want.items() if st[k] != v]
+    if differ:
+        raise PushError("the statement is for another push: it differs in %s" % ", ".join(differ))
+    return Signed(data, sig, pem, pin, "test" if st.get("test") is True else "release")
+
+
+def ota_section(existing: Optional[Mapping[str, Any]], s: Signed, bench: bool = False) -> Dict[str, Any]:
+    """The manifest's `ota` section once this statement's key is pinned. A key of its kind that is pinned already stays.
+    `bench`: a stand-in's word counts, until a push without it. The rule of parked is always the vehicle's."""
+    ota: Dict[str, Any] = json.loads(json.dumps(existing)) if existing else {
+        "statements": {"via": "dir", "path": STATEMENTS}, "listed": "signed", "vehicle": {"file": VEHICLE_FILE, "drive_inhibited": True}}
+    pinned = ota.setdefault(s.kind + "_key", {"pub": "%s/%s.pub.pem" % (KEYS, s.kind), "pin": s.pin})
+    if pinned["pin"] != s.pin:
+        raise PushError("the guest pins another %s key" % s.kind)
+    if ota["statements"] != {"via": "dir", "path": STATEMENTS}:
+        raise PushError("the guest takes its statements from another place")
+    ota["parked"] = ota_manifest.VEHICLE_RULE
+    vehicle = ota.setdefault("vehicle", {"file": VEHICLE_FILE, "drive_inhibited": True})
+    vehicle.pop("bench", None)
+    if bench:
+        vehicle["bench"] = True
+    return ota
+
+
 def tar_name(version: str, image_id: str) -> str:
     return "%s-%s-%s.tar" % (APP, version, image_id.split(":", 1)[1][:12])
 
 
-def build_manifest(existing: Optional[Mapping[str, Any]], version: str, image_id: str, tar_sha256: str, day: str) -> Dict[str, Any]:
+def build_manifest(existing: Optional[Mapping[str, Any]], version: str, image_id: str, tar_sha256: str, day: str,
+                   signed: Optional[Signed] = None, bench: bool = False) -> Dict[str, Any]:
     """The guest's manifest with this image's entry added: the existing one's entries stay (a rollback target is listed), an
-    entry with the same image ID is replaced, and a manifest with no scenario gets the one the schema needs."""
+    entry with the same image ID is replaced, and a manifest with no scenario gets the one the schema needs. `signed` adds the
+    section by which the updater asks a statement of every image it is to switch to."""
     m: Dict[str, Any] = json.loads(json.dumps(existing)) if existing is not None else {
         "manifest_version": 1, "host_role": HOST_ROLE, "arch": ARCH, "written": day, "components": [], "scenarios": []}
     entry = {"name": APP, "class": "app", "form": "container", "image_id": image_id,
@@ -251,6 +336,14 @@ def build_manifest(existing: Optional[Mapping[str, Any]], version: str, image_id
     m["written"] = day
     if not any(s.get("name") == SCENARIO for s in m["scenarios"]):
         m["scenarios"].append(scenario_entry())
+    if signed is not None:
+        m["ota"] = ota_section(m.get("ota"), signed, bench)
+        m.pop("bench", None)
+        m["serves_no_speed"] = True          # the guest's databroker has no speed: the vehicle's word stands in its place
+    elif "ota" in m:
+        raise PushError("the guest takes signed updates only: give --statement, --signature and --public-key")
+    elif bench:
+        m["bench"] = True                    # without the section only a bench's manifest is taken
     problems = ota_manifest.check(m, HOST_ROLE, ARCH)
     if problems:
         raise PushError("the manifest would be refused: %s" % "; ".join(problems[:3]))
@@ -309,6 +402,29 @@ def request_command(record: bytes, spool: str = SPOOL, spool_tmp: str = SPOOL_TM
                wait, q(log), q(mark), q(_AWK), q(status)))
 
 
+def bench_command(inner: str, seconds: int, armed: str = ARMED, vehicle: str = VEHICLE_FILE, standin: str = STANDIN,
+                  python: str = "python3", modules: str = MODULES) -> str:
+    """`inner` with the ota-armed marker set and the vehicle's stand-in (copied to `standin` before) running beside it. All of it is
+    gone when `inner` ends, whose exit status is the command's; a command that is killed leaves it for `seconds` at most. A
+    marker or a vehicle's file that was there before is somebody's: then nothing runs (exit 7)."""
+    q = shlex.quote
+    gone = "rm -f %s %s %s" % (q(armed), q(vehicle), q(standin))
+    return ("[ ! -e %s ] && [ ! -e %s ] || { rm -f %s; exit 7; }; : > %s || exit 4; "
+            "{ PYTHONPATH=%s %s -B %s --file %s --for %d & c=$!; trap 'kill $c 2>/dev/null' TERM; wait $c; wait $c 2>/dev/null; %s; } "
+            "</dev/null >/dev/null 2>&1 & p=$!; trap 'kill $p 2>/dev/null; wait $p 2>/dev/null; %s' EXIT; trap 'exit 1' HUP INT TERM; %s"
+            % (q(armed), q(vehicle), q(standin), q(armed), q(modules), q(python), q(standin), q(vehicle), seconds, gone, gone, inner))
+
+
+def held_command(inner: str, seconds: int, armed: str = ARMED, vehicle: str = VEHICLE_FILE) -> str:
+    """`inner` with the ota-armed marker set, on a guest whose sdv-hold writes the vehicle's file. The marker goes when `inner` ends,
+    or after `seconds` when the command is killed. No file of the vehicle: nothing runs (exit 8)."""
+    q = shlex.quote
+    return ("[ ! -e %s ] || exit 7; [ -e %s ] || exit 8; : > %s || exit 4; "
+            "{ sleep %d & c=$!; trap 'kill $c 2>/dev/null' TERM; wait $c; wait $c 2>/dev/null; rm -f %s; } </dev/null >/dev/null 2>&1 & p=$!; "
+            "trap 'kill $p 2>/dev/null; wait $p 2>/dev/null; rm -f %s' EXIT; trap 'exit 1' HUP INT TERM; %s"
+            % (q(armed), q(vehicle), q(armed), seconds, q(armed), q(armed), inner))
+
+
 def parse_status(raw: bytes) -> Dict[str, Any]:
     try:
         doc = json.loads(raw.decode("ascii"))
@@ -319,9 +435,30 @@ def parse_status(raw: bytes) -> Dict[str, Any]:
     return doc
 
 
-def do_request(remote: Remote, image_id: str, out: Callable[[str], None]) -> int:
+def copy_checked(remote: Remote, local: Path, path: str, what: str) -> None:
+    need(remote.scp(local, path), "copying " + what)
+    got = need(remote.ssh("sha256sum %s" % shlex.quote(path)), "reading %s back" % what).out.decode("ascii", "replace").split()
+    if not got or got[0] != hashlib.sha256(local.read_bytes()).hexdigest():
+        raise PushError("%s on the guest is not what was sent" % what)
+
+
+def do_request(remote: Remote, image_id: str, out: Callable[[str], None], bench: bool = False, held: bool = False) -> int:
     """Steps 5 and 6: the exit code is 0 for applied, 1 for rolled-back or refused, 3 when no answer came."""
-    r = remote.ssh(request_command(request_bytes(image_id)), timeout=REQUEST_WAIT_S + 30.0)
+    command = request_command(request_bytes(image_id))
+    if held:
+        out("held: the word that the car is parked and held comes from its side; it is a stand-in's")
+        command = held_command(command, REQUEST_WAIT_S + 20)
+    elif bench:
+        copy_checked(remote, HERE.parent / "vehicle_standin.py", STANDIN, "the vehicle's stand-in")
+        out("bench: a stand-in says for the vehicle that it cannot be driven; nothing prevents driving")
+        command = bench_command(command, REQUEST_WAIT_S + 20)
+    r = remote.ssh(command, timeout=REQUEST_WAIT_S + 30.0)
+    if held and r.rc == 8:
+        raise PushError("the guest has no word of the car: sdv-hold is not installed there or hears nothing")
+    if held and r.rc == 7:
+        raise PushError("the guest has an ota-armed marker already")
+    if bench and r.rc == 7:
+        raise PushError("the guest has an ota-armed marker or a vehicle's file already: --bench is not for it")
     if r.rc == 4:
         raise PushError("the spool record could not be written")
     if r.rc == 5:
@@ -351,6 +488,32 @@ def read_manifest(remote: Remote) -> Tuple[str, Optional[Dict[str, Any]]]:
     return hashlib.sha256(r.out).hexdigest(), m
 
 
+def read_word(remote: Remote) -> Optional[Tuple[str, Optional[str]]]:
+    """What the guest was installed with, or None when nobody said it yet."""
+    r = need(remote.ssh("if [ -f %s ]; then cat %s; fi" % (shlex.quote(WORD), shlex.quote(WORD))), "reading the guest's key file")
+    if not r.out:
+        return None
+    try:
+        return ota_manifest.key_word(r.out)
+    except ota_manifest.ManifestRefused as exc:
+        raise PushError("the guest's key file is refused: %s" % exc) from None
+
+
+def check_word(word: Optional[Tuple[str, Optional[str]]], signed: Optional[Signed]) -> None:
+    """A push fits what the guest was installed with, or nothing is sent."""
+    if word is None:
+        raise PushError("the guest was given no key when it was installed, and it takes no update: run install with --release-key or "
+                        "--test-key first")
+    kind, pin = word
+    if signed is None:
+        if kind != "bench":
+            raise PushError("the guest takes signed updates only: give --statement, --signature and --public-key")
+    elif kind == "bench":
+        raise PushError("the guest was installed for a bench, with no key: it takes no signed push")
+    elif (signed.kind, signed.pin) != (kind, pin):
+        raise PushError("the guest was installed with another key: it takes statements under its %s key only" % kind)
+
+
 def move_command(expected: str) -> str:
     """Put the new manifest in place, and sync, only while the guest's manifest is still the one that was read (exit 6 if not)."""
     q = shlex.quote
@@ -359,16 +522,20 @@ def move_command(expected: str) -> str:
 
 
 def do_push(remote: Remote, tar: Path, version: str, request: bool, out: Callable[[str], None], workdir: Path,
-            now: Callable[[], float] = time.time) -> int:
+            now: Callable[[], float] = time.time, signing: Optional[Tuple[Path, Path, Path]] = None, bench: bool = False,
+            held: bool = False) -> int:
+    """`signing`: the files of the statement, its signature and the public key; None is the push without a statement."""
     if not _VERSION.fullmatch(version):
         raise PushError("--version is not MAJOR.MINOR.PATCH")
     if not tar.is_file():
         raise PushError("--tar is not a file")
     image_id = image_id_of(tar)
+    signed = None if signing is None else read_signed(*signing, version, image_id, now())
     tar_sha = sha256_of(tar)
     day = datetime.datetime.fromtimestamp(now(), datetime.timezone.utc).date().isoformat()
+    check_word(read_word(remote), signed)
     guest_manifest_hash, existing = read_manifest(remote)
-    m = build_manifest(existing, version, image_id, tar_sha, day)                   # step 1: nothing is changed yet
+    m = build_manifest(existing, version, image_id, tar_sha, day, signed, bench)    # step 1: nothing is changed yet
     local_manifest = workdir / "manifest.json"
     local_manifest.write_bytes(manifest_bytes(m))
     remote_tar = "%s/%s" % (IMAGES, tar_name(version, image_id))
@@ -377,6 +544,14 @@ def do_push(remote: Remote, tar: Path, version: str, request: bool, out: Callabl
     got = need(remote.ssh("sha256sum %s" % shlex.quote(remote_tar)), "reading the copy back").out.decode("ascii", "replace").split()
     if not got or "sha256:" + got[0] != tar_sha:
         raise PushError("the copy on the guest is not the tar sent")
+    if signed is not None:                                                          # before the manifest that asks for them
+        need(remote.ssh("mkdir -p %s %s" % (shlex.quote(STATEMENTS), shlex.quote(KEYS))), "making the statements directory")
+        base = "%s/%s" % (STATEMENTS, image_id.split(":", 1)[1])
+        for name, data, path in (("statement", signed.data, base + ".json"), ("signature", signed.sig, base + ".sig"),
+                                 ("public key", signed.pub, "%s/%s.pub.pem" % (KEYS, signed.kind))):
+            local = workdir / Path(path).name
+            local.write_bytes(data)
+            copy_checked(remote, local, path, "the " + name)
     need(remote.scp(local_manifest, MANIFEST + ".new"), "copying the manifest")
     got = need(remote.ssh("sha256sum %s" % shlex.quote(MANIFEST + ".new")), "reading the manifest back").out.decode("ascii", "replace").split()
     if not got or got[0] != hashlib.sha256(manifest_bytes(m)).hexdigest():
@@ -392,7 +567,7 @@ def do_push(remote: Remote, tar: Path, version: str, request: bool, out: Callabl
     if not request:
         out("pushed %s %s, no request written" % (APP, version))
         return 0
-    return do_request(remote, image_id, out)                                                       # steps 5, 6
+    return do_request(remote, image_id, out, bench and signed is not None, held)                   # steps 5, 6
 
 
 def install_archive(root: Path, extra: Mapping[str, bytes], mtime: int) -> bytes:
@@ -407,21 +582,101 @@ def install_archive(root: Path, extra: Mapping[str, bytes], mtime: int) -> bytes
             tf.addfile(info, io.BytesIO(data))
         for dst, data in sorted(extra.items()):
             info = tarfile.TarInfo(dst)
-            info.size, info.mtime, info.mode = len(data), mtime, 0o644
+            info.size, info.mtime, info.mode = len(data), mtime, HOLD_MODES.get(dst, 0o644)
             info.uname = info.gname = "root"
             tf.addfile(info, io.BytesIO(data))
     return buf.getvalue()
 
 
+HOLD_MODES = {HOLD + "/sdv-hold": 0o755, HOLD + "/key": 0o600}
+
+
+def vehicle_key(path: Path) -> bytes:
+    """The vehicle's key for sdv-hold's two sides: 64 hex digits and a newline, made here once, for this account alone."""
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_hex(32).encode("ascii") + b"\n")
+    data = path.read_bytes()
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise PushError("--hold-key can be read by other accounts")
+    if not re.fullmatch(rb"[0-9a-f]{64}\n", data):
+        raise PushError("--hold-key is not a key of sdv-hold")
+    return data
+
+
+def hold_files(binary: Path, key: Path, vehicle: str) -> Dict[str, bytes]:
+    host, _, port = vehicle.rpartition(":")
+    try:
+        ok = str(ipaddress.IPv4Address(host)) == host and re.fullmatch(r"[1-9][0-9]{0,4}", port) is not None and int(port) <= 65535
+    except ValueError:
+        ok = False
+    if not ok:
+        raise PushError("--hold-vehicle is not an IPv4 address and a port")
+    if not binary.is_file():
+        raise PushError("--hold is not a file")
+    return {HOLD + "/sdv-hold": binary.read_bytes(), HOLD + "/key": vehicle_key(key), HOLD + "/vehicle": (vehicle + "\n").encode("ascii")}
+
+
+def has_hold(remote: Remote) -> bool:
+    q = shlex.quote(ROOT + "/" + HOLD + "/vehicle")
+    return bool(need(remote.ssh("if [ -e %s ]; then echo hold; fi" % q), "looking for the car's word on the guest").out)
+
+
+def key_files(remote: Remote, kind: Optional[str], pub: Optional[Path], release_pin: Any = None, hold: bool = False) -> Dict[str, bytes]:
+    """The guest's word and its public key, for the first install; nothing when a later one leaves the word as it is. `kind` is
+    release, test, bench or None (not given); `release_pin` is another release-key.pin (a test's); `hold`: this install brings
+    the car's word, which no bench's guest takes."""
+    word = read_word(remote)
+    if "bench" in (kind, word[0] if word is not None and kind is None else None) and (hold or kind == "bench" and has_hold(remote)):
+        raise PushError("a guest that takes the car's word (--hold) is no bench's: give it a key, not --bench")
+    if kind is None:
+        if word is None:
+            raise PushError("the guest has no key yet: give --release-key or --test-key, or --bench for one that never drives")
+        return {}
+    pin = None
+    if pub is not None:
+        try:
+            pin, pem = release.key_pin(pub), pub.read_bytes()
+            committed = sign_release.committed_pin(release_pin)
+        except OSError as exc:
+            raise PushError("the public key cannot be read (%s)" % (exc.strerror or "error")) from None
+        except release.ReleaseRefused as exc:
+            raise PushError("the public key is refused: %s" % exc) from None
+        if kind == "release" and pin != committed:
+            raise PushError("--release-key is not the key that release-key.pin names" if committed else
+                            "--release-key: release-key.pin is unset, so there is no release key yet")
+        if kind == "test" and pin == committed:
+            raise PushError("--test-key is the release key")
+    if word is not None and word != (kind, pin):
+        raise PushError("the guest was installed with another key or for another use: it changes only with a new data disk")
+    _hash, m = read_manifest(remote)
+    ota = (m or {}).get("ota") or {}
+    pinned = {k: (ota.get(k + "_key") or {}).get("pin") for k in ("release", "test") if k + "_key" in ota}
+    if pinned and pinned != {kind: pin}:
+        raise PushError("the guest's manifest pins another key: it changes only with a new data disk")
+    if pub is None:
+        return {"keys/word": b"bench\n"}
+    return {"keys/word": ("%s %s\n" % (kind, pin)).encode("ascii"), "keys/%s.pub.pem" % kind: pem}
+
+
 def do_install(remote: Remote, databroker_image: Optional[str], databroker_tar: Optional[Path], out: Callable[[str], None],
-               root: Path = REPO, now: Callable[[], float] = time.time) -> int:
+               root: Path = REPO, now: Callable[[], float] = time.time, hold: Optional[Tuple[Path, Path, str]] = None,
+               key: Optional[str] = None, pub: Optional[Path] = None, release_pin: Any = None) -> int:
     if databroker_tar is not None and databroker_image is None:
         raise PushError("--databroker-tar needs --databroker-image")
-    extra: Dict[str, bytes] = {}
+    extra: Dict[str, bytes] = {}        # never vss-auth.env: the token switch is the operator's, and an install leaves it as it is
     if databroker_image is not None:
         if not _REF.fullmatch(databroker_image):
             raise PushError("--databroker-image is neither a store ID nor a reference by digest")
         extra["databroker.env"] = ("DATABROKER_IMAGE=%s\n" % databroker_image).encode("ascii")
+    given = key_files(remote, key, pub, release_pin, hold is not None)
+    extra.update(given)
+    if hold is not None:
+        extra.update(hold_files(*hold))
     data = install_archive(root, extra, int(now()))
     unpack = "mkdir -p %s && tar -x -C %s --no-same-owner -f - && sync" % (shlex.quote(ROOT), shlex.quote(ROOT))
     need(remote.ssh(unpack, data), "unpacking the install archive")
@@ -437,6 +692,9 @@ def do_install(remote: Remote, databroker_image: Optional[str], databroker_tar: 
         # a unit whose condition is unmet restarts "successfully" and stays inactive: the state is what is checked
         need(remote.ssh("systemctl is-active --quiet %s" % BROKER_UNIT), "the databroker unit being active")
     out("installed %d files into %s" % (len(INSTALL_FILES) + len(extra), ROOT))
+    if given:
+        out("the guest takes %s" % ("pushes without a statement: it is a bench's" if key == "bench" else
+                                    "images with a statement under this %s key only" % key))
     return 0
 
 
@@ -463,14 +721,28 @@ def build_parser() -> argparse.ArgumentParser:
     common(i)
     i.add_argument("--databroker-image")
     i.add_argument("--databroker-tar", type=Path)
+    i.add_argument("--release-key", type=Path, metavar="PUB", help="the first install's: the release key's public key")
+    i.add_argument("--test-key", type=Path, metavar="PUB", help="the first install's: a test key's public key instead")
+    i.add_argument("--bench", action="store_true", help="the first install's: no key, for a guest on a bench; never beside --hold")
+    i.add_argument("--hold", type=Path, metavar="BIN", help="the arm64 sdv-hold, for a guest that takes the car's word")
+    i.add_argument("--hold-key", type=Path, metavar="FILE", help="the vehicle's own key: made here when the file is not there")
+    i.add_argument("--hold-vehicle", metavar="ADDR:PORT", help="where the vehicle's side of sdv-hold listens")
     q = sub.add_parser("push", help="copy one app image, switch the manifest, restart the updater and request the image")
     common(q)
     q.add_argument("--tar", required=True, type=Path)
     q.add_argument("--version", required=True)
+    q.add_argument("--statement", type=Path, help="the release statement of this image, for host role pi4-linux")
+    q.add_argument("--signature", type=Path)
+    q.add_argument("--public-key", type=Path)
+    q.add_argument("--unsigned", action="store_true", help="push without a statement; with --bench only")
     q.add_argument("--no-request", action="store_true")
     r = sub.add_parser("request", help="write the request for an image ID and print the status")
     common(r)
     r.add_argument("--image-id", required=True)
+    for sp in (q, r):
+        sp.add_argument("--bench", action="store_true", help="this guest is on a bench: a stand-in plays the vehicle for the request of a signed "
+                        "push, and --unsigned is taken; never in a vehicle")
+        sp.add_argument("--held", action="store_true", help="with --bench: the car's word comes through sdv-hold, no stand-in is copied")
     s = sub.add_parser("status", help="print the guest's status.json")
     common(s)
     return p
@@ -481,13 +753,31 @@ def main(argv: Optional[Sequence[str]] = None, runner: Runner = run_process, out
     try:
         remote = Remote(a.guest, a.user, a.identity, a.known_hosts, a.port, runner)
         if a.command == "install":
-            return do_install(remote, a.databroker_image, a.databroker_tar, out)
+            hold = (a.hold, a.hold_key, a.hold_vehicle)
+            if any(hold) and not all(hold):
+                raise PushError("--hold, --hold-key and --hold-vehicle go together")
+            keys = [(k, p) for k, p in (("release", a.release_key), ("test", a.test_key)) if p] + ([("bench", None)] if a.bench else [])
+            if len(keys) > 1:
+                raise PushError("give one of --release-key, --test-key and --bench")
+            key, pub = keys[0] if keys else (None, None)
+            return do_install(remote, a.databroker_image, a.databroker_tar, out, hold=hold if all(hold) else None, key=key, pub=pub)
+        if a.command in ("push", "request") and a.held and (not a.bench or getattr(a, "unsigned", False)):
+            raise PushError("--held goes with --bench and a signed push")
         if a.command == "push":
+            files = (a.statement, a.signature, a.public_key)
+            signing = None if a.unsigned else (a.statement, a.signature, a.public_key)
+            if a.unsigned == all(f is not None for f in files) or (a.unsigned and any(f is not None for f in files)):
+                raise PushError("give --statement, --signature and --public-key, or --unsigned for a push without a statement")
+            if a.unsigned and not a.bench:
+                raise PushError("a push without a statement is for a bench only: give --bench with it, or sign the update")
+            if a.bench and a.no_request and not a.unsigned:
+                raise PushError("--bench is for the request of a signed push")
             import tempfile
             with tempfile.TemporaryDirectory() as d:
-                return do_push(remote, a.tar, a.version, not a.no_request, out, Path(d))
+                return do_push(remote, a.tar, a.version, not a.no_request, out, Path(d), signing=signing, bench=a.bench,
+                               held=a.held)
         if a.command == "request":
-            return do_request(remote, a.image_id, out)
+            return do_request(remote, a.image_id, out, a.bench, a.held)
         return do_status(remote, out)
     except (PushError, ota_docker.ProofError) as exc:
         print("guest_push: %s" % exc, file=sys.stderr)

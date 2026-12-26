@@ -118,7 +118,7 @@ for the SDK's two modules that behaves as the pinned SDK was seen to behave at a
 The real SDK at a real broker, the built image and the stack's full slice are tests/test_sdv_connector_broker.py
 (opt-in); the stack's own hookup is tests/test_sdv_stack.py.
   * the uplink's design values are in limits.py; uplink_aws.py gives the SDK every setting itself (port
-    8883, a clean session, the keep-alive, the operation time-out, the SDK's own reconnect timer, ca_filepath, SDK
+    8883, a clean session, the keep-alive, the operation time-out, the SDK's own reconnect timer, ca_bytes, SDK
     metrics off) on one connection built with mtls_from_path, and the CONNECT the far end sees is clean and carries no
     user name; an uplink that leaves one setting to the SDK shows in that CONNECT;
   * its settings come from the environment, and a bad one is refused without repeating it; the SDK is imported in
@@ -205,6 +205,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import signal
 import struct
@@ -562,8 +563,8 @@ def test_the_probe_names_the_test_broker_by_its_pinned_index_digest(probe):
 def test_the_root_ca_is_pinned_by_its_url_and_sha256_and_its_file_is_not_here():
     """The root CA reference: AmazonRootCA1.pem, a public file fetched once on the PC over
     HTTPS, pinned in ca.json by its URL and its sha256 and nothing else. The file itself is the device directory's
-    ca.pem: no certificate file is under sdv/connector, and the image's staged list, held exactly below, has no
-    ca.json and no CA."""
+    ca.pem: no certificate file is under sdv/connector, and the image's staged list, held exactly below, has ca.json,
+    which the uplink compares the file with, and no CA."""
     raw = (CONNECTOR_DIR / "ca.json").read_bytes()
     assert raw.endswith(b"}\n") and b"\r" not in raw
     pin = json.loads(raw.decode("ascii"))
@@ -1105,7 +1106,7 @@ THING, RULE = "example-thing", "example_rule"          # placeholders: no identi
 EXCLUDED = attr.MONITOR_PREFIX[:-1]                    # the node the excluded prefix names
 PROJECT = EXCLUDED.rsplit(".", 1)[0]                   # the project branch, its parent
 WP2_MODULES = ("limits", "pathset", "source", "envelope", "shadowdoc", "limiter", "config", "spool", "startstamp", "topics", "uplink",
-               "connector", "status", "cockpit")
+               "connector", "status", "cockpit", "wish", "consent")
 T0_MS = 1_790_000_000_000                              # where the manual clock's wall time starts: a fixture, not a date read
 IMAGE_ID = "sha256:" + "1" * 64
 SCENARIO = "20990101-sigsim-43-brake"
@@ -1118,8 +1119,11 @@ CONFIG_UPDATE = SHADOW_PREFIX + "config/update"
 CONFIG_GET = SHADOW_PREFIX + "config/get"
 CONFIG_DELTA = SHADOW_PREFIX + "config/update/delta"
 LOG_EVENTS = {"start", "start-refused", "config-get", "config", "spool", "batch", "shadow", "appstate", "publish-failed",
-              "connect-failed", "error", "stop", "status", "cockpit", "desired"}
-STAMP = "started.json"                                 # the connector's other file, beside the spool record
+              "connect-failed", "error", "stop", "status", "cockpit", "desired", "consent", "clear-failed",
+              "clear-ok", "age", "cap"}
+STAMP = "started.json"                                 # the connector's other files, beside the spool record: its last start,
+WINDOW = "window.json"                                 # the limiter's shadow windows,
+LINK = "cloud-link.json"                               # and, while it runs, its word on its link
 
 
 def _fnv1_32(data: bytes) -> int:
@@ -1315,12 +1319,13 @@ class Rig:
     behind it, a fake source, a log in memory and a spool directory under the test's own."""
 
     def __init__(self, twin: Any, allow: Any, tmp_path: Path, values: Optional[Dict[str, Any]] = None, shadow: bool = True,
-                 cls: Any = None, source: Any = None, cockpit_report: Optional[Path] = None, cockpit_desired: Optional[Path] = None) -> None:
+                 cls: Any = None, source: Any = None, cockpit_report: Optional[Path] = None, cockpit_desired: Optional[Path] = None,
+                 wish: bool = False, consent_dir: Optional[Path] = None) -> None:
         self.twin, self.allow = twin, allow
         self.clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
         self.t0 = self.clock.monotonic()
         self.fake = twin.uplink.FakeUplink(clock=self.clock)
-        self.topics = twin.topics.Topics(THING, RULE)
+        self.topics = twin.topics.Topics(THING, RULE, wish=wish)
         self.shadow: Any = FakeShadow(self.fake) if shadow else None
         self.src = source if source is not None else twin.source.FakeSource(values)
         self.out = io.StringIO()
@@ -1333,7 +1338,7 @@ class Rig:
         if cls is None:
             self.conn = twin.connector.build(self.fake, self.src, self.clock, self.topics, allow, SCHEMA, self.spool, self.out,
                                              status_dir=self.status_dir, cockpit_report_dir=cockpit_report,
-                                             cockpit_desired_dir=cockpit_desired)
+                                             cockpit_desired_dir=cockpit_desired, consent_dir=consent_dir)
         else:          # a seeded variant of the connector, built as the entry point builds the real one
             self.conn = cls(twin.limiter.Limiter(self.fake, self.topics, self.clock), self.src, self.clock, self.topics, allow,
                             SCHEMA, self.spool, self.out, status_dir=self.status_dir)
@@ -1513,6 +1518,21 @@ def test_wp2_every_design_value_is_in_limits_and_the_limiters_worst_case_is_the_
     # after a shadow publish the uplink failed: the vss floor again, so that an uplink that fails every publish is asked
     # six times in a closed 300 s at the most (at 0, 60, ... 300 s), which leaves the window room for what follows
     assert L.SHADOW_RETRY_S == L.SHADOW_MIN_INTERVAL_S == 60 and L.LIMITER_WINDOW_S // L.SHADOW_RETRY_S + 1 == 6 < L.SHADOW_MAX_PER_WINDOW
+    # the kept places: a first get, a first report and five documents, normal traffic, leave more free than these
+    assert (L.SHADOW_KEPT, L.SHADOW_WAIT_MAX_S) == (2, 120) and L.SHADOW_MAX_PER_WINDOW - (1 + 1 + 5) > L.SHADOW_KEPT
+    # an unanswered `config` get: two in a closed 300 s, beside six documents and a report, are under the cap
+    assert L.CONFIG_REASK_S == 180 and (L.LIMITER_WINDOW_S // L.CONFIG_REASK_S + 1) + 6 + 1 == 9 < L.SHADOW_MAX_PER_WINDOW
+    # the hour's caps: 20 gets, 5 rejections; what they let through that the service takes as no update, one update on its way included
+    assert (L.GET_WINDOW_S, L.GET_MAX_PER_WINDOW, L.REJECTED_MAX_PER_WINDOW, L.rest_per_hour()) == (3600, 20, 5, 26)
+    # an open wish asks 7 times in a closed hour at the most, beside a connect's pair asked twice and the places kept for the next one
+    assert L.WISH_REASK_S == 600 and L.GET_WINDOW_S // L.WISH_REASK_S + 1 + 2 * 2 + 2 * L.GET_KEPT <= L.GET_MAX_PER_WINDOW
+    assert (L.GET_AT_ONCE, L.GET_PLACE_S, L.GET_KEPT) == (8, 300, 2) and L.GET_AT_ONCE + L.GET_WINDOW_S // L.GET_PLACE_S == L.GET_MAX_PER_WINDOW
+    assert (L.GET_KEPT + 1) * L.GET_PLACE_S < twin.cockpit.DESIRED_MAX_AGE_S
+    # a value of the vehicle's motion: more than one turn of a 1 Hz writer, less than two samples
+    assert L.VALUE_MAX_AGE_S == 1.5 and len(L.VALUE_MAX_AGE_PATHS) == 6
+    # the light and an app's heartbeat: a writer may miss four turns of a second
+    refresh = re.search(r"(?m)^REPEAT_S = ([0-9.]+)", (REPO / "sdv" / "stack" / "mock" / "mock.py").read_text(encoding="utf-8"))
+    assert refresh and L.SLOW_MAX_AGE_S == 5 * float(refresh.group(1)) == 5 * hazard.HEARTBEAT_S
 
 
 # ============================================================ the plan's four
@@ -1718,8 +1738,10 @@ class _Value:
         return [] if self._field is None else [(types.SimpleNamespace(name=self._field), getattr(self, self._field))]
 
 
-def _dp(field: Optional[str] = None, value: Any = None) -> Any:
-    return types.SimpleNamespace(value=_Value(field, value))
+def _dp(field: Optional[str] = None, value: Any = None, at_ms: Optional[int] = None) -> Any:
+    """A datapoint, stamped as the databroker stamps it, or with no stamp."""
+    stamp = types.SimpleNamespace(seconds=(at_ms or 0) // 1000, nanos=(at_ms or 0) % 1000 * 1_000_000)
+    return types.SimpleNamespace(value=_Value(field, value), timestamp=stamp, HasField=lambda name: name == "timestamp" and at_ms is not None)
 
 
 class _Call:
@@ -1765,7 +1787,8 @@ class _Grpc:
         self.val = types.SimpleNamespace(SubscribeRequest=lambda **kw: types.SimpleNamespace(**kw))
         self.stubs = types.SimpleNamespace(VALStub=Stub)
 
-    def _channel(self, target: str) -> Any:
+    def _channel(self, target: str, options: Any) -> Any:
+        assert options == [("grpc.max_reconnect_backoff_ms", 2000)]
         channel = types.SimpleNamespace(target=target, closed=False)
         channel.close = lambda: setattr(channel, "closed", True)
         self.channels.append(channel)
@@ -1787,7 +1810,7 @@ def _wait(what: Callable[[], bool], seconds: float = 10.0) -> bool:
 
 def test_a5_the_request_the_databroker_is_sent_names_exactly_the_effective_leaves(twin, frozen, excluded_leaves, tmp_path):
     """The same through the real kuksa source and a fake of the generated gRPC modules: what would go on the wire."""
-    first_call = _Call([{p: _dp("float", 2.5) for p in frozen.PATHS[:3]}], "block")
+    first_call = _Call([{p: _dp("float", 2.5, T0_MS) for p in frozen.PATHS[:3]}], "block")
     rpc = _Grpc([first_call])
     stream = twin.source.GrpcStream("127.0.0.1:55555", modules=rpc.modules())
     src = twin.source.KuksaSource(stream, sleep=lambda s: None)
@@ -1796,7 +1819,7 @@ def test_a5_the_request_the_databroker_is_sent_names_exactly_the_effective_leave
     (request, wait_for_ready) = rpc.requests[0]
     assert request.signal_paths == list(frozen.PATHS) and request.buffer_size == twin.limits.SUBSCRIBE_BUFFER == 100
     assert wait_for_ready is True and vars(request).keys() == {"signal_paths", "buffer_size"}
-    assert _wait(lambda: len(src.latest()) == 3)
+    assert _wait(lambda: len(src.latest(lambda: T0_MS)) == 3)
     narrowed = (frozen.PATHS[4], frozen.PATHS[1])
     rpc.opened.clear()
     rig.shadow.cloud("config", {"paths": list(narrowed) + [EXCLUDED, excluded_leaves[3]]})
@@ -1804,9 +1827,19 @@ def test_a5_the_request_the_databroker_is_sent_names_exactly_the_effective_leave
     assert rpc.opened.wait(10) and first_call.cancelled.is_set()                  # the old stream is cancelled, not left open
     assert [r.signal_paths for r, _w in rpc.requests] == [list(frozen.PATHS), [frozen.PATHS[1], frozen.PATHS[4]]]
     # a path that is still asked for keeps its latest value while the new stream opens; the others' values are gone
-    assert src.latest() == {frozen.PATHS[1]: 2.5}
+    assert src.latest(lambda: T0_MS) == {frozen.PATHS[1]: 2.5}
     rig.stop()
     assert rpc.channels[0].closed and _wait(lambda: not src.alive())
+
+
+def test_the_kuksa_source_drops_a_leaf_whose_next_datapoint_has_no_value(twin):
+    a, b = "Vehicle.A", "Vehicle.B"
+    rpc = _Grpc([_Call([{a: _dp("float", 12.5)}, {a: _dp(), b: _dp("float", 1.0)}], "block")])
+    src = twin.source.KuksaSource(twin.source.GrpcStream("127.0.0.1:55555", modules=rpc.modules()), sleep=lambda s: None)
+    src.subscribe((a, b))
+    assert _wait(lambda: b in src.latest())                         # the second response is in
+    assert src.latest() == {b: 1.0}
+    src.close()
 
 
 def test_the_kuksa_source_keeps_the_latest_value_of_each_subscribed_leaf_and_retries_a_stream_that_ends(twin):
@@ -1833,6 +1866,143 @@ def test_the_kuksa_source_keeps_the_latest_value_of_each_subscribed_leaf_and_ret
     # value_of: the one field a datapoint carries, or None
     assert twin.source.value_of(_dp("int32", -3)) == -3 and twin.source.value_of(_dp()) is None
     assert twin.source.value_of(_dp("string", "")) == "" and twin.source.value_of(_dp("bool", False)) is False
+
+
+class _Closing:
+    """A stream's call that `stop` ends."""
+
+    def __init__(self, it: Any, stop: threading.Event) -> None:
+        self._it, self._stop = it, stop
+
+    def __iter__(self) -> Any:
+        return self._it
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+
+class _Mono:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _ends(mono: _Mono, after: float, responses: Sequence[Dict[str, Any]]) -> Any:
+    """A stream that the databroker ends, as at its token's end, `after` seconds past its last response."""
+    for entries in responses:
+        yield types.SimpleNamespace(entries=entries)
+    mono.t += after
+
+
+def test_a_stream_that_the_databroker_ends_is_opened_at_once_and_what_it_gave_stays_for_a_moment(twin):
+    """A token's end. The values keep their own stamps, and the next stream's first response takes all their places."""
+    a, b, mono, sleeps = "Vehicle.A", "Vehicle.B", _Mono(), []          # type: str, str, _Mono, List[float]
+    held, stop = threading.Event(), threading.Event()
+
+    def slow() -> Any:                                      # the databroker takes its time for the first response
+        held.wait(20)
+        yield types.SimpleNamespace(entries={b: _dp("bool", False, T0_MS)})
+        stop.wait(20)
+
+    calls: List[Any] = [_ends(mono, 60.0, [{SPEED: _dp("float", 50.0, T0_MS), a: _dp("float", 1.5, T0_MS), b: _dp("bool", True, T0_MS)}]), slow()]
+    waits: List[bool] = []
+
+    def opens(paths: Any, buffer: int, wait: bool = True) -> Any:
+        waits.append(wait)
+        return _Closing(calls.pop(0), stop)
+
+    stream = types.SimpleNamespace(open=opens, close=lambda: None)
+    src = twin.source.KuksaSource(stream, sleep=sleeps.append, mono=mono)
+    src.subscribe((SPEED, a, b))
+    assert _wait(lambda: src.counters["opened"] == 2) and sleeps == [] and waits == [True, False]
+    assert src.latest(lambda: T0_MS) == {SPEED: 50.0, a: 1.5, b: True}
+    assert src.latest(lambda: T0_MS + 1501) == {a: 1.5, b: True} and src.old == {SPEED}, "not younger than it is"
+    mono.t += twin.limits.VALUE_MAX_AGE_S + 0.001
+    assert src.latest(lambda: T0_MS) == {}, "no new stream came: that is a loss"
+    mono.t -= 1.0
+    held.set()
+    assert _wait(lambda: src.latest(lambda: T0_MS) == {b: False}), "a value the databroker no longer has"
+    mono.t += 100.0
+    assert src.latest(lambda: T0_MS) == {b: False}
+    src.close()
+
+
+@pytest.mark.parametrize("why", ["it failed", "it gave no value", "it ended at once", "the databroker was stopped"])
+def test_a_stream_that_is_no_tokens_end_is_a_loss_at_once(twin, why):
+    """One opened with an ended token gives an empty response and ends a moment later; one that ends at once each time is not run after.
+    A databroker that is stopped ends its streams as at a token's end, and the next one cannot be opened."""
+    mono, slept = _Mono(), threading.Event()
+
+    def fails() -> Any:
+        yield types.SimpleNamespace(entries={HAZARD: _dp("bool", True, T0_MS)})
+        mono.t += 60
+        raise RuntimeError("UNAVAILABLE")
+
+    calls: List[Any] = [{"it failed": fails(), "it gave no value": _ends(mono, 60, [{HAZARD: _dp()}, {}]),
+                         "it ended at once": _ends(mono, 0.0, [{HAZARD: _dp("bool", True, T0_MS)}]),
+                         "the databroker was stopped": _ends(mono, 60, [{HAZARD: _dp("bool", True, T0_MS)}])}[why]]
+
+    def opens(paths: Any, buffer: int, wait: bool = True) -> Any:
+        if wait:
+            return calls.pop(0)
+        raise RuntimeError("UNAVAILABLE")
+
+    stream = types.SimpleNamespace(open=opens, close=lambda: None)
+    release = threading.Event()
+
+    def sleep(seconds: float) -> None:
+        assert seconds == twin.limits.SOURCE_RETRY_S
+        slept.set()
+        release.wait(20)
+
+    src = twin.source.KuksaSource(stream, sleep=sleep, mono=mono)
+    src.subscribe((HAZARD,))
+    assert slept.wait(10) and src.latest(lambda: T0_MS) == {}
+    src.subscribe(())
+    release.set()
+    src.close()
+
+
+def test_a_tokens_end_sends_the_twin_no_document_of_nulls(twin, frozen, tmp_path):
+    """A car whose values do not change: a state without a value would go up at once, and the next one a minute later."""
+    mono, end, again, stop = _Mono(), threading.Event(), threading.Event(), threading.Event()
+    rig: Any = None
+
+    def now() -> Dict[str, Any]:
+        kinds = {bool: "bool", str: "string", int: "uint32", float: "float"}
+        return {p: _dp(kinds[type(v)], v, rig.clock.wall_ms() if rig else T0_MS) for p, v in normal_values(frozen).items()}
+
+    def stream(ends: threading.Event) -> Any:
+        while not ends.is_set():
+            yield types.SimpleNamespace(entries=now())
+            time.sleep(0.001)
+        mono.t += 3600.0
+
+    def second() -> Any:
+        again.wait(20)
+        yield from stream(stop)
+
+    calls: List[Any] = [stream(end), second()]
+    source = twin.source.KuksaSource(types.SimpleNamespace(open=lambda paths, buffer, wait=True: _Closing(calls.pop(0), stop),
+                                                           close=lambda: None),
+                                     sleep=lambda s: again.wait(20), mono=mono)
+    rig = Rig(twin, frozen, tmp_path, source=source).start()
+
+    def fresh(_rig: Any) -> None:                           # every value is of this very moment
+        at = rig.clock.wall_ms() + int(twin.limits.VALUE_MAX_AGE_S * 1000)
+        assert _wait(lambda: len(source.latest(lambda: at)) == len(frozen.PATHS))
+    rig.run(90, each=fresh)
+    before = len(rig.vss())
+    assert all(value is not None for value in rig.vss()[-1].values())
+    end.set()
+    assert _wait(lambda: source.counters["ended"] == 1)
+    rig.run(1)                                              # the new stream has not answered yet
+    again.set()
+    rig.run(70, each=fresh)
+    assert [doc for doc in rig.vss()[before:] if None in doc.values()] == []
+    rig.stop()
 
 
 def test_the_fake_source_serves_a_branch_as_a_databroker_would_and_records_what_it_handed_over(twin):
@@ -1988,16 +2158,24 @@ def test_a6_no_publish_names_the_excluded_branch_or_carries_a_canary(twin, froze
     assert len(docs) >= 3 and all(set(d) == set(frozen.PATHS) for d in docs) and len(reports) == 3
     assert rig.src.handed == set(frozen.PATHS) and rig.src.reads > 300
     assert len(rig.at(CONFIG_GET)) == 1 and len(rig.shadow.deltas()) >= 3
-    # the only files it wrote are its start stamp and the spool record, each by write-then-rename; the only one it
-    # read is the stamp (absent at this first start), and it listed nothing
-    assert sorted(p.name for p in rig.spool.iterdir()) == ["desired.json", STAMP]
+    # the only files it wrote are its start stamp, the limiter's windows, its word on its link and the spool record, each by write-then-rename;
+    # the two it read are the stamp and the windows (absent at this first start), beside a look for the security notice at each
+    # tick (absent too), and it listed nothing
+    assert sorted(p.name for p in rig.spool.iterdir()) == ["desired.json", STAMP, WINDOW]
     assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8")) == {"image_id": IMAGE_ID, "scenario": SCENARIO}
     assert json.loads((rig.spool / STAMP).read_text(encoding="utf-8")) == {"started_ms": T0_MS}
-    assert [(e, [Path(p).name for p in paths]) for e, paths, writes in rig.audit if writes] == [
+    wrote = [(e, [Path(p).name for p in paths]) for e, paths, writes in rig.audit if writes]
+    window = [("open", [".window.json.tmp"]), ("os.rename", [".window.json.tmp", WINDOW])]
+    link = [("open", [".cloud-link.json.tmp"]), ("os.rename", [".cloud-link.json.tmp", LINK])]
+    assert [w for w in wrote if w in link] == link * (len([w for w in wrote if w in link]) // 2) and wrote.count(link[0]) >= 2
+    assert wrote.count(("os.remove", [LINK])) >= 1                                # at its stop, and none is left
+    assert [w for w in wrote if w not in window + link + [("os.remove", [LINK])]] == [
         ("open", [".started.json.tmp"]), ("os.rename", [".started.json.tmp", STAMP]),
         ("open", [".desired.json.tmp"]), ("os.rename", [".desired.json.tmp", "desired.json"])]
+    assert [w for w in wrote if w in window] == window * len([p for p in rig.fake.published if p.topic != TELEMETRY_TOPIC])
     assert [(e, [Path(p).name for p in paths]) for e, paths, writes in rig.audit
-            if not writes and all(under(p, rig.spool) for p in paths)] == [("open", [STAMP])]
+            if not writes and all(under(p, rig.spool) for p in paths) and Path(paths[0]).name != "security.json"
+            ] == [("open", [STAMP]), ("open", [WINDOW])]
 
 
 def test_a6_seeded_a_connector_that_subscribes_by_branch_fails_it(twin, frozen, excluded_leaves, tmp_path):
@@ -2054,7 +2232,7 @@ def test_a6_a_source_that_hands_over_more_than_it_was_asked_for_puts_nothing_mor
     key though the source still delivers it."""
 
     class Deaf(twin.source.FakeSource):
-        def latest(self) -> Dict[str, Any]:
+        def latest(self, now_ms: Any = None) -> Dict[str, Any]:
             self.reads += 1
             out = {path: value for path, value in self.values.items() if value is not None}
             self.handed |= set(out)
@@ -2171,7 +2349,7 @@ def test_an_empty_batch_is_not_sent(twin, frozen, tmp_path):
     only_s = Rig(twin, frozen, tmp_path / "s", normal_values(frozen))
     only_s.shadow.cloud("config", {"paths": [attr.WHEELBASE]})
     only_s.start().run(130).stop()
-    assert only_s.at(TELEMETRY_TOPIC) == [] and only_s.vss()[-1][attr.WHEELBASE] == 2700
+    assert only_s.at(TELEMETRY_TOPIC) == [] and only_s.vss()[-1][attr.WHEELBASE] is None          # nothing says that the car speaks
     # narrowed to the app's eight leaves: no row, and the record alone is a batch
     app = Rig(twin, frozen, tmp_path / "app", normal_values(frozen))
     app.shadow.cloud("config", {"paths": list(frozen.APPSTATE_FIELDS)})
@@ -2602,7 +2780,8 @@ def _entry(twin: Any, allow: Any, tmp_path: Path, src: Any, fake: Any, clock: An
     a directory that does not exist (no test reads the host's own)."""
     env = {"SDV_TWIN_THING": THING, "SDV_TWIN_RULE": RULE, "SDV_TWIN_SPOOL": str(tmp_path), "SDV_TWIN_SCHEMA": str(SCHEMA_FILE),
            "SDV_TWIN_ENDPOINT": "broker.example.invalid", "SDV_TWIN_KEY": "/run/sdv-local/device/device.key",
-           "SDV_TWIN_STATUS": str(status_dir if status_dir is not None else tmp_path / "no-status-of-this-test")}
+           "SDV_TWIN_STATUS": str(status_dir if status_dir is not None else tmp_path / "no-status-of-this-test"),
+           "SDV_TWIN_CONSENT": "bench-without-consent-record"}
 
     def run() -> int:
         saved = twin.connector.signal.signal
@@ -2727,10 +2906,10 @@ def shadow_times(runs: Sequence[Tuple[int, Any, Any, Any]]) -> List[float]:
 
 
 def test_twelve_starts_a_second_apart_on_one_spool_directory_are_one_start_and_eleven_refusals(twin, frozen, tmp_path, capsys):
-    """The limiter is new in every process, so its windows hold nothing across starts:
-    a start costs a get, a first vss document and a config report, and a stop a last document. Twelve processes a
-    second apart, each well inside its own cap, were 48 shadow publishes in twelve seconds against 10 in any 300 s.
-    Now a start within 120 s of the previous start on the same spool directory is refused before anything is opened."""
+    """A start costs a get, a first vss document and a config report, and a stop a last document. Twelve processes a
+    second apart, each well inside a cap of its own, were 48 shadow publishes in twelve seconds against 10 in any 300 s.
+    The shadow windows go on across starts, the telemetry window does not. A start within 120 s of
+    the previous start on the same spool directory is refused before anything is opened."""
     L = twin.limits
     clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
     shadow = FakeShadow(twin.uplink.FakeUplink(clock=clock))
@@ -2765,15 +2944,16 @@ def test_twelve_starts_a_second_apart_on_one_spool_directory_are_one_start_and_e
 
     # a process that crashes is a start like any other: the one begun the moment it died is refused all the same
     class Crashing(twin.source.FakeSource):
-        def latest(self) -> Dict[str, Any]:
+        def latest(self, now_ms: Any = None) -> Dict[str, Any]:
             if self.reads >= 1:
                 raise RuntimeError("the databroker went away")
-            return super().latest()
+            return super().latest(now_ms)
 
     clock.advance(round(1000.0 + 2 * L.START_SPACING_S - clock.monotonic(), 3))
     status, fake, _src, log = one_process(twin, frozen, tmp_path, clock, shadow, 60.0, src=Crashing(normal_values(frozen)))
     assert status == 3 and [rec["event"] for rec in log if rec["event"] in ("start", "error", "stop")] == ["start", "error", "stop"]
-    assert [p.topic for p in fake.published] == [CONFIG_GET, VSS_UPDATE, CONFIG_UPDATE, TELEMETRY_TOPIC] and clock.monotonic() == 1241.0
+    assert [p.topic for p in fake.published] == [CONFIG_GET, CONFIG_UPDATE, TELEMETRY_TOPIC]          # the window's last two places
+    assert clock.monotonic() == 1241.0
     status, fake, _src, log = one_process(twin, frozen, tmp_path, clock, shadow, 1.0)
     assert status == 4 and fake.connects == 0 and log == [{"event": "start-refused", "t": 1241.0, "why": "spacing", "retry_after_s": 119.0}]
     captured = capsys.readouterr()
@@ -2784,7 +2964,8 @@ def test_twelve_starts_a_second_apart_on_one_spool_directory_are_one_start_and_e
 
 def test_a_restart_loop_is_held_to_one_start_every_120_s_and_three_starts_in_any_closed_300_s(twin, frozen, tmp_path):
     """What a restart policy or a crash loop can cause on one spool directory: a process begun again every second for
-    ten minutes. One start in 120 is let in, so no closed 300 s holds more than three, each with its own limiter.
+    ten minutes. One start in 120 is let in, so no closed 300 s holds more than three, and the three share the shadow window:
+    each one's get goes, and what comes after it waits for room.
     The count printed for the thresholds is computed on fakes, a design value and no measurement."""
     L = twin.limits
     assert (L.START_SPACING_S, L.starts_per_window()) == (120, 3)
@@ -2794,13 +2975,14 @@ def test_a_restart_loop_is_held_to_one_start_every_120_s_and_three_starts_in_any
     let_in = [k for k, (status, _fake, _src, _log) in enumerate(runs) if status == 0]
     assert let_in == list(range(0, 600, L.START_SPACING_S)) and {status for status, _f, _s, _l in runs} == {0, 4}
     assert most_in_a_closed_window([1000.0 + k for k in let_in]) == L.starts_per_window()
-    per_cycle = [len([p for p in fake.published if p.topic != TELEMETRY_TOPIC]) for status, fake, _s, _l in runs if status == 0]
-    assert set(per_cycle) == {4}                                                  # the get, the first document, the report, the last document
+    per_cycle = [[p.topic for p in fake.published if p.topic != TELEMETRY_TOPIC] for status, fake, _s, _l in runs if status == 0]
+    assert per_cycle[0] == [CONFIG_GET, VSS_UPDATE, CONFIG_UPDATE, VSS_UPDATE] and {topics[0] for topics in per_cycle} == {CONFIG_GET}
     worst = most_in_a_closed_window(shadow_times(runs))
-    assert worst == L.starts_per_window() * 4 == 12
-    print("start spacing (computed on fakes, a design value): a process begun every second for 600 s on one spool directory: %d starts "
-          "let in, %d refused; at most %d shadow publishes in any closed 300 s (%d starts of 4), against %d for one process's limiter"
-          % (len(let_in), 600 - len(let_in), worst, L.starts_per_window(), L.SHADOW_MAX_PER_WINDOW))
+    assert worst == L.SHADOW_MAX_PER_WINDOW == 10 < L.starts_per_window() * 4
+    print("start spacing (computed on fakes, a design value): a process begun every second for 600 s on one spool directory: "
+          "%d starts "
+          "let in, %d refused; at most %d shadow publishes in any closed 300 s"
+          % (len(let_in), 600 - len(let_in), worst))
 
 
 def _refused_start(twin: Any, directory: Path, wall_ms: int) -> Tuple[str, Optional[float]]:
@@ -3002,7 +3184,7 @@ def test_a_refused_desired_value_causes_no_publish_at_all_and_is_echoed_nowhere(
     assert rig.shadow.deltas()[-1]["state"] == desired                            # the service did send it
     assert _quiet(rig) == 0                                                       # no report, no batch closed, nothing
     assert (rig.conn.rate_hz, rig.conn.effective) == (1, tuple(frozen.PATHS))
-    assert [p.name for p in rig.spool.iterdir()] == [STAMP] and rig.conn.counters["ignored"] >= 1
+    assert sorted(p.name for p in rig.spool.iterdir()) == [LINK, STAMP, WINDOW] and rig.conn.counters["ignored"] >= 1
     rig.shadow.cloud("config", {"rate_hz": 10})                                   # and a good value still takes effect afterwards
     rig.run(1).stop()
     assert rig.reports() == [{"rate_hz": 1, "paths": list(frozen.PATHS)}, {"rate_hz": 10, "paths": list(frozen.PATHS)}]
@@ -3195,6 +3377,7 @@ def test_a_resumed_connection_takes_the_whole_desired_state_anew(twin, frozen, t
 def test_a_resumed_connection_sends_the_vss_document_again_though_no_value_changed(twin, frozen, tmp_path):
     """Whatever the shadow held when the connection came back, the document that follows makes it whole: the change
     rule compares with the last document of this connection, and a new connection has none."""
+    L = twin.limits
     rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(70)
     assert rig.times(VSS_UPDATE) == [0.0]                                          # nothing changed: one document
     rig.shadow.docs["vss"]["reported"].clear()                                    # the shadow lost it meanwhile
@@ -3207,7 +3390,9 @@ def test_a_resumed_connection_sends_the_vss_document_again_though_no_value_chang
     rig.run(49.9)
     assert len(rig.vss()) == 2                                                    # the 60 s floor holds for it too
     rig.run(0.1)
-    assert rig.times(VSS_UPDATE) == [0.0, 71.0, 131.0]
+    assert rig.times(VSS_UPDATE) == [0.0, 71.0]                                   # two places are free, and those are kept
+    rig.run(L.SHADOW_WAIT_MAX_S)
+    assert rig.times(VSS_UPDATE) == [0.0, 71.0, 251.0]
     rig.run(100)
     assert len(rig.vss()) == 3 and rig.conn.counters["resumed"] == 2              # once per connection, then on change again
     assert len(rig.at(CONFIG_GET)) == 3 and len(rig.reports()) == 3 and rig.conn.counters["refused_vss"] == 0
@@ -3232,6 +3417,96 @@ def test_a_config_get_the_limiter_refused_is_asked_again_when_the_window_allows(
     assert len(rig.at(CONFIG_GET)) == 2 and counters["refused_get"] == 1 and counters["sent_get"] == 2
     assert rig.conn.rate_hz == 1 and rig.reports()[-1]["rate_hz"] == 1
     assert most_in_a_closed_window([p.t for p in rig.fake.published if p.topic != TELEMETRY_TOPIC]) <= twin.limits.SHADOW_MAX_PER_WINDOW
+
+
+def test_a_config_get_nobody_answers_is_asked_again_a_spacing_later_until_an_answer_and_no_further(twin, frozen, tmp_path):
+    """The first gets of a connection go unanswered (a weak link at the start), and no delta comes. The settings written
+    in the cloud before it arrive all the same, on this connection and not on the next."""
+    L = twin.limits
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen))
+    rig.shadow.cloud("config", {"rate_hz": 10, "image_id": IMAGE_ID, "scenario": SCENARIO})
+    answers, rig.fake.on_publish = rig.fake.on_publish, None                       # the far end takes and stays silent
+    rig.start().run(L.CONFIG_REASK_S - 1)
+    assert rig.times(CONFIG_GET) == [0.0] and rig.conn.rate_hz == 1
+    rig.run(L.CONFIG_REASK_S)
+    assert rig.times(CONFIG_GET) == [0.0, float(L.CONFIG_REASK_S)] and not (rig.spool / "desired.json").exists()
+    rig.fake.on_publish = answers                                                  # the link is good again
+    rig.run(2)
+    assert rig.times(CONFIG_GET) == [0.0, float(L.CONFIG_REASK_S), 2.0 * L.CONFIG_REASK_S] and rig.conn.rate_hz == 10
+    assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8")) == {"image_id": IMAGE_ID, "scenario": SCENARIO}
+    rig.run(3 * L.CONFIG_REASK_S)
+    assert len(rig.at(CONFIG_GET)) == 3 and rig.conn.counters["cockpit_gets"] == 0          # an answer ends the asking
+    rig.fake.on_publish = None                                                     # a new connection starts it again
+    rig.fake.resume()
+    rig.run(L.CONFIG_REASK_S + 1)
+    assert len(rig.at(CONFIG_GET)) == 5
+    # "no shadow" is an answer: nothing is asked again
+    none = Rig(twin, frozen, tmp_path / "none", normal_values(frozen)).start().run(2 * L.CONFIG_REASK_S + 1)
+    assert none.conn.counters["get_rejected"] == 1 and len(none.at(CONFIG_GET)) == 1
+    # an answer with nothing readable in it is none, and a throttled get brought no settings: both are asked again
+    for i, (reply, body) in enumerate((("/accepted", b"[]"), ("/rejected", b'{"code": 429}'))):
+        odd = Rig(twin, frozen, tmp_path / ("odd%d" % i), normal_values(frozen), shadow=False).start()
+        assert odd.fake.deliver(CONFIG_GET + reply, body)
+        odd.run(L.CONFIG_REASK_S + 1)
+        assert odd.times(CONFIG_GET) == [0.0, float(L.CONFIG_REASK_S)]
+
+
+def test_gets_nobody_answers_leave_the_shadow_window_room_for_every_document_and_the_stops(twin, frozen, tmp_path):
+    """The arithmetic of limits.CONFIG_REASK_S, run: a silent far end, a document due every minute."""
+    L = twin.limits
+    assert L.CONFIG_REASK_S == 180 and L.LIMITER_WINDOW_S // L.CONFIG_REASK_S + 1 == 2          # gets in a closed window, once under way
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen), shadow=False).start()
+    rig.run(1000, lambda r: r.src.set("Vehicle.Speed", round(r.now() % 50, 1)))          # another value at every read
+    gets, documents = rig.times(CONFIG_GET), rig.times(VSS_UPDATE)
+    assert gets == [180.0 * i for i in range(6)] and documents == [5.0 + 60 * i for i in range(17)]
+    shadow = [p.t for p in rig.fake.published if p.topic != TELEMETRY_TOPIC]
+    assert most_in_a_closed_window(shadow) < L.SHADOW_MAX_PER_WINDOW               # one place left for the stop's document
+    rig.stop()
+    assert len(rig.at(VSS_UPDATE)) == 18 and not any(v for k, v in rig.conn.counters.items() if k.startswith("refused_"))
+
+
+def test_documents_leave_the_last_places_of_the_window_to_a_changed_status_and_a_storm_of_deltas_does_not_starve_them(
+        twin, frozen, tmp_path):
+    L = twin.limits
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(200, each=_moving)
+    for rate in (10, 1, 10):                                                      # three deltas answered: nine places taken
+        rig.shadow.cloud("config", {"rate_hz": rate})
+        rig.run(1, each=_moving)
+    assert len(shadow_tries(rig, [])) == L.SHADOW_MAX_PER_WINDOW - 1
+    rig.run(80, each=_moving)
+    assert rig.times(VSS_UPDATE) == [0.0, 60.0, 120.0, 180.0]                     # the document of 240 s waits
+    n = len(rig.at(CONFIG_UPDATE))
+    put_status(rig.status_dir, status_bytes())
+    rig.run(1, each=_moving)
+    assert len(rig.at(CONFIG_UPDATE)) == n + 1 and rig.reports()[-1]["image_id"] is not None          # the version goes at once
+    rig.run(20, each=_moving)
+    assert len(rig.at(VSS_UPDATE)) == 5 and rig.times(VSS_UPDATE)[-1] > 300.0
+    assert rig.vss()[-1][frozen.PATHS[1]] > 300.0                                 # the values of the moment it went
+    # a delta every second for half an hour: a document still goes, and the cap holds
+    since = rig.now()
+    for i in range(1800):
+        rig.shadow.cloud("config", {"rate_hz": 1 if i % 2 else 10})
+        rig.run(1, each=_moving)
+    documents = [t for t in [since] + rig.times(VSS_UPDATE) if t >= since] + [rig.now()]
+    assert max(b - a for a, b in zip(documents, documents[1:])) <= L.LIMITER_WINDOW_S + 10
+    assert most_in_a_closed_window(shadow_tries(rig, [])) <= L.SHADOW_MAX_PER_WINDOW
+    # a restart inside the window: the new process shows the state of now at once, under a window of its own
+    again = Rig(twin, frozen, tmp_path / "again", normal_values(frozen))
+    put_status(again.status_dir, status_bytes())
+    again.start().run(1)
+    assert again.reports()[-1]["image_id"] is not None and len(shadow_tries(again, [])) == 3
+
+
+def test_a_late_answer_older_than_a_delta_is_not_applied_and_ends_the_asking(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen), shadow=False).start().run(200)
+    assert len(rig.at(CONFIG_GET)) == 2
+    delta = {"state": {"rate_hz": 10}, "metadata": {}, "version": 8, "timestamp": 1}
+    answer = {"state": {"desired": {"rate_hz": 1}}, "metadata": {}, "version": 7, "timestamp": 1}
+    assert rig.fake.deliver(CONFIG_DELTA, json.dumps(delta).encode("utf-8"))
+    rig.run(1)
+    assert rig.fake.deliver(CONFIG_GET + "/accepted", json.dumps(answer).encode("utf-8"))
+    rig.run(400)
+    assert rig.conn.rate_hz == 10 and rig.conn.counters["stale"] == 1 and len(rig.at(CONFIG_GET)) == 2
 
 
 def test_a_spool_request_in_the_answer_to_the_get_is_written_without_a_delta(twin, frozen, tmp_path):
@@ -3265,6 +3540,25 @@ def test_a_full_desired_state_without_a_key_means_the_default_and_a_delta_withou
     for not_an_object in (None, [], "x", 7):
         out = C.apply(not_an_object, full=False)
         assert (out.changed, out.ignored, out.spool) == (False, 1, None)
+
+
+@pytest.mark.parametrize("topic", [CONFIG_DELTA, CONFIG_GET + "/accepted"])
+def test_a_config_message_with_an_impossible_version_does_not_shut_out_the_ones_after_it(twin, frozen, tmp_path, topic):
+    """Found by sdv/fuzz/py_connector.py: such a version was kept as the highest seen, so every later message of the
+    connection was dropped as older."""
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(1)
+    most = 2 ** 31 - 1
+
+    def send(on, rate, version):
+        state = {"desired": {"rate_hz": rate}} if on != CONFIG_DELTA else {"rate_hz": rate}
+        assert rig.fake.deliver(on, json.dumps({"state": state, "version": version, "timestamp": 1}).encode("utf-8"))
+        rig.run(0.5)
+        return rig.conn.rate_hz
+
+    for n, version in enumerate((most + 1, 2 ** 63 - 1, 10 ** 400), 1):
+        assert send(topic, 10, version) == 1 and rig.conn.counters["bad_messages"] == n
+    assert send(CONFIG_DELTA, 10, 9) == 10 and rig.conn.counters["stale"] == 0
+    assert send(topic, 1, most) == 1 and rig.conn.counters["bad_messages"] == 3          # the bound itself is a version
 
 
 def test_a_stale_an_oversized_and_a_garbled_config_message_change_nothing(twin, frozen, tmp_path):
@@ -3405,10 +3699,9 @@ def test_after_a_vss_document_the_uplink_failed_nothing_is_tried_on_a_shadow_top
     assert rig.times(VSS_UPDATE) == [0.0, 120.0], "a document the uplink failed was tried again before its 60 s were over"
 
 
-def test_a_vss_document_the_limiter_refused_waits_its_60_s_from_that_try_and_is_refused_once(twin, frozen, tmp_path):
-    """The limiter's side of the same rule, which no test held: a document the limiter refused is not tried again at
-    the next tick, though the moment the limiter named is a millisecond away. Ten shadow publishes stand in the
-    window when the document of 300 s is due, three of them exactly 300 s old (the closed window still holds them)."""
+def test_a_vss_document_with_no_room_waits_for_it_unrefused_and_carries_the_newest_values(twin, frozen, tmp_path):
+    """Ten shadow publishes stand in the window when the document of 300 s is due, three of them exactly 300 s old (the
+    closed window still holds them). It is not handed to the limiter, and goes at the next tick, when three are free."""
     L = twin.limits
     narrowed = [p for p in frozen.PATHS if p != frozen.PATHS[0]]
     rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(241, each=_moving)
@@ -3417,13 +3710,27 @@ def test_a_vss_document_the_limiter_refused_waits_its_60_s_from_that_try_and_is_
         rig.run(2, each=_moving)
     assert rig.times(VSS_UPDATE) == [0.0, 60.0, 120.0, 180.0, 240.0] and rig.times(CONFIG_UPDATE) == [0.0, 241.1, 243.1, 245.1]
     assert len(shadow_tries(rig, [])) == L.SHADOW_MAX_PER_WINDOW == 10            # with the get: the window's ten
-    rig.run(53, each=_moving)                                                     # 300.0 s: the document is due, and refused
-    assert rig.now() == 300.0 and rig.conn.counters["refused_vss"] == 1 and len(rig.vss()) == 5
-    rig.run(59.9, each=_moving)                                                   # the window had room again from 300.001 s on
-    assert rig.times(VSS_UPDATE)[-1] == 240.0 and rig.conn.counters["refused_vss"] == 1, "tried again before its 60 s were over"
-    rig.run(0.1, each=_moving)
-    assert rig.times(VSS_UPDATE) == [0.0, 60.0, 120.0, 180.0, 240.0, 360.0] and rig.conn.uplink.counters == {"refused_window": 1}
+    rig.run(53, each=_moving)                                                     # 300.0 s: the document is due, with no room
+    assert rig.now() == 300.0 and len(rig.vss()) == 5
+    rig.run(61, each=_moving)
+    assert rig.times(VSS_UPDATE) == [0.0, 60.0, 120.0, 180.0, 240.0, 301.0, 361.0] and rig.conn.uplink.counters == {}
+    assert rig.conn.counters["refused_vss"] == 0
     assert most_in_a_closed_window(shadow_tries(rig, [])) == L.SHADOW_MAX_PER_WINDOW
+
+
+def test_a_vss_document_the_limiter_refused_waits_its_60_s_from_that_try(twin, frozen, tmp_path, monkeypatch):
+    """With room in the window the limiter can still refuse a document, for its size. It is not tried again at the next
+    tick, but 60 s after that try, and the one that fits then goes."""
+    cap = twin.limits.SHADOW_MAX_BYTES
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(30, each=_moving)
+    monkeypatch.setattr(twin.limits, "SHADOW_MAX_BYTES", 10)
+    rig.run(30, each=_moving)                                                     # 60.0 s: the document is due, and refused
+    assert rig.conn.counters["refused_vss"] == 1 and rig.times(VSS_UPDATE) == [0.0]
+    monkeypatch.setattr(twin.limits, "SHADOW_MAX_BYTES", cap)
+    rig.run(59.9, each=_moving)
+    assert rig.conn.counters["refused_vss"] == 1 and rig.times(VSS_UPDATE) == [0.0], "tried again before its 60 s were over"
+    rig.run(0.1, each=_moving)
+    assert rig.times(VSS_UPDATE) == [0.0, 120.0] and rig.conn.uplink.counters == {"refused_bytes": 1}
 
 
 def test_a_config_get_the_uplink_failed_stays_due_and_is_asked_again_one_spacing_later(twin, frozen, tmp_path):
@@ -3589,7 +3896,7 @@ def test_the_spool_is_written_by_write_then_rename_and_nothing_else_is_ever_writ
 
 def test_the_connector_writes_an_image_id_or_a_scenario_into_the_spool_and_nowhere_else(twin, frozen, tmp_path):
     rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(1)
-    assert [p.name for p in rig.spool.iterdir()] == [STAMP]                       # nothing desired: no record, only the start's stamp
+    assert sorted(p.name for p in rig.spool.iterdir()) == [LINK, STAMP, WINDOW]         # nothing desired: no record, only the connector's own
     rig.shadow.cloud("config", {"image_id": IMAGE_ID})
     rig.run(0.1)
     assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8")) == {"image_id": IMAGE_ID, "scenario": None}
@@ -3604,7 +3911,7 @@ def test_the_connector_writes_an_image_id_or_a_scenario_into_the_spool_and_nowhe
     rig.shadow.cloud("config", {"scenario": "../etc", "image_id": "latest"})      # refused values: the file stays as it is
     rig.run(2).stop()
     assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8")) == {"image_id": other, "scenario": SCENARIO}
-    assert rig.conn.counters["spool_written"] == 2 and sorted(p.name for p in rig.spool.iterdir()) == ["desired.json", STAMP]
+    assert rig.conn.counters["spool_written"] == 2 and sorted(p.name for p in rig.spool.iterdir()) == ["desired.json", STAMP, WINDOW]
     # nowhere else: not in any publish, not in config reported, not in the log (which says which fields, never what)
     everything = "".join(p.payload.decode("utf-8") for p in rig.fake.published) + rig.out.getvalue()
     for word in (IMAGE_ID, other, "1" * 64, "2" * 64, SCENARIO):
@@ -3613,17 +3920,18 @@ def test_the_connector_writes_an_image_id_or_a_scenario_into_the_spool_and_nowhe
     # a spool that cannot be written is counted and does not stop the connector
     broken = Rig(twin, frozen, tmp_path / "broken", normal_values(frozen)).start()
     (broken.spool / STAMP).unlink()
+    (broken.spool / WINDOW).unlink()
+    (broken.spool / LINK).unlink()
     broken.spool.rmdir()
     broken.shadow.cloud("config", {"scenario": SCENARIO})
-    broken.run(61)
+    broken.run(61, _moving)
     assert broken.conn.counters["spool_failed"] >= 1 and len(broken.telemetry()) == 1
+    assert broken.conn.uplink.counters["window_unwritten"] >= 1 and len(broken.vss()) == 2          # nor does it hold a document back
 
 
-def test_a_spool_write_that_failed_is_not_remembered_as_written(twin, frozen, tmp_path):
-    """The spool directory is away when a request arrives and is back later. The service repeats
-    the same request in every delta; remembered as written, as it was, that request was never written, and only a
-    different one got through. Now a failed write is forgotten: the same request, when it comes again, is written, a
-    second after the failed try at the earliest. Nothing is tried again by itself."""
+def test_a_spool_write_that_failed_is_made_again_by_itself(twin, frozen, tmp_path):
+    """The spool directory is away when a request arrives and is back later. The service may never repeat the request, so the
+    connector tries the write again every SPOOL_RETRY_S, also while the same request comes in every delta, and says it once."""
     rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(10)
     away = rig.spool.with_name("away")
     stamp = (rig.spool / STAMP).read_bytes()
@@ -3637,20 +3945,95 @@ def test_a_spool_write_that_failed_is_not_remembered_as_written(twin, frozen, tm
     for _ in range(30):                                                           # the same request at every step of the next 3 s
         assert rig.fake.deliver(CONFIG_DELTA, delta)
         rig.run(0.1)
-    assert (counters["spool_failed"], counters["spool_written"]) == (4, 0)        # tried again, but once a second: the gap holds the retries
+    assert (counters["spool_failed"], counters["spool_written"]) == (1, 0)
+    rig.run(8)
+    assert (counters["spool_failed"], counters["spool_written"]) == (2, 0)
     away.rename(rig.spool)                                                        # the directory is back
     rig.run(10)
-    assert counters["spool_written"] == 0 and sorted(p.name for p in rig.spool.iterdir()) == [STAMP]          # nothing by itself
-    assert rig.fake.deliver(CONFIG_DELTA, delta)                                  # the same request again
-    rig.run(0.1)
-    assert (rig.spool / "desired.json").is_file(), "the request whose write had failed was taken as written"
+    assert (rig.spool / "desired.json").is_file(), "the request whose write had failed was given up"
     assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8")) == {"image_id": None, "scenario": SCENARIO}
-    assert (counters["spool_failed"], counters["spool_written"]) == (4, 1) and (rig.spool / STAMP).read_bytes() == stamp
+    assert (counters["spool_failed"], counters["spool_written"]) == (2, 1) and (rig.spool / STAMP).read_bytes() == stamp
     for _ in range(30):                                                           # written, it is not written again
         assert rig.fake.deliver(CONFIG_DELTA, delta)
         rig.run(0.1)
-    assert (counters["spool_failed"], counters["spool_written"]) == (4, 1) and [rec["ok"] for rec in rig.log("spool")] == [False] * 4 + [True]
+    assert (counters["spool_failed"], counters["spool_written"]) == (2, 1) and [rec["ok"] for rec in rig.log("spool")] == [False, True]
     assert SCENARIO not in rig.out.getvalue() and str(tmp_path) not in rig.out.getvalue() and "away" not in rig.out.getvalue()
+
+
+def test_an_order_that_was_taken_back_is_not_written_when_the_spool_is_back(twin, frozen, tmp_path):
+    """No delta says that a request is gone: after a minute the connector asks, and the answer decides."""
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(10)
+    away = rig.spool.with_name("away")
+    rig.spool.rename(away)
+    rig.shadow.cloud("config", {"scenario": SCENARIO})
+    rig.run(5)
+    rig.shadow.cloud("config", {"scenario": None})
+    rig.run(twin.limits.SPOOL_SURE_S + 5)
+    failed = rig.conn.counters["spool_failed"]
+    assert 5 <= failed <= 7
+    rig.run(30)
+    away.rename(rig.spool)
+    rig.run(120)
+    assert not (rig.spool / "desired.json").exists() and rig.conn.counters["spool_failed"] == failed
+
+
+@pytest.mark.parametrize("first", ["lost", "rejected"])
+def test_a_late_order_whose_question_got_no_state_is_asked_for_again_without_the_cockpit_part(twin, frozen, tmp_path, first):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(10)
+    assert rig.conn.cockpit_report_dir is None and rig.conn.cockpit_desired_dir is None
+    away = rig.spool.with_name("away")
+    rig.spool.rename(away)
+    rig.shadow.cloud("config", {"scenario": SCENARIO})
+    rig.run(5)
+    answer, asked = rig.shadow._get, []
+
+    def get(name):
+        asked.append(name)
+        if len(asked) > 1:
+            answer(name)
+        elif first == "rejected":
+            rig.shadow._emit(name, "get/rejected", {"code": 429, "message": "x"})
+
+    rig.shadow._get = get
+    rig.run(twin.limits.SPOOL_SURE_S + 20)
+    assert len(asked) == 1
+    away.rename(rig.spool)
+    rig.run(twin.limits.SPOOL_SURE_S + 20)
+    assert len(asked) == 2 and json.loads((rig.spool / "desired.json").read_text(encoding="utf-8"))["scenario"] == SCENARIO
+
+
+def test_the_tries_of_an_order_that_stands_have_an_end_and_a_later_answer_begins_them_anew(twin, frozen, tmp_path):
+    L = twin.limits
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(10)
+    gets = len(rig.at(CONFIG_GET))
+    away = rig.spool.with_name("away")
+    rig.spool.rename(away)
+    rig.shadow.cloud("config", {"scenario": SCENARIO})
+    rig.run(3600)
+    failed = rig.conn.counters["spool_failed"]
+    assert failed <= (L.SPOOL_ASKS + 1) * (L.SPOOL_SURE_S / L.SPOOL_RETRY_S + 1)
+    assert [rec.get("error") for rec in rig.log("spool")][-1] == "given-up" and SCENARIO not in rig.out.getvalue()
+    assert 1 <= len(rig.at(CONFIG_GET)) - gets <= L.SPOOL_ASKS
+    away.rename(rig.spool)
+    rig.run(30)
+    assert not (rig.spool / "desired.json").exists()
+    rig.conn._get_due = True                                                      # as after the next connection
+    rig.run(30)
+    assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8"))["scenario"] == SCENARIO
+
+
+def test_a_newer_request_takes_the_place_of_one_that_could_not_be_written(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(10)
+    away = rig.spool.with_name("away")
+    rig.spool.rename(away)
+    rig.shadow.cloud("config", {"scenario": SCENARIO})
+    rig.run(2)
+    away.rename(rig.spool)
+    rig.shadow.cloud("config", {"scenario": STATUS_SCENARIO})
+    rig.run(0.2)                                                                  # at once, not after the other's wait
+    assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8"))["scenario"] == STATUS_SCENARIO
+    rig.run(25)
+    assert json.loads((rig.spool / "desired.json").read_text(encoding="utf-8"))["scenario"] == STATUS_SCENARIO
 
 
 # ============================================================ the status record
@@ -3774,7 +4157,7 @@ def test_status_names_its_file_its_keys_its_results_its_reasons_and_the_director
     assert (S.DEFAULT_STATUS_DIR, S.FILE, S.MAX_BYTES) == ("/run/sdv-local/status/v1", "status.json", 256)
     assert S.KEYS == ("image_id", "scenario", "result") and S.RESULTS == ("applied", "rolled-back", "refused")
     assert S.REASONS == ("missing", "unreadable", "too-large", "not-utf8", "not-json", "not-object", "duplicate-key", "keys", "image_id",
-                         "scenario", "result") and S.MISSING == S.REASONS[0]
+                         "scenario", "result", "event") and S.MISSING == S.REASONS[0]
     assert (C.ENV_STATUS, C.DEFAULT_STATUS) == ("SDV_TWIN_STATUS", S.DEFAULT_STATUS_DIR)
     assert "status_refused" in C.COUNTERS and "status" in C.LOG_EVENTS
 
@@ -3985,7 +4368,8 @@ def test_the_entry_point_reads_the_status_where_sdv_twin_status_says_by_default_
     clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
     spool = tmp_path / "spool"
     spool.mkdir()
-    base = {"SDV_TWIN_THING": THING, "SDV_TWIN_RULE": RULE, "SDV_TWIN_SPOOL": str(spool), "SDV_TWIN_SCHEMA": str(SCHEMA_FILE)}
+    base = {"SDV_TWIN_THING": THING, "SDV_TWIN_RULE": RULE, "SDV_TWIN_SPOOL": str(spool), "SDV_TWIN_SCHEMA": str(SCHEMA_FILE),
+            "SDV_TWIN_CONSENT": "bench-without-consent-record"}
 
     def assembled(env: Dict[str, str]) -> Any:
         return twin.connector._assemble(env, lambda e, topics: twin.uplink.FakeUplink(clock=clock), lambda target: twin.source.FakeSource({}),
@@ -4172,7 +4556,7 @@ def test_the_entry_point_refuses_a_missing_or_malformed_name_and_a_failed_connec
         return twin.connector.main([], env=env, make_uplink=lambda e, topics: made.append(topics) or fake,
                                    make_source=lambda target: twin.source.FakeSource({}), clock=clock, out=io.StringIO(), frozen=frozen)
 
-    base = {"SDV_TWIN_SPOOL": str(tmp_path), "SDV_TWIN_SCHEMA": str(SCHEMA_FILE)}
+    base = {"SDV_TWIN_SPOOL": str(tmp_path), "SDV_TWIN_SCHEMA": str(SCHEMA_FILE), "SDV_TWIN_CONSENT": "bench-without-consent-record"}
     for env in (base, dict(base, SDV_TWIN_THING=THING), dict(base, SDV_TWIN_RULE=RULE), dict(base, SDV_TWIN_THING="", SDV_TWIN_RULE=RULE),
                 dict(base, SDV_TWIN_THING="bad/thing+name", SDV_TWIN_RULE=RULE), dict(base, SDV_TWIN_THING=THING, SDV_TWIN_RULE="bad-rule")):
         assert main(env) == 2
@@ -4185,11 +4569,13 @@ def test_the_entry_point_refuses_a_missing_or_malformed_name_and_a_failed_connec
     fake = twin.uplink.FakeUplink(clock=clock)
     fake.fail_connect = "TLS handshake with broker.example.invalid:8883 failed (/run/sdv-local/device/device.crt)"
     out = io.StringIO()
+    clock.on_sleep.append(lambda c: signal.raise_signal(signal.SIGTERM))          # stopped while it waits for its next try
     rc = twin.connector.main([], env=dict(base, SDV_TWIN_THING=THING, SDV_TWIN_RULE=RULE), make_uplink=lambda e, topics: fake,
                              make_source=lambda target: twin.source.FakeSource({}), clock=clock, out=out, frozen=frozen)
+    del clock.on_sleep[:]
     assert rc == 1 and fake.published == [] and fake.closes == 1
     lines = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert [rec["event"] for rec in lines] == ["start", "connect-failed"] and lines[1]["error"] == "UplinkError"
+    assert [rec["event"] for rec in lines] == ["start", "connect-failed", "stop"] and lines[1]["error"] == "UplinkError"
     assert "example" not in out.getvalue() and "device" not in out.getvalue() and capsys.readouterr().err == ""
     # a start whose connect failed was a start all the same: its stamp is kept, and the next one inside the spacing is refused
     working, out = twin.uplink.FakeUplink(clock=clock), io.StringIO()
@@ -4197,6 +4583,45 @@ def test_the_entry_point_refuses_a_missing_or_malformed_name_and_a_failed_connec
     rc = twin.connector.main([], env=dict(base, SDV_TWIN_THING=THING, SDV_TWIN_RULE=RULE), make_uplink=lambda e, topics: working,
                              make_source=lambda target: twin.source.FakeSource({}), clock=clock, out=out, frozen=frozen)
     assert (rc, working.connects) == (4, 0) and [json.loads(line)["why"] for line in out.getvalue().splitlines()] == ["spacing"]
+
+
+@pytest.mark.parametrize("fails", ["connect", "the third subscription"])
+def test_a_connector_started_before_its_network_reaches_the_twin_later(twin, aws, quick, frozen, tmp_path, monkeypatch, fails):
+    """One start: the first connection is tried again at 5, 10, 20, 40 and 60 s, until it succeeds. The connection in use then
+    has each reply topic once, and one that lacked a subscription is given up."""
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    sdk, handlers, out, tries = FakeSdk(clock), {}, io.StringIO(), []
+    FakeShadow(sdk)
+    if fails == "connect":
+        sdk.connect_fails = "AWS_IO_DNS_QUERY_FAILED"
+    else:
+        real = FakeSdkConnection.subscribe
+
+        def subscribe(self, *args, **kwargs):
+            sdk.subscribe_fails = "AWS_ERROR_MQTT_UNEXPECTED_HANGUP" if clock.monotonic() < 1200.0 and len(self.subs) == 2 else None
+            return real(self, *args, **kwargs)
+        monkeypatch.setattr(FakeSdkConnection, "subscribe", subscribe)
+
+    def on_sleep(c):
+        now = c.monotonic()
+        if len(sdk.built) > len(tries):
+            tries.append(now)
+        if now >= 1200.0:
+            sdk.connect_fails = None
+        if now >= 1400.0:
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+    clock.on_sleep.append(on_sleep)
+    src = twin.source.FakeSource(normal_values(frozen))
+    assert _entry_on_the_sdk_uplink(twin, aws, frozen, tmp_path, src, sdk, clock, out, handlers, monkeypatch)() == 0
+    events = [json.loads(line)["event"] for line in out.getvalue().splitlines()]
+    assert events.count("start") == 1 and events[1:8] == ["connect-failed"] * 7 and events.count("connect-failed") == 7
+    assert "batch" in events and events[-1] == "stop" and "AWS_" not in out.getvalue()
+    assert [round(b - a) for a, b in zip(tries, tries[1:])] == [5, 10, 20, 40, 60, 60, 60]
+    last = sdk.built[-1]
+    topics = twin.topics.Topics(THING, RULE)
+    assert len(sdk.built) == 8 and sorted(last.subs) == sorted(topics.subscribe)
+    assert [c[1] for c in sdk.calls if c[0] == "subscribe" and c[-1] == last.number] == list(topics.subscribe)
+    assert all(c.state == "disconnected" for c in sdk.built[:-1])
 
 
 def _raises(exc: BaseException) -> Callable[..., Any]:
@@ -4236,7 +4661,7 @@ def test_an_error_before_the_loop_ends_as_a_status_and_one_fixed_line_and_never_
     def settings(schema: Path) -> Dict[str, str]:
         return {"SDV_TWIN_THING": THING, "SDV_TWIN_RULE": RULE, "SDV_TWIN_SPOOL": str(tmp_path), "SDV_TWIN_SCHEMA": str(schema),
                 "SDV_TWIN_ENDPOINT": "broker.example.invalid", "SDV_TWIN_KEY": "/run/sdv-local/device/device.key",
-                "SDV_TWIN_STATUS": str(tmp_path / "no-status-of-this-test")}
+                "SDV_TWIN_STATUS": str(tmp_path / "no-status-of-this-test"), "SDV_TWIN_CONSENT": "bench-without-consent-record"}
 
     def run(make_uplink: Any = None, make_source: Any = None, schema: Path = SCHEMA_FILE, allow: Any = frozen) -> Tuple[int, List[Any], str]:
         out = io.StringIO()
@@ -4249,7 +4674,7 @@ def test_an_error_before_the_loop_ends_as_a_status_and_one_fixed_line_and_never_
         return rc, [json.loads(line) for line in out.getvalue().splitlines()], captured.err
 
     U, R = twin.uplink.UplinkError, twin.connector.REFUSALS
-    assert set(R) == {"argument", "names", "allowlist", "schema", "sdk", "uplink", "databroker", "cockpit"}          # cockpit: its switch
+    assert set(R) == {"argument", "names", "allowlist", "schema", "sdk", "uplink", "databroker", "cockpit", "orders", "consent", "ca"}
     assert "uplink_aws.py" in R["sdk"] and "SDV_TWIN_SCHEMA" in R["schema"] and "twin_allowlist.py" in R["allowlist"] and "grpc" in R["databroker"]
     # a setting, or a part of the build, that is missing or wrong: status 2 and its one sentence on stderr, nothing in the log
     for case, kwargs, why in (
@@ -4312,7 +4737,7 @@ def test_an_error_before_the_loop_ends_as_a_status_and_one_fixed_line_and_never_
 def test_an_error_while_the_connection_is_opened_ends_the_run_by_its_class_and_never_by_its_text(
         twin, frozen, tmp_path, capsys, stage, error, status, event):
     """connect, the five subscriptions and the first get come before the loop. An UplinkError at connect or at a
-    subscription means the uplink could not be opened (status 1). An error of any other class, anywhere there (an
+    subscription is logged and tried again, until the stop here (status 1: it was never opened). An error of any other class, anywhere there (an
     SDK's own, which uplink_aws.py failed to wrap; or one that is no Exception at all, with a text), is the loop's
     unexpected error: status 3, its class and where it was raised. Neither prints a traceback. An UplinkError at the
     first get is neither: it is a failed publish, and the run goes on (the next test)."""
@@ -4336,9 +4761,11 @@ def test_an_error_while_the_connection_is_opened_ends_the_run_by_its_class_and_n
             super().publish(topic, payload, qos)
 
     fake, src, out = Failing(clock=clock), twin.source.FakeSource(normal_values(frozen)), io.StringIO()
-    assert contained(_entry(twin, frozen, tmp_path, src, fake, clock, out, {})) == status
+    handlers: Dict[int, Any] = {}
+    clock.on_sleep.append(lambda c: handlers[signal.SIGTERM](signal.SIGTERM, None))          # the stop comes in the first wait
+    assert contained(_entry(twin, frozen, tmp_path, src, fake, clock, out, handlers)) == status
     lines = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert [rec["event"] for rec in lines] == ["start", event] and lines[1]["error"] == error
+    assert [rec["event"] for rec in lines] == ["start", event] + ["stop"] * (status == 1) and lines[1]["error"] == error
     if status == 3:
         assert set(lines[1]) == {"event", "t", "error", "where"}
         assert all(re.fullmatch(r"[a-z_]+\.py:\d+", frame) for frame in lines[1]["where"])
@@ -4396,7 +4823,7 @@ import source
 
 env = {"SDV_TWIN_THING": "example-thing", "SDV_TWIN_RULE": "example_rule", "SDV_TWIN_SPOOL": spool, "SDV_TWIN_SCHEMA": schema,
        "SDV_TWIN_ENDPOINT": "broker.example.invalid", "SDV_TWIN_KEY": "/run/sdv-local/device/device.key",
-       "SDV_TWIN_STATUS": spool + "-no-status"}
+       "SDV_TWIN_STATUS": spool + "-no-status", "SDV_TWIN_CONSENT": "bench-without-consent-record"}
 sys.exit(connector.main([], env=env, make_source=lambda target: source.FakeSource({})))
 '''
 
@@ -4489,10 +4916,10 @@ def test_an_error_nobody_expected_ends_the_loop_logged_by_class_and_place_and_ne
     secret = "cannot reach broker.example.invalid with /run/sdv-local/device/device.key"
 
     class Breaking(twin.source.FakeSource):
-        def latest(self):
+        def latest(self, now_ms=None):
             if self.reads >= 4:
                 raise raised(secret)
-            return super().latest()
+            return super().latest(now_ms)
 
     src = Breaking(normal_values(frozen))
     out = io.StringIO()
@@ -4535,7 +4962,7 @@ class Recording(uplink.FakeUplink):
 
 values = json.load(open(values_file, encoding="utf-8"))
 env = {"SDV_TWIN_THING": "example-thing", "SDV_TWIN_RULE": "example_rule", "SDV_TWIN_SPOOL": spool, "SDV_TWIN_SCHEMA": schema,
-       "SDV_TWIN_STATUS": spool + "-no-status"}
+       "SDV_TWIN_STATUS": spool + "-no-status", "SDV_TWIN_CONSENT": "bench-without-consent-record"}
 sys.exit(connector.main([], env=env, make_uplink=lambda e, topics: Recording(), make_source=lambda target: source.FakeSource(values)))
 '''
 
@@ -4586,7 +5013,7 @@ def test_a_real_sigterm_ends_the_real_loop_with_one_last_flush(twin, frozen, tmp
     assert abs(batch["rows"][0][0] - time.time() * 1000) < 120_000                # Linux-host milliseconds, from the system clock
     lines = [json.loads(line) for line in stdout.splitlines()]
     assert lines[0]["event"] == "start" and lines[-1]["event"] == "stop" and lines[-1]["signal"] == int(signal.SIGTERM)
-    assert stderr == "" and [p.name for p in spool.iterdir()] == [STAMP]
+    assert stderr == "" and sorted(p.name for p in spool.iterdir()) == [STAMP, WINDOW]
     stamp = json.loads((spool / STAMP).read_text(encoding="utf-8"))
     assert set(stamp) == {"started_ms"} and abs(stamp["started_ms"] - time.time() * 1000) < 120_000          # the system's wall clock
 
@@ -4951,12 +5378,15 @@ class FakeSdk:
 
 
 @pytest.fixture
-def aws(twin) -> Any:
+def aws(twin, tmp_path) -> Any:
     """uplink_aws.py, loaded by its file under a name of this test file's. The module's own name is not left in
     sys.modules: the import-graph test holds that importing the logic brings no uplink module in."""
     name = "sdv_connector_uplink_aws_under_test"
     mod = _load(name, UPLINK_AWS)
     assert mod.UplinkError is twin.uplink.UplinkError and mod.limits is twin.limits
+    assert mod.CA_PIN_FILE == CONNECTOR_DIR / "ca.json"
+    mod.CA_PIN_FILE = tmp_path / "ca.json"          # this file's placeholder is the root here, not the vendor's file
+    mod.CA_PIN_FILE.write_text(json.dumps({"sha256": hashlib.sha256(PLACEHOLDER.encode()).hexdigest()}), encoding="ascii")
     yield mod
     sys.modules.pop(name, None)
 
@@ -4969,12 +5399,15 @@ def quick(twin, monkeypatch) -> Any:
     return twin.limits
 
 
+PLACEHOLDER = "a placeholder: no key and no certificate\n"
+
+
 def device_env(aws: Any, tmp_path: Path) -> Dict[str, str]:
     device = tmp_path / "device"
     device.mkdir(exist_ok=True)
     env = {aws.ENV_ENDPOINT: ENDPOINT}
     for name, file in ((aws.ENV_CERT, "device.crt"), (aws.ENV_KEY, "device.key"), (aws.ENV_CA, "ca.pem")):
-        (device / file).write_text("a placeholder: no key and no certificate\n", encoding="utf-8")
+        (device / file).write_text(PLACEHOLDER, encoding="utf-8", newline="\n")
         env[name] = str(device / file)
     return env
 
@@ -4984,6 +5417,56 @@ def aws_uplink(twin: Any, aws: Any, sdk: FakeSdk, tmp_path: Path, clock: Any = N
     if clock is None:
         return aws.AwsUplink(settings, twin.topics.Topics(THING, RULE).client_id, sdk.modules())
     return aws.AwsUplink(settings, twin.topics.Topics(THING, RULE).client_id, sdk.modules(), monotonic=clock.monotonic)
+
+
+def test_every_connection_trusts_the_bytes_that_were_compared_whatever_is_in_the_file_by_then(twin, aws, tmp_path):
+    """The file is replaced after the comparison, before the first connection and before a later one."""
+    env, sdk, clock = device_env(aws, tmp_path), FakeSdk(), twin.connector.ManualClock()
+    up = aws.AwsUplink(aws.settings_from(env), THING, sdk.modules(), monotonic=clock.monotonic)
+    for step in range(2):
+        Path(env[aws.ENV_CA]).write_text("another root, %d\n" % step, encoding="ascii")
+        up._open()
+    assert len(sdk.built) == 2
+    for conn in sdk.built:
+        assert conn.kwargs["ca_bytes"] == PLACEHOLDER.encode() and not {"ca_filepath", "ca_dirpath"} & set(conn.kwargs)
+
+
+@pytest.mark.parametrize("case", ["another root", "one byte more", "an empty file", "no pin", "a pin that is no sha256", "a pin that is no JSON"])
+def test_a_root_certificate_that_is_not_the_pinned_one_ends_the_connector_before_it_connects(twin, aws, frozen, tmp_path, capsys, case):
+    """The uplink compares the root certificate's sha256 with ca.json and is not made when they differ or
+    when there is nothing to compare with; the connector ends with status 2 and one sentence that names the file."""
+    env, sdk = device_env(aws, tmp_path), FakeSdk()
+    aws.settings_from(env)          # the pinned one is taken
+    root = Path(env[aws.ENV_CA])
+    if case == "another root":
+        root.write_text("another placeholder\n", encoding="ascii")
+    elif case == "one byte more":
+        root.write_bytes(root.read_bytes() + b"\n")
+    elif case == "an empty file":
+        root.write_bytes(b"")
+    elif case == "no pin":
+        aws.CA_PIN_FILE.unlink()
+    else:
+        aws.CA_PIN_FILE.write_text('{"sha256": "abc"}' if case == "a pin that is no sha256" else "{", encoding="ascii")
+    with pytest.raises(twin.uplink.TrustError) as caught:
+        aws.from_env(env, twin.topics.Topics(THING, RULE), sdk=sdk.modules())
+    assert "ca.json" in str(caught.value) and "SDV_TWIN_CA" in str(caught.value) and str(root) not in str(caught.value)
+    out = io.StringIO()
+    settings = dict(env, SDV_TWIN_THING=THING, SDV_TWIN_RULE=RULE, SDV_TWIN_SPOOL=str(tmp_path), SDV_TWIN_SCHEMA=str(SCHEMA_FILE),
+                    SDV_TWIN_STATUS=str(tmp_path / "no-status"), SDV_TWIN_CONSENT="bench-without-consent-record")
+    rc = twin.connector.main([], env=settings, make_uplink=lambda e, topics: aws.from_env(e, topics, sdk=sdk.modules()),
+                             make_source=lambda target: twin.source.FakeSource({}), out=out, frozen=frozen)
+    said = capsys.readouterr()
+    assert rc == 2 and out.getvalue() == said.out == "" and said.err == "connector: %s\n" % twin.connector.REFUSALS["ca"]
+    assert "ca.pem" in said.err and "ca.json" in said.err and str(tmp_path) not in said.err
+    assert sdk.built == [] and sdk.calls == [] and sdk.connects == []
+
+
+def test_the_pin_the_uplink_reads_is_the_committed_one():
+    """The value compared is the vendor file's, and no setting of the environment (so none of the device directory) moves it."""
+    text = UPLINK_AWS.read_text(encoding="utf-8")
+    assert 'CA_PIN_FILE = Path(__file__).with_name("ca.json")' in text and text.count("CA_PIN_FILE =") == 1
+    assert not re.search(r"env[^\n]*CA_PIN|PIN[^\n]*env\b", text)
 
 
 def test_wp3_the_uplinks_design_values_are_in_limits(twin):
@@ -5020,7 +5503,7 @@ def test_wp3_the_uplinks_design_values_are_in_limits(twin):
 
 def test_the_uplink_gives_the_sdk_every_setting_itself_and_its_connect_is_clean_and_carries_no_sdk_metrics(twin, aws, tmp_path):
     """One MQTT 3.1.1 connection built with mtls_from_path, every setting given, none left to the SDK:
-    port 8883, clean_session, keep-alive, the operation time-out, the SDK's own reconnect timer, ca_filepath, SDK
+    port 8883, clean_session, keep-alive, the operation time-out, the SDK's own reconnect timer, ca_bytes, SDK
     metrics off. The reconnect timer is the hold, at both ends, and not the uplink's own back-off: the uplink never
     uses a connection the SDK brings back, and the SDK's default (5 s to 60 s) raced the give-up.
     The CONNECT the far end then sees is a clean session with a 60 s keep-alive and no user name at all (the SDK puts
@@ -5034,7 +5517,7 @@ def test_the_uplink_gives_the_sdk_every_setting_itself_and_its_connect_is_clean_
     given = {k: v for k, v in conn.kwargs.items() if not k.startswith("on_connection_")}
     assert given == {"endpoint": ENDPOINT, "port": 8883, "client_id": THING, "clean_session": True, "keep_alive_secs": 60,
                      "ping_timeout_ms": 3000, "protocol_operation_timeout_ms": 5000, "tcp_connect_timeout_ms": 5000,
-                     "reconnect_min_timeout_secs": 3600, "reconnect_max_timeout_secs": 3600, "ca_filepath": env[aws.ENV_CA],
+                     "reconnect_min_timeout_secs": 3600, "reconnect_max_timeout_secs": 3600, "ca_bytes": PLACEHOLDER.encode(),
                      "enable_metrics_collection": False}
     assert given == aws.connection_options(aws.settings_from(env), THING)
     assert given["clean_session"] is True and given["enable_metrics_collection"] is False          # the values, not something truthy or falsy
@@ -5044,7 +5527,7 @@ def test_the_uplink_gives_the_sdk_every_setting_itself_and_its_connect_is_clean_
     assert L.RECONNECT_MIN_S not in (given["reconnect_min_timeout_secs"], given["reconnect_max_timeout_secs"])          # the back-off is the uplink's
     assert sorted(k for k in conn.kwargs if k.startswith("on_connection_")) == ["on_connection_interrupted", "on_connection_resumed"]
     assert not {"username", "password", "will", "use_websockets", "http_proxy_options", "websocket_proxy_options", "ca_dirpath",
-                "ca_bytes", "client_bootstrap", "cipher_pref"} & set(conn.kwargs)
+                "ca_filepath", "client_bootstrap", "cipher_pref"} & set(conn.kwargs)
     assert sdk.connects == [{"connection": 1, "host": ENDPOINT, "port": 8883, "client_id": THING, "clean": True, "keep_alive": 60,
                              "user": None, "will": None, "resumed": False}]
     assert sdk.calls == [("connect", 1)]
@@ -5070,7 +5553,7 @@ def test_the_uplinks_settings_come_from_the_environment_and_a_bad_one_is_refused
     assert aws.DEFAULT_FILES == {"SDV_TWIN_CERT": "/run/sdv-local/device/device.crt", "SDV_TWIN_KEY": "/run/sdv-local/device/device.key",
                                  "SDV_TWIN_CA": "/run/sdv-local/device/ca.pem"}
     s = aws.settings_from(env)
-    assert s == (ENDPOINT, env[aws.ENV_CERT], env[aws.ENV_KEY], env[aws.ENV_CA])
+    assert s == (ENDPOINT, env[aws.ENV_CERT], env[aws.ENV_KEY], PLACEHOLDER.encode())
     for good in ("a", "a-b.example", "192.0.2.7", "xn--bcher-kva.example", "a" * 63 + ".example"):
         assert aws.settings_from(dict(env, SDV_TWIN_ENDPOINT=good)).endpoint == good
     sdk = FakeSdk()
@@ -5582,6 +6065,7 @@ def test_a_lost_connection_is_given_up_and_the_next_is_a_new_sdk_connection_with
     for topic in topics.subscribe:
         up.subscribe(topic, lambda t, p: got.append((t, p)))
     up.publish(TELEMETRY_TOPIC, b"one", 1)
+    assert up.linked() is True
     sdk.lose()
     first = sdk.built[0]
     assert first.state == "disconnected" and up.counters["lost"] == 1 and up.counters["given_up"] == 1
@@ -5590,7 +6074,9 @@ def test_a_lost_connection_is_given_up_and_the_next_is_a_new_sdk_connection_with
         up.publish(TELEMETRY_TOPIC, b"too-soon", 1)
     assert len(sdk.built) == 1          # no new connection before the back-off is over
     clock.advance(0.001)
+    assert up.linked() is False and len(sdk.built) == 1          # a publish would open a connection; the question opens none
     up.publish(TELEMETRY_TOPIC, b"two", 1)          # exactly RECONNECT_MIN_S after the loss: a new connection, and this publish on it
+    assert up.linked() is True
     second = sdk.built[1]
     assert second is not first and second.state == "up" and first.state == "disconnected" and first.disconnects == 1
     assert {k: v for k, v in second.kwargs.items() if not k.startswith("on_")} == {k: v for k, v in first.kwargs.items() if not k.startswith("on_")}
@@ -5866,7 +6352,8 @@ def _entry_on_the_sdk_uplink(twin: Any, aws: Any, allow: Any, tmp_path: Path, sr
     spool = tmp_path / "spool"
     spool.mkdir(exist_ok=True)
     env: Dict[str, Any] = dict(device_env(aws, tmp_path), SDV_TWIN_THING=THING, SDV_TWIN_RULE=RULE, SDV_TWIN_SPOOL=str(spool),
-                               SDV_TWIN_SCHEMA=str(SCHEMA_FILE), SDV_TWIN_STATUS=str(tmp_path / "no-status-of-this-test"))
+                               SDV_TWIN_SCHEMA=str(SCHEMA_FILE), SDV_TWIN_STATUS=str(tmp_path / "no-status-of-this-test"),
+                       SDV_TWIN_CONSENT="bench-without-consent-record")
     env.update(env_over or {})
     env = {k: v for k, v in env.items() if v is not None}
 
@@ -5999,11 +6486,12 @@ def test_the_real_entry_point_answers_a_missing_sdk_and_bad_uplink_settings_with
     clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
     clock.on_sleep.append(_raises(AssertionError("the loop began")))
     src = twin.source.FakeSource({})
+    handlers: Dict[int, Any] = {}
 
     def run(sdk: FakeSdk, **env_over: Any) -> Tuple[int, str, str]:
         out = io.StringIO()
         with monkeypatch.context() as m:
-            rc = _entry_on_the_sdk_uplink(twin, aws, frozen, tmp_path, src, sdk, clock, out, {}, m, env_over)()
+            rc = _entry_on_the_sdk_uplink(twin, aws, frozen, tmp_path, src, sdk, clock, out, handlers, m, env_over)()
         return rc, out.getvalue(), capsys.readouterr().err
 
     sdk = FakeSdk()
@@ -6021,7 +6509,8 @@ def test_the_real_entry_point_answers_a_missing_sdk_and_bad_uplink_settings_with
         twin.connector.signal.signal = lambda signum, handler: None
         try:
             env = dict(device_env(aws, tmp_path), SDV_TWIN_THING=THING, SDV_TWIN_RULE=RULE, SDV_TWIN_SPOOL=str(tmp_path / "spool"),
-                       SDV_TWIN_SCHEMA=str(SCHEMA_FILE), SDV_TWIN_STATUS=str(tmp_path / "no-status-of-this-test"))
+                       SDV_TWIN_SCHEMA=str(SCHEMA_FILE), SDV_TWIN_STATUS=str(tmp_path / "no-status-of-this-test"),
+                       SDV_TWIN_CONSENT="bench-without-consent-record")
             rc = twin.connector.main([], env=env, make_source=lambda target: src, clock=clock, out=out, frozen=frozen)
         finally:
             twin.connector.signal.signal = saved
@@ -6029,9 +6518,10 @@ def test_the_real_entry_point_answers_a_missing_sdk_and_bad_uplink_settings_with
     # the SDK refuses the handshake: connect-failed, status 1, by the error's class and never its text
     sdk = FakeSdk()
     sdk.connect_fails = "AWS_IO_TLS_ERROR_NEGOTIATION_FAILURE"
+    clock.on_sleep[:] = [lambda c: handlers[signal.SIGTERM](signal.SIGTERM, None)]
     rc, log, err = run(sdk)
     lines = [json.loads(line) for line in log.splitlines()]
-    assert rc == 1 and [rec["event"] for rec in lines] == ["start", "connect-failed"] and lines[1]["error"] == "UplinkError" and err == ""
+    assert rc == 1 and [rec["event"] for rec in lines] == ["start", "connect-failed", "stop"] and lines[1]["error"] == "UplinkError" and err == ""
     for word in SECRET_WORDS + (ENDPOINT, "AWS_IO"):
         assert word not in log, word
     assert [c.state for c in sdk.built] == ["disconnected"]
@@ -6070,13 +6560,16 @@ def test_the_connector_dockerfile_pins_its_base_checks_the_lock_and_runs_as_no_r
     assert not [ln for ln in code if ln.split()[0] in ("ADD", "EXPOSE", "VOLUME", "CMD", "SHELL", "ONBUILD", "HEALTHCHECK")]
     for word in ("docker.sock", "curl", "wget", "apt-get", "git ", "--privileged", "sudo", "chmod", "amazonaws", "SDV_TWIN_"):
         assert word not in flat, word          # nothing fetched but the lock's wheels; no setting of a device in the image
-    # the three labels, set from build arguments: the allowlist the image bakes in and the generation it was made from
+    # the four labels, set from build arguments: the allowlist the image bakes in and the generation it was made from
     args = sorted(ln.split()[1].split("=")[0] for ln in code if ln.startswith("ARG "))
-    assert args == ["SDV_ALLOWLIST_DIGEST", "SDV_ALLOWLIST_VERSION", "SDV_CATALOGUE_SHA256"]
+    assert args == ["SDV_ALLOWLIST_DIGEST", "SDV_ALLOWLIST_VERSION", "SDV_CATALOGUE_SHA256", "SDV_STAGED_SHA256"]
+    install = next(i for i, ln in enumerate(code) if "pip install" in ln)
+    assert min(i for i, ln in enumerate(code) if ln.startswith(("ARG ", "LABEL "))) > install          # a changed module installs nothing anew
     for label, arg in (("sdv.twin.allowlist_version", "SDV_ALLOWLIST_VERSION"), ("sdv.twin.allowlist_digest", "SDV_ALLOWLIST_DIGEST"),
-                       ("sdv.twin.catalogue_sha256", "SDV_CATALOGUE_SHA256")):
+                       ("sdv.twin.catalogue_sha256", "SDV_CATALOGUE_SHA256"), ("sdv.twin.staged_sha256", "SDV_STAGED_SHA256")):
         assert '%s="${%s}"' % (label, arg) in flat
-    assert sorted(build_image.LABELS.values()) == ["sdv.twin.allowlist_digest", "sdv.twin.allowlist_version", "sdv.twin.catalogue_sha256"]
+    assert sorted(build_image.LABELS.values()) == ["sdv.twin.allowlist_digest", "sdv.twin.allowlist_version", "sdv.twin.catalogue_sha256",
+                                                        "sdv.twin.staged_sha256"]
     assert 'org.opencontainers.image.title="twin-connector"' in flat and build_image.TAG == "sdv-local/twin-connector:0.1.0"
     assert "PYTHONDONTWRITEBYTECODE=1" in flat and "PYTHONUNBUFFERED=1" in flat          # a read-only root; a log line at a time
 
@@ -6085,7 +6578,7 @@ def test_build_image_stages_exactly_the_modules_the_entry_point_imports_the_sche
     """The staged context is the connector's own modules, appstate.schema.json and the frozen
     allowlist, and nothing else: no burst tool, no probe, no generator, no lock checker, no source list, no test."""
     staged = build_image.staged(TWIN_FROZEN)
-    assert sorted(staged) == sorted([m + ".py" for m in STAGED_MODULES] + ["twin_allowlist.py", "appstate.schema.json"])
+    assert sorted(staged) == sorted([m + ".py" for m in STAGED_MODULES] + ["twin_allowlist.py", "appstate.schema.json", "ca.json"])
     assert all(src.is_file() for src in staged.values())
     for name, src in staged.items():
         want = {"twin_allowlist.py": TWIN_FROZEN, "appstate.schema.json": SCHEMA_FILE}.get(name, CONNECTOR_DIR / name)
@@ -6149,19 +6642,27 @@ def staged_inputs(build_image, frozen, gate, tmp_path, monkeypatch) -> Any:
     return types.SimpleNamespace(docker=fake, gen=gate.catalogue("vss-ids.vspec"), frozen=TWIN_FROZEN)
 
 
+def _digest_of(files: Dict[str, Path]) -> str:
+    """The staged files' one sha256, worked out here: a line `<sha256>  <name>` for each file, by name."""
+    lines = ["%s  %s\n" % (hashlib.sha256(files[name].read_bytes()).hexdigest(), name) for name in sorted(files)]
+    return hashlib.sha256("".join(lines).encode("ascii")).hexdigest()
+
+
 @pytest.mark.parametrize("arch, platform, lock", [("amd64", "linux/amd64", "requirements.lock"),
                                                   ("arm64", "linux/arm64", "requirements.aarch64.lock")])
-def test_build_image_sends_buildx_for_each_platform_with_its_own_lock_and_tag_and_the_three_labels(build_image, frozen, staged_inputs, tmp_path,
+def test_build_image_sends_buildx_for_each_platform_with_its_own_lock_and_tag_and_the_four_labels(build_image, frozen, staged_inputs, tmp_path,
                                                                                                 arch, platform, lock):
     rec = build_image.build(staged_inputs.gen, staged_inputs.frozen, arch=arch)
     (b,) = [c for c in staged_inputs.docker.calls if c[:2] == ["buildx", "build"]]
     ctx = b[-1]
     tag = build_image.TAGS[arch]
-    labels = {"allowlist_version": str(frozen.VERSION), "allowlist_digest": "0x%08X" % frozen.DIGEST, "catalogue_sha256": frozen.CATALOGUE_SHA256}
+    labels = {"allowlist_version": str(frozen.VERSION), "allowlist_digest": "0x%08X" % frozen.DIGEST, "catalogue_sha256": frozen.CATALOGUE_SHA256,
+              "staged_sha256": _digest_of(build_image.staged(TWIN_FROZEN))}
     assert b == ["buildx", "build", "-q", "--platform", platform, "--provenance=false", "--sbom=false", "--load",
                  "--build-arg", "SDV_ALLOWLIST_VERSION=" + labels["allowlist_version"],
                  "--build-arg", "SDV_ALLOWLIST_DIGEST=" + labels["allowlist_digest"],
                  "--build-arg", "SDV_CATALOGUE_SHA256=" + labels["catalogue_sha256"],
+                 "--build-arg", "SDV_STAGED_SHA256=" + labels["staged_sha256"],
                  "-f", str(Path(ctx) / "Dockerfile"), "-t", tag, ctx]
     assert not {"--push", "--privileged", "--network", "--secret", "--ssh", "--output", "-o"} & set(b)
     assert "/" not in tag.split(":")[0].replace("sdv-local/", "")          # a local name: no registry in it
@@ -6250,7 +6751,8 @@ def test_the_builds_gate_is_a_fresh_generation_so_a_careful_hand_edit_of_the_fro
 
 def test_the_connector_images_are_pinned_in_the_bridge_entrys_shape_with_the_labels_of_this_generation(build_image, frozen):
     """images.json's top-level connector entry: each architecture's {id, config_digest, tag, lock} as the bridge's arm64
-    member is, and the three labels the images were built with. Not under upstream, local or test_only; never pushed."""
+    member is, and the labels the images were built with (the staged
+    files' has a test of its own, below). Not under upstream, local or test_only; never pushed."""
     entry = IMAGES["connector"]
     assert set(entry) == {"about", "amd64", "arm64", "labels"}
     for arch, lock in (("amd64", "sdv/connector/requirements.lock"), ("arm64", "sdv/connector/requirements.aarch64.lock")):
@@ -6259,7 +6761,8 @@ def test_the_connector_images_are_pinned_in_the_bridge_entrys_shape_with_the_lab
         assert SHA.fullmatch(pin["id"]) and SHA.fullmatch(pin["config_digest"]) and pin["id"] != pin["config_digest"]
         assert pin["tag"] == build_image.TAGS[arch] and pin["lock"] == lock and (REPO / lock).is_file()
     assert len({entry[a][k] for a in ("amd64", "arm64") for k in ("id", "config_digest")}) == 4
-    assert entry["labels"] == {"sdv.twin.allowlist_version": str(frozen.VERSION), "sdv.twin.allowlist_digest": "0x%08X" % frozen.DIGEST,
+    assert {k: v for k, v in entry["labels"].items() if k != "sdv.twin.staged_sha256"} == {
+                               "sdv.twin.allowlist_version": str(frozen.VERSION), "sdv.twin.allowlist_digest": "0x%08X" % frozen.DIGEST,
                                "sdv.twin.catalogue_sha256": frozen.CATALOGUE_SHA256}
     assert "never pushed" in entry["about"] and "connector" in IMAGES["about"]
     for group in ("upstream", "local", "test_only", "base"):
@@ -6273,6 +6776,24 @@ def test_the_connector_images_are_pinned_in_the_bridge_entrys_shape_with_the_lab
     for f in (STACK_DIR / "step3.py", REPO / "sdv" / "arm64" / "arm64.py", REPO / "sdv" / "bridge" / "build_image.py",
               REPO / "orin-native" / "gpu-concurrency" / "vss_setup.py", REPO / "orin-native" / "gpu-concurrency" / "run-vss-setup.sh"):
         assert "twin-connector" not in f.read_text(encoding="utf-8"), f
+
+
+def test_the_pinned_connector_images_hold_the_modules_of_this_tree(build_image, frozen):
+    """The pin's record of what went into /app against the files here, without Docker: a changed module needs
+    build_image.py build --arch all --write-pins before this passes again."""
+    assert IMAGES["connector"]["labels"].get("sdv.twin.staged_sha256") == _digest_of(build_image.staged(TWIN_FROZEN)), \
+        "the pinned connector images were built from other files than this tree's"
+
+
+def test_the_label_of_the_staged_files_moves_with_a_byte_a_name_and_nothing_else(build_image, tmp_path):
+    for name, data in (("a.py", b"x\n"), ("b.py", b"y\n"), ("c.py", b"y\n")):
+        (tmp_path / name).write_bytes(data)
+    a, b, c = (tmp_path / n for n in ("a.py", "b.py", "c.py"))
+    made = build_image.staged_sha256({"b.py": b, "a.py": a})
+    assert made == _digest_of({"a.py": a, "b.py": b}) == build_image.staged_sha256({"a.py": a, "b.py": c})
+    assert build_image.staged_sha256({"a.py": a, "c.py": c}) != made != build_image.staged_sha256({"a.py": a})
+    b.write_bytes(b"z\n")
+    assert build_image.staged_sha256({"b.py": b, "a.py": a}) != made
 
 
 def test_the_connector_entrys_about_is_what_write_pins_writes_and_names_the_orins_deploy_set(build_image):
@@ -6292,7 +6813,7 @@ def test_the_connector_entrys_about_is_what_write_pins_writes_and_names_the_orin
 
 # ============================================================ the burst tool's own image: build --burst
 
-BURST_STAGED = ("burst.py", "burst_link.py", "limits.py", "topics.py", "uplink.py", "uplink_aws.py")
+BURST_STAGED = ("burst.py", "burst_link.py", "limits.py", "topics.py", "uplink.py", "uplink_aws.py", "ca.json")
 
 
 def test_the_burst_tools_image_is_its_own_from_the_connectors_base_and_lock_and_is_never_pinned(build_image, tmp_path, monkeypatch, capsys):
@@ -6320,7 +6841,7 @@ def test_the_burst_tools_image_is_its_own_from_the_connectors_base_and_lock_and_
         reached.add(name)
         home = BURST_DIR if (BURST_DIR / (name + ".py")).is_file() else CONNECTOR_DIR
         todo += sorted(_local_imports(home / (name + ".py"), own))
-    assert {n + ".py" for n in reached} == set(BURST_STAGED)
+    assert {n + ".py" for n in reached} | {"ca.json"} == set(BURST_STAGED)          # and the pin uplink_aws.py reads
     # the Dockerfile: the connector's base by the same index digest, the same lock install, its own entry point and label
     text = (BURST_DIR / "Dockerfile").read_text(encoding="utf-8")
     code = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
@@ -6354,7 +6875,8 @@ def test_the_burst_tools_image_is_its_own_from_the_connectors_base_and_lock_and_
     assert held["requirements.lock"] == (CONNECTOR_DIR / "requirements.lock").read_bytes()
     for name in BURST_STAGED:
         assert held["app/" + name] == ((BURST_DIR if name.startswith("burst") else CONNECTOR_DIR) / name).read_bytes(), name
-    assert not [n for n in held if n.endswith((".pem", ".key", ".crt", ".env", ".json"))]          # nothing of a device, no thresholds file
+    assert not [n for n in held if n.endswith((".pem", ".key", ".crt", ".env", ".json")) and n != "app/ca.json"]
+    # nothing of a device, no thresholds file
     assert rec["image_id"] == fake.ids[B.BURST_TAG] and rec["tag"] == B.BURST_TAG and rec["arch"] == "amd64" and rec["pinned"] is False
     assert rec["lock"] == "sdv/connector/requirements.lock" and rec["dockerfile"] == "sdv/cloud/burst/Dockerfile"
     assert rec["staged"] == {n: hashlib.sha256(held["app/" + n]).hexdigest() for n in BURST_STAGED} and str(tmp_path) not in json.dumps(rec)
@@ -6461,3 +6983,444 @@ def test_the_burst_tools_image_build_removes_the_image_it_replaced_stays_outside
     assert smoke == ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                      "--entrypoint", "python", rec["image_id"], "-c", B.BURST_SMOKE]
     assert rec["smoke"] == {"imports": "made up for this test"}
+
+
+# ============================================================ what the service rejected goes again
+
+def _rejects(rig, topic, times):
+    """The service rejects the next `times` updates on `topic` (500) and takes the rest."""
+    taken, left = rig.fake.on_publish, [times]
+
+    def far(t, payload):
+        if t == topic and left[0] > 0:
+            left[0] -= 1
+            rig.fake.deliver(topic + "/rejected", b'{"code":500,"message":"Internal service failure"}')
+            return
+        taken(t, payload)
+    rig.fake.on_publish = far
+
+
+def test_a_vss_document_the_service_rejected_goes_again_though_no_value_moved(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    path = next(p for p in frozen.PATHS if frozen.NODES[p][1] == "float" and "S" in frozen.CHANNELS[p])
+    rig.src.values[path] = 0.0                                               # the car stops, and that document is refused
+    _rejects(rig, VSS_UPDATE, 1)
+    rig.run(62)
+    assert len(rig.vss()) == 2 and rig.shadow.docs["vss"]["reported"][path] != 0.0
+    rig.run(62)
+    assert len(rig.vss()) == 3 and rig.shadow.docs["vss"]["reported"][path] == 0.0
+    rig.run(600)
+    assert len(rig.vss()) == 3                                               # taken: nothing more to say
+
+
+def test_a_config_report_the_service_rejected_goes_again(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    put_status(rig.status_dir, status_bytes())
+    _rejects(rig, CONFIG_UPDATE, 1)
+    rig.run(3)
+    n = len(rig.reports())
+    assert "image_id" not in rig.shadow.docs["config"]["reported"]
+    rig.run(50)
+    assert len(rig.reports()) == n                                           # not at every tick
+    rig.run(15)
+    assert len(rig.reports()) == n + 1 and rig.shadow.docs["config"]["reported"]["image_id"] == STATUS_IMAGE
+    rig.run(600)
+    assert len(rig.reports()) == n + 1
+
+
+def test_a_service_that_rejects_every_update_is_asked_no_more_than_the_window_and_still_gets_documents(twin, frozen, tmp_path):
+    """Five rejections in an hour, and one update that was on its way; then the next hour's."""
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    _rejects(rig, VSS_UPDATE, 10 ** 6)
+    _rejects(rig, CONFIG_UPDATE, 10 ** 6)
+    put_status(rig.status_dir, status_bytes())
+    before = len(rig.vss()) + len(rig.reports())
+    rig.run(2 * 3600 + 300, _moving)
+    shadow = [p.t for p in rig.fake.published if p.topic != TELEMETRY_TOPIC]
+    assert most_in_a_closed_window(shadow) <= 10
+    refused = sorted(rig.times(VSS_UPDATE) + rig.times(CONFIG_UPDATE))[before:]
+    assert max(sum(1 for t in refused if a <= t <= a + 3600) for a in refused) == twin.limits.REJECTED_MAX_PER_WINDOW == 5
+    assert len(refused) >= 11 and refused[-1] - refused[0] > 7200 and len(rig.telemetry()) >= 120          # it goes on, and the batches with it
+
+
+def test_rejected_updates_are_in_the_record_a_step_later_and_hold_no_get_of_a_new_connection_back(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    for _ in range(5):
+        rig.fake.deliver(VSS_UPDATE + "/rejected", b"{}")
+    rig.run(0.5)
+    assert len(json.loads((rig.spool / WINDOW).read_bytes())["rejected"]) == 5
+    rig.run(130, _moving)          # a document falls due and is refused
+    assert rig.conn.counters["refused_vss"] > 0
+    before = len(rig.times(CONFIG_GET)), len(rig.times(VSS_UPDATE))
+    rig.conn._on_resumed()
+    rig.run(3, _moving)
+    assert (len(rig.times(CONFIG_GET)), len(rig.times(VSS_UPDATE))) == (before[0] + 1, before[1])
+
+
+# ============================================================ the hour's caps and the windows across starts
+
+def _limited(twin: Any, clock: Any, directory: Path) -> Tuple[Any, Any]:
+    """A process: its limiter, on `directory`, and its uplink."""
+    fake = twin.uplink.FakeUplink(clock=clock)
+    fake.connect(None)
+    limited = twin.limiter.Limiter(fake, twin.topics.Topics(THING, RULE, wish=True), clock)
+    limited.restore(directory)
+    return limited, fake
+
+
+def _why(limited: Any, topic: str) -> Tuple[Optional[str], Optional[float]]:
+    """(why a publish of `topic` is refused now, when it may go), or (None, None) when it goes."""
+    try:
+        limited.publish(topic, b"{}")
+    except Exception as exc:          # the fixture's own LimitRefused class: anything else has no `why`
+        return exc.why, exc.retry_after_s  # type: ignore[attr-defined]
+    return None, None
+
+
+def test_the_hour_takes_twenty_gets_of_either_shadow_and_updates_go_on(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    limited, fake = _limited(twin, clock, tmp_path)
+    gets = (CONFIG_GET, SHADOW_PREFIX + "wish/get")
+    for i in range(8):
+        assert limited.get_room() == 8 - i and _why(limited, gets[i % 2]) == (None, None)
+    assert limited.get_room() == 0
+    assert _why(limited, gets[0]) == ("gets", pytest.approx(300.001)) and _why(limited, gets[1])[0] == "gets"
+    assert _why(limited, VSS_UPDATE) == _why(limited, CONFIG_UPDATE) == (None, None)
+    clock.advance(0.001)           # past the closed end of the shadow class's own window
+    for i in range(11):
+        clock.advance(299.0 - 0.001 * (i == 0) - 0.001)
+        assert limited.get_room() == 0 and _why(limited, gets[0])[0] == "gets"
+        clock.advance(1.002)
+        assert limited.get_room() == 1 and _why(limited, gets[i % 2]) == (None, None) and limited.get_room() == 0
+    clock.advance(round(1000.0 + 3600 - clock.monotonic(), 3))
+    # its place is back, and the first is exactly an hour old: this one is the twentieth in a closed hour
+    assert _why(limited, gets[0]) == (None, None) and _why(limited, gets[0])[0] == "gets"
+    assert len(fake.published) == 22 and limited.counters == {"refused_gets": 14}
+
+
+def test_no_hour_holds_more_than_twenty_gets_and_none_is_spent_in_its_first_minutes(twin, tmp_path):
+    """Asked at every second, over restarts, a clock set back and random pauses."""
+    clock, rng, sent = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS), random.Random(5), []
+    limited, _fake = _limited(twin, clock, tmp_path)
+    for k in range(20000):
+        clock.advance(1.0 if rng.random() < 0.999 else rng.randrange(3000))
+        if k % 977 == 0:
+            clock._wall0 -= rng.choice((0, 10 ** 6))
+            limited, _fake = _limited(twin, clock, tmp_path)
+        if _why(limited, CONFIG_GET)[0] is None:
+            sent.append(clock.monotonic())
+        elif len([p for p in sent if clock.monotonic() - p <= 300]) >= 9:
+            clock.advance(301.0)          # the shadow class's own window, not the one looked at here
+    assert max(sum(1 for t in sent if a <= t <= a + 3600) for a in sent) <= 20 and len(sent) > 60
+    for a in sent:
+        assert sum(1 for t in sent if a <= t < a + 299) <= 8
+
+
+def test_what_a_process_spent_stays_spent_and_a_clock_step_hands_out_no_second_hours_worth_at_once(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    first, _fake = _limited(twin, clock, tmp_path)
+    for _ in range(8):
+        first.publish(CONFIG_GET, b"")
+    clock.advance(200.0)
+    second, _fake = _limited(twin, clock, tmp_path)          # no step: to the second
+    assert second.get_room() == 0 and _why(second, CONFIG_GET) == ("gets", pytest.approx(100.001))
+    clock._wall0 -= 10 ** 9               # set back: a place at the latest after the time one takes
+    third, _fake = _limited(twin, clock, tmp_path)
+    assert _why(third, CONFIG_GET) == ("gets", pytest.approx(300.001))
+    clock._wall0 += 10 ** 10              # set forward by days: the record looks old, and 8 may go, not 20
+    fourth, _fake = _limited(twin, clock, tmp_path)
+    assert fourth.get_room() == 8
+    for _ in range(8):
+        fourth.publish(CONFIG_GET, b"")
+    assert _why(fourth, CONFIG_GET) == ("gets", pytest.approx(300.001))
+
+
+def test_five_rejected_updates_in_an_hour_hold_the_updates_back_and_neither_a_get_nor_a_batch(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    limited, fake = _limited(twin, clock, tmp_path)
+    heard: List[str] = []
+    for topic in (VSS_UPDATE + "/rejected", CONFIG_UPDATE + "/rejected", CONFIG_GET + "/rejected"):
+        limited.subscribe(topic, lambda name, payload: heard.append(name))
+    for _ in range(9):
+        fake.deliver(CONFIG_GET + "/rejected", b"{}")          # no shadow yet: no rejection of an update
+    for i in range(5):
+        assert _why(limited, VSS_UPDATE) == (None, None), i
+        fake.deliver((VSS_UPDATE if i % 2 else CONFIG_UPDATE) + "/rejected", b"{}")
+    limited.keep()                                            # before anything else is sent
+    assert json.loads((tmp_path / WINDOW).read_bytes())["rejected"] == [T0_MS] * 5
+    assert _why(limited, VSS_UPDATE) == _why(limited, CONFIG_UPDATE) == ("rejected", pytest.approx(3600.001))
+    assert _why(limited, CONFIG_GET) == _why(limited, TELEMETRY_TOPIC) == (None, None) and len(heard) == 14
+    clock.advance(3000.0)
+    after, _fake = _limited(twin, clock, tmp_path)          # the next process
+    assert _why(after, VSS_UPDATE) == ("rejected", pytest.approx(600.001))
+    clock.advance(600.001)
+    assert _why(after, VSS_UPDATE) == (None, None)
+
+
+def test_the_shadow_windows_go_on_in_the_next_process_and_the_telemetry_window_is_new(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    first, _fake = _limited(twin, clock, tmp_path)
+    assert not (tmp_path / WINDOW).exists()          # nothing sent: nothing to keep
+    for topic in [CONFIG_GET] * 4 + [CONFIG_UPDATE] * 6:
+        assert _why(first, topic) == (None, None)
+    assert _why(first, TELEMETRY_TOPIC) == (None, None)
+    assert json.loads((tmp_path / WINDOW).read_bytes()) == {"shadow": [T0_MS] * 10, "get": [T0_MS] * 4, "rejected": [],
+                                                            "get_full": [T0_MS + 1_200_000]}
+    clock.advance(200.0)
+    clock = twin.connector.ManualClock(t=5.0, wall_ms=clock.wall_ms())          # another monotonic clock: a boot between them
+    second, _fake = _limited(twin, clock, tmp_path)
+    assert second.get_room() == 4 and second.shadow_room() == 0
+    assert _why(second, VSS_UPDATE) == ("window", pytest.approx(100.001)) and _why(second, TELEMETRY_TOPIC) == (None, None)
+    clock.advance(100.001)
+    assert second.shadow_room() == 10 and second.get_room() == 5
+    assert (tmp_path / WINDOW).stat().st_size <= twin.limits.WINDOW_RECORD_MAX_BYTES
+
+
+def test_a_clock_set_back_or_forward_between_two_processes_never_empties_a_window_early_by_more_than_the_step(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    limited, _fake = _limited(twin, clock, tmp_path)
+    for _ in range(10):
+        limited.publish(CONFIG_UPDATE, b"")
+    clock._wall0 -= 10 ** 9          # set back: the times stand ahead of it and count as this moment, not as days to come
+    back, _fake = _limited(twin, clock, tmp_path)
+    assert back.shadow_room() == 0 and _why(back, VSS_UPDATE) == ("window", pytest.approx(300.001))
+    clock._wall0 += 100_000          # set forward by 100 s
+    on, _fake = _limited(twin, clock, tmp_path)
+    assert _why(on, VSS_UPDATE) == ("window", pytest.approx(200.001))
+
+
+def test_the_later_of_the_hour_and_the_next_place_is_the_wait(twin, tmp_path):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    ago = [T0_MS - 1000 * s for s in range(1000, 3000, 100)]
+    (tmp_path / WINDOW).write_text(json.dumps({"shadow": [], "get": ago, "rejected": [], "get_full": [T0_MS + 2_400_000]}))
+    limited, _fake = _limited(twin, clock, tmp_path)
+    assert _why(limited, CONFIG_GET) == ("gets", pytest.approx(700.001))          # the hour's oldest leaves after the next place is back
+    clock.advance(400.0)
+    assert limited.get_room() == 0 and _why(limited, CONFIG_GET) == ("gets", pytest.approx(300.001))
+    clock.advance(300.001)
+    assert limited.get_room() == 1 and _why(limited, CONFIG_GET) == (None, None)
+
+
+@pytest.mark.parametrize("data", [
+    b"", b"{", b"[]", b"null", b'{"shadow":[],"get":[],"rejected":[]}', b'{"get_full":[],"shadow":[],"get":[],"rejected":[]}',
+    b'{"get_full":[1,2],"shadow":[],"get":[],"rejected":[]}', b'{"get_full":[1],"shadow":[],"get":[],"rejected":[],"more":[]}',
+    b'{"get_full":[1],"shadow":[],"get":{},"rejected":[]}', b'{"get_full":[1],"shadow":[1.5],"get":[],"rejected":[]}',
+    b'{"get_full":[1],"shadow":[true],"get":[],"rejected":[]}', b'{"get_full":[1],"shadow":[-1],"get":[],"rejected":[]}',
+    b'{"get_full":[1],"shadow":[],"get":[],"rejected":[]}' + b" " * 2048, b"[" * 2000, b"\xff", None],
+    ids=lambda d: "a directory" if d is None else repr(d[:52]))
+def test_a_record_that_is_none_counts_as_full_windows(twin, tmp_path, data):
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    if data is None:
+        (tmp_path / WINDOW).mkdir()
+    else:
+        (tmp_path / WINDOW).write_bytes(data)
+    limited, _fake = _limited(twin, clock, tmp_path)
+    assert limited.counters["window_refused"] == 1 and limited.shadow_room() == limited.get_room() == 0
+    assert _why(limited, TELEMETRY_TOPIC) == (None, None)
+    clock.advance(300.001)
+    assert limited.get_room() == 0 and _why(limited, CONFIG_GET) == ("gets", pytest.approx(3300.0))
+    assert limited.shadow_room() == 10 and _why(limited, VSS_UPDATE)[0] == "rejected"
+    clock.advance(3300.0)
+    assert _why(limited, CONFIG_GET) == _why(limited, VSS_UPDATE) == (None, None)
+    if data is not None:          # and the next process reads a record again
+        assert twin.limiter.parse((tmp_path / WINDOW).read_bytes()) is not None
+
+
+def test_a_crash_loop_on_a_link_that_answers_no_get_sends_no_more_gets_than_the_hour_takes(twin, frozen, tmp_path):
+    """The case the cost alarm's threshold rests on, with whole connectors: begun again as often as the start spacing lets it."""
+    clock = twin.connector.ManualClock(t=1000.0, wall_ms=T0_MS)
+    shadow = FakeShadow(twin.uplink.FakeUplink(clock=clock))
+    shadow.on_publish = lambda topic, payload: None
+    runs = []
+    for k in range(60):
+        clock.advance(max(round(1000.0 + 120 * k - clock.monotonic(), 3), 0.0))
+        runs.append(one_process(twin, frozen, tmp_path, clock, shadow, 100.0))
+    assert {status for status, _f, _s, _l in runs} == {0}
+    gets = [p.t for _s, fake, _src, _log in runs for p in fake.published if p.topic == CONFIG_GET]
+    assert 14 <= max(sum(1 for t in gets if a <= t <= a + 3600) for a in gets) <= twin.limits.GET_MAX_PER_WINDOW == 20
+    assert max(b - a for a, b in zip(gets, gets[1:])) <= twin.limits.GET_PLACE_S + 120          # never deaf for the rest of an hour
+    assert gets[-1] > 1000.0 + 5400 and most_in_a_closed_window(shadow_times(runs)) <= 10
+
+
+def test_a_car_that_connects_anew_every_minute_is_never_long_without_an_answer_and_the_log_says_when_a_cap_holds(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    for _ in range(120):
+        rig.conn._on_resumed()
+        rig.run(60)
+    gets = rig.times(CONFIG_GET)
+    assert max(sum(1 for t in gets if a <= t <= a + 3600) for a in gets) <= 20
+    assert max(b - a for a, b in zip(gets, gets[1:])) <= twin.limits.GET_PLACE_S + 60
+    said = [(rec["what"], rec["held"]) for rec in rig.log("cap")]
+    assert len(said) > 4 and said[:2] == [("gets", True), ("gets", False)] and all(a != b for a, b in zip(said, said[1:]))
+    rig.run(1200)
+    assert rig.log("cap")[-1]["held"] is False
+
+
+def test_the_log_says_when_rejections_hold_the_updates_back_and_when_that_ends(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(5)
+    for _ in range(5):
+        rig.fake.deliver(VSS_UPDATE + "/rejected", b"{}")
+    rig.run(130, _moving)
+    assert [(rec["what"], rec["held"]) for rec in rig.log("cap")] == [("rejected", True)]
+    rig.run(3600, _moving)
+    assert [(rec["what"], rec["held"]) for rec in rig.log("cap")] == [("rejected", True), ("rejected", False)]
+
+
+# ============================================================ the age of a value
+
+VIEW = _load("sdv_cloud_twin_view_beside_the_connector", REPO / "sdv" / "cloud" / "twin_view.py")
+SPEED, HAZARD, WHEELBASE = "Vehicle.Speed", "Vehicle.Body.Lights.Hazard.IsSignaling", "Vehicle.Chassis.Wheelbase"
+
+
+def test_a_value_of_the_vehicles_motion_is_one_while_its_stamp_is_young_and_the_others_stay(twin, frozen):
+    aged = sorted(twin.limits.VALUE_MAX_AGE_PATHS)
+    assert set(aged) < set(frozen.PATHS) and HAZARD not in aged and WHEELBASE not in aged
+    assert not set(aged) & set(frozen.APPSTATE_FIELDS)
+    for stamp, there in ((T0_MS, True), (T0_MS - 1500, True), (T0_MS - 1501, False), (T0_MS + 1, False), (None, False)):
+        call = _Call([{SPEED: _dp("float", 50.0, stamp), HAZARD: _dp("bool", True, T0_MS)}], "block")
+        rpc = _Grpc([call])
+        src = twin.source.KuksaSource(twin.source.GrpcStream("127.0.0.1:55555", modules=rpc.modules()), sleep=lambda s: None)
+        src.subscribe((SPEED, HAZARD))
+        assert _wait(lambda src=src: HAZARD in src.latest(lambda: T0_MS))
+        assert src.latest(lambda: T0_MS) == dict({HAZARD: True}, **({SPEED: 50.0} if there else {})), stamp
+        assert src.old == (frozenset() if there else {SPEED})
+        src.close()
+        fake = twin.source.FakeSource({SPEED: 50.0, HAZARD: True})
+        fake.stamps = {SPEED: stamp, HAZARD: T0_MS}
+        fake.subscribe((SPEED, HAZARD))
+        assert fake.latest(lambda: T0_MS) == dict({HAZARD: True}, **({SPEED: 50.0} if there else {})), stamp
+
+
+def test_the_light_and_an_apps_leaf_have_the_slow_limit_and_the_wheelbase_stands_while_the_car_speaks(twin, frozen):
+    leaf = frozen.APPSTATE_BRANCHES[0] + ".Seq"
+    known = twin.limits.VALUE_MAX_AGE_PATHS | twin.limits.SLOW_MAX_AGE_PATHS | twin.limits.CATALOGUE_PATHS | set(frozen.APPSTATE_FIELDS)
+    assert set(frozen.PATHS) == known, "a path that goes up has no age"
+    for path in (HAZARD, leaf):
+        for stamp, old in ((T0_MS, False), (T0_MS - 5000, False), (T0_MS - 5001, True), (T0_MS + 1, True), (None, True)):
+            assert twin.source.too_old(path, stamp, T0_MS) is old, (path, stamp)
+    long_ago = T0_MS - 10 ** 9          # the wheelbase: the start of the databroker
+    for held, there in (({SPEED: (0.0, T0_MS)}, True), ({SPEED: (0.0, T0_MS - 1501)}, False), ({HAZARD: (True, T0_MS)}, False), ({}, False)):
+        values, old = twin.source.without_old(dict(held, **{WHEELBASE: (2850, long_ago)}), T0_MS)
+        assert (WHEELBASE in values, WHEELBASE in old) == (there, not there), held
+
+
+def test_every_value_whose_source_has_ended_is_gone_from_the_twin_and_from_its_page(twin, frozen, tmp_path):
+    """The feed, the light's provider and the app end, and the connector runs on: no value stands in the shadow, none on the page."""
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(30)
+    assert all(value is not None for value in rig.vss()[-1].values()) and len(rig.vss()[-1]) == len(frozen.PATHS)
+    dropped = rig.conn.counters["appstate_dropped"]
+    rig.src.stamps = {path: rig.clock.wall_ms() for path in frozen.PATHS}
+    rig.run(100)
+    batches = len(rig.telemetry())
+    rig.run(200)
+    assert set(rig.vss()[-1]) == set(frozen.PATHS) and set(rig.vss()[-1].values()) == {None}
+    assert "state" not in rig.shadow.docs["vss"] and not set(rig.shadow.docs["vss"]["reported"]) & set(frozen.PATHS)
+    assert rig.conn.counters["appstate_dropped"] == dropped, "an app that has ended is no app that writes a bad record"
+    doc = json.dumps({"state": {"reported": rig.shadow.docs["vss"]["reported"]}})
+    page = [(rows(json.loads(doc)), rows({"state": {"reported": normal_values(frozen)}})) for rows in (VIEW.vss_rows, VIEW.app_rows)]
+    assert [(now, bool(before)) for now, before in page] == [([], True), ([], True)]
+    assert len(rig.telemetry()) == batches, "nothing left to sample, no batch"
+    rig.src.stamps = {}
+    rig.run(120).stop()
+    assert all(value is not None for value in rig.vss()[-1].values())
+
+
+@pytest.mark.parametrize("ended", ["light", "app", "one leaf of the app"])
+def test_the_light_and_the_app_go_when_their_own_writer_ends_and_the_car_stays(twin, frozen, tmp_path, ended):
+    leaves = set(frozen.APPSTATE_FIELDS)
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start().run(30)
+    rig.src.stamps = {path: rig.clock.wall_ms() for path in {"light": {HAZARD}, "app": leaves}.get(ended, {min(leaves)})}
+    rig.run(200)
+    assert {path for path, value in rig.vss()[-1].items() if value is None} == ({HAZARD} if ended == "light" else leaves)
+
+
+def test_the_clock_is_read_after_the_values_so_none_that_came_meanwhile_stands_ahead_of_it(twin):
+    src = twin.source.KuksaSource(None)
+    src._values = {SPEED: (50.0, T0_MS)}
+
+    def clock() -> int:
+        src._values[SPEED] = (51.0, T0_MS + 5)          # a write between the copy and the clock's reading
+        return T0_MS + 5
+
+    assert src.latest(clock) == {SPEED: 50.0} and src.latest(lambda: T0_MS + 5) == {SPEED: 51.0}
+
+
+def test_a_speed_whose_writer_is_gone_goes_up_once_as_null_and_never_as_a_new_one(twin, frozen, tmp_path):
+    """The finding's own example: 50 km/h, then the writer dies, 1200 ticks; the hazard light, whose provider goes on, stays."""
+    rig = Rig(twin, frozen, tmp_path, dict(normal_values(frozen), **{SPEED: 50.0, HAZARD: True})).start().run(30)
+    assert rig.vss()[-1][SPEED] == 50.0 and rig.log("age") == []
+    died = rig.clock.wall_ms()
+    rig.src.stamps = {SPEED: died}
+    rig.run(1200)
+    rows = [dict(zip([None] + batch["paths"], row)) for batch in rig.telemetry() for row in batch["rows"]]
+    late = [row for row in rows if row[None] > died + twin.limits.VALUE_MAX_AGE_S * 1000]
+    assert len(late) > 1100 and {row[SPEED] for row in late} == {None} and {row[HAZARD] for row in late} == {True}
+    assert {row[SPEED] for row in rows if row[None] <= died} == {50.0}
+    assert rig.vss()[-1][SPEED] is None and rig.vss()[-1][HAZARD] is True and SPEED not in rig.shadow.docs["vss"]["reported"]
+    assert [rec["old"] for rec in rig.log("age")] == [[SPEED]] and rig.conn.counters["values_old"] > 1100          # one line, not one a tick
+    rig.src.stamps = {}                                       # the writer is back
+    rig.run(2)
+    assert [rec["old"] for rec in rig.log("age")] == [[SPEED], []]
+    rig.run(120).stop()
+    assert rig.vss()[-1][SPEED] == 50.0 and rig.telemetry()[-1]["rows"][-1][1 + rig.telemetry()[-1]["paths"].index(SPEED)] == 50.0
+
+
+def test_the_seam_says_whether_a_publish_would_go_on_the_connection_there_is(twin, frozen, tmp_path):
+    fake = twin.uplink.FakeUplink()
+    limited = twin.limiter.Limiter(fake, twin.topics.Topics(THING, RULE), twin.connector.ManualClock())
+    assert limited.linked() is False
+    limited.connect(None)
+    assert limited.linked() is True
+    limited.close()
+    assert limited.linked() is False
+
+
+# --- the connector's word on its link --------------------------------------------------------------------------------------
+
+def _link(rig: Rig) -> Any:
+    p = rig.spool / "cloud-link.json"
+    return json.loads(p.read_text(encoding="ascii")) if p.exists() else None
+
+
+def test_the_link_file_follows_the_uplink_and_is_written_again_while_the_loop_turns(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen)).start()
+    up, down = {"version": 1, "up": True}, {"version": 1, "up": False}
+    assert _link(rig) == up
+    rig.fake.connected = False
+    rig.run(0.1)
+    assert _link(rig) == down                                           # at the next turn, not at the next write
+    rig.fake.connected = True
+    rig.run(0.1)
+    assert _link(rig) == up
+    (rig.spool / "cloud-link.json").write_text("old", encoding="ascii")
+    rig.run(4.8)
+    assert (rig.spool / "cloud-link.json").read_text(encoding="ascii") == "old"
+    rig.run(0.3)
+    assert _link(rig) == up                                             # every 5 s
+    rig.stop()
+    assert _link(rig) is None and not list(rig.spool.glob("*cloud-link*"))
+
+
+def test_a_connector_that_never_connected_says_that_there_is_no_link(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen))
+    seen: List[Any] = []
+
+    def refused(on_resumed: Any = None) -> None:
+        seen.append(_link(rig))
+        if len(seen) == 3:
+            rig.conn.request_stop()
+        raise twin.uplink.UplinkError("no")
+
+    rig.fake.connect = refused
+    assert rig.conn.run() == 1
+    assert seen == [{"version": 1, "up": False}] * 3 and _link(rig) is None
+
+
+def test_a_link_file_that_cannot_be_written_stops_nothing_and_is_said_once(twin, frozen, tmp_path):
+    rig = Rig(twin, frozen, tmp_path, normal_values(frozen))
+    (rig.spool / ".cloud-link.json.tmp").mkdir()
+    rig.start().run(3)
+    assert _link(rig) is None and len(rig.log("link-file")) == 1 and rig.reports()
+    (rig.spool / ".cloud-link.json.tmp").rmdir()
+    rig.run(0.1)
+    assert _link(rig) == {"version": 1, "up": True}

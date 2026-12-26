@@ -1,10 +1,10 @@
 {
-  "NoResourceType": [
+  "Any": [
     "iot:ListRoleAliases"
   ],
   "Statement": [
     {
-      "Sid": "PullRoleAlias",
+      "Sid": "Alias",
       "Effect": "Allow",
       "Resource": "@@ROLE_ALIAS_ARN@@",
       "Action": [
@@ -14,14 +14,22 @@
       ]
     },
     {
-      "Sid": "ReadAndPassThePullRole",
+      "Sid": "PullRole",
       "Effect": "Allow",
       "Resource": "@@PULL_ROLE_ARN@@",
       "Action": [
         "iam:GetRole",
         "iam:GetRolePolicy",
         "iam:PassRole"
-      ]
+      ],
+      "Condition": {
+        "StringEqualsIfExists": {
+          "iam:PassedToService": [
+            "credentials.iot.amazonaws.com",
+            "iot.amazonaws.com"
+          ]
+        }
+      }
     }
   ]
 }

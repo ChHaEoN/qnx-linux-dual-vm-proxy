@@ -15,12 +15,14 @@ THE UPDATE (Phase 8 spec 2.8; the topics and fields of the export, spec 2.7, for
   /localization/acceleration       ax [m/s^2] (accel.accel.linear.x)                       (header.stamp)
   /qnx_monitor/verdict             the parsed spec 2.6 object, its keys in 2.6's order     (std_msgs/String: no stamp,
                                                                                             stamp_ns null)
+  verdict-publisher-gone           no fields: no message but the feeder's own update when the verdict topic has lost its
+                                   last publisher (feeder_node.PublisherWatch; stamp_ns null)
   recv_ns is the feeder's receive time (CLOCK_REALTIME ns, as a bag's receive time), stamp_ns the message's own
   stamp in ns. A float field is a finite int or float (never a bool), as the export's JSON can carry it.
 
 REFUSALS (Refused, with a code; the writer counts them by code and never writes the update)
   record      not a dict, or its keys are not exactly topic, recv_ns, stamp_ns, fields
-  topic       any topic but the five above (the claim topic /control/command/control_cmd above all)
+  topic       any topic but the six above (the claim topic /control/command/control_cmd above all)
   recv_ns, stamp_ns  not a non-negative int (stamp_ns may be null)
   fields      not a dict, or its keys are not exactly the topic's
   type        a field of another type
@@ -57,6 +59,7 @@ STEERING = "/vehicle/status/steering_status"
 GEAR = "/vehicle/status/gear_status"
 ACCEL = "/localization/acceleration"
 VERDICT = "/qnx_monitor/verdict"
+VERDICT_GONE = "verdict-publisher-gone"        # not a ROS topic, and no subscription
 VEHICLE_TOPICS = (VELOCITY, STEERING, GEAR, ACCEL)
 TOPICS = VEHICLE_TOPICS + (VERDICT,)
 
@@ -66,6 +69,7 @@ FIELDS: Dict[str, Tuple[Tuple[str, str], ...]] = {
     STEERING: (("steering_tire_angle", "float"),),
     GEAR: (("report", "u8"), ("report_name", "str")),
     ACCEL: (("ax", "float"),),
+    VERDICT_GONE: (),
 }
 
 VERDICT_FORMAT = 1
@@ -118,7 +122,7 @@ def check(update: Any) -> Dict[str, Any]:
     if not isinstance(update, dict) or set(update) != set(RECORD_KEYS):
         raise Refused("record", "an update is a dict with exactly the keys %s" % ", ".join(RECORD_KEYS))
     topic = update["topic"]
-    if not isinstance(topic, str) or topic not in TOPICS:
+    if not isinstance(topic, str) or topic not in TOPICS + (VERDICT_GONE,):
         raise Refused("topic", "not a topic the feeder takes")
     if not _is_int(update["recv_ns"]) or update["recv_ns"] < 0:
         raise Refused("recv_ns", "recv_ns is not a non-negative int")
@@ -289,3 +293,8 @@ def from_accel(msg: Any, recv_ns: int) -> Dict[str, Any]:
 def from_verdict(msg: Any, recv_ns: int) -> Dict[str, Any]:
     """std_msgs/msg/String on /qnx_monitor/verdict (no stamp)."""
     return build(VERDICT, recv_ns, None, parse_verdict(msg.data))
+
+
+def verdict_gone(recv_ns: int) -> Dict[str, Any]:
+    """The verdict topic has lost its last publisher."""
+    return build(VERDICT_GONE, recv_ns, None, {})

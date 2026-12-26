@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<!-- sdv_scenenode: the colcon package of the QM feed's live sender and of the drive state's node (sdv/scenenode). -->
+<package format="3">
+  <name>sdv_scenenode</name>
+  <version>0.1.0</version>
+  <description>The cluster's QM scene and navigation feed from live Autoware topics: an rclcpp node over sdv/cpp/scene's scene_core; and Autoware's drive state as lines for sdv/cpp/drivestate.</description>
+  <maintainer email="maintainer@example.com">sdv study</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>nav_msgs</depend>
+  <depend>autoware_adapi_v1_msgs</depend>
+  <depend>autoware_internal_msgs</depend>
+  <depend>autoware_perception_msgs</depend>
+  <depend>autoware_planning_msgs</depend>
+  <depend>autoware_vehicle_msgs</depend>
+  <depend>rosgraph_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

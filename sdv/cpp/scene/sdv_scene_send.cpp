@@ -53,11 +53,12 @@ using sdv::json::Value;
 
 constexpr std::int64_t NS_PER_MS = 1000000, TICK_NS = 50 * NS_PER_MS;
 constexpr std::int64_t RECORDING_MAX_MS = 86400000;                  // design: a day
+constexpr std::int64_t SIM_MAX_MS = std::int64_t{1} << 42;            // design: safe in ns; a simulator's clock may be a date
 constexpr std::size_t FILE_MAX_BYTES = std::size_t{256} << 20;       // design: the map file and the recording
 constexpr std::size_t LINE_MAX_BYTES = std::size_t{4} << 20;         // design: one message
 constexpr std::uint16_t PORT = 7194;
 const char* const USAGE =
-    "usage: sdv-scene-send --map-file F --pack P --recording R --bind A --to A [--to2 A] --utc-offset-min N\n";
+    "usage: sdv-scene-send --map-file F --pack P --recording R --bind A --to A [--to2 A] --utc-offset-min N [--began-ns T]\n";
 
 volatile std::sig_atomic_t stop = 0;
 void on_signal(int) { stop = 1; }
@@ -165,6 +166,15 @@ Event event_of(const Value& v) {
         const scene::RemainingMsg m{num(member(v, "distance")), num(member(v, "time"))};
         keys += 2;
         e.deliver = [m](scene::Scene& s, std::int64_t at) { s.on_remaining(at, m); };
+    } else if (type == "clock") {
+        const std::int64_t sim = integer(member(v, "sim"));
+        if (sim < 0 || sim > SIM_MAX_MS) throw Malformed{};
+        keys += 1;
+        e.deliver = [sim](scene::Scene& s, std::int64_t at) { s.on_clock(at, sim * NS_PER_MS); };
+    } else if (type == "drive") {                        // whose recording it is: sdv/vehicle compares it, nobody here
+        if (unhex(str(member(v, "id"))).size() != 32) throw Malformed{};
+        keys += 1;
+        e.deliver = [](scene::Scene&, std::int64_t) {};
     } else if (type == "end") {
         e.deliver = [](scene::Scene&, std::int64_t) {};
     } else {
@@ -233,13 +243,14 @@ std::uint32_t address_of(const std::string& option, const std::string& s) {
 
 std::map<std::string, std::string> options_of(int argc, char** argv) {
     std::map<std::string, std::string> out;
-    const std::vector<std::string> known = {"--map-file", "--pack", "--recording", "--bind", "--to", "--utc-offset-min", "--to2"};
+    const std::vector<std::string> known = {"--map-file", "--pack", "--recording", "--bind", "--to", "--utc-offset-min",
+                                            "--to2",      "--began-ns"};
     for (int i = 1; i < argc; i += 2) {
         bool taken = false;
         for (const std::string& k : known) taken = taken || k == argv[i];
         if (!taken || i + 1 >= argc || !out.emplace(argv[i], argv[i + 1]).second) throw Refused{2, "an unknown, repeated or unfinished option"};
     }
-    for (std::size_t i = 0; i + 1 < known.size(); ++i)
+    for (std::size_t i = 0; i + 2 < known.size(); ++i)
         if (out.count(known[i]) == 0) throw Refused{2, known[i] + " is required"};
     return out;
 }
@@ -311,6 +322,14 @@ int run(int argc, char** argv) {
     const auto minutes = small_decimal(offset.substr(west ? 1 : 0));
     if (!minutes || *minutes > (west ? 720 : 840)) throw Refused{2, "--utc-offset-min: not whole minutes in -720..840"};
 
+    std::int64_t began = 0;
+    if (opt.count("--began-ns") != 0) {
+        const std::string& b = opt.at("--began-ns");
+        if (b.empty() || b.size() > 18 || b.find_first_not_of("0123456789") != std::string::npos)
+            throw Refused{2, "--began-ns: not a time in ns"};
+        began = std::stoll(b);
+    }
+
     scene::Pack pack;
     const int refusal = scene::open_pack(read_file(opt.at("--pack"), "the pack", scene::PACK_MAX_BYTES), pack);
     if (refusal != 0) throw Refused{1, "the pack: refused by rule " + std::to_string(refusal)};
@@ -328,10 +347,12 @@ int run(int argc, char** argv) {
     ::sigaction(SIGTERM, &sa, nullptr);
 
     scene::Scene s(std::move(pack), west ? -*minutes : *minutes);
-    const std::int64_t start = sdv::clock::mono_ns();
+    const std::int64_t opened = sdv::clock::mono_ns();
+    if (began > opened) throw Refused{1, "--began-ns is later than now"};
+    const std::int64_t start = opt.count("--began-ns") != 0 ? began : opened;
     std::size_t next = 0;
     std::uint64_t missed = 0;
-    for (std::int64_t tick = 0; stop == 0;) {
+    for (std::int64_t tick = (opened - start) / TICK_NS; stop == 0;) {
         const std::int64_t due = start + tick * TICK_NS;
         const std::int64_t now = sdv::clock::mono_ns();
         if (now < due) {

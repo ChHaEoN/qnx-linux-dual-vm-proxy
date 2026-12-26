@@ -18,7 +18,8 @@ WHAT IT DOES (the image-transport contract)
        directory must exist and be mode 0700 (the updater's launcher makes /run/sdv-local/ota/docker so, spec 2.2); docker's own
        file in it is the one place the token is written.
     It prints ONE line, the token's expiry, and nothing else: no host, key id, token or path. A refusal names a key, a file of
-    the device directory or an exit code, never a value.
+    the device directory or an exit code, never a value; the one for a device directory others can write gives the `chmod` line
+    with --device's own path in it.
   logout [--docker-config DIR] [--docker PREFIX]
     `docker --config DIR logout <registry>` for each registry docker's file in DIR names, and the file is removed whatever docker
     answered: a logout that docker refused is exit 1, and the token is gone from the directory all the same.
@@ -51,6 +52,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 ROLE_ALIAS = "sdv-twin-ecr-pull"
 DOCKER_CONFIG_DIR = "/run/sdv-local/ota/docker"
+CA_PIN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "connector", "ca.json")          # the connector's pin
 DEVICE_FILES = ("device.crt", "device.key", "ca.pem")
 CONFIG_KEYS = ("credential_endpoint", "role_alias", "region", "registry")
 ECR_TARGET = "AmazonEC2ContainerRegistry_V20150921.GetAuthorizationToken"
@@ -91,6 +93,18 @@ def read_config(path: str) -> Dict[str, str]:
     return {k: str(doc[k]) for k in CONFIG_KEYS}
 
 
+def check_device_modes(device_dir: str) -> None:
+    """The key is a plain file of this user's (or any user's, for root) that nobody else can reach, in a directory nobody else
+    can write. The key is not opened. Without POSIX owners and modes nothing is said."""
+    if not hasattr(os, "getuid"):
+        return
+    if os.stat(device_dir).st_mode & 0o022:
+        raise LoginError("device-directory-open", "group or others can write the device directory: chmod go-w %s" % shlex.quote(device_dir))
+    key = os.lstat(os.path.join(device_dir, "device.key"))
+    if not stat.S_ISREG(key.st_mode) or key.st_mode & 0o077 or os.getuid() not in (0, key.st_uid):
+        raise LoginError("device-key-open", "device.key is not a plain file of this user's alone: chmod 600 it")
+
+
 def device_files(device_dir: str) -> Dict[str, str]:
     out = {}
     for name in DEVICE_FILES:
@@ -98,6 +112,7 @@ def device_files(device_dir: str) -> Dict[str, str]:
         if not os.path.isfile(path):
             raise LoginError("device-file-missing", "%s is not in the device directory" % name)
         out[name] = path
+    check_device_modes(device_dir)
     return out
 
 
@@ -116,9 +131,25 @@ def https(host: str, method: str, path: str, headers: Dict[str, str], body: byte
         return resp.status, resp.read(BODY_MAX)
 
 
+def root_ca(path: str) -> str:
+    """The device directory's root certificate, held to the sha256 the connector's is held to (sdv/connector/uplink_aws.py's check_ca).
+    What is returned is what was compared."""
+    try:
+        with open(CA_PIN_FILE, "rb") as f:
+            pin = json.loads(f.read(BODY_MAX).decode("ascii"))["sha256"]
+        with open(path, "rb") as f:
+            root = f.read(BODY_MAX)
+        text = root.decode("ascii")
+    except (OSError, ValueError, KeyError, TypeError):
+        raise LoginError("ca-refused", "ca.pem or its pin, sdv/connector/ca.json, cannot be read") from None
+    if hashlib.sha256(root).hexdigest() != pin:
+        raise LoginError("ca-refused", "ca.pem of the device directory is not the root certificate pinned in sdv/connector/ca.json")
+    return text
+
+
 def credentials(endpoint: str, files: Dict[str, str], address: Optional[Tuple[str, int]] = None) -> Dict[str, str]:
     """The role alias's temporary credentials from the credential provider, over mutual TLS (wp0-facts C1, C7)."""
-    context = ssl.create_default_context(cafile=files["ca.pem"])     # this CA alone: no system store
+    context = ssl.create_default_context(cadata=root_ca(files["ca.pem"]))     # this CA alone: no system store
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         context.load_cert_chain(files["device.crt"], files["device.key"])

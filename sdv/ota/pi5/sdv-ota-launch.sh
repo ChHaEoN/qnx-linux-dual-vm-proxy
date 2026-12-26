@@ -7,7 +7,9 @@
 #      this start exec'd (car_units_persist.sh sets the marker to 1 after its restore);
 #   1. with `pending` and `trial` both in /data/vendor/sdv-ota, the last trial was never confirmed: `sdv-ota-verify
 #      rollback` first (it moves `current` only when `current` names the pending slot); with `pending` alone, it
-#      writes `trial` (this start is the pending slot's one trial);
+#      writes `trial` (this start is the pending slot's one trial). When the rollback fails, or `trial` cannot be written,
+#      the slot `pending` names is not run at this start; with a `pending` that names no slot, the slot `current` names is
+#      not. Without its mark a trial would be the first one again at every start, and never rolled back;
 #   2. it runs the first of `current`, `previous` whose slot `sdv-ota-verify verify SLOT FINGERPRINT` passes (the
 #      fingerprint read here with getprop), else the vendor copy /vendor/bin/car_units_persist.sh, and logs which one
 #      under the tag sdv_ota_launch;
@@ -35,14 +37,29 @@ FP=$(getprop ro.build.fingerprint)
 setprop "$MARKER" 0
 setprop "$SLOTPROP" none
 
+# The unconfirmed slot, in SKIP: it is not run at this start.
+skip_unconfirmed() {
+    SKIP=$(cat "$ROOT/pending" 2> /dev/null)
+    case $SKIP in
+    a|b) ;;
+    *) SKIP=$(readlink "$ROOT/current" 2> /dev/null) ;;
+    esac
+}
+
+SKIP=
 if [ -e "$ROOT/pending" ] && [ -e "$ROOT/trial" ]; then
     say "the last trial was never confirmed: rolling back"
-    "$VERIFY" rollback > /dev/null 2>&1 || say "the rollback failed"
+    if ! "$VERIFY" rollback > /dev/null 2>&1; then
+        skip_unconfirmed
+        say "the rollback failed: slot $SKIP is not run"
+    fi
 elif [ -e "$ROOT/pending" ]; then
-    if : > "$ROOT/trial"; then
+    # in a subshell: a redirection that fails on `:` ends mksh and dash, and this launcher with them
+    if ( : > "$ROOT/trial" ) 2> /dev/null; then
         say "a pending slot: its one trial start"
     else
-        say "trial could not be written"
+        skip_unconfirmed
+        say "trial could not be written: slot $SKIP is not run"
     fi
 fi
 
@@ -52,6 +69,7 @@ for LINK in current previous; do
     a|b) ;;
     *) continue ;;
     esac
+    [ "$SLOT" = "$SKIP" ] && continue
     if "$VERIFY" verify "$SLOT" "$FP" > /dev/null 2>&1; then
         RUN=
         while read -r KEY VALUE; do

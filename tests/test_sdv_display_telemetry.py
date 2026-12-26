@@ -374,6 +374,64 @@ def test_snapshot_keys_and_newest_timestamp():
                          "origin", "heartbeat", "heartbeat_age_ms", "stale", "invalid"}
 
 
+# --- the driving mode -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("engagement,level,want", [
+    # README.md's rules; a value is (value, age in seconds) or None, the stamp is given as an age too
+    ((2, 0.1), (2, 0.0), ("takeover", 0.0)), ((2, 0.1), (0, 0.0), ("takeover", 0.0)), ((2, 0.1), None, ("takeover", 0.1)),      # M1
+    ((1, 0.1), (2, 0.0), ("takeover", 0.0)), ((0, 0.1), (2, 0.0), ("takeover", 0.0)), (None, (2, 0.0), ("takeover", 0.0)),
+    ((2, 900.0), (2, 901.0), ("takeover", 900.0)), ((2, 900.0), None, ("takeover", 900.0)), (None, (2, 900.0), ("takeover", 900.0)),
+    ((2, None), None, ("takeover", 0.0)), ((2, -5.0), (2, -5.0), ("takeover", 0.0)), ((0, 0.1), (2, 0.1), ("takeover", 0.1)),
+    ((0, 0.0), (2, 0.1), ("manual", 0.0)), ((0, 2.0), (2, 2.1), None),                                                         # a request that ended
+    ((1, 0.1), (0, 0.0), ("autonomous", 0.0)), ((1, 0.1), (0, 1.49), ("autonomous", 0.1)),                                     # M2
+    ((1, 0.1), (0, 1.5), ("takeover", 0.1)), ((1, 0.1), None, ("takeover", 0.1)), ((1, 0.1), (0, None), ("takeover", 0.0)),
+    ((1, 0.1), (0, -0.5), ("takeover", 0.0)), ((1, 0.1), (1, 0.0), ("takeover", 0.0)), ((1, 0.1), (3, 0.0), ("takeover", 0.0)),
+    ((0, 0.1), (0, 0.0), ("manual", 0.0)), ((0, 0.1), None, ("manual", 0.1)), ((0, 0.1), (0, 9.0), ("manual", 0.1)),           # M3
+    (None, None, None), (None, (0, 0.0), None), ((1, 1.5), (0, 0.0), None), ((1, 1.5), None, None), ((0, 1.5), (0, 0.0), None),    # M4
+    ((1, -0.5), (0, 0.0), None), ((0, None), (0, 0.0), None), ((3, 0.0), (0, 0.0), None)])
+def test_the_mode_of_the_two_drive_state_values(engagement, level, want):
+    def at(v):
+        return None if v is None else (v[0], None if v[1] is None else 1000 - v[1])
+    got = tm.mode_of(at(engagement), at(level), 1000)
+    assert got == (None if want is None else (want[0], pytest.approx(1000 - want[1])))
+
+
+def test_a_takeover_stands_past_its_age_and_is_named_as_old():
+    s = fresh(now=T + 0.1, mono=0.0, mode="takeover", speed_kmh=5.0)
+    assert s.snapshot(1.0)[1]["stale"] == []
+    for mono in (1.5, 60.0, 86400.0):
+        status, body = s.snapshot(mono)
+        assert status == 200 and body["mode"] == "takeover" and "speed_kmh" not in body
+        assert body["stale"] == ["speed_kmh", "mode"] and body["age_ms"] == {"mode": pytest.approx(mono * 1000 + 100, abs=1)}
+
+
+@pytest.mark.parametrize("mode", ["manual", "autonomous"])
+def test_every_other_mode_ends_at_its_age(mode):
+    s = fresh(now=T + 0.1, mono=0.0, mode=mode, speed_kmh=5.0)
+    assert s.snapshot(1.3)[1]["mode"] == mode
+    assert s.snapshot(1.5) == (503, {"schema_version": 2, "error": "no-fresh-data", "stale": ["speed_kmh", "mode"]})
+
+
+def test_only_a_newer_mode_ends_a_takeover():
+    s = fresh(now=T, mono=0.0, mode="takeover")
+
+    def then(dt, **fields):
+        assert s.ingest(rec(seq=int(dt * 100) + 2, timestamp=T + dt, **fields), T + dt, dt) == "accepted"
+        return s.snapshot(dt)[1]
+    assert then(5.0, speed_kmh=1.0)["mode"] == "takeover"                                 # a record that says nothing of it
+    assert then(5.1, mode="Manual")["mode"] == "takeover"                                 # one of no known word
+    assert then(5.2, mode="autonomous", sampled_at={"mode": T - 1})["mode"] == "takeover"    # an older one
+    assert then(5.3, mode="autonomous", sampled_at={"mode": T})["mode"] == "takeover"     # one of the same time
+    assert then(5.4, mode="manual")["mode"] == "manual"
+    assert then(5.5, mode="takeover", sampled_at={"mode": T + 5.4})["mode"] == "takeover"    # a takeover wins the same time
+
+
+def test_the_first_forms_free_text_has_no_takeover():
+    s = tm.Telemetry()
+    assert s.ingest(json.dumps({"timestamp": T, "mode": "takeover"}).encode(), T, 0.0) == "accepted"
+    assert s.snapshot(1.5)[0] == 503
+
+
 def test_counts_kept_per_outcome():
     s = tm.Telemetry()
     raw = rec(speed_kmh=1.0)

@@ -11,7 +11,8 @@
  *   6..7     u16 age [ms] of the oldest present periodic value (v, a_x, steer, gear, ctl_v), saturated at 0xFFFF;
  *            0 when none is present; the hazard never enters it
  *   8..15    u64 seq, from 1 at each feeder start
- *   16..23   u64 the feeder's CLOCK_MONOTONIC [ns], for logs; never compared with this host's clock
+ *   16..23   u64 the feeder's CLOCK_MONOTONIC [ns], by which a receiver tells one run of the feeder from another
+ *            (cl_step.h, the order rule)
  *   24..27   f32 v [m/s], signed
  *   28..31   f32 a_x [m/s^2]
  *   32..35   f32 steering angle [degrees], positive left
@@ -52,7 +53,7 @@
  * and the receiver's backstop takes them all as absent when it is above CL_FEED_AGE_MAX_MS. THE SLOW SLOTS (odometer,
  * trip, range, temperature) may be written far less often than the feed is sent: they never enter the age and the
  * backstop leaves them, so an old odometer value blanks no speed; the feeder bounds their age itself. The hazard is
- * neither, as in v1. The Python reference is clfeed.py again, held to this by tests/test_sdv_cluster_feed2.py through
+ * neither, as in v1: the feeder bounds its age as a slow slot's and leaves it out when it is too old. The Python reference is clfeed.py again, held to this by tests/test_sdv_cluster_feed2.py through
  * tests/fixtures/cluster/qcf2-vectors.txt.
  *
  * Plain C99 with libm (lrintf, fabsf); build with -ffp-contract=off. No socket, clock or Screen call here: those
@@ -163,7 +164,8 @@ int cl_feed_decode(const unsigned char *buf, size_t len, cl_feed *feed);
  * The accepted datagram in display units, as just accepted: the receiver's backstop first (an age above
  * CL_FEED_AGE_MAX_MS takes every periodic slot as absent and keeps the hazard); then each present f32 input clamped
  * to +-CL_IN_ABS_MAX, multiplied once in binary32 and rounded once by lrintf in the default rounding mode, and the
- * result clamped to its display range (cl_state.h). Each present slot is fresh, the needle settled at the speed,
+ * result clamped to its display range (cl_state.h). The speed alone is rounded up instead: the binary32 next below |v|
+ * times 36, exactly, to the next whole tenth, so the speed shown is never below the one received (UN R39, 5.4). Each present slot is fresh, the needle settled at the speed,
  * the mode CL_MODE_LIVE; an absent slot's value is 0. Writes every field of *vals. feed must be one cl_feed_decode
  * filled (its f32 fields finite); for any other the result is unspecified.
  */

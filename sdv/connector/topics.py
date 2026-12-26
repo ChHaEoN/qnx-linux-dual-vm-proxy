@@ -17,6 +17,12 @@ rendered device policy is held equal to it (WP6).
                  down is seen only through a get), its update/delta and update/rejected, and the `vss` shadow's
                  update/rejected (without the rejected topics a refused update is invisible).
 
+With `wish` (SDV_TWIN_ORDERS=wish, wish.py) the orders come from the `wish` shadow, which the device may only read:
+    publish      its get, beside the four above. No update: no topic of this list writes that shadow.
+    subscribe    its get/accepted, get/rejected and update/delta, in the place of the `config` shadow's update/delta.
+  wish_publish and wish_subscribe are what this adds to the device's grants: a policy of their own (sdv/cloud), beside the
+  first, which stays as it is for a connector without `wish`.
+
 Nothing else: no `vss` get (the device is that shadow's only writer), no update/accepted, no documents topic, no
 delete, and no wildcard anywhere.
 
@@ -32,7 +38,8 @@ from __future__ import annotations
 import re
 from typing import Any, Tuple
 
-SHADOWS = ("vss", "config")
+SHADOWS = ("vss", "config")          # the two the device writes
+WISH_SHADOW = "wish"                 # the operator's: the device reads it
 
 _THING = re.compile(r"[A-Za-z0-9:_-]{1,128}")
 _RULE = re.compile(r"[A-Za-z0-9_]{1,128}")
@@ -45,7 +52,7 @@ class TopicsError(ValueError):
 class Topics:
     """The connector's topics for one thing and one rule."""
 
-    def __init__(self, thing: Any, rule: Any) -> None:
+    def __init__(self, thing: Any, rule: Any, wish: bool = False) -> None:
         if not isinstance(thing, str) or not _THING.fullmatch(thing):
             raise TopicsError("the thing's name is not 1 to 128 of letters, digits, ':', '_' and '-'")
         if not isinstance(rule, str) or not _RULE.fullmatch(rule):
@@ -64,6 +71,17 @@ class Topics:
         self.config_get_rejected = config + "/get/rejected"
         self.config_update_delta = config + "/update/delta"
         self.config_update_rejected = config + "/update/rejected"
+        orders = "$aws/things/%s/shadow/name/%s" % (thing, WISH_SHADOW)
+        self.wish = wish
+        self.wish_get = orders + "/get"
+        self.wish_get_accepted = orders + "/get/accepted"
+        self.wish_get_rejected = orders + "/get/rejected"
+        self.wish_update_delta = orders + "/update/delta"
+        self.wish_publish: Tuple[str, ...] = (self.wish_get,)
+        self.wish_subscribe: Tuple[str, ...] = (self.wish_get_accepted, self.wish_get_rejected, self.wish_update_delta)
         self.publish: Tuple[str, ...] = (self.telemetry, self.vss_update, self.config_update, self.config_get)
         self.subscribe: Tuple[str, ...] = (self.config_get_accepted, self.config_get_rejected, self.config_update_delta,
                                            self.config_update_rejected, self.vss_update_rejected)
+        if wish:
+            self.publish += self.wish_publish
+            self.subscribe = self.wish_subscribe + tuple(t for t in self.subscribe if t != self.config_update_delta)

@@ -114,7 +114,7 @@ static const char *chip_text(const cl_view *v)
 	case CL_V_CHIP_E02:
 		return "CL-E02 REJECTED, USING BACKUP";
 	case CL_V_CHIP_E03_AUTOPILOT:
-		return "CL-E03 AUTOPILOT UNKNOWN";
+		return "CL-E03 ASSISTANCE UNKNOWN";
 	case CL_V_CHIP_E03:
 		return "CL-E03 VALUES MISSING";
 	default:
@@ -338,7 +338,7 @@ static void draw_light(const r2_dc *dc, const r2_cam *c, const cl_view *v)
 
 		if (on)
 			r2_glow(dc, hd[0] / 16, cy, 4 * r, 4 * r, lamp[i], 120);
-		r2_disc(dc, hd[0], cy * 16, (r - 1) * 16, on ? lamp[i] : C_TT_DARK, 256);
+		r2_disc(dc, hd[0], cy * 16, (r - 1) * 16, on ? lamp[i] : C_LAMP_OFF, 256);
 	}
 }
 
@@ -431,11 +431,12 @@ static void assist_chip(const r2_dc *dc, int cx, int cy)
 
 static void scene_frame(const r2_dc *dc0, const cl_view *v, int anim, int level)
 {
+	const int open = dc0->r->open && live(v);
 	r2_cam c = r2_cam_at(anim);
 	r2_dc s = *dc0;
 	const r2_dc *dc = &s;
 	cl_r2_rect qa;
-	int qm = qm_drawn(v, level);
+	int qm = !open && qm_drawn(v, level);
 
 	cl_r2_qm_area(anim, &qa);
 	if (qm) {
@@ -454,7 +455,7 @@ static void scene_frame(const r2_dc *dc0, const cl_view *v, int anim, int level)
 	r2_car_draw(dc, anim, live(v) ? 1000 : 420, has(v, CL_VF_HAZARD) && v->hazard ? 256 : 0);
 	if (qm)
 		draw_nav(dc, v, (qa.x0 + qa.x1) / 2);
-	else if (live(v))
+	else if (live(v) && !open)
 		assist_chip(dc, c.cx, anim < R2_SPEED_HANDOVER ? ASSIST_M_Y : ASSIST_A_Y);
 }
 
@@ -489,9 +490,9 @@ static void takeover_rect(int anim, cl_r2_rect *r)
 #define TAG_X1 1086
 #define CARD_RAD 26
 
-/* A steering wheel of radius rad centred at (cx, cy), with the hands in the colour hands: on it at 10 and 2, or lifted
- * off it. */
-static void draw_wheel(const r2_dc *dc, int cx, int cy, int rad, uint32_t col, uint32_t hands, int lifted)
+/* A steering wheel of radius rad centred at (cx, cy), with the hands in the colour hands on it at 10 and 2: where they
+ * belong in every drive state, since the system assists and the driver drives (UN R171, 5.5.4.1.5). */
+static void draw_wheel(const r2_dc *dc, int cx, int cy, int rad, uint32_t col, uint32_t hands)
 {
 	int s;
 
@@ -500,8 +501,8 @@ static void draw_wheel(const r2_dc *dc, int cx, int cy, int rad, uint32_t col, u
 	r2_line(dc, cx * 16 - rad * 13, cy * 16, cx * 16 + rad * 13, cy * 16, rad * 5 / 2, col, 256);
 	r2_line(dc, cx * 16, cy * 16, cx * 16, cy * 16 + rad * 13, rad * 5 / 2, col, 256);
 	for (s = -1; s <= 1; s += 2) {
-		int32_t hx = cx * 16 + s * rad * (lifted ? 20 : 13), hy = cy * 16 - rad * (lifted ? 38 : 15) / 2;
-		int32_t half = rad * (lifted ? 3 : 2), w = rad * (lifted ? 5 : 6);
+		int32_t hx = cx * 16 + s * rad * 13, hy = cy * 16 - rad * 15 / 2;
+		int32_t half = rad * 2, w = rad * 6;
 
 		r2_line(dc, hx, hy - half, hx, hy + half, w, hands, 256);
 		r2_disc(dc, hx, hy - half, w / 2, hands, 256);
@@ -589,6 +590,8 @@ static void draw_centre_card(const r2_dc *dc, const cl_view *v, uint64_t t_ms, i
 	text_draw(dc, F_T17, tx + 32, cy + 86, "Reconnecting...", C_TEXT2, 256, TX_LEFT);
 }
 
+/* What the driver is to do, in both levels. It says nothing of what the vehicle will do: the cluster does not know that it
+ * can (UN R171, 5.5.4.1.2 and 5.5.4.2.3.3.1). */
 static void draw_takeover_card(const r2_dc *dc, const cl_view *v, int anim)
 {
 	int to2 = v->drive == CL_V_DRIVE_TO2, bx0, bx1, fill = 0;
@@ -600,11 +603,11 @@ static void draw_takeover_card(const r2_dc *dc, const cl_view *v, int anim)
 	bx0 = r.x0 + 180;
 	bx1 = r.x1 - 40;
 	card_ground(dc, &r, to2 ? C_CARD_RED : C_CARD_AMBER, col, 256);
-	draw_wheel(dc, r.x0 + 92, (r.y0 + r.y1) / 2, 46, col, C_TEXT1, 0);
+	draw_wheel(dc, r.x0 + 92, (r.y0 + r.y1) / 2, 46, col, C_TEXT1);
 	text_draw(dc, F_H40, bx0, r.y0 + 72, to2 ? "TAKE OVER NOW" : "Take over driving", to2 ? col : C_TEXT1, 256,
 		  TX_LEFT);
-	text_draw(dc, F_T22, bx0, r.y0 + 112, to2 ? "Vehicle will slow down and stop" :
-		  "Autopilot ends - hands on the wheel", to2 ? C_TEXT1 : C_TEXT2, 256, TX_LEFT);
+	text_draw(dc, F_T22, bx0, r.y0 + 112, to2 ? "Hands on the wheel" :
+		  "Driver assistance ends - hands on the wheel", to2 ? C_TEXT1 : C_TEXT2, 256, TX_LEFT);
 	if (has(v, CL_VF_TAKEOVER)) {
 		int32_t s = clampi(v->takeover_s, 0, 99);
 
@@ -630,7 +633,7 @@ static void draw_cards(const r2_dc *dc, const cl_view *v, uint64_t t_ms, int ani
 
 /* ------------------------------------------------------------------ the safety layer */
 
-/* The speed's digits, or its em dash: at full strength in one place at every anim_q, the dial's below
+/* The speed's digits, rounded up (UN R39, 5.4: never below the speed), or its em dash: at full strength in one place at every anim_q, the dial's below
  * R2_SPEED_HANDOVER and the side strip's from it, in both directions. Only what stands around them fades. */
 static void draw_speed(const r2_dc *dc, const cl_view *v, int anim)
 {
@@ -640,7 +643,7 @@ static void draw_speed(const r2_dc *dc, const cl_view *v, int anim)
 	if (v->source == CL_V_SRC_BOOT)
 		return;
 	if (has(v, CL_VF_SPEED)) {
-		snprintf(buf, sizeof buf, "%d", (clampi(v->speed_kmh10, 0, CL_SPEED_KMH10_MAX) + 5) / 10);
+		snprintf(buf, sizeof buf, "%d", (clampi(v->speed_kmh10, 0, CL_SPEED_KMH10_MAX) + 9) / 10);
 		text_draw(dc, dial ? F_D132 : F_D76, x, dial ? G_CY + 48 : SL_SPEED_Y, buf, C_TEXT1, 256,
 			  TX_CENTRE | TX_TABULAR);
 	} else {
@@ -685,7 +688,7 @@ static void draw_gauge(const r2_dc *dc, const cl_view *v, int k)
 	if (a <= 0 || v->source == CL_V_SRC_BOOT)
 		return;
 	if (has(v, CL_VF_SPEED)) {
-		int32_t s = clampi(v->needle_kmh10, 0, G_VMAX * 10), place = s * 5 / 4;
+		int32_t s = clampi(v->needle_kmh10, 0, G_VMAX * 10), place = (s * 5 + 3) / 4;	/* rounded up */
 
 		r2_field_draw(dc, place, a);
 		for (i = 0; i <= s / 200; i++) {	/* the numbers the needle has passed, bright */
@@ -829,7 +832,7 @@ static void draw_strips(const r2_dc *dc, const cl_view *v, int k)
 	if (a <= 0 || v->source == CL_V_SRC_BOOT)
 		return;
 	if (has(v, CL_VF_SPEED)) {
-		y = SL_BAR_Y1 - span * clampi(v->needle_kmh10, 0, G_VMAX * 10) / (G_VMAX * 10);
+		y = SL_BAR_Y1 - (span * clampi(v->needle_kmh10, 0, G_VMAX * 10) + G_VMAX * 10 - 1) / (G_VMAX * 10);
 		r2_rrect(dc, SL_BAR_X - 5, y - 3, SL_BAR_X + 5, SL_BAR_Y1 + 3, 5, dc->acc, a * 40 / 256);
 		r2_rrect(dc, SL_BAR_X - 2, y, SL_BAR_X + 2, SL_BAR_Y1, 2, dc->acc, a);
 	}
@@ -877,6 +880,7 @@ static void draw_pill(const r2_dc *dc, int x0, int x1, int font, const char *s, 
 	text_draw(dc, font, (x0 + x1) / 2 + 1, TT_Y + (font == F_L22 ? 8 : 7), s, col, 256, TX_CENTRE);
 }
 
+/* Each telltale is drawn while its condition holds, or in the bulb check, and not at all otherwise (UN R121, 5.3.5). */
 static void draw_telltales(const r2_dc *dc, const cl_view *v, uint64_t t_ms)
 {
 	int boot = v->source == CL_V_SRC_BOOT, hz = has(v, CL_VF_HAZARD), lit = boot || (hz && v->hazard &&
@@ -884,41 +888,41 @@ static void draw_telltales(const r2_dc *dc, const cl_view *v, uint64_t t_ms)
 	int amber = boot || v->card == CL_V_CARD_E02 || v->card == CL_V_CARD_E04, s;
 	const char *chip = chip_text(v);
 	uint32_t fault = boot || v->source == CL_V_SRC_NO_DATA ? C_RED :
-			 v->source == CL_V_SRC_BACKUP || chip ? C_AMBER : C_TT_DARK;
+			 v->source == CL_V_SRC_BACKUP || chip ? C_AMBER : 0;
 
-	if (lit)
+	if (lit) {
 		for (s = -1; s <= 1; s += 2) {
 			r2_glow(dc, s < 0 ? TT_LEFT_X : TT_RIGHT_X, TT_Y, 66, 50, C_GREEN, 90);
 			r2_arrow(dc, s, 130, 1, C_GREEN, 256);
 		}
-	if (boot || hz) {
-		if (lit)
-			r2_glow(dc, TT_WARN_X, TT_Y, 52, 46, C_RED, 70);
-		r2_triangle(dc, lit ? C_WARN : C_TT_DARK, 256);
-	} else {
+		r2_glow(dc, TT_WARN_X, TT_Y, 52, 46, C_RED, 70);
+		r2_triangle(dc, C_RED, 256);
+	} else if (!boot && !hz) {
 		draw_dash(dc, v, CL_VF_HAZARD, F_V42, TT_WARN_X, TT_Y + 15, 256, TX_CENTRE);	/* not "off" */
 	}
-	if (fault != C_TT_DARK)
+	if (fault) {
 		r2_rrect(dc, TT_FAULT_X - 38, TT_Y - 30, TT_FAULT_X + 38, TT_Y + 31, 12, fault, 60);
-	r2_fault(dc, fault != C_TT_DARK, fault);
-	r2_info(dc, amber ? C_AMBER : C_TT_DARK);
+		r2_fault(dc, fault);
+	}
+	if (amber)
+		r2_info(dc, C_AMBER);
 	if (boot)
-		r2_lamps(dc, C_ACCENT, C_GREEN);
+		r2_lamps(dc, C_BEAM, C_GREEN);
 	if (chip)
 		draw_pill(dc, CHIP_X0, CHIP_X1, F_T17, chip, C_CARD_AMBER, 256, C_AMBER, C_AMBER);
 	else if (v->source == CL_V_SRC_NO_DATA)	/* tier 3's pill in the tag's place */
 		draw_pill(dc, TAG_X0 + 34, TAG_X1 - 34, F_L22, "NO DATA", C_PILL_RED, 256, C_RED, C_RED);
 	if (live(v) && v->drive == CL_V_DRIVE_AUTO) {
 		draw_pill(dc, TAG_X0, TAG_X1, F_L22, "", C_AUTO, 36, C_AUTO, C_AUTO);
-		draw_wheel(dc, TAG_X0 + 38, TT_Y + 5, 12, C_AUTO, C_AUTO, 1);
-		text_draw(dc, F_L22, TAG_X0 + 64, TT_Y + 8, "AUTOPILOT", C_AUTO, 256, TX_LEFT);
+		draw_wheel(dc, TAG_X0 + 38, TT_Y + 5, 12, C_AUTO, C_AUTO);
+		text_draw(dc, F_L18, TAG_X0 + 64, TT_Y + 7, "DRIVER ASSIST", C_AUTO, 256, TX_LEFT);
 	} else if (live(v) && v->drive == CL_V_DRIVE_TO1) {
-		draw_pill(dc, TAG_X0, TAG_X1, F_L18, "AUTOPILOT ENDING", C_AMBER, 36, C_AMBER, C_AMBER);
+		draw_pill(dc, TAG_X0, TAG_X1, F_L18, "ASSIST ENDING", C_AMBER, 36, C_AMBER, C_AMBER);
 	} else if (live(v) && v->drive == CL_V_DRIVE_TO2) {
 		draw_pill(dc, TAG_X0, TAG_X1, F_L18, "TAKE OVER NOW", C_PILL_RED, 256, C_RED, C_RED);
 	} else if (live(v) && (v->e03 & CL_VF_AUTOPILOT)) {
 		draw_pill(dc, TAG_X0, TAG_X1, F_L18, "", C_GLASS, 120, C_TEXT3, C_TEXT3);
-		text_draw(dc, F_L18, TAG_X0 + 30, TT_Y + 7, "AUTOPILOT", C_TEXT2, 256, TX_LEFT);
+		text_draw(dc, F_L18, TAG_X0 + 30, TT_Y + 7, "ASSIST", C_TEXT2, 256, TX_LEFT);
 		draw_dash(dc, v, CL_VF_AUTOPILOT, F_T22, TAG_X1 - 48, TT_Y + 8, 256, TX_CENTRE);
 	} else if (live(v) && v->reverse) {
 		draw_pill(dc, TAG_X0, TAG_X1, F_L22, "REVERSE", C_GLASS, 120, C_TEXT2, C_TEXT1);
@@ -966,12 +970,15 @@ static void draw_status(const r2_dc *dc, const cl_view *view)
 }
 
 /* The screen's four edges: steady red in tier 3 and takeover 2, amber in takeover 1, the hazard's amber pulse lit with
- * its blink; none otherwise. The glow falls off over EDGE_W pixels from the nearest edge. */
+ * its blink; none otherwise, and none in a dark half of a takeover 2's alert. The glow falls off over EDGE_W pixels
+ * from the nearest edge. */
 static void draw_edges(const r2_dc *dc, const cl_view *v, uint64_t t_ms)
 {
 	uint32_t col;
 	int d, top;	/* the strength at the edge itself */
 
+	if (v->dark && live(v) && v->drive == CL_V_DRIVE_TO2)
+		return;
 	if (v->source == CL_V_SRC_NO_DATA || (live(v) && v->drive == CL_V_DRIVE_TO2))
 		col = C_RED;
 	else if (live(v) && v->drive == CL_V_DRIVE_TO1)
@@ -1058,11 +1065,33 @@ void cl_r2_card_rects(const cl_view *view, int anim_q, cl_r2_rect card[3])
 		}
 }
 
+/* The static layers [from, to), and in dc what each is drawn by. 0, or -1 when there is no memory. */
+static int make_stats(cl_r2 *r, int from, int to, r2_dc *dc)
+{
+	int k;
+
+	for (k = from; k < to; k++, dc++) {
+		r->stat[k] = malloc(sizeof(uint32_t) * CL_R2_W * CL_R2_H);
+		if (!r->stat[k])
+			return -1;
+		dc->px = r->stat[k];
+		dc->stride = CL_R2_W;
+		dc->x0 = 0;
+		dc->y0 = 0;
+		dc->x1 = CL_R2_W;
+		dc->y1 = CL_R2_H;
+		dc->swap = r->swap;
+		dc->r = r;
+		dc->acc = C_ACCENT;
+		dc->fade0 = dc->fade1 = 0;
+	}
+	return 0;
+}
+
 cl_r2 *cl_r2_create(int width, int height, int swap_rb)
 {
-	r2_dc dc[R2_STATS];
+	r2_dc dc[R2_STATS_CLOSED];
 	cl_r2 *r;
-	int k;
 
 	if (width < CL_R2_W || width > CL_CANVAS_MAX || height < CL_R2_H || height > CL_CANVAS_MAX)
 		return NULL;
@@ -1076,42 +1105,39 @@ cl_r2 *cl_r2_create(int width, int height, int swap_rb)
 	r->swap = swap_rb ? 1 : 0;
 	r2_init_sine(r);
 	if (r2_init_fonts(r) != 0 || r2_init_field(r) != 0 || r2_init_cars(r) != 0 ||
-	    r2_init_sprites(r) != 0) {
+	    r2_init_sprites(r) != 0 || make_stats(r, 0, R2_STATS_CLOSED, dc) != 0) {
 		cl_r2_destroy(r);
 		return NULL;
 	}
-	for (k = 0; k < R2_STATS; k++) {
-		r->stat[k] = malloc(sizeof(uint32_t) * CL_R2_W * CL_R2_H);
-		if (!r->stat[k]) {
-			cl_r2_destroy(r);
-			return NULL;
-		}
-		dc[k].px = r->stat[k];
-		dc[k].stride = CL_R2_W;
-		dc[k].x0 = 0;
-		dc[k].y0 = 0;
-		dc[k].x1 = CL_R2_W;
-		dc[k].y1 = CL_R2_H;
-		dc[k].swap = r->swap;
-		dc[k].r = r;
-		dc[k].acc = C_ACCENT;
-		dc[k].fade0 = dc[k].fade1 = 0;
-	}
-	r2_static_draw(&dc[R2_STAT_MANUAL], &dc[R2_STAT_DIM], 0);
-	r2_static_draw(&dc[R2_STAT_AUTO], NULL, 1);
+	r2_static_draw(&dc[R2_STAT_MANUAL], &dc[R2_STAT_DIM], 0, 1);
+	r2_static_draw(&dc[R2_STAT_AUTO], NULL, 1, 1);
 	return r;
+}
+
+int cl_r2_layered(cl_r2 *r)
+{
+	r2_dc dc[R2_STATS - R2_STAT_OPEN];
+
+	if (r->stat[R2_STAT_OPEN + R2_STAT_AUTO])
+		return 0;
+	if (make_stats(r, R2_STAT_OPEN, R2_STATS, dc) != 0)
+		return -1;
+	r2_static_draw(&dc[R2_STAT_MANUAL], NULL, 0, 0);
+	r2_static_draw(&dc[R2_STAT_AUTO], NULL, 1, 0);
+	return 0;
 }
 
 void cl_r2_destroy(cl_r2 *r)
 {
+	int k;
+
 	if (!r)
 		return;
 	r2_free_sprites(r);
 	r2_free_cars(r);
 	free(r->field);
-	free(r->stat[R2_STAT_MANUAL]);
-	free(r->stat[R2_STAT_AUTO]);
-	free(r->stat[R2_STAT_DIM]);
+	for (k = 0; k < R2_STATS; k++)
+		free(r->stat[k]);
 	free(r->atlas);
 	free(r->goff);
 	free(r);
@@ -1122,6 +1148,46 @@ uint32_t cl_r2_key(const cl_view *view, int anim_q, int level)
 	int dim = view && !live(view);
 
 	return (uint32_t)(dim ? 0 : anim_q) | (uint32_t)level << 16 | (dim ? 0x40000000u : 0u) | 0x80000000u;
+}
+
+void cl_r2_open(cl_r2 *r, int on)
+{
+	r->open = on && r->stat[R2_STAT_OPEN + R2_STAT_AUTO];
+}
+
+/* The open picture, in two steps around the frame's parts. With punch 0 every pixel of the QM area inside dc's
+ * clip loses its top byte, and what is drawn on one puts it back. With punch 1 those that nothing was drawn on are
+ * cleared. */
+static void open_area(const r2_dc *dc, int anim_q, int punch)
+{
+	cl_r2_rect q;
+	int x, y;
+
+	cl_r2_qm_area(anim_q, &q);
+	q.x0 = q.x0 > dc->x0 ? q.x0 : dc->x0;
+	q.x1 = q.x1 < dc->x1 ? q.x1 : dc->x1;
+	q.y0 = q.y0 > dc->y0 ? q.y0 : dc->y0;
+	q.y1 = q.y1 < dc->y1 ? q.y1 : dc->y1;
+	for (y = q.y0; y < q.y1; y++) {
+		uint32_t *p = dc->px + (ptrdiff_t)y * dc->stride;
+
+		for (x = q.x0; x < q.x1; x++)
+			if (!punch)
+				p[x] &= 0xFFFFFFu;
+			else if (p[x] >> 24 == 0u)
+				p[x] = 0u;
+	}
+}
+
+static void open_parts(const r2_dc *dc, const cl_view *v, uint64_t t_ms, int anim_q, int level)
+{
+	const int open = dc->r->open && live(v);
+
+	if (open)
+		open_area(dc, anim_q, 0);
+	frame_parts(dc, v, t_ms, anim_q, level);
+	if (open)
+		open_area(dc, anim_q, 1);
 }
 
 static void restore(const r2_dc *dc, const uint32_t *stat, const cl_r2_rect *q)
@@ -1157,6 +1223,7 @@ int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t 
 {
 	const cl_r2_rect *rects = NULL;
 	const uint32_t *stat;
+	uint32_t *const *lit;	/* the two layouts' static layers of a live picture */
 	int n = 0, layout, i;
 	r2_dc dc;
 
@@ -1166,7 +1233,8 @@ int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t 
 		return -1;
 	anim_q = anim_of(view, anim_q);
 	layout = anim_q == 0 ? 0 : anim_q == CL_R2_ANIM_ONE ? 1 : -1;
-	stat = r->stat[!live(view) ? R2_STAT_DIM : layout == 1 ? R2_STAT_AUTO : R2_STAT_MANUAL];
+	lit = r->stat + (r->open ? R2_STAT_OPEN : 0);
+	stat = !live(view) ? r->stat[R2_STAT_DIM] : lit[layout == 1 ? R2_STAT_AUTO : R2_STAT_MANUAL];
 	if (layout >= 0) {
 		rects = layout ? rects_a : rects_m;
 		n = layout ? N_RECTS_A : N_RECTS_M;
@@ -1199,9 +1267,9 @@ int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t 
 
 			restore(&dc, stat, &all);
 		} else {
-			cross_fade(&dc, r->stat[R2_STAT_MANUAL], r->stat[R2_STAT_AUTO], anim_q);
+			cross_fade(&dc, lit[R2_STAT_MANUAL], lit[R2_STAT_AUTO], anim_q);
 		}
-		frame_parts(&dc, view, t_ms, anim_q, level);
+		open_parts(&dc, view, t_ms, anim_q, level);
 		n = 0;	/* every part drawn once over the design box: no rectangle */
 	}
 	for (i = 0; i < n; i++) {
@@ -1212,7 +1280,7 @@ int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t 
 		q.y0 = rects[i].y0;
 		q.x1 = rects[i].x1;
 		q.y1 = rects[i].y1;
-		frame_parts(&q, view, t_ms, anim_q, level);
+		open_parts(&q, view, t_ms, anim_q, level);
 	}
 	if (dirty) {
 		if (full || layout < 0) {
@@ -1231,7 +1299,7 @@ int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t 
 			}
 		}
 	}
-	return (int)(CL_R2_DRAWN_SAFETY | (qm_drawn(view, level) ? CL_R2_DRAWN_QM : 0u));
+	return (int)(CL_R2_DRAWN_SAFETY | (qm_drawn(view, level) && !r->open ? CL_R2_DRAWN_QM : 0u));
 }
 
 int cl_r2_frame(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t t_ms, int anim_q, int level,
@@ -1242,6 +1310,8 @@ int cl_r2_frame(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t
 
 	if (!r || !canvas)
 		return -1;
+	if (r->open)
+		key |= 0x20000000u;
 	for (i = 0; i < CL_R2_BUFFERS; i++)
 		if (r->bufs[i].px == canvas->pixels)
 			found = i;

@@ -1,5 +1,6 @@
 package sdv.cockpit
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -45,10 +46,9 @@ class CockpitModelTest {
 
     private fun screen(
         vararg r: Pair<PropKey, Reading>,
-        marker: String? = null,
         grids: Map<Int, TempGrid> = Aosp.impl3,
     ) =
-        CockpitModel.screen(mapOf(*r), marker, grids)
+        CockpitModel.screen(mapOf(*r), grids)
 
     private fun texts(s: Screen): List<String> = listOf(
         s.speed, s.gearSelected, s.gearCurrent, s.temperatureUnits, s.distanceUnits, s.fuelVolumeUnits,
@@ -100,37 +100,41 @@ class CockpitModelTest {
         }
     }
 
-    // --- the speed in the unit VEHICLE_SPEED_DISPLAY_UNITS reads, from R2's m/s ---------------------------------
+    // --- the speed in the unit VEHICLE_SPEED_DISPLAY_UNITS reads, from R2's m/s, never less than received ---------
 
-    @Test fun theSpeedInEachDisplayUnit() {
-        val v = speed to Reading.Float32(10.0f)
-        assertEquals("36 km/h", screen(v, speedUnits to Reading.Int32(0x91)).speed)
-        assertEquals("22 mph", screen(v, speedUnits to Reading.Int32(0x90)).speed)
-        assertEquals("10 m/s", screen(v, speedUnits to Reading.Int32(0x01)).speed)
-        // a speed at which a factor off by a few hundredths shows a different whole number
-        val w = speed to Reading.Float32(100.0f)
-        assertEquals("360 km/h", screen(w, speedUnits to Reading.Int32(0x91)).speed)
-        assertEquals("224 mph", screen(w, speedUnits to Reading.Int32(0x90)).speed)
+    /** The table the cluster's tests read too: the received binary32's bits, its decimal, the unit, the number shown. */
+    @Test fun theShownSpeedIsTheSharedTables() {
+        val rows = File("../../../../tests/fixtures/cluster/shown-speed.txt").readLines().filter { !it.startsWith("#") }
+        assertEquals(36, rows.size)
+        val unit = mapOf("km/h" to 0x91, "mph" to 0x90)
+        for (row in rows) {
+            val (bits, text, name, shown) = row.split("\t")
+            val v = Float.fromBits(bits.toLong(16).toInt())
+            assertEquals(row, text.toFloat(), v)
+            val s = screen(speed to Reading.Float32(v), speedUnits to Reading.Int32(unit.getValue(name)))
+            assertEquals(row, "$shown $name", s.speed)
+        }
     }
 
-    @Test fun theSpeedStaysInMetresPerSecondWhenTheUnitIsNotKnown() {
+    @Test fun theSpeedIsInKilometresPerHourEvenWhereTheCarReadsMetresPerSecond() {
+        val s = screen(speed to Reading.Float32(10.0f), speedUnits to Reading.Int32(0x01))
+        assertEquals("36 km/h", s.speed)
+        assertEquals("km/h", s.speedUnits)
+        assertTrue("m/s" !in CockpitModel.UNIT_NAMES.values)
+    }
+
+    @Test fun theSpeedIsInKilometresPerHourWhenTheUnitIsNotKnown() {
         val v = speed to Reading.Float32(10.0f)
-        assertEquals("10 m/s", screen(v).speed)
-        assertEquals("10 m/s", screen(v, speedUnits to Reading.Unavailable).speed)
+        assertEquals("36 km/h", screen(v).speed)
+        assertEquals("36 km/h", screen(v, speedUnits to Reading.Unavailable).speed)
         val off = screen(v, speedUnits to Reading.Int32(0x92))
-        assertEquals("10 m/s", off.speed)
+        assertEquals("36 km/h", off.speed)
         assertEquals(CockpitModel.NOT_IN_TABLE, off.speedUnits)
     }
 
-    @Test fun aSpeedThatRoundsToZeroShowsNoSign() {
-        assertEquals("0 km/h", screen(speed to Reading.Float32(-0.1f), speedUnits to Reading.Int32(0x91)).speed)
-        assertEquals("0 m/s", screen(speed to Reading.Float32(-0.0f)).speed)
-    }
-
-    @Test fun aNegativeSpeedKeepsItsSign() {
-        assertEquals("-36 km/h", screen(speed to Reading.Float32(-10.0f), speedUnits to Reading.Int32(0x91)).speed)
-        assertEquals("-22 mph", screen(speed to Reading.Float32(-10.0f), speedUnits to Reading.Int32(0x90)).speed)
-        assertEquals("-10 m/s", screen(speed to Reading.Float32(-10.0f)).speed)
+    @Test fun aSpeedInReverseIsShownWithNoSign() {
+        assertEquals("36 km/h", screen(speed to Reading.Float32(-10.0f)).speed)
+        assertEquals("0 km/h", screen(speed to Reading.Float32(-0.0f)).speed)
     }
 
     // --- temperatures shown in the display unit, held in Celsius -----------------------------------------------
@@ -169,7 +173,32 @@ class CockpitModelTest {
             assertEquals(c.toString(), CockpitModel.NOT_IN_TABLE, s.temperatureRow1Left)
         }
         val f = screen(right to Reading.Float32(32.5f), tempUnits to Reading.Int32(0x31), grids = g)
-        assertEquals("90.5 \u00B0F", f.temperatureRow1Right)
+        assertEquals("90.0 \u00B0F", f.temperatureRow1Right)
+    }
+
+    /** The car's own Fahrenheit points by the step index, as HVAC_TEMPERATURE_SET's reference asks, never 9 / 5 + 32. */
+    @Test fun theFahrenheitSetPointsAreTheConfigArraysOwn() {
+        fun shown(array: List<Int>, c: Float) = screen(
+            left to Reading.Float32(c), tempUnits to Reading.Int32(0x31), grids = Aosp.grids(array, null),
+        ).temperatureRow1Left
+        val documented = listOf(160, 280, 5, 605, 845, 10)        // the reference page's example
+        for ((array, c, want) in listOf(
+            Triple(Aosp.IMPL_CURRENT, 17.5f, "60.0"), Triple(Aosp.IMPL_CURRENT, 20.0f, "65.0"),
+            Triple(Aosp.IMPL_CURRENT, 32.5f, "90.0"), Triple(Aosp.IMPL3, 16.0f, "60.8"),
+            Triple(Aosp.IMPL3, 21.5f, "70.7"), Triple(Aosp.IMPL3, 28.0f, "82.4"),
+            Triple(documented, 16.0f, "60.5"), Triple(documented, 28.0f, "84.5"),
+        )) assertEquals("$array $c", "$want \u00B0F", shown(array, c))
+    }
+
+    /** No Fahrenheit point of the car's own: the value it holds, in Celsius, and no computed one. */
+    @Test fun withNoFahrenheitPointOfTheCarsTheSetPointStaysInCelsius() {
+        fun shown(array: List<Int>, c: Float) = screen(
+            left to Reading.Float32(c), tempUnits to Reading.Int32(0x31), grids = Aosp.grids(array, null),
+        ).temperatureRow1Left
+        assertEquals("21.5 \u00B0C", shown(listOf(160, 280, 5), 21.5f))
+        val shorter = listOf(160, 280, 5, 600, 700, 10)           // 11 Fahrenheit points for 25 Celsius ones
+        assertEquals("70.0 \u00B0F", shown(shorter, 21.0f))
+        assertEquals("21.5 \u00B0C", shown(shorter, 21.5f))
     }
 
     @Test fun aGridOfStep3HoldsItsSetPointsAsBinary32() {
@@ -418,7 +447,7 @@ class CockpitModelTest {
     @Test fun eachUnavailablePropertyShowsNoData() {
         val keys = listOf(speed, gearSel, gearCur) + CockpitTable.ENTRIES.map { PropKey(it.propId, it.area) }
         val s = CockpitModel.screen(
-            keys.associateWith { Reading.Unavailable } + (hazard to Reading.Unavailable), "1", Aosp.impl3,
+            keys.associateWith { Reading.Unavailable } + (hazard to Reading.Unavailable), Aosp.impl3,
         )
         for (t in texts(s)) assertEquals(CockpitModel.NO_DATA, t)
         assertEquals(Telltale.NO_DATA, s.hazard)
@@ -442,15 +471,6 @@ class CockpitModelTest {
         assertEquals("3", s.gearCurrent)
     }
 
-    // --- model side: settings marked not yet restored unless the marker is exactly 1 -----------------------------
-
-    @Test fun theSettingsAreRestoredOnlyWhenTheMarkerIsExactlyOne() {
-        assertTrue(screen(marker = "1").settingsRestored)
-        for (m in listOf(null, "", "0", "01", "1 ", " 1", "true", "unknown", "2")) {
-            assertFalse(m.toString(), screen(marker = m).settingsRestored)
-        }
-    }
-
     // --- the model's part: no timestamp, rate or count in what it shows -----------------------------------------
 
     @Test fun theScreenHoldsOnlyItsFields() {
@@ -459,7 +479,7 @@ class CockpitModelTest {
             setOf(
                 "speed", "gearSelected", "gearCurrent", "hazard", "temperatureUnits", "distanceUnits",
                 "fuelVolumeUnits", "tirePressureUnits", "evBatteryUnits", "fuelConsumptionUnits", "speedUnits",
-                "temperatureRow1Left", "temperatureRow1Right", "settingsRestored",
+                "temperatureRow1Left", "temperatureRow1Right",
             ),
             fields,
         )
@@ -467,13 +487,13 @@ class CockpitModelTest {
 
     @Test fun theModelTakesNoClock() {
         val m = CockpitModel::class.java.declaredMethods.single { it.name == "screen" }
-        assertEquals(listOf(Map::class.java, String::class.java, Map::class.java), m.parameterTypes.toList())
+        assertEquals(listOf(Map::class.java, Map::class.java), m.parameterTypes.toList())
     }
 
     @Test fun everyTextIsAValueAUnitOrAMarker() {
         val unitNames = CockpitModel.UNIT_NAMES.values.map { Regex.escape(it) }
         val allowed = Regex(
-            "NO DATA|NOT IN TABLE|[PRND1-9]|UNKNOWN|-?\\d+ (km/h|mph|m/s)|-?\\d+\\.\\d \u00B0[CF]|" +
+            "NO DATA|NOT IN TABLE|[PRND1-9]|UNKNOWN|-?\\d+ (km/h|mph)|-?\\d+\\.\\d \u00B0[CF]|" +
                 "distance/volume|volume/distance|" + unitNames.joinToString("|"),
         )
         val samples = listOf(
@@ -482,7 +502,6 @@ class CockpitModelTest {
                 speed to Reading.Float32(27.7f), speedUnits to Reading.Int32(0x91), gearSel to Reading.Int32(8),
                 gearCur to Reading.Int32(0x40), hazard to Reading.Int32(1), tempUnits to Reading.Int32(0x31),
                 left to Reading.Float32(20.5f), right to Reading.Float32(30.0f), consumption to Reading.Bool(false),
-                marker = "1",
             ),
         ) + CockpitTable.ENTRIES.filter { it.kind == Kind.ENUM }.flatMap { e ->
             e.allowed.map { screen(PropKey(e.propId, e.area) to Reading.Int32(it)) }

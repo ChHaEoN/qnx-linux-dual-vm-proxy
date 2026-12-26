@@ -30,11 +30,11 @@ data class AreaLimits(val min: Float?, val max: Float?) {
 
 /**
  * The vehicle's HVAC_TEMPERATURE_SET grid in tenths of a degree Celsius: lo, hi and step from the property's
- * configArray (the rule sdv/aaos/vhal_conformance.py's vehicle_grid, area_grid and grid_tenths hold for the
+ * configArray, with the vehicle's own Fahrenheit point for each step where the array has a second triple (the rule sdv/aaos/vhal_conformance.py's vehicle_grid, area_grid and grid_tenths hold for the
  * check). Made only by [of] and [forArea], so every grid is well formed. The app holds no grid of its own: with
  * none from the config a set point shows NOT IN TABLE and a tap on it is refused (WriteModel's NO_RANGE).
  */
-class TempGrid private constructor(val lo: Int, val hi: Int, val step: Int) {
+class TempGrid private constructor(val lo: Int, val hi: Int, val step: Int, private val fahrenheit: Triple<Int, Int, Int>?) {
 
     /** G4: the grid point t (lo <= t <= hi, t - lo a multiple of step) whose t / 10 is [celsius] as binary32, else
      *  null; never rounded to the grid. */
@@ -52,15 +52,26 @@ class TempGrid private constructor(val lo: Int, val hi: Int, val step: Int) {
     /** Whether [celsius] is on the grid (G4). */
     fun onGrid(celsius: Float): Boolean = tenths(celsius) != null
 
+    /** The vehicle's Fahrenheit point, in tenths, for the grid point [celsius]: the one at the same step index, as
+     *  HVAC_TEMPERATURE_SET's reference asks where there is a configArray, never 9 / 5 + 32. Null off the grid, with no
+     *  Fahrenheit triple, and past that triple's end. */
+    fun fahrenheitTenths(celsius: Float): Int? {
+        val t = tenths(celsius) ?: return null
+        val (fLo, fHi, fStep) = fahrenheit ?: return null
+        val f = fLo + (t.toLong() - lo) / step * fStep
+        return if (f <= fHi) f.toInt() else null
+    }
+
     override fun toString(): String = "TempGrid($lo, $hi, $step)"
 
     companion object {
         /** G1 and G2: 3 or 6 ints, each triple with step > 0, lo < hi and hi - lo a multiple of step; the grid is the
-         *  first (Celsius) triple, the second (Fahrenheit) is judged and used for nothing else. Null else. */
+         *  first (Celsius) triple, the second gives the same steps' Fahrenheit points. Null else. */
         fun of(configArray: List<Int>?): TempGrid? {
             if (configArray == null || configArray.size !in listOf(3, 6)) return null
             if (!configArray.chunked(3).all { (lo, hi, step) -> wellFormed(lo, hi, step) }) return null
-            return TempGrid(configArray[0], configArray[1], configArray[2])
+            val f = if (configArray.size == 6) Triple(configArray[3], configArray[4], configArray[5]) else null
+            return TempGrid(configArray[0], configArray[1], configArray[2], f)
         }
 
         /** G3: an area's grid. [limits] null (the config does not list the area), both null or both 0.0 (no limits)
@@ -113,7 +124,6 @@ data class Screen(
     val speedUnits: String,
     val temperatureRow1Left: String,
     val temperatureRow1Right: String,
-    val settingsRestored: Boolean,
 )
 
 object CockpitModel {
@@ -147,9 +157,8 @@ object CockpitModel {
         VehicleGear.GEAR_9 to "9",
     )
 
-    /** The name of each unit code the table allows, after the SDK's android.car.VehicleUnit constants. */
+    /** The name of each unit code the app shows, after the SDK's android.car.VehicleUnit constants. */
     val UNIT_NAMES: Map<Int, String> = mapOf(
-        0x01 to "m/s",
         0x90 to "mph",
         0x91 to "km/h",
         0x30 to CELSIUS,
@@ -170,7 +179,6 @@ object CockpitModel {
     private const val UNIT_MPH = 0x90
     private const val UNIT_KMH = 0x91
     private const val UNIT_FAHRENHEIT = 0x31
-    private const val MARKER_RESTORED = "1"
 
     private val TEMP_UNITS = CockpitTable.entry("0x1140050e")
     private val DISTANCE_UNITS = CockpitTable.entry("0x11400600")
@@ -183,11 +191,10 @@ object CockpitModel {
     private val ROW1_RIGHT = CockpitTable.entry("0x15600503:0x4")
 
     /**
-     * The screen for these readings. [unitsRestored] is the value of `vendor.sdv.units_restored` as read, or null when
-     * it was not read: the settings count as restored only when it is exactly "1". [grids] holds each row-1 area's
-     * grid from HVAC_TEMPERATURE_SET's config; an area absent from it shows its set point NOT IN TABLE.
+     * The screen for these readings. [grids] holds each row-1 area's grid from HVAC_TEMPERATURE_SET's config; an area
+     * absent from it shows its set point NOT IN TABLE.
      */
-    fun screen(readings: Map<PropKey, Reading>, unitsRestored: String?, grids: Map<Int, TempGrid>): Screen {
+    fun screen(readings: Map<PropKey, Reading>, grids: Map<Int, TempGrid>): Screen {
         fun at(e: Entry): Reading? = readings[PropKey(e.propId, e.area)]
         val speedCode = allowedCode(SPEED_UNITS, at(SPEED_UNITS))
         val tempCode = allowedCode(TEMP_UNITS, at(TEMP_UNITS))
@@ -202,10 +209,9 @@ object CockpitModel {
             tirePressureUnits = unitText(TIRE_PRESSURE_UNITS, at(TIRE_PRESSURE_UNITS)),
             evBatteryUnits = unitText(EV_BATTERY_UNITS, at(EV_BATTERY_UNITS)),
             fuelConsumptionUnits = unitText(FUEL_CONSUMPTION, at(FUEL_CONSUMPTION)),
-            speedUnits = unitText(SPEED_UNITS, at(SPEED_UNITS)),
+            speedUnits = speedUnitText(at(SPEED_UNITS)),
             temperatureRow1Left = temperatureText(at(ROW1_LEFT), tempCode, grids[ROW1_LEFT.area]),
             temperatureRow1Right = temperatureText(at(ROW1_RIGHT), tempCode, grids[ROW1_RIGHT.area]),
-            settingsRestored = unitsRestored == MARKER_RESTORED,
         )
     }
 
@@ -222,28 +228,69 @@ object CockpitModel {
         Kind.TEMP -> throw IllegalArgumentException("not a unit entry: ${e.key}")
     }
 
-    /** The code a unit entry reads when it is one the entry allows, else null (the value is then shown in the unit
-     *  the VHAL holds it in: m/s for the speed, Celsius for a temperature). */
+    /** The code a unit entry reads when it is one the entry allows, else null (a temperature is then shown in Celsius,
+     *  the speed in km/h). */
     private fun allowedCode(e: Entry, r: Reading?): Int? =
         if (r is Reading.Int32 && r.value in e.allowed) r.value else null
 
-    private fun speedText(r: Reading?, unit: Int?): String {
-        if (r !is Reading.Float32 || r.value.isNaN() || r.value.isInfinite()) return NO_DATA
-        val mps = r.value.toDouble()
-        val (value, name) = when (unit) {
-            UNIT_KMH -> mps * 3.6 to "km/h"
-            UNIT_MPH -> mps / 0.44704 to "mph"
-            else -> mps to UNIT_NAMES.getValue(UNIT_MPS)
-        }
-        return "${whole(value)} $name"
+    /** The display unit's code the car reads for a speed, null when it reads none the table allows. */
+    fun speedUnit(readings: Map<PropKey, Reading>): Int? =
+        allowedCode(SPEED_UNITS, readings[PropKey(SPEED_UNITS.propId, SPEED_UNITS.area)])
+
+    /** A speed limit sent in km/h, in the car's unit and rounded down, so the text never allows more than the limit.
+     *  In mph where the car reads that, else in km/h. Whole numbers only: a mile is 1.609344 km. */
+    fun limitText(kmh: Int, unit: Int?): String = when (unit) {
+        UNIT_MPH -> "${kmh * 1_000_000L / 1_609_344L} mph"
+        else -> "$kmh km/h"
     }
 
-    /** A set point's text: NO DATA with no reading, NOT IN TABLE with no grid or off it (G4), else its value. */
+    /** The unit the speed is shown in; a car that holds m/s has it shown in km/h. */
+    private fun speedUnitText(r: Reading?): String =
+        unitText(SPEED_UNITS, if (r is Reading.Int32 && r.value == UNIT_MPS) Reading.Int32(UNIT_KMH) else r)
+
+    /** Design value: how long a screen that writes stays open while the car's state is not known, for CarService to
+     *  connect and say it. Nothing is written meanwhile ([mayWrite]). */
+    const val UNKNOWN_MAX_MS = 3_000L
+
+    /** What the car says of its restrictions, [said], as this app takes it: that no optimised screen is required counts only while
+     *  the car has a [gear]. After a restart of CarService with no gear and no speed Android's driving state is unknown and yet no
+     *  restriction stands (seen on the emulator): that is a state not known, not a car in park. */
+    fun restriction(said: Boolean?, gear: Reading?): Boolean? = if (said == false && gear !is Reading.Int32) null else said
+
+    /** The screens that write may open only while the car says that no distraction optimisation is required;
+     *  [required] is null while it has not said (no CarService, no restrictions read). */
+    fun mayOpenSettings(required: Boolean?): Boolean = required == false
+
+    /** Whether a screen may write: by the same rule, asked again at each write. */
+    fun mayWrite(required: Boolean?): Boolean = mayOpenSettings(required)
+
+    /** Whether an open screen that writes has to close: at once when the car requires an optimised one, and after
+     *  [UNKNOWN_MAX_MS] when the car's state has not been known for [unknownMs]. */
+    fun mustClose(required: Boolean?, unknownMs: Long): Boolean = required ?: (unknownMs >= UNKNOWN_MAX_MS)
+
+    /** In mph where the car reads that, else in km/h: UN R39 5.2 knows no other unit, so not even where the car reads m/s.
+     *  Rounded up to the next whole number, so it never shows less than was received; in reverse by its
+     *  magnitude (the gear says reverse). A binary32 stands for every number that rounds to it, so the one next to it
+     *  toward zero is rounded up: 50 km/h arrives as a value a hair above and reads 50, not 51. The cluster keeps the
+     *  same rule (tests/fixtures/cluster/shown-speed.txt). */
+    private fun speedText(r: Reading?, unit: Int?): String {
+        if (r !is Reading.Float32 || r.value.isNaN() || r.value.isInfinite()) return NO_DATA
+        val v = Math.abs(r.value)
+        val mps = if (v == 0.0f) 0.0 else Math.nextDown(v).toDouble()
+        val (value, name) = when (unit) {
+            UNIT_MPH -> mps * 3600.0 / 1609.344 to "mph"
+            else -> mps * 36.0 / 10.0 to "km/h"
+        }
+        return "${Math.ceil(value).toLong()} $name"
+    }
+
+    /** A set point's text: NO DATA with no reading, NOT IN TABLE with no grid or off it (G4), else its value, in
+     *  Fahrenheit only as the vehicle's own point for it (none: in Celsius). */
     private fun temperatureText(r: Reading?, unit: Int?, grid: TempGrid?): String {
         if (r !is Reading.Float32) return NO_DATA
         if (grid == null || !grid.onGrid(r.value)) return NOT_IN_TABLE
-        val c = r.value.toDouble()
-        return if (unit == UNIT_FAHRENHEIT) "${tenth(c * 9 / 5 + 32)} $FAHRENHEIT" else "${tenth(c)} $CELSIUS"
+        val f = if (unit == UNIT_FAHRENHEIT) grid.fahrenheitTenths(r.value) else null
+        return if (f != null) "${tenth(f / 10.0)} $FAHRENHEIT" else "${tenth(r.value.toDouble())} $CELSIUS"
     }
 
     private fun gearText(r: Reading?): String = when (r) {
@@ -258,12 +305,6 @@ object CockpitModel {
             else -> Telltale.NOT_IN_TABLE
         }
         else -> Telltale.NO_DATA
-    }
-
-    /** A whole number with no sign on zero. */
-    private fun whole(x: Double): String {
-        val n = Math.round(x)
-        return if (n == 0L) "0" else n.toString()
     }
 
     /** One decimal, a point whatever the locale. */

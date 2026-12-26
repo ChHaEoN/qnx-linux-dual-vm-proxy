@@ -1,0 +1,13 @@
+[Unit]
+Description=sdv-time-late: a gate that ended without a source gets its word when the source comes later
+# The Orin (`own` to `network`) and the guest (`none` to `orin`). It steps nothing and ends by itself once that word is
+# written; when the gate got there, at once.
+After=chrony.service sdv-time-gate.service
+PartOf=chrony.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/sdv-time-gate.sh --late
+
+[Install]
+WantedBy=chrony.service

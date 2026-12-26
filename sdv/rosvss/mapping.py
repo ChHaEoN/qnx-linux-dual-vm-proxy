@@ -6,7 +6,7 @@ lets only it write under Monitor.CtlClaim). One writer per signal (plan 3.2): wh
 run type, and nothing outside its run type's write set is ever written (vsswriter.py filters and counts).
 
 WRITE SETS (spec 2.8)
-  planning-sim    the five kind 4 slots (attribution.SLOT_PATHS) and Vehicle.Speed, every ControlCommand leaf (ten,
+  planning-sim    the five kind 4 slots (attribution.SLOT_PATHS), Vehicle.Speed, the park lock and the mark beside it, every ControlCommand leaf (ten,
                   sdv/vss/overlay-ctl.vspec) and every Monitor.CtlClaim leaf (eleven, sdv/vss/overlay.vspec)
   carla-autoware  the same overlay and no standard signal: the CAN path writes those in that run type (plan:213)
   Never written in any run type: Vehicle.Body.Lights.Hazard.IsSignaling (the mock provider's), Vehicle.DualVm.AppState.*
@@ -26,6 +26,10 @@ degrees/s, Chassis.Axle.Row1.SteeringAngle degrees, Acceleration.Longitudinal m/
   gear_status      report_name           -> CurrentGear: a name beginning DRIVE or LOW -> 1, beginning REVERSE -> -1,
                                             NEUTRAL, PARK or NONE -> 0 (CurrentGear has no park value: the overlay's
                                             comment), anything else refused (code gear)
+                                         -> IsParkLockEngaged: true for PARK alone, false for every other name it knows. NONE is no
+                                            report of a gear and never park. Autoware reports no parking brake: no leaf of one here
+                                         -> ParkState.Source "simulated", before the park lock: only planning-sim writes the two, and its
+                                            car is the planning simulator's. The updater takes no such park lock outside a bench
   verdict          a frame's message (seq > 0): the command leaves (Velocity, Acceleration with IsAccelerationDefined,
                    Jerk with IsJerkDefined, SteeringTireAngle, SteeringTireRotationRate with
                    IsSteeringTireRotationRateDefined, ProfileId, StampInterval) and, when the frame was replied
@@ -33,6 +37,7 @@ degrees/s, Chassis.Axle.Row1.SteeringAngle degrees, Acceleration.Longitudinal m/
                    Accepted, Rejected, Dropped, LostOnReconnect, Reconnects and IsConnected. A null value is not
                    written; its Is...Defined leaf is written false. A connection change (seq 0) writes only
                    IsConnected, Reconnects and the counters.
+  publisher gone   IsConnected false, and nothing else: a claimant that is gone holds no connection
   LastSeq only with a reply: the spec maps it from every frame's seq, but the overlay (the code, which holds) defines
   it as the "sequence number of the last reply received", so a dropped or lost frame leaves it, with Verdict and
   Reason, at the last reply's.
@@ -63,8 +68,11 @@ STEER_ANGLE = "Vehicle.Chassis.Axle.Row1.SteeringAngle"
 YAW = "Vehicle.AngularVelocity.Yaw"
 CURRENT_GEAR = "Vehicle.Powertrain.Transmission.CurrentGear"
 SPEED = "Vehicle.Speed"
+PARK_LOCK = "Vehicle.Powertrain.Transmission.IsParkLockEngaged"        # VSS 6.0's own leaf
+PARK_SOURCE = "Vehicle.DualVm.ParkState.Source"      # sdv/vss/drive-state.json, the catalogue staged beside the generated one
 SLOT_PATHS = (LONG_VEL, ACCEL_LONG, STEER_ANGLE, YAW, CURRENT_GEAR)      # attribution.SLOT_PATHS, slot order
-STANDARD = SLOT_PATHS + (SPEED,)
+STANDARD = SLOT_PATHS + (SPEED, PARK_LOCK)
+BESIDE = (PARK_SOURCE,)          # in no generated catalogue, so in no attribution table and not watched by the witness
 
 CC = "Vehicle.DualVm.ControlCommand."
 CTL = "Vehicle.DualVm.Monitor.CtlClaim."
@@ -77,7 +85,7 @@ CTL_CLAIM = tuple(CTL + leaf for leaf in (
 OVERLAY = CONTROL_COMMAND + CTL_CLAIM
 
 WRITE_SETS: Dict[str, FrozenSet[str]] = {
-    PLANNING_SIM: frozenset(STANDARD + OVERLAY),
+    PLANNING_SIM: frozenset(STANDARD + BESIDE + OVERLAY),
     CARLA_AUTOWARE: frozenset(OVERLAY),
 }
 NEVER_WRITTEN = ("Vehicle.Body.Lights.Hazard.IsSignaling", "Vehicle.Chassis.Wheelbase")
@@ -86,7 +94,8 @@ NEVER_PREFIXES = ("Vehicle.DualVm.AppState.", "Vehicle.DualVm.Monitor.VssClaim."
 # The datatype of every path of the write sets (VSS 6.0's for the standard ones, the overlay files' for the rest),
 # which the writer sends with each value and the start check compares with what the databroker serves.
 DATATYPES: Dict[str, str] = {
-    LONG_VEL: "float", ACCEL_LONG: "float", STEER_ANGLE: "float", YAW: "float", CURRENT_GEAR: "int8", SPEED: "float",
+    LONG_VEL: "float", ACCEL_LONG: "float", STEER_ANGLE: "float", YAW: "float", CURRENT_GEAR: "int8", SPEED: "float", PARK_LOCK: "boolean",
+    PARK_SOURCE: "string",
     CC + "Velocity": "float", CC + "Acceleration": "float", CC + "IsAccelerationDefined": "boolean", CC + "Jerk": "float",
     CC + "IsJerkDefined": "boolean", CC + "SteeringTireAngle": "float", CC + "SteeringTireRotationRate": "float",
     CC + "IsSteeringTireRotationRateDefined": "boolean", CC + "ProfileId": "uint8", CC + "StampInterval": "uint16",
@@ -96,7 +105,7 @@ DATATYPES: Dict[str, str] = {
 }
 # The unit each standard value is converted to (the generated catalogue's; a test compares).
 UNITS: Dict[str, Any] = {LONG_VEL: "m/s", SPEED: "km/h", YAW: "degrees/s", STEER_ANGLE: "degrees", ACCEL_LONG: "m/s^2",
-                         CURRENT_GEAR: None}
+                         CURRENT_GEAR: None, PARK_LOCK: None}
 KMH_PER_MS = 3.6
 
 COUNTER_LEAVES = (("Packed", "packed"), ("Replied", "replied"), ("Accepted", "accepted"), ("Rejected", "rejected"),
@@ -170,7 +179,9 @@ def map_update(update: Dict[str, Any]) -> List[Item]:
     if topic == upd.ACCEL:
         return [(ACCEL_LONG, float(f["ax"]))]
     if topic == upd.GEAR:
-        return [(CURRENT_GEAR, gear_value(f["report_name"]))]
+        return [(CURRENT_GEAR, gear_value(f["report_name"])), (PARK_SOURCE, "simulated"), (PARK_LOCK, f["report_name"] == "PARK")]
     if topic == upd.VERDICT:
         return verdict_items(f)
+    if topic == upd.VERDICT_GONE:
+        return [(CTL + "IsConnected", False)]
     raise upd.Refused("topic", "not a topic the feeder takes")

@@ -23,6 +23,11 @@ kuksa-client wheel; they are licensed under the Apache License, Version 2.0.
 outlines taken from the typeface Inter 4.1, licensed under the SIL Open Font
 License, Version 1.1, whose text is in `sdv/cluster/fonts/OFL-Inter.txt`.
 
+`sdv/cluster/scene/fonts/scene-outlines.txt` and
+`sdv/cluster/scene/scene_font.hpp` hold more outlines of the same typeface,
+under the same licence, whose text is also in
+`sdv/cluster/scene/fonts/OFL-Inter.txt`.
+
 `gradlew`, `gradlew.bat` and `gradle/wrapper/gradle-wrapper.jar` in
 `sdv/aaos/cockpit-app/` are Gradle's wrapper, unmodified, licensed under the
 Apache License, Version 2.0.

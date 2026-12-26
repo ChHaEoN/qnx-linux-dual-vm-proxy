@@ -168,7 +168,8 @@ def test_the_readmes_recording_is_one_the_parser_here_writes_too():
     text = (SCENE / "README.md").read_text(encoding="utf-8")
     shown = [json.loads(ln) for ln in text.splitlines() if ln.startswith('    {"t":')]
     assert shown == [route([100, 101], goal=(12.0, 38.0)), state(SET), pose(-50, 0, speed=8.0),
-                     path([(-50.0, 0.0), (0.0, 0.0)]), objects([(1, -20.0, 3.5, 0.0, 4.5, 1.8, 1.5)]), remaining(95.0, 14.0), end(1000)]
+                     path([(-50.0, 0.0), (0.0, 0.0)]), objects([(1, -20.0, 3.5, 0.0, 4.5, 1.8, 1.5)]), remaining(95.0, 14.0),
+                     clock(0), drive_of("0123456789abcdef" * 4), end(1000)]
 
 
 # ============================================================ the binaries
@@ -333,6 +334,19 @@ def end(t):
     return {"t": t, "type": "end"}
 
 
+def drive_of(digest, t=0):
+    return {"t": t, "type": "drive", "id": digest}
+
+
+def clock(sim, t=0):
+    return {"t": t, "type": "clock", "sim": sim}
+
+
+def clocks(rate, t0, t1, every=50, sim0=10**12):
+    """/clock from t0 to t1 [ms], a simulator's date in its first message."""
+    return [clock(sim0 + round(rate * (t - t0)), t) for t in range(t0, t1 + 1, every)]
+
+
 MAP_FILE = b"<osm>a made-up map file</osm>\n"
 MAP_ID = int.from_bytes(hashlib.sha256(MAP_FILE).digest()[:4], "little")
 
@@ -392,11 +406,11 @@ def args_of(tmp, events, pack, to2=None, offset="0"):
             "--bind", BIND, "--to", TO, "--utc-offset-min", offset] + (["--to2", to2] if to2 else [])
 
 
-def replay(cpp, tmp, events, pack=None, *, to2=None, offset="0", clock="synced", wall0=WALL0, addresses=(TO,), on_sleep=None):
+def replay(cpp, tmp, events, pack=None, *, more=(), to2=None, offset="0", clock="synced", wall0=WALL0, addresses=(TO,), on_sleep=None):
     """Run the -test variant on a clock this function moves. Returns ({address: [(ms since the start, datagram)]}, the line of
     counts as a dict). Each datagram is checked by clqm's rules, its seq, its sender's clock and S1."""
     tmp.mkdir(parents=True, exist_ok=True)
-    args = args_of(tmp, sorted(events, key=lambda e: e["t"]), pack if pack is not None else make_pack(TOWN), to2, offset)
+    args = args_of(tmp, sorted(events, key=lambda e: e["t"]), pack if pack is not None else make_pack(TOWN), to2, offset) + list(more)
     ours, theirs = socket.socketpair()
     sink = Sink(addresses)
     start = 5_000_000_000_000
@@ -772,6 +786,60 @@ def test_l2_sees_nothing_is_said_only_by_an_empty_message(cpp, tmp_path):
     assert counts["wrong frame"] == 1 and counts["out of range"] == 3
 
 
+def test_a_recording_that_began_before_the_sender_is_entered_where_it_is_by_now(cpp, tmp_path):
+    """The run starts at 5e12 ns of the test's clock, 1230 ms after the recording's beginning: from its first datagram on each is what
+    the same recording gives at that time, and the ticks before it are no missed ones."""
+    ev = [route(TOWN_ROUTE, GOAL), state(SET)] + [dict(pose(t / 100, 0), t=t) for t in range(0, 3001, 50)]
+    got, counts = replay(cpp, tmp_path, ev, more=("--began-ns", str(5 * 10**12 - 1230 * 10**6)))
+    rows = [(ms, clqm.decode(d)) for ms, d in got[TO]]
+    # the tick that was due at 1200 is sent at once, the next at 1250, which is 20 ms later
+    assert [ms for ms, _q in rows] == [0] + list(range(20, 1771, 50)) and counts["ticks missed"] == 0
+    assert [(q.x, q.pose_age) for _ms, q in rows] == [(1200, 30)] + [(t, 0) for t in range(1250, 3001, 50)]
+    args = args_of(tmp_path, ev, make_pack(TOWN))
+    assert refused(cpp, args + ["--began-ns", str(9 * 10**17)]) == (1, "sdv-scene-send: --began-ns is later than now\n")
+    for wrong in ("", "-1", "1.5", "1" * 19, "x"):
+        rc, err = refused(cpp, args + ["--began-ns", wrong])
+        assert rc == 2 and err.endswith("--began-ns: not a time in ns\n"), wrong
+
+
+# --- T1: whose seconds ------------------------------------------------------------------------------------------------------
+
+def paced(cpp, tmp, clock_lines, lasts=5000):
+    """{ms: (speed, yaw rate, whether there is an arrival)} of a car at 10 m/s and 0.1 rad/s with a remaining time."""
+    ev = [route(TOWN_ROUTE, GOAL), state(SET), remaining(370.0, 600.0)] + clock_lines
+    ev += [dict(pose(t / 200, 0, speed=10.0, yaw_rate=0.1), t=t) for t in range(0, lasts + 1, 50)]
+    rows, _counts = sent(cpp, tmp, ev)
+    assert all(q.flags & clqm.F_REMAIN and q.remain_s == 600 and q.x == ms // 2 for ms, q in rows if ms <= lasts)
+    # the car's own speed is always there: in the head, or in a section of its own while the head's is 0
+    assert all(q.car == 1000 and q.nsections == (q.speed == 0) for ms, q in rows if ms <= lasts)
+    return {ms: (q.speed, q.yaw, bool(q.flags & clqm.F_ARRIVAL)) for ms, q in rows if ms <= lasts}
+
+
+ON, OFF = (1000, 100, True), (0, 0, False)
+
+
+def test_t1_speed_and_arrival_only_while_the_simulated_seconds_are_the_walls(cpp, tmp_path):
+    def run_of(name, lines):
+        return paced(cpp, tmp_path / name, lines)
+
+    assert set(run_of("no clock", []).values()) == {ON}
+    # a simulator at half speed, a quick one, one that is paused, one 3 % slow: never
+    for rate in (0.5, 2, 0, 0.97):
+        assert set(run_of("rate %g" % rate, clocks(rate, 0, 5000)).values()) == {OFF}, rate
+    # with the wall: from the end of the first whole window on
+    got = run_of("wall", clocks(1, 0, 5000))
+    assert {v for ms, v in got.items() if ms < 2000} == {OFF} and {v for ms, v in got.items() if ms >= 2000} == {ON}
+    # it slows down to half at 3000: 50 ms behind at 3100, and never again
+    got = run_of("slows", clocks(1, 0, 3000) + [clock(10**12 + 3000 + (t - 3000) // 2, t) for t in range(3050, 5001, 50)])
+    assert {v for ms, v in got.items() if 2000 <= ms < 3100} == {ON} and {v for ms, v in got.items() if ms >= 3100} == {OFF}
+    # its last message at 3000: over 200 ms later nothing says how it runs
+    got = run_of("silent", clocks(1, 0, 3000))
+    assert {v for ms, v in got.items() if 2000 <= ms <= 3200} == {ON} and {v for ms, v in got.items() if ms > 3200} == {OFF}
+    # a jump back, a simulation started again: a new window
+    got = run_of("again", clocks(1, 0, 2500) + clocks(1, 2550, 5000, sim0=0))
+    assert [got[ms] for ms in (2500, 2550, 4500, 4550)] == [ON, OFF, OFF, ON]
+
+
 # ============================================================ the model
 
 class Model:
@@ -787,6 +855,7 @@ class Model:
             self.lanes[ln.id] = (pts, ln.turn, ln.limit, p.name(ln))
         self.offset = offset
         self.pose = self.route = self.state = self.path = self.objects = self.remaining = None
+        self.clocks, self.whole = [], None               # /clock's (t, sim) since the window began; how the last window ended
 
     def feed(self, e):
         kind = e["type"]
@@ -808,6 +877,13 @@ class Model:
                 goal = 100 * complex(*e["goal"])
                 r["goal"] = min((self.foot(p, goal, 0.0) for p in last), key=lambda f: f[0])[1]
             self.route = r
+        elif kind == "clock":
+            self.clocks.append((e["t"], e["sim"]))
+            offsets = [sim - t for t, sim in self.clocks]
+            if abs(offsets[-1] - offsets[0]) > 40:
+                self.whole, self.clocks = False, self.clocks[-1:]
+            elif e["t"] - self.clocks[0][0] >= 2000:
+                self.whole, self.clocks = True, self.clocks[-1:]
         elif kind in ("pose", "route_state", "path", "objects", "remaining"):
             setattr(self, {"route_state": "state"}.get(kind, kind), e)
 
@@ -853,12 +929,13 @@ class Model:
 
     def expect(self, now, wall_s, synced):
         out = {"flags": clqm.F_MAP | clqm.F_SIM, "map_id": self.map_id}
+        wall = not self.clocks or bool(self.whole and now - self.clocks[-1][0] <= 200)
         e = self.pose
         fresh = e is not None and now - e["t"] <= 500
         if fresh:
             out["flags"] |= clqm.F_POSE
-            out.update(x=e["x"] * 100, y=e["y"] * 100, heading=math.degrees(e["yaw"]) * 100 % 36000, speed=e["speed"] * 100,
-                       yaw=e["yaw_rate"] * 1000, pose_age=now - e["t"])
+            out.update(x=e["x"] * 100, y=e["y"] * 100, heading=math.degrees(e["yaw"]) * 100 % 36000, speed=e["speed"] * 100 * wall,
+                       car=e["speed"] * 100, yaw=e["yaw_rate"] * 1000 * wall, pose_age=now - e["t"])
             exact = complex(out["x"], out["y"])
             # the car frame is that of the pose as the datagram carries it, rounded
             car, turn_back = complex(round(out["x"]), round(out["y"])), cmath.exp(-1j * math.radians(round(out["heading"]) / 100))
@@ -889,7 +966,7 @@ class Model:
         if m is not None and m["t"] >= r["t"]:
             out["flags"] |= clqm.F_REMAIN
             out.update(remain_dm=m["distance"] * 10, remain_s=m["time"], remain_age=min(now - m["t"], 65535))
-            if synced and round(m["time"]) < 86400:
+            if synced and wall and round(m["time"]) < 86400:
                 out["flags"] |= clqm.F_ARRIVAL
                 out["arrival"] = int((wall_s - (now - m["t"]) / 1000 + round(m["time"])) // 60 + self.offset) % 1440
         at = self.place(exact, e["yaw"], e["t"]) if fresh and r["pieces"] else None
@@ -937,7 +1014,7 @@ def agree(q, want):
     for k in ("map_id", "route_id", "pose_age", "remain_age", "arrival", "turn", "limit"):
         assert getattr(q, k) == want.get(k, 0), k
     assert q.street == want.get("street", b"")
-    for k in ("x", "y", "speed", "yaw", "turn_dist", "remain_dm", "remain_s"):
+    for k in ("x", "y", "speed", "car", "yaw", "turn_dist", "remain_dm", "remain_s"):
         assert abs(getattr(q, k) - want.get(k, 0)) <= 0.5001, (k, getattr(q, k), want.get(k, 0))
 
     def around(a, b):
@@ -1009,11 +1086,19 @@ def random_drive(seed):
         ev.append(objects([(rng.randint(0, 8), c.real + rng.uniform(-150, 150), c.imag + rng.uniform(-150, 150), rng.uniform(-7, 7),
                             rng.uniform(0, 30), rng.uniform(0, 4), rng.uniform(0, 4)) for _ in range(rng.choice([0, 3, 20, 60]))],
                           t=rng.randint(0, lasts)))
+    if seed % 2:                                         # a /clock: with the wall, near it, far from it; changes, jitter and a gap
+        sim, t, rate, end_, jitter = rng.randrange(10**12), rng.randint(0, 300), rng.choice([1, 1, 1.01, 0.5]), lasts + 1500, rng.choice([0, 15, 30])
+        while t < end_:
+            ev.append(clock(round(sim) + rng.randint(0, jitter), t))
+            step = 500 if rng.random() < 0.01 else 50
+            t, sim = t + step, sim + rate * step
+            if rng.random() < 0.01:
+                rate = rng.choice([0, 0.9, 1, 1, 2])
     return make_pack(lanes), ev
 
 
 def test_the_sender_agrees_with_the_model_tick_by_tick_on_random_drives(cpp, tmp_path):
-    seen, cut, compared, turns, off = 0, 0, 0, set(), 0
+    seen, cut, compared, turns, off, paces = 0, 0, 0, set(), 0, set()
     for seed in range(40):
         pack, ev = random_drive(seed)
         offset, clock = random.Random(seed).choice([-300, 0, 60, 120]), "synced" if seed % 5 else "unsynced"
@@ -1026,6 +1111,8 @@ def test_the_sender_agrees_with_the_model_tick_by_tick_on_random_drives(cpp, tmp
                 agree(q, model.expect(ms, (WALL0 + ms * 10**6) / 10**9, clock == "synced"))
             except AssertionError as e:
                 raise AssertionError("seed %d at %d ms: %s" % (seed, ms, e)) from e
+            if model.clocks and model.pose and round(100 * model.pose["speed"]) and q.flags & clqm.F_POSE:
+                paces.add(bool(q.speed))
             seen |= q.flags
             cut += bool(q.flags & clqm.F_CUT)
             turns.add(q.turn)
@@ -1033,7 +1120,7 @@ def test_the_sender_agrees_with_the_model_tick_by_tick_on_random_drives(cpp, tmp
         assert todo == []
         off += counts["off the route"]
     assert seen == 0x3FF and cut and turns == {0, 1, 2, 3, 4} and off, "the corpus reaches every bit, turn and the off-route case"
-    assert compared > 2000
+    assert compared > 2000 and paces == {True, False}, "with a /clock, speeds that were sent and speeds that were not"
 
 
 def test_the_real_packs_along_their_routes(cpp, tmp_path):
@@ -1104,7 +1191,7 @@ int main(int argc, char **argv)
 		unsigned long now = strtoul(line, &hex, 10);
 		for (hex++; sscanf(hex, "%2x", &v) == 1; hex += 2)
 			buf[n++] = (unsigned char)v;
-		printf("%d", cl_qm_step(&c, now, buf, n));
+		printf("%d", cl_qm_step_live(&c, now, 1, buf, n));
 		printf(" %d %d %d %u", c.qm_fresh, c.map_ok, c.view.turn, (unsigned)c.view.turn_dist_dm);
 		printf(" %s %d\n", (char *)c.view.street, c.view.path_count);
 	}
@@ -1118,12 +1205,12 @@ def test_a_replay_over_loopback_into_the_c_decoder(cpp, tmp_path):
         skip_or_fail("no gcc on PATH")
     (tmp_path / "reader.c").write_text(READER_C, encoding="ascii")
     subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(CLUSTER), "-o", str(tmp_path / "reader"),
-                    str(tmp_path / "reader.c"), str(CLUSTER / "cl_qm.c")], check=True, timeout=120)
+                    str(tmp_path / "reader.c"), *(str(CLUSTER / n) for n in ("cl_qm.c", "cl_step.c", "cl_feed.c")), "-lm"], check=True, timeout=120)
     ev = [route(TOWN_ROUTE, GOAL), state(SET), path([(0, 0), (150, 0)])] + [pose(i, 0, speed=20.0, t=50 * i) for i in range(21)]
     got, _c = replay(cpp, tmp_path / "r", ev)
     text = "".join("%d %s\n" % (ms, d.hex()) for ms, d in got[TO])
     p = subprocess.run([str(tmp_path / "reader"), str(MAP_ID)], input=text, capture_output=True, text=True, timeout=60, check=True)
-    assert p.stdout.splitlines() == ["0 1 1 1 %d Linksweg 60" % (1500 - 10 * i) for i in range(21)]
+    assert p.stdout.splitlines() == ["19 0 0 0 0  0"] + ["0 1 1 1 %d Linksweg 60" % (1500 - 10 * i) for i in range(1, 21)], "held, then taken"
 
 
 def test_a_second_destination_gets_the_same_bytes(cpp, tmp_path):
@@ -1222,6 +1309,13 @@ def test_the_command_line_takes_only_its_form_and_echoes_nothing(cpp, tmp_path):
         1, "sdv-scene-send: no destination's socket could be opened from --bind\n")
 
 
+def test_the_name_of_the_drive_in_a_recording_changes_no_datagram(cpp, tmp_path):
+    ev = [pose(i, 0, speed=20.0, t=50 * i) for i in range(5)]
+    plain, _ = sent(cpp, tmp_path / "plain", ev)
+    named, _ = sent(cpp, tmp_path / "named", [drive_of("ab" * 32), *ev])
+    assert [q for _ms, q in named] == [q for _ms, q in plain] and len(plain) >= 5
+
+
 def test_a_recording_with_a_wrong_line_is_refused_whole(cpp, tmp_path):
     ok = json.dumps(pose(0, 0))
     bad = ["", "[]", "{", '{"t":0}', '{"t":0,"type":"walk"}', '{"t":0,"type":"end","x":1}', '{"t":-1,"type":"end"}', '{"t":0.5,"type":"end"}',
@@ -1229,7 +1323,9 @@ def test_a_recording_with_a_wrong_line_is_refused_whole(cpp, tmp_path):
            ok.replace('"x": 0', '"x": null'), ok.replace('"map"', "7"), json.dumps(route([1.5])), json.dumps(route([1], (1,))),
            json.dumps(route([1], uuid="")), json.dumps(route([1], uuid="abc")), json.dumps(route([1], uuid="XY")), json.dumps(state(256)),
            json.dumps(state(True)), json.dumps(path([(1,)])), json.dumps(path([(1, 2, 3)])), json.dumps(objects([(1, 2, 3)])),
-           json.dumps(objects([(1.5, 0, 0, 0, 0, 0, 0)])), json.dumps(remaining(True, 1)), json.dumps(route([1] * 4097))]
+           json.dumps(objects([(1.5, 0, 0, 0, 0, 0, 0)])), json.dumps(remaining(True, 1)), json.dumps(clock(-1)), json.dumps(clock(0.5)),
+           json.dumps(clock(2**42 + 1)), '{"t":0,"type":"clock"}', json.dumps(route([1] * 4097)),
+           '{"t":0,"type":"drive"}', '{"t":0,"type":"drive","id":"%s"}' % ("ab" * 31), '{"t":0,"type":"drive","id":"%s"}' % ("XY" * 32)]
     args = args_of(tmp_path, [pose(0, 0)], make_pack(TOWN))
     for line in bad:
         (tmp_path / "rec.jsonl").write_text(ok + "\n" + line + "\n" + ok + "\n", encoding="ascii")

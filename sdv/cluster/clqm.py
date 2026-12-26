@@ -56,7 +56,7 @@ XY_ABS_MAX = 10_000_000
 HEADING_MAX = 35999
 ARRIVAL_MAX = 1439
 LIMIT_MAX = 250
-SEC_PATH, SEC_OBJECTS = 1, 2
+SEC_PATH, SEC_OBJECTS, SEC_SPEED = 1, 2, 3
 CLASS_MAX = 5
 
 FRESH_MS = 500
@@ -132,6 +132,7 @@ class Qm:
     y: int = 0
     heading: int = 0
     speed: int = 0
+    car: int = 0                          # the car's own speed: section 3's, else speed
     yaw: int = 0
     pose_age: int = 0
     turn_dist: int = 0
@@ -282,7 +283,7 @@ def decode(buf: bytes) -> Qm:
     if reasons:
         raise QmError("dropped: " + reasons[0], reasons[0])
     q = Qm(flags=_u16(buf, 6), nsections=buf[5], seq=_u64(buf, 8), mono_ns=_u64(buf, 16), map_id=_u32(buf, 24),
-           route_id=_u32(buf, 28), x=_i32(buf, 32), y=_i32(buf, 36), heading=_u16(buf, 40), speed=_i16(buf, 42),
+           route_id=_u32(buf, 28), x=_i32(buf, 32), y=_i32(buf, 36), heading=_u16(buf, 40), speed=_i16(buf, 42), car=_i16(buf, 42),
            yaw=_i16(buf, 44), pose_age=_u16(buf, 46), turn_dist=_u32(buf, 48), remain_dm=_u32(buf, 52),
            remain_s=_u32(buf, 56), arrival=_u16(buf, 60), remain_age=_u16(buf, 62), turn=buf[64], limit=buf[65],
            street=bytes(buf[68:68 + buf[66]]))
@@ -295,6 +296,8 @@ def decode(buf: bytes) -> Qm:
             for i in range(cnt):
                 o = buf[body + OBJ_BYTES * i:body + OBJ_BYTES * (i + 1)]
                 q.objects.append(Obj(o[0] if o[0] <= CLASS_MAX else 0, _i16(o, 2), _i16(o, 4), _u16(o, 6), o[8], o[9], o[10]))
+        elif typ == SEC_SPEED and cnt == 1 and _blen == 4 and _u16(buf, body + 2) == 0:
+            q.car = _i16(buf, body)
     return q
 
 
@@ -427,7 +430,7 @@ class Step:
             self.map_ok = bool(v.flags & F_MAP and self.pack_id != 0 and v.map_id == self.pack_id)
         else:
             v.flags &= ~(F_POSE | F_MAP | F_ROUTE | F_TURN | F_STREET | F_LIMIT)
-            v.map_id = v.route_id = v.x = v.y = v.heading = v.speed = v.yaw = v.pose_age = v.turn_dist = 0
+            v.map_id = v.route_id = v.x = v.y = v.heading = v.speed = v.car = v.yaw = v.pose_age = v.turn_dist = 0
             v.turn = v.limit = 0
             v.street = b""
         if v.flags & F_REMAIN and v.remain_age + since > REMAIN_MS:

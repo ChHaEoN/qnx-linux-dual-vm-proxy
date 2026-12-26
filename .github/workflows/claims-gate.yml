@@ -11,9 +11,9 @@ name: claims-gate
 # repo were found wrong that way, by hand. This job makes that class of error
 # fail the build.
 #
-# NO RESULTS ARE PUBLISHED (2026-09-27). Clause 4.6(i) of the QNX licence
+# NO RESULT IS IN THE TREE. Clause 4.6(i) of the QNX licence
 # (NC QDL v7) bars making evaluation results available to a third party without
-# BlackBerry's written approval, so the run data is held locally and README
+# BlackBerry's written approval, so the run data is not committed and README
 # quotes no figure. The gate enforces that: a number with a unit in README fails
 # unless a claim re-derives it from committed data.
 #
@@ -37,18 +37,19 @@ on:
 
 permissions:
   contents: read
+  actions: read  # the results guard asks which earlier runs passed
 
 jobs:
   claims:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           # The results guard compares the pushed tree with the one before it
           # and reads the pushed commits' messages, so it needs the history.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
 
@@ -83,18 +84,39 @@ jobs:
       # push it runs after publication, so it reports rather than prevents --
       # scripts/githooks/pre-push runs the same check before anything leaves
       # the machine. Without a base (schedule, manual) it checks paths only.
+      #
+      # THE BASE OF A PUSH is the last ancestor whose own push run of this
+      # workflow passed, not simply the commit before the push: a figure that
+      # turned one push red must not be the next push's accepted baseline. Only
+      # push runs count, since the weekly and manual ones check no figures. If
+      # the API does not answer, the step fails rather than guess. A commit
+      # message cannot be corrected by a later push, so each push answers only
+      # for its own messages. The step runs even when the gate above failed.
       - name: No measured result in the tree or the commit messages
+        if: ${{ !cancelled() }}
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           base=""
-          if [ "$EVENT" = pull_request ]; then base="$PR_BASE"
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then base="$BEFORE"
+          since=""
+          if [ "$EVENT" = pull_request ]; then
+            base="$PR_BASE"
+            since="$PR_BASE"
+          elif [ "$EVENT" = push ]; then
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then since="$BEFORE"; fi
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/claims-gate.yml/runs?event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')
+            for sha in $passed; do
+              if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then base="$sha"; break; fi
+            done
+            base="${base:-$since}"
+            since="${since:-$base}"
           fi
+          echo "base: ${base:-none}"
           if [ -n "$base" ]; then
-            python scripts/ci/results_guard.py --repo . --base "$base" --commits "$base..HEAD"
+            python scripts/ci/results_guard.py --repo . --base "$base" --commits "$since..HEAD"
           else
             python scripts/ci/results_guard.py --repo .
           fi
@@ -135,8 +157,8 @@ jobs:
             echo '### Results guard'
             echo
             echo 'No run record, CSV or boot log may be in the tree. A figure that a'
-            echo "change adds to a harness's WHAT IS KNOWN section, to docs/ or to a"
-            echo 'README below the root fails, and so does a figure in a pushed commit'
+            echo "change adds to a harness's WHAT IS KNOWN section or to any Markdown"
+            echo 'file but the root README fails, and so does a figure in a pushed commit'
             echo 'message. Design values go into scripts/ci/figure-allowlist.txt with'
             echo 'their reason; scripts/githooks/pre-push runs the same check before'
             echo 'a push.'

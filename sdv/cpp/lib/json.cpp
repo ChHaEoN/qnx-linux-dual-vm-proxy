@@ -272,7 +272,7 @@ void write(std::string& out, const Value& v, bool sort_keys) {
     switch (v.kind) {
         case Value::Kind::Null: out += "null"; return;
         case Value::Kind::Bool: out += v.b ? "true" : "false"; return;
-        case Value::Kind::Int: out += std::to_string(v.i); return;
+        case Value::Kind::Int: out += v.u64 ? std::to_string(static_cast<std::uint64_t>(v.i)) : std::to_string(v.i); return;
         case Value::Kind::Float:
             if (std::isnan(v.f)) out += "NaN";
             else if (std::isinf(v.f)) out += v.f < 0 ? "-Infinity" : "Infinity";

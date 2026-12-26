@@ -25,19 +25,21 @@ What it holds:
 On Windows the symlink and POSIX-mode tests skip with their reasons, and the rest run with Git's openssl.
 
 Every digest, name and date here is a documentation value. Does not demonstrate: ota-lite's verification on the Orin,
-the key on the owner's PC, a cloud gate that ran, or any secure OTA property beyond a signature check.
+the key on the signing PC, a cloud gate that ran, or any secure OTA property beyond a signature check.
 """
 from __future__ import annotations
 
 import datetime
 import hashlib
 import importlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -206,8 +208,9 @@ def test_the_schema_holds_every_field_of_section_2_2(rel):
     schema = json.loads(rel.SCHEMA_FILE.read_text(encoding="utf-8"))
     assert set(schema["required"]) == {"statement", "app", "version", "image_id", "manifest_digest", "arch", "host_role",
                                        "compat", "allowed_scenarios", "sequence", "companions", "not_after"}
-    assert set(schema["properties"]) == set(schema["required"]) | {"test", "cloud_gate"}
-    assert set(schema["properties"]["compat"]["required"]) == {"l4t", "vss_generation_digest", "ota_lite_min"}
+    assert set(schema["properties"]) == set(schema["required"]) | {"test", "cloud_gate", "companion_gates", "information", "rxswin"}
+    assert set(schema["properties"]["compat"]["required"]) == {"vss_generation_digest", "ota_lite_min"}
+    assert schema["allOf"][0]["then"]["properties"]["compat"]["required"] == ["l4t"]
     gate = schema["$defs"]["gate_record"]
     assert set(gate["required"]) == {"gate", "record", "run_id", "image_id", "verdict"}
     assert schema["additionalProperties"] is False and gate["additionalProperties"] is False
@@ -248,6 +251,7 @@ def test_parse_reads_the_canonical_bytes_back(rel):
     (b'\xff{"a":1}', "not UTF-8"),
     (b'[1]', "not one JSON object"),
     (b'{"a":', "not JSON"),
+    (b"[" * 4096, "not JSON"),                          # as deep as the size bound lets it be
     (b'{"a":"' + b"x" * 4096 + b'"}', "over 4096 bytes"),
     (b" " * 4095 + b"{}", "over 4096 bytes"),           # MAX_BYTES + 1 exactly
     (b" " * 4096 + b"{}", "over 4096 bytes"),
@@ -256,6 +260,23 @@ def test_parse_refuses(rel, data, rule):
     with pytest.raises(rel.ReleaseRefused) as exc:
         rel.parse(data, "statement")
     assert rule in str(exc.value)
+
+
+def test_a_text_nested_deeper_than_the_reader_goes_is_refused_by_every_reader(rel, tmp_path):
+    ota_manifest, ota_docker = _import("ota_manifest"), _import("ota_docker")
+    deep = b"[" * 200000
+    with pytest.raises(ota_manifest.ManifestRefused) as exc:
+        ota_manifest.parse(deep)
+    assert "not JSON" in str(exc.value)
+    digest = "sha256:" + hashlib.sha256(deep).hexdigest()
+    with pytest.raises(ota_docker.ProofError):
+        ota_docker.proof(lambda _digest: deep, digest, "sha256:" + "a" * 64)
+    member = tarfile.TarInfo("index.json")
+    member.size = len(deep)
+    with tarfile.open(str(tmp_path / "saved.tar"), "w") as tf:
+        tf.addfile(member, io.BytesIO(deep))
+    with pytest.raises(ota_docker.ProofError):
+        ota_docker.tar_manifest_digest(tmp_path / "saved.tar")
 
 
 # --- the statement's schema (no openssl) ---------------------------------------------------------------------------
@@ -326,11 +347,72 @@ def test_a_test_statement_with_bad_companions_is_refused(rel, value):
     assert rel.statement_problems(st) != []
 
 
-def test_a_release_with_a_companion_is_refused(rel):
+def _payload_release(**over):
+    """A release that carries the Pi 5's payload ID8, with the gate of its own that the format asks."""
     st = _st()
-    st["companions"] = [ID8]                 # the Pi 5 payload has no cloud gate of its own yet
-    assert any("companions" in p and "maxItems" in p for p in rel.statement_problems(st))
-    assert _st("statement-test.json")["companions"] == [ID8] and rel.statement_problems(_st("statement-test.json")) == []
+    st.update(companions=[ID8], companion_gates=[{"companion": ID8, "record": "20991231-payload", "run_id": "run-7"}])
+    st["compat"] = dict(st["compat"], ota_lite_min="1.3.0")
+    st.update(over)
+    return st
+
+
+def _payload_gate(**over):
+    return dict({"gate": "sdv-ota-payload-gate/1", "record": "20991231-payload", "run_id": "run-7", "payload": ID8, "verdict": "PASS"}, **over)
+
+
+def test_a_release_carries_a_companion_only_with_a_gate_for_it(rel):
+    """One gate for each companion, none beside, read by the first ota-lite that knows the field."""
+    g = _payload_release()["companion_gates"][0]
+    other = "sha256:" + "9" * 64
+    assert rel.statement_problems(_payload_release()) == []
+    assert rel.statement_problems(_payload_release(companions=[ID8, other], companion_gates=[dict(g, companion=other), g])) == []
+    for over in ({"companion_gates": []}, {"companions": []}, {"companions": [ID8, other]}, {"companion_gates": [dict(g, companion=other)]},
+                 {"companion_gates": [g, dict(g, run_id="run-8")]}, {"companion_gates": [g, g]}, {"companion_gates": [dict(g, extra=1)]},
+                 {"companion_gates": [{"companion": ID8, "record": "r"}]}, {"companion_gates": g},
+                 {"compat": dict(_st()["compat"], ota_lite_min="1.2.9")}):
+        assert rel.statement_problems(_payload_release(**over)) != [], over
+    st = _payload_release()
+    del st["companion_gates"]
+    assert rel.statement_problems(st) != []
+    test = _st("statement-test.json")
+    assert test["companions"] == [ID8] and rel.statement_problems(test) == []
+    test["compat"]["ota_lite_min"] = "1.3.0"
+    assert rel.statement_problems(dict(test, companion_gates=[g])) != []            # a test statement names no gate
+
+
+@needs_openssl
+def test_the_signer_takes_a_payload_with_a_passing_gate_record_of_its_own(signer, no_temp, tmp_path, monkeypatch):
+    """PASS for exactly the payload, record and run named, one record each; else nothing is signed."""
+    key = _keypair(tmp_path / "keys", "release")
+    monkeypatch.setattr(signer, "pi5_reader_problem", lambda _st: None)              # the pinned reader: its own test
+    n = [0]
+
+    def attempt(*gates, st=None, test=False):
+        n[0] += 1
+        d = tmp_path / ("a%d" % n[0])
+        d.mkdir()
+        s = Setup(d, dict(st or _payload_release(), sequence=1))
+        paths = []
+        for i, g in enumerate(gates):
+            paths.append(d / ("gate-%d.json" % i))
+            paths[-1].write_text(json.dumps(g), encoding="utf-8")
+        try:
+            return signer.sign(**s.kw(key_path=key, companion_gate_paths=paths, test=test, **({"release_pin": "sha256:" + "a" * 64} if test else {})))
+        except signer.release.ReleaseRefused:
+            assert s.written() == [] and not s.ledger.exists()
+            raise
+    other = "sha256:" + "9" * 64
+    for gates in ((), (_payload_gate(verdict="FAIL"),), (_payload_gate(payload=other),), (_payload_gate(record="r"),),
+                  (_payload_gate(run_id="r"),), (_payload_gate(), _payload_gate()), (_payload_gate(), _payload_gate(payload=other)),
+                  (_payload_gate(gate="sdv-ota-gate/1"),), (_payload_gate(extra=1),), (_gate(),)):
+        with pytest.raises(signer.release.ReleaseRefused, match="gate"):
+            attempt(*gates)
+    with pytest.raises(signer.release.ReleaseRefused, match="for no companion"):
+        attempt(_payload_gate(), st=_st())
+    with pytest.raises(signer.release.ReleaseRefused, match="--companion-gate is for a release"):
+        attempt(_payload_gate(), st=_st("statement-test.json"), test=True)
+    data = attempt(_payload_gate())[0].read_bytes()
+    assert json.loads(data)["companions"] == [ID8] and data == signer.release.canonical(dict(_payload_release(), sequence=1))
 
 
 @pytest.mark.parametrize("change", ["no run_id", "extra key"])
@@ -439,13 +521,13 @@ def test_sign_refuses_a_matching_pass_outside_the_format_before_openssl(signer, 
     assert no_openssl == [] and s.written() == [] and not s.ledger.exists()
 
 
-def test_sign_refuses_a_release_with_a_companion_before_openssl(signer, no_openssl, tmp_path):
+def test_sign_refuses_a_release_with_a_companion_that_has_no_gate_before_openssl(signer, no_openssl, tmp_path):
     st = _st()
-    st["companions"] = [ID8]
+    st["companions"] = [ID8]                                        # and no gate for it
     s = Setup(tmp_path, st)
     with pytest.raises(signer.release.ReleaseRefused) as exc:
         signer.sign(**s.kw())
-    assert "companions" in str(exc.value)
+    assert "companion" in str(exc.value)
     assert no_openssl == [] and s.written() == [] and not s.ledger.exists()
 
 
@@ -468,6 +550,61 @@ def test_a_test_statement_needs_no_gate_but_still_reaches_the_key_rules(signer, 
     with pytest.raises(signer.release.ReleaseRefused) as exc:
         signer.sign(**s.kw(test=True, release_pub=tmp_path / "rel.pub.pem"))   # no key file: refused at the key
     assert "key cannot be read" in str(exc.value) and no_openssl == []
+
+
+@pytest.mark.parametrize("raw, want", [(b"unset\n", None), (b"sha256:" + b"a" * 64 + b"\n", "sha256:" + "a" * 64)])
+def test_the_committed_pin_is_unset_or_a_pin(signer, tmp_path, raw, want):
+    (tmp_path / "p").write_bytes(raw)
+    assert signer.committed_pin(tmp_path / "p") == want
+
+
+@pytest.mark.parametrize("raw", [b"", b"sha256:" + b"A" * 64, b"a" * 64, b"sha256:" + b"a" * 64 + b"\nunset\n", b"\xff", None])
+def test_a_committed_pin_of_another_form_refuses_every_signing(signer, tmp_path, raw):
+    if raw is not None:
+        (tmp_path / "p").write_bytes(raw)
+    with pytest.raises(signer.release.ReleaseRefused, match="release-key.pin"):
+        signer.committed_pin(tmp_path / "p")
+
+
+def test_the_cli_signs_under_the_committed_pin_and_the_file_of_the_tree_is_well_formed(signer, tmp_path, monkeypatch):
+    signer.committed_pin()                                    # the tree's own file: read without a refusal
+    pin, seen = "sha256:" + "a" * 64, {}
+    (tmp_path / "p").write_text(pin + "\n", encoding="ascii")
+    monkeypatch.setattr(signer, "RELEASE_PIN_FILE", tmp_path / "p")
+
+    def sign(*_a, **kw):
+        seen.update(kw)
+        raise signer.release.ReleaseRefused(["stop here"])
+    monkeypatch.setattr(signer, "sign", sign)
+    assert signer.main(["sign", "--statement", "s", "--key", "k", "--ledger", "l", "--out", "o", "--test"]) == 2
+    assert seen["release_pin"] == pin and seen["release_pub"] is None
+
+
+@needs_openssl
+def test_the_committed_pin_holds_whatever_release_pub_names(signer, no_temp, tmp_path):
+    """The release key signs no test statement even when --release-pub names another key; a test key does, with no
+    --release-pub; a release needs the pinned key; and R must be the pinned key."""
+    rel_key, test_key = _keypair(tmp_path / "keys", "release"), _keypair(tmp_path / "keys", "test")
+    rel_pub, test_pub = tmp_path / "keys" / "release.pub.pem", tmp_path / "keys" / "test.pub.pem"
+    pin = signer.release.key_pin(rel_pub)
+    n = [0]
+
+    def attempt(name, key, **over):
+        n[0] += 1
+        d = tmp_path / ("a%d" % n[0])
+        d.mkdir()
+        s = Setup(d, dict(_st(name), sequence=1))
+        return signer.sign(**s.kw(key_path=key, release_pin=pin, test=name == "statement-test.json", **over))
+    with pytest.raises(signer.release.ReleaseRefused, match="signs no test statement"):
+        attempt("statement-test.json", rel_key)
+    with pytest.raises(signer.release.ReleaseRefused, match="--release-pub is not the release key"):
+        attempt("statement-test.json", test_key, release_pub=test_pub)
+    with pytest.raises(signer.release.ReleaseRefused, match="signs no test statement"):
+        attempt("statement-test.json", rel_key, release_pub=test_pub)
+    assert attempt("statement-test.json", test_key)[1].stat().st_size == 64
+    with pytest.raises(signer.release.ReleaseRefused, match="release-key.pin names"):
+        attempt("statement.json", test_key)
+    assert attempt("statement.json", rel_key)[1].stat().st_size == 64
 
 
 def test_a_test_statement_needs_the_release_public_key_before_openssl(signer, no_openssl, tmp_path):
@@ -545,7 +682,7 @@ def test_s1_an_empty_ledger_signs_only_1(signer, no_openssl, no_temp, tmp_path, 
     _fake_key(s.key)
     exc = _past_the_ledger(signer, s)
     if refused:
-        assert exc is not None and str(exc) == "the sequence must be the ledger's highest + 1 (1)"
+        assert exc is not None and str(exc).startswith("the sequence must be the ledger's highest + 1 (1); for a new key")
     else:
         assert exc is None
     assert s.written() == [] and not s.ledger.exists()
@@ -671,7 +808,7 @@ def test_s5_sign_itself_holds_the_lock_while_it_reads_the_ledger(signer, no_open
     s = Setup(tmp_path, _st())
     _fake_key(s.key)
     _below(s)
-    real = signer.read_ledger
+    real = signer.last_entry
     seen: List[str] = []
 
     def read_ledger(*args: Any, **kw: Any) -> Any:
@@ -680,7 +817,7 @@ def test_s5_sign_itself_holds_the_lock_while_it_reads_the_ledger(signer, no_open
         seen.append(str(exc.value))
         return real(*args, **kw)
 
-    monkeypatch.setattr(signer, "read_ledger", read_ledger)
+    monkeypatch.setattr(signer, "last_entry", read_ledger)
     assert _past_the_ledger(signer, s) is None
     assert seen and all("locked" in t for t in seen)
 
@@ -816,10 +953,66 @@ def test_a_key_ledger_or_output_inside_a_git_work_tree_is_refused(rel, signer, n
     assert no_openssl == [] and s.written() == [] and list((tree / "deep").iterdir()) == [key]
 
 
+OWN = "S-1-5-21-1-2-3-1001"
+
+
+@pytest.mark.parametrize("acl,ok", [
+    ("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)" % OWN, True), ("D:(A;ID;FA;;;%s)" % OWN, True),
+    ("D:(A;ID;FA;;;SY)(A;ID;FA;;;OW)", True), ("D:P(D;;FA;;;WD)(A;;FA;;;%s)" % OWN, True),
+    ("D:AI(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)(A;ID;FA;;;%s)" % OWN, False),       # Users: read
+    ("D:(A;;0x1301bf;;;AU)", False), ("D:(A;;FR;;;WD)", False), ("D:(A;;FA;;;S-1-5-21-1-2-3-1002)", False),
+    ("D:NO_ACCESS_CONTROL", False), ("D:P", False), ("", False), ("O:BAD:(A;;FA;;;SY)", False),
+    ('D:(XA;;FR;;;WD;(@User.x == "1"))', False), ("D:(A;;FA;;;%s)junk" % OWN, False)])
+def test_a_windows_access_list_holds_this_user_system_and_administrators_only(rel, acl, ok):
+    assert (rel.acl_problem(acl, OWN) is None) is ok
+    assert rel.acl_problem(acl, "") is not None                 # the user's own SID could not be read
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a Windows ACL")
+def test_a_key_whose_windows_acl_lets_in_others_is_refused_and_never_opened(rel, no_temp, tmp_path, monkeypatch):
+    key = _fake_key(tmp_path / "k.pem")
+
+    def icacls(*args):
+        subprocess.run(["icacls", str(key)] + list(args), check=True, stdout=subprocess.DEVNULL)
+    real = open
+
+    def guarded(file, *a, **kw):
+        assert str(file) != str(key), "the key was opened"
+        return real(file, *a, **kw)
+    monkeypatch.setattr("builtins.open", guarded)
+    icacls("/inheritance:r", "/grant:r", "*%s:F" % rel._own_sid(), "*S-1-5-18:F", "*S-1-5-32-544:F")
+    assert rel.key_problems(key, test=False) == []
+    icacls("/grant", "*S-1-5-32-545:R")
+    problems = rel.key_problems(key, test=False)
+    assert len(problems) == 1 and "another account" in problems[0]
+    monkeypatch.setattr(rel, "_acl_of", lambda p: (_ for _ in ()).throw(OSError(5, "no")))
+    assert "cannot be read" in rel.key_problems(key, test=False)[0]
+
+
+@needs_openssl
+def test_verify_uses_the_key_it_pinned_when_the_file_changes_under_it(rel, tmp_path, monkeypatch):
+    """The key file is swapped right after its one read: the statement is judged under the pinned key all the same."""
+    mine, other = _keypair(tmp_path / "pinned"), _keypair(tmp_path / "other")
+    pub = tmp_path / "pinned" / "k.pub.pem"
+    pin, data, real = rel.key_pin(pub), rel.canonical(_st()), rel.public_key_der
+    good = pub.read_bytes()
+
+    def read_then_swap(key, private=False, openssl="openssl"):
+        der = real(key, private, openssl)
+        pub.write_bytes((tmp_path / "other" / "k.pub.pem").read_bytes())
+        return der
+    monkeypatch.setattr(rel, "public_key_der", read_then_swap)
+    with pytest.raises(rel.ReleaseRefused, match="does not verify"):
+        rel.verify(data, rel.sign_bytes(data, other), pub, NOW, pin=pin)
+    pub.write_bytes(good)
+    assert rel.verify(data, rel.sign_bytes(data, mine), pub, NOW, pin=pin)["image_id"] == _st()["image_id"]
+
+
 def test_a_key_under_a_temp_directory_the_environment_names_is_refused(rel, monkeypatch, tmp_path):
     import tempfile
     d = tmp_path / "envtmp"
     key = _fake_key(d / "k.pem")
+    (tmp_path / "elsewhere").mkdir()                       # on Windows the key's ACL is saved under it
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "elsewhere"))
     for var in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.delenv(var, raising=False)
@@ -984,6 +1177,7 @@ def test_sign_appends_the_ledger_and_then_refuses_the_same_sequence(signer, sign
     assert entry["statement_sha256"] == "sha256:" + hashlib.sha256(st_path.read_bytes()).hexdigest()
     again = s.tmp / "out2"
     again.mkdir()
+    _dump(s.statement, dict(_st(), version="9.9.9"))
     with pytest.raises(signer.release.ReleaseRefused) as exc:
         signer.sign(**s.kw(out_dir=again))
     assert "highest + 1 (8)" in str(exc.value) and list(again.iterdir()) == []
@@ -1074,7 +1268,69 @@ def test_an_output_write_that_fails_names_the_spent_sequence(signer, monkeypatch
         signer.sign(**s.kw())
     assert "sequence 7 is in the ledger and is not signed again" in str(exc.value) and "No space" in str(exc.value)
     assert calls == ["statement.json", "statement.sig"] and s.written() == []
-    assert len(s.ledger.read_text(encoding="utf-8").splitlines()) == 7
+    text = s.ledger.read_text(encoding="utf-8")
+    assert len(text.splitlines()) == 7
+    monkeypatch.setattr(signer, "_write_new", real)                     # the same command again: the two files, no new line
+    st_path, sig_path = signer.sign(**s.kw())
+    signer.release.verify(st_path.read_bytes(), sig_path.read_bytes(), s.pub, now=NOW, pin=signer.release.key_pin(s.pub))
+    assert s.ledger.read_text(encoding="utf-8") == text
+
+
+@needs_openssl
+def test_a_new_keys_ledger_goes_on_from_the_old_ones_sequence_once(signer, no_temp, tmp_path):
+    """--continue-from N: the first statement of an empty ledger is N + 1 and says so; the next needs no word, and a ledger
+    with an entry takes none. The outputs lost after the append are written again with it or without."""
+    s = Setup(tmp_path, dict(_st(), sequence=8))
+    _keypair(s.key.parent)
+    for n in (6, 8, 0, -1, signer.release.SEQUENCE_MAX):
+        with pytest.raises(signer.release.ReleaseRefused):
+            signer.sign(**s.kw(continue_from=n))
+    assert not s.ledger.exists() and s.written() == []
+    signer.sign(**s.kw(continue_from=7))
+    entry = json.loads(s.ledger.read_text(encoding="utf-8"))
+    assert (entry["sequence"], entry["continues"]) == (8, 7)
+    text, files = s.ledger.read_bytes(), {p.name: p.read_bytes() for p in s.out.iterdir()}
+    for again in (7, None):
+        for p in s.out.iterdir():
+            p.unlink()                                                      # the outputs were never written
+        signer.sign(**s.kw(continue_from=again))
+        assert s.ledger.read_bytes() == text and {p.name: p.read_bytes() for p in s.out.iterdir()} == files
+    for p in s.out.iterdir():
+        p.unlink()
+    with pytest.raises(signer.release.ReleaseRefused):
+        signer.sign(**s.kw(continue_from=6))
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    _dump(s.statement, dict(_st(), sequence=9))
+    with pytest.raises(signer.release.ReleaseRefused) as exc:
+        signer.sign(**s.kw(out_dir=out2, continue_from=8))
+    assert "empty ledger" in str(exc.value)
+    signer.sign(**s.kw(out_dir=out2))
+    assert [json.loads(ln)["sequence"] for ln in s.ledger.read_text(encoding="utf-8").splitlines()] == [8, 9]
+
+
+def test_a_ledger_line_cut_short_by_a_full_disk_is_taken_back(signer, monkeypatch, tmp_path):
+    p = tmp_path / "ledger.jsonl"
+    p.write_text(_line(1), encoding="utf-8")
+    real, n = os.write, []
+
+    def write(fd: int, data: Any) -> int:
+        n.append(1)
+        if len(n) == 2:
+            raise OSError(28, "No space left on device")
+        return real(fd, bytes(data)[:10])
+    monkeypatch.setattr(os, "write", write)
+    with pytest.raises(OSError):
+        signer._append_ledger(p, _line(2).encode("ascii"))
+    monkeypatch.setattr(os, "write", real)
+    assert signer.read_ledger(p, False) == 1 and p.read_text(encoding="utf-8") == _line(1)
+
+
+def test_a_write_the_system_takes_in_parts_is_written_whole(signer, monkeypatch, tmp_path):
+    real = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real(fd, bytes(data)[:7]))
+    signer._write_new(tmp_path / "statement.sig", b"s" * 64)
+    assert (tmp_path / "statement.sig").read_bytes() == b"s" * 64
 
 
 @needs_openssl
@@ -1226,3 +1482,40 @@ def test_the_cli_needs_a_gate_for_a_production_statement(tmp_path):
     s = Setup(tmp_path, _st())
     done = _cli("sign", "--statement", str(s.statement), "--key", str(s.key), "--ledger", str(s.ledger), "--out", str(s.out))
     assert done.returncode == 2 and "--gate" in done.stderr
+
+
+# --- a statement its readers would refuse is not signed ---------------------------------------------------------------------------
+
+def test_a_statement_longer_than_a_reader_takes_is_outside_the_format(rel):
+    t = "x" * 199
+    info = {"purpose": t, "kind": "safety", "changes": [t + c for c in "abcd"], "duration_min": 600, "unavailable": [t + c for c in "abcd"],
+            "instructions": [t + c for c in "abcd"], "manual": t, "function": t[:40]}
+    st = _st("statement-test.json")
+    st["compat"]["ota_lite_min"] = "1.2.0"
+    st["information"] = info
+    assert rel.statement_problems(st) == [] and len(rel.canonical(st)) <= rel.MAX_BYTES
+    st["rxswin"] = [{"regulation": "R%d" % n, "code": "x" * 40} for n in range(1, 9)]
+    assert len(rel.canonical(st)) > rel.MAX_BYTES
+    assert [p for p in rel.statement_problems(st) if "over 4096 bytes" in p]
+    with pytest.raises(rel.ReleaseRefused):
+        rel.parse(rel.canonical(st), "statement")
+
+
+def test_new_fields_for_the_pi5_wait_for_the_pinned_reader(tmp_path, signer):
+    """The rule on a tree of its own, whose build script gives one digest: the pin of that digest, another, and none."""
+    (tmp_path / "sdv" / "stack").mkdir(parents=True)
+    (tmp_path / "sdv" / "cpp").mkdir()
+    (tmp_path / "sdv" / "cpp" / "build_image.py").write_text("def sources_sha256(target):\n    return {'sdv-ota-pi5': 'aa'}[target]\n")
+    images = tmp_path / "sdv" / "stack" / "images.json"
+
+    def why(st, pin):
+        images.write_text(json.dumps({"cppbuild": {"binaries": {"arm64": {"sdv-ota-pi5": {"sources_sha256": pin}} if pin else {}}}}))
+        return signer.pi5_reader_problem(st, tmp_path)
+    old = _st("statement-test.json")
+    assert old["companions"] and why(old, "bb") is None                       # nothing new in it: every reader takes it
+    new = dict(old, rxswin=[{"regulation": "R79", "code": ""}])
+    assert why(new, "aa") is None
+    assert "rebuild and pin it first" in why(new, "bb") and "rxswin" in why(new, "bb")
+    assert "cannot be told" in why(new, "")
+    assert "companion_gates" in why(_payload_release(), "bb") and why(_payload_release(), "aa") is None
+    assert why(dict(new, companions=[]), "bb") is None                        # it never reaches the Pi 5

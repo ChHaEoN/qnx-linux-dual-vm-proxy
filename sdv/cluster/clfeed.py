@@ -12,7 +12,7 @@ and a seeded corpus.
     6..7     u16 age [ms] of the oldest present periodic value (v, a_x, steer, gear, ctl_v) at packing, saturated at
              0xFFFF; 0 when none is present; the hazard never enters it
     8..15    u64 seq, from 1 at each feeder start
-    16..23   u64 the feeder's CLOCK_MONOTONIC [ns], carried for logs, never compared with the receiver's clock
+    16..23   u64 the feeder's CLOCK_MONOTONIC [ns], by which a receiver tells one run of the feeder from another
     24..27   f32 v [m/s], signed (Vehicle.DualVm.Motion.LongitudinalVelocity)
     28..31   f32 a_x [m/s^2] (Vehicle.Acceleration.Longitudinal)
     32..35   f32 steering angle [degrees], positive left (Vehicle.Chassis.Axle.Row1.SteeringAngle)
@@ -32,11 +32,19 @@ and a receiver counts the first. `encode` writes nothing these rules drop and re
 `pack_bits` injects (it takes each f32 slot's exact bits); every other malformed datagram is a byte patch on a packed
 one, as the tests build them, never a codec option.
 
+THE ORDER RULE (`order`; cl_step.c's cl_order, whose header says it in full) is a receiver's, not the codec's: what a
+datagram is after the last accepted one, by the two's seq and mono_ns and the time between them on the receiver's own clock.
+`Run` is the rule for a feed that is running (cl_run_take): it follows one sender's run and holds a new one back until it
+has lasted.
+
 THE DISPLAY UNITS (`state_from_feed`; cl_feed.c's cl_state_from_feed). The receiver's backstop first: in a datagram whose
 age exceeds FEED_AGE_MAX_MS every periodic slot is taken as absent, and the hazard is kept. Then each present f32 input
 is clamped to [-IN_ABS_MAX, IN_ABS_MAX], multiplied once in binary32, rounded once half to even (lrintf in its default
 mode) and clamped to its display range: speed_kmh10 = |v| x 36 and ctl_kmh10 = |ctl_v| x 36 in [0, SPEED_KMH10_MAX] and
 [0, CTL_KMH10_MAX], ax_cms2 = a_x x 100 within +-AX_CMS2_ABS_MAX, steer_d10 = steer x 10 within +-STEER_D10_ABS_MAX.
+The speed is rounded up instead, so that no display shows less than was received (UN R39, 5.4): a binary32 stands for every
+number that rounds to it, so the binary32 next below |v|, toward zero, times 36 in exact arithmetic, goes up to the next
+whole tenth, and `speed_digits` goes up again to the next whole km/h, which together is one rounding up.
 Here the binary32 product is the two binary32 values' product in binary64, which is exact (two 24-bit significands make
 at most 48 bits), rounded once to binary32; the clamp keeps it inside binary32's range. The state is the datagram's as
 just accepted: each present slot fresh, the needle settled at the speed, the mode live, and an absent slot's value 0.
@@ -64,6 +72,7 @@ design values; it holds test inputs, no result.
 """
 from __future__ import annotations
 
+import math
 import struct
 import sys
 from dataclasses import dataclass
@@ -75,6 +84,9 @@ FEED_BYTES = 48
 PORT = 7190                     # the receiver's UDP port
 AGE_SATURATED = 0xFFFF
 FEED_AGE_MAX_MS = 500           # design value: the feeder's age bound, and the receiver's backstop above it
+RESTART_MS = 1000               # design values: cl_step.h's CL_RESTART_MS and CL_SEND_MS (the senders' tick)
+SEND_MS = 100
+TAKEOVER_MS, PROVE_MS, AHEAD_MS = 250, 50, 200                    # CL_TAKEOVER_MS, CL_PROVE_MS, CL_AHEAD_MS
 IN_ABS_MAX = 1000.0             # design value: the input clamp, exact in binary32
 SPEED_KMH10_MAX = 3000          # design values set here: the display ranges
 CTL_KMH10_MAX = 3000
@@ -95,6 +107,8 @@ F32_SLOTS = (("v", SLOT_V, O_V), ("a_x", SLOT_AX, O_AX), ("steer", SLOT_STEER, O
 
 MODE_NO_DATA = 0
 MODE_LIVE = 1
+
+ORDER_NEXT, ORDER_RESTART, ORDER_DROP, ORDER_HELD = 0, 1, 2, 3    # cl_step.h's CL_ORDER_*; `order` gives the first three
 
 # The drop rules in the order they are checked, with cl_feed.h's numbers (0 is CL_FEED_OK).
 DROP_CODES: Dict[str, int] = {
@@ -447,6 +461,82 @@ def decode(buf: bytes) -> Feed:
     return Feed(flags=flags, age_ms=age, seq=seq, mono_ns=mono, raw=(v, ax, st, ctl), gear_raw=gear, hazard_raw=hazard)
 
 
+# --- the order rule ---------------------------------------------------------------------------------------------------
+
+def order(last_seq: int, last_mono_ns: int, waited_ms: int, seq: int, mono_ns: int) -> int:
+    """What the datagram with seq and mono_ns is, waited_ms on the receiver's clock after the last accepted one:
+    ORDER_NEXT, the run's next; ORDER_RESTART, another run's, taken in its place; or ORDER_DROP."""
+    if waited_ms >= RESTART_MS:
+        return ORDER_RESTART if seq <= last_seq or mono_ns < last_mono_ns else ORDER_NEXT
+    on_ms = (mono_ns - last_mono_ns) // 1_000_000
+    if on_ms < 0 or on_ms > waited_ms + RESTART_MS:
+        return ORDER_DROP
+    if seq <= last_seq:
+        return ORDER_RESTART if mono_ns > last_mono_ns and waited_ms >= TAKEOVER_MS else ORDER_DROP
+    return ORDER_DROP if seq - last_seq > on_ms // SEND_MS + 2 else ORDER_NEXT
+
+
+Point = Tuple[int, int, int]                                       # when a datagram came [ms], its seq, its mono_ns
+
+
+def _ahead(at: Point, now_ms: int, mono_ns: int) -> bool:
+    return (mono_ns - at[2]) // 1_000_000 - (now_ms - at[0]) > AHEAD_MS
+
+
+class Run:
+    """cl_step.h's cl_run: the run that is followed and the one that is being proved, each its sender, the datagram that came
+    soonest after its sending, and its last one."""
+
+    def __init__(self) -> None:
+        self.now: Optional[Tuple[Any, Point, Point]] = None
+        self.next: Optional[Tuple[Any, Point, Point]] = None
+        self.before: Optional[Tuple[Any, Point, int]] = None       # whose place another sender's took: its last, that one's mono_ns
+
+    def take(self, now_ms: int, sender: Any, seq: int, mono_ns: int) -> int:
+        """What the datagram that came at now_ms from `sender` is: one of ORDER_*."""
+        at = (now_ms, seq, mono_ns)
+        if self.now is None or now_ms - self.now[2][0] >= RESTART_MS:
+            return self._prove(sender, at)
+        who, first, last = self.now
+        waited = now_ms - last[0]
+        got = order(last[1], last[2], waited, seq, mono_ns)
+        if self._goes_on_before(sender, at) and not _ahead(first, now_ms, mono_ns):
+            self.before = None
+        elif got == ORDER_DROP or (sender != who and waited < TAKEOVER_MS) or _ahead(first, now_ms, mono_ns):
+            return ORDER_DROP
+        elif sender != who:
+            self.before = (who, last, mono_ns)
+        if (mono_ns - first[2]) // 1_000_000 > now_ms - first[0]:
+            first = at
+        self.now, self.next = (sender, first, at), None
+        return got if sender == who else ORDER_RESTART
+
+    def _goes_on_before(self, sender: Any, at: Point) -> bool:
+        if self.before is None:
+            return False
+        (who, last, taken_ns), (now_ms, seq, mono_ns) = self.before, at
+        waited = now_ms - last[0]
+        return (sender == who and mono_ns > taken_ns and waited < RESTART_MS
+                and order(last[1], last[2], waited, seq, mono_ns) == ORDER_NEXT)
+
+    def _prove(self, sender: Any, at: Point) -> int:
+        now_ms, seq, mono_ns = at
+        if self.next is not None:
+            who, first, last = self.next
+            waited = now_ms - last[0]
+            if (sender == who and waited < RESTART_MS and order(last[1], last[2], waited, seq, mono_ns) == ORDER_NEXT
+                    and not _ahead(first, now_ms, mono_ns)):
+                if now_ms - first[0] < PROVE_MS:
+                    self.next = (who, first, at)
+                    return ORDER_HELD
+                old, self.now, self.next, self.before = self.now, (who, first, at), None, None
+                return ORDER_RESTART if old and (old[0] != sender or seq <= old[2][1] or mono_ns < old[2][2]) else ORDER_NEXT
+            if waited < TAKEOVER_MS and (mono_ns <= last[2] if sender == who else self.now is None or sender != self.now[0]):
+                return ORDER_HELD
+        self.next = (sender, at, at)
+        return ORDER_HELD
+
+
 @dataclass(frozen=True)
 class Feed2:
     """One accepted v2 datagram as sent: `raw` has each slot's field by SLOT2_NAMES, an f32 slot as its bits, an absent
@@ -502,8 +592,9 @@ def _out(r: int, lo: int, hi: int) -> int:
 
 
 def speed_kmh10(v: float) -> int:
-    """The speed in tenths of km/h from v [m/s]: |v| x 36, never negative."""
-    return _out(_rint(_mul32(abs(clamp_input(v)), 36.0)), 0, SPEED_KMH10_MAX)
+    """The speed in tenths of km/h from v [m/s]: |v| x 36 rounded up (module docstring), never negative."""
+    a = abs(clamp_input(v))
+    return _out(math.ceil(f32_next_down(a) * 36.0) if a else 0, 0, SPEED_KMH10_MAX)
 
 
 def ctl_kmh10(c: float) -> int:
@@ -532,8 +623,8 @@ def temp_c(t: float) -> int:
 
 
 def speed_digits(kmh10: int) -> int:
-    """The speed's digits in whole km/h: (speed_kmh10 + 5) / 10 in integer arithmetic."""
-    return (kmh10 + 5) // 10
+    """The speed's digits in whole km/h: (speed_kmh10 + 9) / 10 in integer arithmetic, rounded up."""
+    return (kmh10 + 9) // 10
 
 
 @dataclass(frozen=True)

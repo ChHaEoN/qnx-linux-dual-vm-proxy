@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// The on-device assistant, only in a build given -PcockpitAssistant=true (settings.gradle.kts).
+val assistant = findProject(":assistant")
+
 android {
     namespace = "sdv.cockpit"
     compileSdk = 35
@@ -24,6 +27,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     lint { checkReleaseBuilds = false }
+    if (assistant != null) {
+        sourceSets.getByName("main") { kotlin.srcDir("src/assistant/kotlin") }
+        sourceSets.getByName("test") { kotlin.srcDir("src/assistantTest/kotlin") }
+    }
 }
 
 kotlin {
@@ -32,4 +39,5 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    if (assistant != null) implementation(assistant)
 }

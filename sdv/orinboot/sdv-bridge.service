@@ -1,0 +1,15 @@
+[Unit]
+Description=sdv-bridge: br0 and tap-qnx (scripts/orin/setup-bridge-orin.sh)
+# /etc/sdv-local/bridge.env holds one line: SUDO_USER=<the login that owns the tap>; the script takes it from there, as
+# under sudo. It can be run by hand as well: what exists already is kept.
+After=NetworkManager.service
+ConditionPathExists=/etc/sdv-local/bridge.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/sdv-local/bridge.env
+ExecStart=/usr/local/sbin/sdv-setup-bridge.sh
+
+[Install]
+WantedBy=multi-user.target

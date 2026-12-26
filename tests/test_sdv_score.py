@@ -27,6 +27,7 @@ bound is a margin); the network between the boards; more than one reader of an i
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import random
@@ -95,7 +96,7 @@ def _gcc():
 
 def test_the_pin_is_s_core_communication_v0_7_0_and_the_staged_list_is_the_files_of_the_build():
     assert bs.PIN == "e4fba937dbd9882455b42da53c331221581138e2"
-    assert bs.STAGED == ("BUILD.overlay", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h")
+    assert bs.STAGED == ("BUILD.overlay", "cl_ends.h", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h")
     assert bs.PACKAGE == "score/someip/sdv_score"
     overlay = (SCORE / "BUILD.overlay").read_text(encoding="ascii")
     named = set(re.findall(r'"([A-Za-z_0-9]+\.(?:cpp|h|c))"', overlay))
@@ -105,13 +106,13 @@ def test_the_pin_is_s_core_communication_v0_7_0_and_the_staged_list_is_the_files
     assert bs.main(["check"]) == 0
 
 
-def test_no_file_but_cl_score_cpp_includes_s_core():
+def test_no_file_but_cl_score_cpp_and_the_launch_manager_s_adapter_includes_s_core():
     found = []
     for p in sorted((REPO / "sdv").rglob("*")):
         if p.suffix in (".c", ".cc", ".cpp", ".h", ".hpp") and re.search(
                 r'(?m)^\s*#\s*include\s*["<]score/', p.read_text(encoding="utf-8", errors="replace")):
             found.append(p.relative_to(REPO).as_posix())
-    assert found == ["sdv/score/cl_score.cpp"]
+    assert found == ["sdv/score/cl_score.cpp", "sdv/score/lc_super.cpp"]
 
 
 @pytest.mark.parametrize("path, spec, number", [(ORIN, ORIN_SPEC, 1), (PI4, PI4_SPEC, 2)], ids=["orin", "pi4"])
@@ -254,7 +255,7 @@ def test_a_build_stages_the_listed_files_runs_bazel_and_leaves_the_clone_as_it_w
     assert "--config" not in args and "--override_repository" not in args
     assert " build " in args and " -c opt " in args and " --jobs=4 " in args
     assert "//score/someip/sdv_score:libcl_score.so" in args and "//score/someip/sdv_score:cl-gw" in args
-    assert (stub / "staged").read_text().split() == sorted(["BUILD", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h"])
+    assert (stub / "staged").read_text().split() == sorted(["BUILD", "cl_ends.h", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h"])
     assert not (clone / bs.PACKAGE).exists()
     out = bs.out_dir("amd64")
     assert out == tmp_path / "cache" / "amd64" / bs.sources_digest()
@@ -322,7 +323,7 @@ def test_a_staged_file_with_a_carriage_return_or_a_list_that_differs_is_refused(
     late.write_bytes(late.read_bytes().replace(b"\n", b"\r\n", 1))
     assert bs.main(["check"]) == 2 and "carriage return" in capsys.readouterr().err
     shutil.copy(SCORE / "cl_late.h", late)
-    overlay.write_text(overlay.read_text(encoding="ascii").replace('["cl_gw.cpp"]', '["cl_gw.cpp", "more.cpp"]'), encoding="ascii")
+    overlay.write_text(overlay.read_text(encoding="ascii").replace('"cl_gw.cpp"]', '"cl_gw.cpp", "more.cpp"]'), encoding="ascii")
     assert bs.main(["check"]) == 2 and "differ" in capsys.readouterr().err
 
 
@@ -336,6 +337,47 @@ def test_a_clone_at_another_commit_or_with_an_edited_tracked_file_is_refused(clo
     assert "commit" in capsys.readouterr().err
     assert _build(tmp_path) == 2, "no clone"
     assert not (tmp_path / "stub" / "args").exists() and not (tmp_path / "cache").exists()
+
+
+def test_bazel_is_told_not_to_report_whatever_the_caller_set(clone, tmp_path, monkeypatch):
+    stub = tmp_path / "stub"
+    (stub / "bazel").write_text(BAZEL + 'env > "$STUB/env"\n', encoding="ascii")
+    monkeypatch.setenv("DO_NOT_TRACK", "")                     # the module takes an empty value for none
+    assert bs.main(["build", "--clone", str(clone)]) == 0
+    assert "DO_NOT_TRACK=1" in (stub / "env").read_text().splitlines()
+    assert "--repo_env=DO_NOT_TRACK=1" in (stub / "args").read_text().split()
+
+
+# A call of bazel: its name as a command with an option or a command word after it, or the builders' own _bazel().
+BAZEL_CALL = re.compile(r"""\bbazel(?:isk)?["']?[ ,]+["']?(?:--\w|(?:[ac]?query|build|fetch|info|mod|run|shutdown|sync|test|vendor)\b)"""
+                        r"""|= _bazel\(\)""")
+BAZEL_FILES = {".github/workflows/score-build.yml": "\n      DO_NOT_TRACK: '1'\n",
+               "sdv/score/build_score.py": "env=bazel_env())", "sdv/score/build_lifecycle.py": "env=bazel_env())"}
+
+
+def unguarded(files):
+    """The files that call bazel, or run a builder in a workflow, without the opt-out that BAZEL_FILES names for each."""
+    out = []
+    for name, text in files:
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#")) + "\n"
+        if BAZEL_CALL.search(code) and not (name in BAZEL_FILES and BAZEL_FILES[name] in code):
+            out.append(name)
+    return out
+
+
+def test_each_bazel_call_of_the_repo_is_told_not_to_report():
+    """aspect_tools_telemetry, which upstream's builds fetch, sends a report without DO_NOT_TRACK: a new call needs it too."""
+    files = [(p.relative_to(REPO).as_posix(), p.read_text(encoding="utf-8", errors="replace"))
+             for top in (".github", "scripts", "sdv", "orin-native", "ipc-test") for p in sorted((REPO / top).rglob("*"))
+             if p.is_file() and p.suffix in (".py", ".sh", ".yml", ".yaml", ".ps1", ".mk", ".cmake", "") and p.stat().st_size < 1 << 20]
+    calling = {name for name, text in files if BAZEL_CALL.search(text)}
+    assert set(BAZEL_FILES) <= calling, "the search finds the calls there are"
+    assert unguarded(files) == []
+    for name, text in files:                                    # each one's opt-out, taken away
+        if name in BAZEL_FILES:
+            assert unguarded([(name, text.replace(BAZEL_FILES[name], "\n"))]) == [name]
+    for call in ("bazel build //x", "bazelisk --nohome_rc run //x", 'run(["bazel", "test", "//x"])'):
+        assert unguarded([("scripts/new.sh", call)]) == ["scripts/new.sh"], call
 
 
 def test_a_clone_with_a_user_bazelrc_is_refused(clone, tmp_path, capsys):
@@ -399,7 +441,7 @@ def test_a_package_left_by_a_killed_build_is_replaced_and_an_untracked_file_is_n
     (clone / bs.PACKAGE / "left_over.cpp").write_text("from a build that was killed\n", encoding="ascii")
     (clone / "notes.txt").write_text("somebody's, untracked\n", encoding="ascii")
     assert _build(clone) == 0
-    assert (tmp_path / "stub" / "staged").read_text().split() == sorted(["BUILD", "cl_gw.cpp", "cl_late.h", "cl_score.cpp",
+    assert (tmp_path / "stub" / "staged").read_text().split() == sorted(["BUILD", "cl_ends.h", "cl_gw.cpp", "cl_late.h", "cl_score.cpp",
                                                                           "cl_score.h"])
     assert not (clone / bs.PACKAGE).exists() and (clone / "notes.txt").exists()
     assert bs.built("amd64") is not None
@@ -424,6 +466,7 @@ def test_a_build_interrupted_while_it_waits_for_the_lock_leaves_the_running_buil
     main = threading.main_thread().ident
     assert main is not None
     timer = threading.Timer(0.5, lambda: signal.pthread_kill(main, signal.SIGINT))
+    was = signal.signal(signal.SIGINT, signal.default_int_handler)          # a script's `&` starts its jobs with SIGINT ignored
     timer.start()
     try:
         with pytest.raises(KeyboardInterrupt):
@@ -432,6 +475,7 @@ def test_a_build_interrupted_while_it_waits_for_the_lock_leaves_the_running_buil
         assert not (tmp_path / "stub" / "args").exists(), "it never ran bazel"
     finally:
         timer.cancel()
+        signal.signal(signal.SIGINT, was)
         os.close(held)
 
 
@@ -488,16 +532,20 @@ class Proc:
 
 
 # Loaded into cl-gw before libc: a pause at one exact point, where SIGSTOP would hit one by luck only. While the file
-# /srv/pause-NAME is there, the next call NAME on an IPv4 socket (recv: one that has a datagram to return) removes it,
+# /srv/pause-NAME is there, the next call NAME on an IPv4 socket (recv, which is recvfrom: one that has a datagram to return) removes it,
 # makes /srv/paused-NAME and waits for /srv/go-NAME: recv and send before they act, bind once it is done, and "drained"
-# is a recv that found nothing. While /srv/slow-poll is there, every poll of such a socket returns SLOW_MS later.
+# is a recv that found nothing. "ctl" and "data" are S-CORE's open of that shared memory,
+# inside its guard file. While /srv/slow-poll is there, every poll of such a socket returns SLOW_MS later.
 HOOK_C = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -527,15 +575,16 @@ static void gate(const char *name)
 		nanosleep(&ms, NULL);
 }
 
-ssize_t recv(int fd, void *buf, size_t len, int flags)
+ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *from_len)
 {
-	ssize_t (*real)(int, void *, size_t, int) = (ssize_t (*)(int, void *, size_t, int))dlsym(RTLD_NEXT, "recv");
+	ssize_t (*real)(int, void *, size_t, int, struct sockaddr *, socklen_t *) =
+		(ssize_t (*)(int, void *, size_t, int, struct sockaddr *, socklen_t *))dlsym(RTLD_NEXT, "recvfrom");
 	ssize_t r;
 	char one;
 
-	if (inet(fd) && real(fd, &one, 1, MSG_PEEK | MSG_DONTWAIT) >= 0)
+	if (inet(fd) && real(fd, &one, 1, MSG_PEEK | MSG_DONTWAIT, NULL, NULL) >= 0)
 		gate("recv");
-	r = real(fd, buf, len, flags);
+	r = real(fd, buf, len, flags, from, from_len);
 	if (r < 0 && inet(fd))
 		gate("drained");
 	return r;
@@ -548,6 +597,53 @@ ssize_t send(int fd, const void *buf, size_t len, int flags)
 	if (inet(fd))
 		gate("send");
 	return real(fd, buf, len, flags);
+}
+
+/*
+ * The library's look at a guard file that was left, which is its one open of such a name with O_NOFOLLOW. While /srv/guard-gone
+ * is there another process removes the file first; while /srv/guard-held is there another one has it in hand (EWOULDBLOCK),
+ * and removes it right after. Each happens once.
+ */
+static int guard(const char *path, int flags)
+{
+	size_t n = strlen(path);
+
+	if (!(flags & O_NOFOLLOW) || n < 5 || strcmp(path + n - 5, "_lock") != 0)
+		return 0;
+	if (unlink("/srv/guard-gone") == 0) {
+		unlink(path);
+		return 0;
+	}
+	if (unlink("/srv/guard-held") == 0) {
+		unlink(path);
+		errno = EWOULDBLOCK;
+		return -1;
+	}
+	return 0;
+}
+
+int open(const char *path, int flags, ...)
+{
+	int (*real)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+	va_list more;
+	int mode;
+
+	va_start(more, flags);
+	mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(more, int) : 0;
+	va_end(more);
+	return guard(path, flags) != 0 ? -1 : real(path, flags, mode);
+}
+
+/* S-CORE opens its shared memory between the making and the removal of its guard file. */
+int shm_open(const char *name, int flags, mode_t mode)
+{
+	int (*real)(const char *, int, mode_t) = (int (*)(const char *, int, mode_t))dlsym(RTLD_NEXT, "shm_open");
+
+	if (strstr(name, "lola-ctl"))
+		gate("ctl");
+	if (strstr(name, "lola-data"))
+		gate("data");
+	return real(name, flags, mode);
 }
 
 int bind(int fd, const struct sockaddr *sa, socklen_t len)
@@ -1131,6 +1227,28 @@ def test_cl_gw_in_publishes_what_comes_and_counts_one_too_long_for_a_sample(box)
     assert c["received"] == c["published"] + c["flushed"] + c["oversize"]
 
 
+def test_a_foreign_sender_s_datagrams_do_not_reach_the_reader_when_a_peer_is_named(box):
+    """The same good datagrams from another address, then from the peer: the reader accepts the peer's only."""
+    addr = loopback()
+    port = free_port(addr)
+    gateway, read = box.gw("in", PI4_SPEC, PI4, "--bind", addr, "--port", port, "--peer", "127.77.0.1"), box.read(PI4_SPEC, PI4)
+    for source, seen in (("127.77.0.2", False), ("127.77.0.1", True)):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((source, 0))
+            feeder = Feeder(lambda data: s.sendto(data, (addr, port)))
+            try:
+                if seen:
+                    wait_state(read, live, "values")
+                else:
+                    time.sleep(QUIET_S)
+                    assert len(feeder.sent) > 1 and state(read)["accepted"] == "0" and no_data(state(read))
+            finally:
+                feeder.end()
+    assert gateway.end(signal.SIGTERM) == 0
+    c = counts(gateway)
+    assert c["foreign"] > 0 and c["published"] > 0 and c["received"] == c["foreign"] + c["published"] + c["flushed"]
+
+
 def test_cl_gw_in_measures_a_gap_from_its_last_turn_not_from_its_last_datagram(box):
     """Turns of up to 75 ms, under the gap bound, and a datagram every 100 ms, over it: they are published. One turn in five
     may be held up past the bound by a loaded host."""
@@ -1198,10 +1316,24 @@ REFUSED = {
     "no bind": GOOD_IN[:5],
     "out without to": GOOD_OUT[:7],
     "in with to": GOOD_IN + ["--to", "127.9.8.7"],
+    "out with a peer": GOOD_OUT + ["--peer", "127.9.8.7"],
+    "a peer that is a name": GOOD_IN + ["--peer", "localhost"],
+    "a public peer": GOOD_IN + ["--peer", "203.0.113.7"],
+    "any as the peer": GOOD_IN + ["--peer", "0.0.0.0"],
+    "a peer, and bound to any": _with(GOOD_IN, "--bind", "0.0.0.0") + ["--peer", "127.9.8.7"],
+    "a peer twice": GOOD_IN + ["--peer", "127.9.8.7", "--peer", "127.9.8.7"],
+    "ends that are not there": GOOD_IN[:5] + ["--ends", "/srv/absent"],
+    "ends, and a bind": GOOD_IN + ["--ends", "/srv/absent"],
+    "ends, and a peer": GOOD_IN[:5] + ["--ends", "/srv/absent", "--peer", "127.9.8.7"],
+    "out with ends": GOOD_OUT + ["--ends", "/srv/absent"],
     "an option twice": GOOD_IN + ["--bind", "127.9.8.7"],
     "an unknown option": GOOD_IN + ["--listen", "127.9.8.7"],
     "an abbreviation": GOOD_OUT[:5] + ["--b", "127.9.8.7"] + GOOD_OUT[7:],
     "a value missing": GOOD_IN + ["--port"],
+    "a further to missing": GOOD_OUT + ["--to"],
+    "a further to that is public": GOOD_OUT + ["--to", "203.0.113.7"],
+    "one to twice": GOOD_OUT + ["--to", "127.0.0.1"],
+    "five of to": GOOD_OUT + [w for k in range(4) for w in ("--to", "127.0.1.%d" % k)],
     "a name": _with(GOOD_IN, "--bind", "localhost"),
     "a public address": _with(GOOD_IN, "--bind", "203.0.113.7"),
     "another public one": _with(GOOD_OUT, "--to", "203.0.113.7"),
@@ -1320,7 +1452,7 @@ def test_in_takes_every_local_address_and_both_modes_end_on_sigterm_with_one_cou
     gateways = [box.gw("in", PI4_SPEC, PI4, "--bind", "0.0.0.0", "--port", port),
                 box.gw("out", ORIN_SPEC, ORIN, "--bind", "127.0.0.1", "--to", "127.0.0.1", "--port", port)]
     for p, keys in zip(gateways, (["received", "published", "flushed", "oversize", "failed"],
-                                  ["taken", "sent", "refused", "failed", "late", "bad"])):
+                                  ["taken", "sent", "refused", "failed", "late", "bad", "errors"])):
         assert p.end(signal.SIGTERM) == 0
         assert list(counts(p)) == keys
         assert "127.0.0.1" not in p.text() and "0.0.0.0" not in p.text()
@@ -1343,6 +1475,301 @@ def test_cl_gw_out_counts_a_refused_send_and_goes_on(box):
     assert out.end(signal.SIGTERM) == 0
     c = counts(out)
     assert c["refused"] >= 1 and c["sent"] >= 1 and c["taken"] == c["sent"] + c["refused"] + c["failed"]
+
+
+# ============================================================ S-CORE's guard file, left by a process that was killed inside an open
+
+GUARD = "/tmp/lola-%s-0000000000007190-00002_lock"
+
+
+def _hooked_probe(box, what):
+    """A reader or a provider of the probe with the hook, not waited for."""
+    return box.start(what, "env", "LD_PRELOAD=/srv/hook.so", "/srv/score-probe", what, box.bin / "libcl_score.so", PI4, PI4_SPEC)
+
+
+def _at_gate(box, what, name):
+    """The same, standing inside S-CORE's open, its guard file made."""
+    box.arm(name)
+    p = _hooked_probe(box, what)
+    box.paused(name)
+    assert _guards(box) == [GUARD % name]
+    return p
+
+
+def _guards(box):
+    return box.run("sh", "-c", "ls -d /tmp/lola-*_lock 2>/dev/null || true").split()
+
+
+@pytest.mark.parametrize("name", ["ctl", "data"])
+def test_a_reader_killed_inside_its_open_keeps_no_later_reader_out(box, name):
+    box.hook()
+    send = box.send(PI4_SPEC, PI4)
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        _at_gate(box, "read", name).end(signal.SIGKILL)
+        assert _guards(box) == [GUARD % name], "it is left behind"
+        read = box.read(PI4_SPEC, PI4)
+        wait_state(read, live, "the next reader")
+    finally:
+        feeder.end()
+    assert _guards(box) == [] and read.end() == 0
+
+
+@pytest.mark.parametrize("name", ["ctl", "data"])
+def test_a_provider_killed_inside_its_open_keeps_no_later_provider_out(box, name):
+    """The reader stays attached, so the next provider opens the memory that is there, as the killed one did."""
+    box.hook()
+    first, read = box.send(PI4_SPEC, PI4), box.read(PI4_SPEC, PI4)
+    first.say(cf.encode(1, 0, v=10.0).hex())
+    read.wait_line("probe: took ")
+    first.end(signal.SIGKILL)
+    _at_gate(box, "send", name).end(signal.SIGKILL)
+    assert _guards(box) == [GUARD % name]
+    send = box.send(PI4_SPEC, PI4)
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        wait_state(read, live, "the next provider")
+    finally:
+        feeder.end()
+    assert _guards(box) == []
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["slow", "stopped"])
+def test_a_guard_file_is_not_taken_from_a_live_process(box, stopped):
+    """The first reader stands inside its open for far longer than a left file is given. The second one waits beside it, and has
+    the values once the first one is gone."""
+    box.hook()
+    send = box.send(PI4_SPEC, PI4)
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        first = _at_gate(box, "read", "ctl")
+        if stopped:
+            first.stopped()
+        read = box.read(PI4_SPEC, PI4)
+        time.sleep(3.0)
+        assert _guards(box) == [GUARD % "ctl"], "it was taken from its owner"
+        assert read.p.poll() is None and no_data(state(read))
+        gateway = box.gw("in", PI4_SPEC, PI4, "--bind", "127.0.0.1", "--port", free_port("127.0.0.1"), ready=False)
+        assert gateway.p.wait(WAIT_S) == 1 and "cl-gw: --instance: a guard file of S-CORE stands in the way (README)" in gateway.text()
+        first.end(signal.SIGKILL)
+        wait_state(read, live, "the owner is gone")
+    finally:
+        feeder.end()
+    assert _guards(box) == []
+
+
+@pytest.mark.parametrize("how", ["gone", "held"])
+def test_a_guard_file_that_another_process_removes_first_is_no_refusal(box, how):
+    """Two of our processes reach the 1 s together over one left file: the provider starts, and the reader counts no error."""
+    box.hook()
+    box.run("touch", GUARD % "ctl")
+    (box.dir / ("guard-" + how)).touch()
+    port = free_port("127.0.0.1")
+    box.gw("in", PI4_SPEC, PI4, "--bind", "127.0.0.1", "--port", port, hook=True)
+    assert not (box.dir / ("guard-" + how)).exists(), "the hook had its turn"
+    box.run("touch", GUARD % "ctl")
+    (box.dir / ("guard-" + how)).touch()
+    out = box.gw("out", PI4_SPEC, PI4, "--bind", "127.0.0.1", "--to", loopback(), "--port", port, hook=True)
+    end = time.monotonic() + WAIT_S
+    while (box.dir / ("guard-" + how)).exists():
+        assert time.monotonic() < end, "the reader did not look"
+        time.sleep(0.01)
+    time.sleep(0.5)
+    assert out.end(signal.SIGTERM) == 0 and counts(out)["errors"] == 0
+
+
+@pytest.mark.parametrize("make", ["ln -s /srv/victim", "mkdir", "mkfifo"])
+def test_what_is_no_regular_file_at_a_guard_s_name_is_neither_followed_nor_removed(box, make):
+    (box.dir / "victim").write_text("of somebody\n", encoding="ascii")
+    path = GUARD % "data"
+    send = box.send(PI4_SPEC, PI4)
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        box.run("sh", "-c", "%s %s" % (make, path))
+        read = box.read(PI4_SPEC, PI4)
+        time.sleep(2.5)
+        assert _guards(box) == [path] and (box.dir / "victim").read_text(encoding="ascii") == "of somebody\n"
+        assert read.p.poll() is None and no_data(state(read)), "it neither ends nor opens"
+        box.run("sh", "-c", "rm -rf " + path)
+        wait_state(read, live, "the name is free")
+    finally:
+        feeder.end()
+
+
+def test_files_of_other_names_are_left_alone(box):
+    names = ["/tmp/lola-data-0000000000007191-00002_lock", "/tmp/lola-data-0000000000007190-00002", "/tmp/x-0000000000007190-00002_lock"]
+    box.run("touch", *names, GUARD % "ctl")
+    send, read = box.send(PI4_SPEC, PI4), box.read(PI4_SPEC, PI4)
+    send.say(cf.encode(1, 0, v=10.0).hex())
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        wait_state(read, live, "values")
+    finally:
+        feeder.end()
+    assert box.run("sh", "-c", "ls " + " ".join(names)).split() == sorted(names) and GUARD % "ctl" not in _guards(box)
+
+
+# ============================================================ what the offer needs: files of its own user, and room
+
+@pytest.fixture
+def two_users(box):
+    """The box's own directory in a second namespace that has a range of users; skipped where the host gives none."""
+    b = Box.__new__(Box)
+    b.dir, b.bin, b.procs, b.n = box.dir, Path("/srv"), [], 50
+    for name in ("libcl_score.so", "cl-gw"):
+        shutil.copy(box.bin / name, b.dir / name)
+    shutil.copy(PI4, b.dir / "pi4.json")
+    b.dir.chmod(0o755)
+    b.holder = subprocess.Popen(
+        ["unshare", "--map-root-user", "--map-auto", "-m", "sh", "-c", "mount --bind \"$0\" /srv && mount -t tmpfs tmpfs /tmp && "
+         "mount -t tmpfs tmpfs /dev/shm && chmod 1777 /tmp /dev/shm && echo up && exec cat", str(b.dir)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert b.holder.stdout is not None
+    if b.holder.stdout.readline() != b"up\n":
+        b.holder.wait(WAIT_S)
+        pytest.skip("no range of users here (newuidmap and /etc/subuid)")
+    b.enter = ["nsenter", "-t", str(b.holder.pid), "-U", "-m", "--preserve-credentials", "--"]
+    try:
+        yield b
+    finally:
+        b.close()
+
+
+USER = ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups", "--"]
+
+
+def test_files_that_another_user_left_are_named_as_the_reason(two_users):
+    b = two_users
+    args = ["/srv/cl-gw", "in", "--config", "/srv/pi4.json", "--instance", PI4_SPEC, "--bind", "127.0.0.1", "--port"]
+    first = b.start("gw-in", *args, free_port("127.0.0.1"))
+    first.wait_line("cl-gw: ready")
+    first.end(signal.SIGKILL)
+    second = b.start("gw-in", *USER, *args, free_port("127.0.0.1"))
+    assert second.p.wait(WAIT_S) == 1
+    assert "cl-gw: --instance: refused: files of another user are there (README)" in second.text().splitlines()
+
+
+def test_a_guard_file_of_another_user_is_not_removed_and_ends_no_reader(two_users):
+    b = two_users
+    lib = [b.bin / "libcl_score.so", "/srv/pi4.json", PI4_SPEC]
+    send = b.start("send", *USER, "/srv/score-probe", "send", *lib)
+    send.wait_line("probe: ready")
+    b.run("touch", GUARD % "ctl")
+    read = b.start("read", *USER, "/srv/score-probe", "read", *lib)
+    read.wait_line("probe: ready")
+    time.sleep(2.5)
+    assert read.p.poll() is None and _guards(b) == [GUARD % "ctl"]
+
+
+def test_shared_memory_without_room_is_a_line_and_exit_1_and_enough_is_enough(box):
+    def gateway():
+        return box.gw("in", PI4_SPEC, PI4, "--bind", "127.0.0.1", "--port", free_port("127.0.0.1"), ready=False)
+    for size in ("8k", "12k"):
+        box.run("mount", "-t", "tmpfs", "-o", "remount,size=" + size, "tmpfs", "/dev/shm")
+        p = gateway()
+        assert p.p.wait(WAIT_S) == 1, p.text()
+        assert "cl-gw: --instance: shared memory has no room for it" in p.text().splitlines()
+        assert box.run("ls", "/dev/shm") == ""
+    box.run("mount", "-t", "tmpfs", "-o", "remount,size=16k", "tmpfs", "/dev/shm")
+    gateway().wait_line("cl-gw: ready")
+    assert int(box.run("df", "--output=used", "-B1", "/dev/shm").split()[1]) == 16384, "the library's figure is what an instance takes"
+
+
+def test_a_provider_starts_again_over_its_own_files_when_shared_memory_is_full(box):
+    first, read = box.send(PI4_SPEC, PI4), box.read(PI4_SPEC, PI4)
+    first.say(cf.encode(1, 0, v=10.0).hex())
+    read.wait_line("probe: took ")
+    box.run("mount", "-t", "tmpfs", "-o", "remount,size=1m", "tmpfs", "/dev/shm")
+    box.run("sh", "-c", "dd if=/dev/zero of=/dev/shm/filler bs=4k 2>/dev/null; true")
+    first.end(signal.SIGKILL)
+    send = box.send(PI4_SPEC, PI4)
+    feeder = Feeder(lambda data: send.say(data.hex()))
+    try:
+        wait_state(read, live, "the next provider")
+    finally:
+        feeder.end()
+
+
+# ============================================================ two ends that do not fit
+
+def _config(box, name, edit):
+    conf = json.loads(PI4.read_text(encoding="ascii"))
+    edit(conf["serviceTypes"][0]["bindings"][0], conf["serviceInstances"][0]["instances"][0]["events"][0], conf)
+    (box.dir / name).write_text(json.dumps(conf), encoding="ascii")
+    return "/srv/" + name
+
+
+UNFIT = {
+    "eventId": lambda kind, event, conf: kind["events"][0].update(eventId=2),
+    "serviceId": lambda kind, event, conf: kind.update(serviceId=7191),
+    "slots": lambda kind, event, conf: event.update(numberOfSampleSlots=2),
+    "subscribers": lambda kind, event, conf: event.update(maxSubscribers=1),
+}
+
+
+UNFIT_LINE = {"eventId": ("eventId", 2, 1), "serviceId": ("serviceId", 7191, 7190), "slots": ("numberOfSampleSlots", 2, 8),
+              "subscribers": ("maxSubscribers", 1, 2)}
+
+
+@pytest.mark.parametrize("what", UNFIT)
+def test_a_configuration_whose_numbers_are_not_the_library_s_is_refused_at_the_start(box, what):
+    """Unrefused, another eventId ends the reader by a signal and too few slots leave it with nothing."""
+    conf = _config(box, "unfit.json", UNFIT[what])
+    for mode in ("in", "out"):
+        to = ["--to", "127.0.0.1"] if mode == "out" else []
+        p = box.gw(mode, PI4_SPEC, conf, "--bind", "127.0.0.1", *to, "--port", free_port("127.0.0.1"), ready=False)
+        assert p.p.wait(WAIT_S) == 1
+        assert "cl-gw: --config: its numbers of the service are not this program's (README)" in p.text().splitlines()
+        assert "libcl_score: the configuration's %s is %d: %d is asked for" % UNFIT_LINE[what] in p.text().splitlines()
+    read = box.start("read", "/srv/score-probe", "read", box.bin / "libcl_score.so", conf, PI4_SPEC)
+    assert read.p.wait(WAIT_S) == 1 and "cl_score_init refused the configuration" in read.text()
+
+
+def test_a_refused_subscription_is_counted_said_once_and_tried_again(box):
+    """The provider takes two subscribers; the gateway is the third, and is served once a place is free."""
+    confs = [_config(box, "app%d.json" % k, lambda _kind, _event, conf, k=k: conf.update({"global": {"applicationID": 100 + k}}))
+             for k in range(3)]
+    addr = loopback()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind((addr, 0))
+        s.settimeout(WAIT_S)
+        send = box.send(PI4_SPEC, PI4)
+        feeder = Feeder(lambda data: send.say(data.hex()))
+        try:
+            readers = [box.read(PI4_SPEC, c) for c in confs[:2]]
+            for r in readers:
+                wait_state(r, live, "a reader within the bound")
+            out = box.gw("out", PI4_SPEC, confs[2], "--bind", "127.0.0.1", "--to", addr, "--port", s.getsockname()[1])
+            time.sleep(1.0)
+            assert out.p.poll() is None and out.text().count("cl-gw: a take failed: counted as an error, and tried again") == 1
+            assert readers[1].end() == 0
+            assert len(s.recv(100)) == cf.FEED_BYTES, "a place is free"
+        finally:
+            feeder.end()
+    assert out.end(signal.SIGTERM) == 0
+    c = counts(out)
+    assert 2 <= c["errors"] <= 20 and c["sent"] >= 1, c
+
+
+def test_samples_of_another_layout_are_counted_as_bad_and_the_first_is_a_line(box):
+    """The layout's number is overwritten in the provider's shared memory, in two samples, with an older build's 0."""
+    send = box.send(PI4_SPEC, PI4, 60000)
+    markers = [bytes(range(k, k + 48)).hex() for k in (64, 128)]
+    for n, marker in enumerate(markers):
+        send.say(marker)
+        send.wait_line("probe: sent 0", after=n)
+    box.run(sys.executable, "-c", "import glob, sys\n"
+            "(path,) = glob.glob('/dev/shm/lola-data-*')\n"
+            "with open(path, 'r+b') as f:\n"
+            "    data = f.read()\n"
+            "    for marker in sys.argv[1:]:\n"
+            "        f.seek(data.index(bytes.fromhex(marker)) - 4)\n"
+            "        f.write(bytes(4))\n", *markers)
+    read = box.read(PI4_SPEC, PI4)
+    wait_state(read, lambda s: s["bad"] == "2", "bad")
+    assert read.lines("probe: took ") == []
+    line = "libcl_score: a sample of layout 00000000, and this build reads 434c5331: it and all like it are bad"
+    assert [ln for ln in read.text().splitlines() if ln.startswith("libcl_score: ")] == [line]
 
 
 # ============================================================ what is left in /dev/shm
@@ -1396,8 +1823,10 @@ def test_lola_s_control_file_and_directories_are_open_to_every_user_as_the_readm
 # ============================================================ cl-gw's own code over a stand-in library, with no S-CORE
 
 # A stand-in for libcl_score under cl-gw: it logs each call to $FAKE_LOG. FAKE_SEND=-1 refuses every send; FAKE_SLOW makes
-# a send last 30 ms; FAKE_TAKE is a list of lengths handed out in turn (-1: an error), then 0 for ever.
+# a send last 30 ms; FAKE_TAKE is a list of lengths handed out in turn (-1: an error), then 0 for ever, and FAKE_PACE makes each
+# of them last 100 ms. FAKE_INIT and FAKE_OPEN, an errno: the start or the opening is refused with it.
 FAKE_C = r"""
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1406,6 +1835,14 @@ FAKE_C = r"""
 #include "cl_score.h"
 
 static int one;
+
+static int refused(const char *name)
+{
+	const char *why = getenv(name);
+
+	errno = why ? atoi(why) : 0;
+	return why != NULL;
+}
 
 static void logs(const char *s)
 {
@@ -1421,21 +1858,21 @@ int cl_score_init(const char *path)
 {
 	(void)path;
 	logs("init");
-	return 0;
+	return refused("FAKE_INIT") ? -1 : 0;
 }
 
 cl_score_tx *cl_score_tx_open(const char *instance)
 {
 	(void)instance;
 	logs("tx_open");
-	return (cl_score_tx *)&one;
+	return refused("FAKE_OPEN") ? NULL : (cl_score_tx *)&one;
 }
 
 cl_score_rx *cl_score_rx_open(const char *instance)
 {
 	(void)instance;
 	logs("rx_open");
-	return (cl_score_rx *)&one;
+	return refused("FAKE_OPEN") ? NULL : (cl_score_rx *)&one;
 }
 
 int cl_score_send(cl_score_tx *tx, const unsigned char *buf, size_t len, uint64_t stamp_ns)
@@ -1476,6 +1913,8 @@ int cl_score_take(cl_score_rx *rx, uint64_t now_ns, unsigned char *buf, size_t s
 	}
 	if (!next || !*next)
 		return 0;
+	if (getenv("FAKE_PACE"))
+		usleep(100000);
 	v = strtol(next, &next, 10);
 	if (*next == ',')
 		next++;
@@ -1514,15 +1953,22 @@ def stand_in(tmp_path_factory):
 
 @contextlib.contextmanager
 def stand_gw(exe, tmp_path, mode, addr, port, *more, **env):
-    """The stand-in gateway, started and ready; yields it and its call log. Whatever is left of it is killed."""
+    """The stand-in gateway, started and ready; yields it and its call log."""
     log = tmp_path / "calls.log"
     argv = [str(exe), mode, "--config", "c", "--instance", "i/x", "--bind", addr, "--port", str(port), *more]
+    with started(argv, log, **env) as p:
+        yield p, log
+
+
+@contextlib.contextmanager
+def started(argv, log, **env):
+    """The stand-in gateway of a whole command line, ready. Whatever is left of it is killed."""
     p = subprocess.Popen(argv, env=dict(os.environ, FAKE_LOG=str(log), **env), stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True)
     try:
         assert p.stdout is not None
         assert select.select([p.stdout], [], [], WAIT_S)[0] and p.stdout.readline() == "cl-gw: ready\n"
-        yield p, log
+        yield p
     finally:
         if p.poll() is None:
             p.kill()
@@ -1561,8 +2007,9 @@ def drained(addr, port):
         time.sleep(0.002)
 
 
-def sendto(addr, port, *datagrams):
+def sendto(addr, port, *datagrams, source=""):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind((source, 0))
         for data in datagrams:
             s.sendto(data, (addr, port))
 
@@ -1578,6 +2025,50 @@ def test_stand_in_in_publishes_lengths_0_and_1400_counts_1401_as_oversize_and_en
     assert [ln.split()[1:3] for ln in calls(log, "send ")] == [["0", "-1"], ["1400", "1"], ["1", "3"]]
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_stand_in_in_publishes_the_named_peer_s_datagrams_only_and_without_a_peer_every_sender_s(stand_in, tmp_path, named):
+    addr, peer, foreign = loopback(), "127.77.0.1", "127.77.0.2"
+    port = free_port(addr)
+    with stand_gw(stand_in, tmp_path, "in", addr, port, *(["--peer", peer] if named else [])) as (p, log):
+        sendto(addr, port, b"\1", b"\2" * 1401, source=foreign)
+        sendto(addr, port, b"\3", b"\4" * 1401, source=peer)
+        sendto(addr, port, b"\5", source=foreign)
+        drained(addr, port)
+        assert gw_end(p) == (0, "cl-gw: in received 5 " + (
+            "published 1 flushed 0 oversize 1 failed 0 foreign 3" if named else "published 3 flushed 0 oversize 2 failed 0"), "")
+    assert [ln.split()[1:3] for ln in calls(log, "send ")] == [["1", v] for v in ("3" if named else "135")]
+
+
+def test_stand_in_the_pi4_s_own_line_publishes_the_named_sender_s_datagrams_only(stand_in, tmp_path):
+    """score/gw.args of the Pi 4's set, with the test's file in the place of the host's: bound to HOST_ADDR, from PEER_ADDR."""
+    addr, peer, foreign = loopback(), "127.77.0.1", "127.77.0.2"
+    port = free_port(addr)
+    net = tmp_path / "net"
+    net.write_text("HOST_ADDR=%s\nPEER_ADDR=%s\n" % (addr, peer), encoding="ascii")
+    line = (REPO / "sdv" / "cluster" / "pi4" / "score" / "gw.args").read_text(encoding="ascii").split()
+    assert line.count("/tmp/sdv-net") == 1
+    log = tmp_path / "calls.log"
+    with started([str(stand_in), *(str(net) if w == "/tmp/sdv-net" else w for w in line), "--port", str(port)], log) as p:
+        sendto(addr, port, b"\1", source=foreign)
+        sendto(addr, port, b"\2", source=peer)
+        drained(addr, port)
+        assert gw_end(p) == (0, "cl-gw: in received 2 published 1 flushed 0 oversize 0 failed 0 foreign 1", "")
+    assert [ln.split()[1:3] for ln in calls(log, "send ")] == [["1", "2"]]
+
+
+@pytest.mark.parametrize("text", ["", "HOST_ADDR=127.0.0.1\n", "HOST_ADDR=127.0.0.1\nPEER_ADDR=127.0.0.1",
+                                  "PEER_ADDR=127.0.0.1\nHOST_ADDR=127.0.0.1\nX=\n",
+                                  "HOST_ADDR=127.0.0.1\nPEER_ADDR=203.0.113.7\n", "HOST_ADDR=0.0.0.0\nPEER_ADDR=127.0.0.1\n",
+                                  "HOST_ADDR=0.0.0.0\nPEER_ADDR=0.0.0.0\n"])
+def test_stand_in_ends_that_do_not_hold_the_two_addresses_start_nothing(stand_in, tmp_path, text):
+    net = tmp_path / "net"
+    net.write_text(text, encoding="ascii")
+    got = subprocess.run([str(stand_in), "in", "--config", "c", "--instance", "i/x", "--ends", str(net)], capture_output=True, text=True,
+                         timeout=WAIT_S, env=dict(os.environ, FAKE_LOG=str(tmp_path / "calls.log")))
+    assert (got.returncode, got.stdout, got.stderr) == (2, "", "cl-gw: --ends: the file does not give HOST_ADDR and PEER_ADDR, each an "
+                                                                "IPv4 literal in loopback or RFC 1918\n")
+
+
 def test_stand_in_in_counts_a_publish_the_library_refuses_as_failed_and_not_as_published(stand_in, tmp_path):
     addr = loopback()
     port = free_port(addr)
@@ -1585,6 +2076,106 @@ def test_stand_in_in_counts_a_publish_the_library_refuses_as_failed_and_not_as_p
         sendto(addr, port, b"x")
         drained(addr, port)
         assert gw_end(p)[1] == "cl-gw: in received 1 published 0 flushed 0 oversize 0 failed 1"
+
+
+# cl_gw.cpp's own turn over a socket that never runs empty, on a clock of the test: a pause before the turn, and one at datagram
+# 100000. Then what the socket really holds, counted with the smallest datagram there is.
+FLOOD_CPP = r"""
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+
+static ssize_t flood(int, void *, size_t, int, struct sockaddr *, socklen_t *);
+static int own_clock(clockid_t, struct timespec *);
+#define recvfrom flood
+#define clock_gettime own_clock
+#define main gateway_main
+#include "cl_gw.cpp"
+#undef main
+#undef clock_gettime
+#undef recvfrom
+
+static unsigned long long now = 1000000000ull, came, gone, was;
+
+static ssize_t flood(int, void *, size_t, int, struct sockaddr *, socklen_t *)
+{
+	now += came == 100000 ? 200000000 : 2000;
+	came++;
+	if (came == 200000)
+		stop_flag = 1;
+	return 1;
+}
+static int own_clock(clockid_t, struct timespec *ts)
+{
+	ts->tv_sec = static_cast<time_t>(now / 1000000000u);
+	ts->tv_nsec = static_cast<long>(now % 1000000000u);
+	return 0;
+}
+extern "C" {
+int cl_score_init(const char *) { return 0; }
+cl_score_tx *cl_score_tx_open(const char *) { return nullptr; }
+void cl_score_tx_close(cl_score_tx *) {}
+cl_score_rx *cl_score_rx_open(const char *) { return nullptr; }
+void cl_score_rx_close(cl_score_rx *) {}
+int cl_score_take(cl_score_rx *, uint64_t, unsigned char *, size_t, size_t *) { return 0; }
+void cl_score_rx_counts(const cl_score_rx *, uint64_t *, uint64_t *) {}
+int cl_score_send(cl_score_tx *, const unsigned char *, size_t, uint64_t)
+{
+	if (came != was + 1)
+		std::printf("dropped %llu\n", came - was - 1);
+	was = came;
+	gone++;
+	return 0;
+}
+}
+
+int main()
+{
+	static unsigned char buf[GW_RECV_BYTES];
+	struct sockaddr_in at = {};
+	socklen_t len = sizeof at;
+	const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	in_counts n = {};
+	std::uint64_t last = now - 200000000;
+	int holds = 0;
+
+	at.sin_family = AF_INET;
+	at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (bind(fd, reinterpret_cast<struct sockaddr *>(&at), sizeof at) != 0)
+		return 1;
+	if (getsockname(fd, reinterpret_cast<struct sockaddr *>(&at), &len) != 0)
+		return 1;
+	while (!stop_flag)
+		turn_in(fd, in_addr{}, nullptr, buf, &last, &n);
+	for (int k = 0; k < 100000; k++)
+		(void)sendto(fd, buf, 0, 0, reinterpret_cast<struct sockaddr *>(&at), sizeof at);
+	while (recv(fd, buf, sizeof buf, MSG_DONTWAIT) >= 0)
+		holds++;
+	std::printf("published %llu\nholds %d\n", gone, holds);
+	return n.received == n.published + n.flushed && n.published == gone ? 0 : 1;
+}
+"""
+
+
+def test_a_flood_after_a_pause_does_not_keep_cl_gw_in_from_publishing_and_nothing_that_waited_goes_out(tmp_path):
+    _gcc()
+    gxx = shutil.which("g++")
+    if gxx is None:
+        _missing(REQUIRE_GCC_ENV, "g++ on Linux")
+    (tmp_path / "flood.cpp").write_text(FLOOD_CPP, encoding="ascii")
+    subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(SCORE), "-I", str(CLUSTER), str(tmp_path / "flood.cpp"),
+                    "-o", str(tmp_path / "flood")], check=True)
+    got = subprocess.run([str(tmp_path / "flood")], capture_output=True, text=True, timeout=WAIT_S, check=True).stdout.splitlines()
+    said = [(ln.split()[0], int(ln.split()[1])) for ln in got]
+    holds, dropped = dict(said)["holds"], [n for word, n in said if word == "dropped"]
+    assert dict(said)["published"] > 100000 and len(dropped) == 2, said
+    assert holds > 100 and min(dropped) > holds, "each pause drops more than the socket can have held"
 
 
 def test_stand_in_in_stopped_past_the_bound_empties_the_whole_queue_an_empty_datagram_included(stand_in, tmp_path):
@@ -1620,6 +2211,9 @@ def test_stand_in_in_measures_a_gap_from_its_last_receive_so_a_long_turn_of_shor
         assert gw_end(p)[1] == "cl-gw: in received 8 published 8 flushed 0 oversize 0 failed 0"
 
 
+TAKE_FAILED = "cl-gw: a take failed: counted as an error, and tried again"
+
+
 def test_stand_in_out_sends_from_its_bind_address_in_order_and_goes_on_after_an_error(stand_in, tmp_path):
     here, there = loopback(), loopback()
     port = free_port(there)
@@ -1628,10 +2222,214 @@ def test_stand_in_out_sends_from_its_bind_address_in_order_and_goes_on_after_an_
         s.settimeout(WAIT_S)
         with stand_gw(stand_in, tmp_path, "out", here, port, "--to", there, FAKE_TAKE="0,5,1400,-1,7") as (p, log):
             got = [s.recvfrom(2000) for _ in range(4)]
-            assert gw_end(p) == (0, "cl-gw: out taken 4 sent 4 refused 0 failed 0 late 3 bad 4", "")
+            assert gw_end(p) == (0, "cl-gw: out taken 4 sent 4 refused 0 failed 0 late 3 bad 4 errors 1", TAKE_FAILED)
     assert calls(log, "rx_close") == ["rx_close"] and calls(log, "tx_close") == []
     assert [len(data) for data, _ in got] == [0, 5, 1400, 7]
     assert {sender[0] for _, sender in got} == {here}, "it is --bind that the datagrams come from"
+
+
+@pytest.mark.parametrize("dead", [None, 0, 1])
+def test_stand_in_out_and_feed_py_treat_two_receivers_alike_and_a_dead_one_costs_the_other_nothing(stand_in, tmp_path, dead):
+    """The same datagrams through both senders to the same two addresses, one of them with no listener or both live: the same
+    bytes at each live one, in order, and the counts of a dead one its own."""
+    here, to = loopback(), [loopback(), loopback()]
+    rx = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in to]
+    try:
+        port = free_port(to[0])
+        for k, s in enumerate(rx):
+            s.settimeout(WAIT_S)
+            if k != dead:
+                s.bind((to[k], port))
+        live = [k for k in (0, 1) if k != dead]
+        lengths = [0, 5, 1400, 7, 48, 96]
+        with stand_gw(stand_in, tmp_path, "out", here, port, "--to", to[0], "--to", to[1], FAKE_TAKE=",".join(map(str, lengths))) as (p, _):
+            by_gw = {k: [rx[k].recvfrom(2000) for _ in lengths] for k in live}
+            code, out, err = gw_end(p)
+        peers, n = fd.Peers(here, to, port), {"sent": 0, "refused": 0, "send_failed": 0}
+        for size in lengths:
+            fd.deliver(peers.send, b"\x5a" * size, n)
+        by_py = {k: [rx[k].recvfrom(2000) for _ in lengths] for k in live}
+        peers.close()
+    finally:
+        for s in rx:
+            s.close()
+    m = re.fullmatch(r"cl-gw: out taken 6 sent (\d+) refused (\d+) failed (\d+) late 3 bad 4 errors 0 to2 sent (\d+) refused (\d+) failed (\d+)", out)
+    assert (code, err) == (0, "") and m, out
+    c = [int(v) for v in m.groups()]
+    for k in live:
+        assert [d for d, _ in by_gw[k]] == [d for d, _ in by_py[k]] == [b"\x5a" * size for size in lengths]
+        assert {a[0] for _, a in by_gw[k] + by_py[k]} == {here}
+        assert c[3 * k:3 * k + 3] == [6, 0, 0]
+    assert [list(n.values()), list(peers.counts().values())] == [c[:3], c[3:]]
+    if dead is not None:
+        assert c[3 * dead + 1] >= 1 and sum(c[3 * dead:3 * dead + 3]) == 6
+
+
+def test_stand_in_out_goes_on_to_one_receiver_when_the_other_has_no_route(stand_in, tmp_path):
+    """A network namespace with loopback only: a socket to an RFC 1918 address cannot be connected there."""
+    argv = [str(stand_in), "out", "--config", "c", "--instance", "i/x", "--bind", "127.0.0.1"]
+    env = dict(os.environ, FAKE_LOG=str(tmp_path / "calls.log"), FAKE_TAKE="5,6")
+    code = ("import socket,subprocess,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('127.0.0.2',7190)); s.settimeout(20)\n"
+            "for to in (['127.0.0.2','10.9.8.7'],['10.9.8.7','127.0.0.2'],['10.9.8.7']):\n"
+            " p=subprocess.Popen(sys.argv[1:]+[w for a in to for w in ('--to',a)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)\n"
+            " if len(to)>1: print(len(s.recv(99)),len(s.recv(99))); p.terminate()\n"
+            " print(p.communicate(timeout=20)[0].splitlines()[-1],p.returncode)\n")
+    got = subprocess.run(["unshare", "-rn", "sh", "-c", 'ip link set lo up && exec "$@"', "sh", sys.executable, "-I", "-c", code, *argv],
+                         env=env, capture_output=True, text=True, timeout=WAIT_S * 3)
+    if got.returncode != 0 and "unshare" in got.stderr:
+        pytest.skip("no user and network namespace here")
+    assert got.stdout.splitlines() == [
+        "5 6", "cl-gw: out taken 2 sent 2 refused 0 failed 0 late 3 bad 4 errors 0 to2 sent 0 refused 0 failed 2 0",
+        "5 6", "cl-gw: out taken 2 sent 0 refused 0 failed 2 late 3 bad 4 errors 0 to2 sent 2 refused 0 failed 0 0",
+        "cl-gw: the socket cannot be opened 1"], got.stderr
+
+
+@pytest.mark.parametrize("env, line", [
+    ({"FAKE_INIT": errno.EDOM}, "--config: its numbers of the service are not this program's (README)"),
+    ({"FAKE_INIT": 0}, "--config: S-CORE cannot start on it"),
+    ({"FAKE_OPEN": errno.ENOENT}, "--instance: not in the configuration"),
+    ({"FAKE_OPEN": errno.EACCES}, "--instance: refused: files of another user are there (README)"),
+    ({"FAKE_OPEN": errno.ENOSPC}, "--instance: shared memory has no room for it"),
+    ({"FAKE_OPEN": errno.EAGAIN}, "--instance: a guard file of S-CORE stands in the way (README)"),
+    ({"FAKE_OPEN": errno.EINTR}, "--instance: a signal interrupted the start"),
+    ({"FAKE_OPEN": errno.EBUSY}, "--instance: S-CORE refuses the offer: already offered?")])
+def test_stand_in_a_refused_start_is_one_line_that_names_its_reason(stand_in, tmp_path, env, line):
+    addr = loopback()
+    got = subprocess.run([str(stand_in), "in", "--config", "c", "--instance", "i/x", "--bind", addr, "--port", str(free_port(addr))],
+                         env=dict(os.environ, FAKE_LOG=str(tmp_path / "calls.log"), **{k: str(v) for k, v in env.items()}),
+                         capture_output=True, text=True, timeout=WAIT_S)
+    assert (got.returncode, got.stdout, got.stderr) == (1, "", "cl-gw: %s\n" % line)
+
+
+# Loaded into cl-gw: each bind of an IPv4 socket is a byte in the file $BINDS.
+BINDS_C = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+int bind(int fd, const struct sockaddr *sa, socklen_t len)
+{
+	int (*real)(int, const struct sockaddr *, socklen_t) =
+		(int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "bind");
+	int log = open(getenv("BINDS"), O_CREAT | O_WRONLY | O_APPEND, 0600);
+
+	if (sa->sa_family == AF_INET && write(log, "b", 1) != 1)
+		abort();
+	close(log);
+	return real(fd, sa, len);
+}
+"""
+
+# In a network namespace with loopback only: the gateway starts while its address is not there; after a few tries the address
+# comes (or a stop, right after a try, so that nearly a whole pause lies before it), and data flows. A stop is timed three times
+# and the best one counts, since a loaded host may hold one up. It prints what the test compares.
+LATE_PY = r"""
+import os, signal, socket, subprocess, sys, time
+mode, how, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
+here = "10.9.8.7"
+binds = os.environ["BINDS"]
+def start():
+    global p
+    began = time.monotonic()
+    p = subprocess.Popen(argv, stdout=open("out", "w"), stderr=open("err", "w"))
+    while not os.path.exists(binds) or os.path.getsize(binds) < 4:
+        assert p.poll() is None and time.monotonic() < began + 20, open("err").read()
+        time.sleep(0.005)
+    return time.monotonic() - began
+took = start()
+print("ready before", open("out").read().count("cl-gw: ready"), "few tries", 4 <= took / 0.5 + 1.5)
+if how == "stop":
+    codes, best = [], 9.0
+    for k in range(3):
+        at = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        codes.append(p.wait(20))
+        best = min(best, time.monotonic() - at)
+        if k < 2:
+            os.unlink(binds)
+            start()
+    print("exit", codes, "at once", best < 0.35)
+    sys.exit()
+subprocess.run(["ip", "addr", "add", here + "/24", "dev", "lo"], check=True)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+if mode == "in":
+    end = time.monotonic() + 20
+    while "cl-gw: ready" not in open("out").read():
+        assert time.monotonic() < end and p.poll() is None
+        time.sleep(0.01)
+    time.sleep(0.2)
+    s.sendto(b"x", (here, 7190))
+    time.sleep(0.2)
+else:
+    s.bind((here, 7190))
+    s.settimeout(20)
+    print("length", len(s.recv(99)))
+p.terminate()
+print("exit", p.wait(20))
+"""
+
+
+@pytest.mark.parametrize("mode, how", [("in", "comes"), ("out", "comes"), ("in", "stop")])
+def test_stand_in_an_address_that_is_not_there_yet_is_waited_for_with_one_line_and_few_tries(stand_in, tmp_path, mode, how):
+    gcc = _gcc()
+    (tmp_path / "binds.c").write_text(BINDS_C, encoding="ascii")
+    subprocess.run([gcc, "-Wall", "-Werror", "-O2", "-shared", "-fPIC", "-o", str(tmp_path / "binds.so"), str(tmp_path / "binds.c"),
+                    "-ldl"], check=True)
+    here = "10.9.8.7"
+    argv = ["env", "LD_PRELOAD=" + str(tmp_path / "binds.so"), str(stand_in), mode, "--config", "c", "--instance", "i/x", "--bind", here]
+    if mode == "out":
+        argv += ["--to", here]
+    env = dict(os.environ, FAKE_LOG=str(tmp_path / "calls.log"), FAKE_TAKE=",".join(["5"] * 100), FAKE_PACE="1",
+               BINDS=str(tmp_path / "binds"))
+    got = subprocess.run(["unshare", "-rn", "sh", "-c", 'ip link set lo up && exec "$@"', "sh", sys.executable, "-I", "-c", LATE_PY,
+                          mode, how, *argv], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=WAIT_S * 3)
+    if got.returncode != 0 and "unshare" in got.stderr:
+        pytest.skip("no user and network namespace here")
+    lines = got.stdout.splitlines()
+    # `in` is ready only with its socket; `out` at once, so that a supervisor does not give it up
+    assert lines[:1] == ["ready before %d few tries True" % (mode == "out")], got.stdout + got.stderr
+    assert (tmp_path / "err").read_text() == "cl-gw: --bind: the address is not there yet: waiting for it\n"
+    out = (tmp_path / "out").read_text().splitlines()
+    if how == "stop":
+        assert lines[1:] == ["exit [0, 0, 0] at once True"] and out == []
+        return
+    assert lines[1:] == (["length 5", "exit 0"] if mode == "out" else ["exit 0"]), got.stderr
+    n = dict(zip(out[-1].split(" ")[2::2], out[-1].split(" ")[3::2]))
+    if mode == "in":
+        assert (n["received"], n["published"]) == ("1", "1")
+    else:
+        assert int(n["sent"]) >= 1 and int(n["failed"]) >= 10 and int(n["taken"]) == int(n["sent"]) + int(n["failed"])
+
+
+# Loaded into cl-gw: a SIGTERM right before it holds the stop signals back for its wait.
+EARLY_C = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+
+int sigprocmask(int how, const sigset_t *set, sigset_t *old)
+{
+	int (*real)(int, const sigset_t *, sigset_t *) = (int (*)(int, const sigset_t *, sigset_t *))dlsym(RTLD_NEXT, "sigprocmask");
+	static int done;
+
+	if (!done++)
+		raise(SIGTERM);
+	return real(how, set, old);
+}
+"""
+
+
+def test_stand_in_a_stop_before_the_wait_for_the_address_ends_it_too(stand_in, tmp_path):
+    (tmp_path / "early.c").write_text(EARLY_C, encoding="ascii")
+    subprocess.run([_gcc(), "-Wall", "-Werror", "-O2", "-shared", "-fPIC", "-o", str(tmp_path / "early.so"), str(tmp_path / "early.c"),
+                    "-ldl"], check=True)
+    got = subprocess.run([str(stand_in), "in", "--config", "c", "--instance", "i/x", "--bind", "10.9.8.7"],     # no host has it
+                         env=dict(os.environ, LD_PRELOAD=str(tmp_path / "early.so"), FAKE_LOG=str(tmp_path / "calls.log")),
+                         capture_output=True, text=True, timeout=WAIT_S)
+    assert (got.returncode, got.stdout, got.stderr) == (0, "", "") and not (tmp_path / "calls.log").exists()
 
 
 # ============================================================ libcl_score's interface, from a C driver
@@ -1893,13 +2691,18 @@ def test_the_readme_names_each_file_and_holds_what_the_specification_puts_in_it(
     for want in ("v0.7.0", bs.PIN[:8], "0.2.21", "0.3.0", "Apache-2.0", "SDV_SCORE_REQUIRED=1", "/dev/shm",
                  "Nothing here is certified", "applicationID"):
         assert want in words, want
+    # the bound of a value's hidden age, hop by hop, in the names of cl_late.h
+    assert "The Pi: `cl-gw in` to the reader, through shared memory | `CL_LATE_NS` |".lower() in words.lower()
+    assert "the Pi's hop may add `CL_GAP_NS + CL_LATE_NS`" in words and "Each hop may add up to" not in words
     assert all(n in words for n in bs.TRAVEL) and all("`%s`" % n in words for n in bs.ACL_TRAVEL)
 
 
 def test_licences_md_has_a_row_for_each_project_the_binaries_hold():
     lines = (REPO / "sdv" / "licences.md").read_text(encoding="utf-8").splitlines()
     rows = [ln for ln in lines if ln.startswith("| Eclipse S-CORE ")]
-    assert len(rows) == 2 and "communication" in rows[0] and bs.PIN in rows[0] and "baselibs" in rows[1] and "0.2.21" in rows[1]
+    assert len(rows) == 3 and "communication" in rows[0] and bs.PIN in rows[0] and "baselibs" in rows[1] and "0.2.21" in rows[1]
+    (pin,) = re.findall(r'(?m)^PIN = "([0-9a-f]{40})"', (SCORE / "build_lifecycle.py").read_text(encoding="utf-8"))
+    assert "lifecycle" in rows[2] and pin in rows[2]
     (acl,) = [ln for ln in lines if ln.startswith("| libacl ")]
     assert "2.3.1-1" in acl and "LGPL-2.1-or-later" in acl and "Linked statically" in acl
     assert "| Eclipse S-CORE " not in (SCORE / "README.md").read_text(encoding="utf-8"), "one place"

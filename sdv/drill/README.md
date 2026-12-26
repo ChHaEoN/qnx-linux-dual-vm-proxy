@@ -17,6 +17,8 @@ writes the cloud gate's record from that run. Functional only.
     drill.py compare  --host ROLE=DIR [--host ROLE=DIR ...] --out DIR
     drill.py gate     --result R --record NAME --run-id ID --image-id ID --out FILE
 
+    overspeed.py ...  the second app, overspeed-warning: its own section below
+
     build_drill.py build --arch arm64 [--write-pins] [--out FILE] [--docker PREFIX]
     build_drill.py build --arch amd64 --store-ids FILE [--out FILE] [--docker PREFIX]
     REPO_COMMIT=<commit> build_drill.py save --out DIR/sdv-drill.tar [--docker PREFIX]
@@ -43,10 +45,11 @@ Python 3.12); `drill.py` also loads the connector's `spool.py`, and `build_drill
   its own tar in `drill-tars/`, and `--tar` must then list the four). Without 2.0.0 the manifest is the three versions'
   as before, byte for byte. `run`'s six steps never ask for 2.0.0: `run` takes a manifest of the three, or of the three
   and 2.0.0, and runs the same six steps on either; any other app entry is refused.
-- `run` drives the six steps against a stack already up (`stack.py up --feed vcan --app external`: the caller's, never
+- `run` drives the six steps against a stack already up (`stack.py up --feed vcan --app external --recorder on`: the caller's, never
   started or stopped here). It starts the updater with `ota_lite.py unit start` (`--cpus` is `--cpuset`; what the
   launcher says is printed line by line to the drill's output, so a refusal has its reason there, and never enters the
-  record), plays the stack's staged recording on vcan0 in a loop with the sim venv's `python -m can.player`, writes each
+  record), plays the stack's staged recording on vcan0 in a loop with the sim venv's `python -m can.player`, waits (at most
+  `SPEED_WAIT_S`) for the databroker to hold a speed, without which the updater refuses a switch at `may-run`, writes each
   step's spool record (`--via spool`) or `next-step.json` for the connector to bring through the twin (`--via twin`),
   waits for the updater's answer and reads the status. At the end, whatever happened: the player stopped, `unit stop`,
   `teardown`, and the updater's log and state copied into the record. A player each of whose starts exited non-zero
@@ -59,6 +62,51 @@ Python 3.12); `drill.py` also loads the connector's `spool.py`, and `build_drill
 - `build_drill.py build` makes v2, v3 and 2.0.0 on v1, proves each, scans the arm64 ones, and writes the pins (arm64)
   or the store IDs (amd64). `save` writes the save of the pinned arm64 IDs (the three, and 2.0.0 once it is pinned)
   and its sum file for the bare-metal session.
+
+## The second app: `overspeed.py`
+
+    overspeed.py build    --arch arm64|amd64 --app-images FILE [--out FILE] [--docker PREFIX]
+    overspeed.py manifest --host-role R --arch amd64|arm64 --transport local-build|ecr --stack-run DIR --out FILE
+                          [--app-images FILE] [--pins FILE] [--store-ids FILE] [--recording DIR]
+    overspeed.py run      (the options of `drill.py run`, without `--hazard-check`)
+    overspeed.py gate     --result R --record NAME --run-id ID --image-id ID --out FILE
+
+It takes `overspeed-warning` through the same updater, on `drill.py`'s own run and record. `drill.py`, its images and its
+six steps stay as they are.
+
+| n | asks | expected status after it | while the recording plays |
+|---|---|---|---|
+| 1 | the hazard app 1.0.0 | hazard 1.0.0, `applied` | |
+| 2 | overspeed 1.0.0 | overspeed 1.0.0, `applied` | limit 50, the warning on and off |
+| 3 | overspeed 1.1.0 | overspeed 1.1.0, `applied` | limit 30, the warning on and off |
+| 4 | overspeed 1.2.0, which exits at once | overspeed 1.1.0, `rolled-back` | limit 30, the warning on and off |
+| 5 | the hazard app 1.0.0 | hazard 1.0.0, `applied` | the overspeed app said `stopping` and no warning |
+
+- **One place.** The drill's manifest gives no app a place of its own ([sdv/ota](../ota/README.md)), so one app runs at a time: while the overspeed
+  app is installed there is no hazard app. `side_by_side.py` is the drill of the two together: `manifest` makes one manifest of the two
+  drills' own, the overspeed app in a place of its own, and `run` updates and rolls back each while the other one's heartbeat has to go on.
+- **Only while parked.** The recording must open at a standstill. The drill plays that standstill around each switch and
+  writes a step's record only after the databroker's speed reads 0. If it does not, the step is not asked.
+- **The signals.** Start the stack with `SDV_APP_SIGNALS=overspeed-warning`; `run` refuses a stack without them. The updater
+  itself does not know: it starts the app, reads no heartbeat, and rolls back at the health check's deadline. If the
+  stack comes back without the signals while the app is installed, the same check fails and the version before it, or the
+  next record, has its turn.
+- **The images.** `build` packs the C++ binary that images.json pins and writes the three images' digests to a file outside
+  the repo. For arm64 that file also holds the A72 scan's answer, under sdv/arm64's rule: the words it flags in the app's
+  binary lie in OpenSSL's constant tables and are listed for exactly these bytes in `arm64.py`'s `REVIEWED`. After a new
+  build of the binary the answer is `not clean` until `sdv/arm64/review_tables.py` has made its entry anew. An image that
+  is `not clean` does not go to a1.metal, and `overspeed.py` has no tar transport.
+- **The pins.** `overspeed-images.json` is the arm64 `build`'s file, committed; `manifest` reads it by default. A new build
+  of the images replaces it whole.
+- **The gate.** `gate` gives PASS to the pinned 1.0.0 or 1.1.0 from a run on the cloud gate's host role (`c7g-vm`) whose
+  two verdicts are ok, and FAIL to anything else: a run on the PC never yields a record a release can be signed on. No
+  harness runs this gate yet: `run-ota-drill.sh` knows the hazard app only.
+- **The arm64 images on the PC.** The C++ app runs there under emulation. The hazard app's Python does not send its first
+  heartbeat before the health check's deadline, so a rehearsal names the hazard app's amd64 image in the pins file.
+- **Signed statements.** `overspeed.py` writes `bench` and no `ota` section. A host whose manifest has one accepts a statement only for
+  an app its manifest already lists, so its manifest needs one overspeed entry first. A signed release of the app needs
+  the gate record of exactly its image.
+  Sequences are per kind, not per app: going back to a hazard image that comes by statement needs a newer statement.
 
 ## The six steps
 
@@ -74,6 +122,10 @@ Python 3.12); `drill.py` also loads the connector's `spool.py`, and `build_drill
 A step's answer is the first `status` event in the updater's log after the `record` event of that step's record (the
 sha256 of its bytes); only then is the status file read. Steps 4 to 6 write the same status bytes, and their events
 tell them apart. A step with no answer within `--step-timeout-s` is a problem, and the next step runs.
+
+The hazard app is this drill's example: every step names its version, so the drill does not rest on it being installed. In a
+vehicle it is not installed by default ([why](../apps/hard-brake-hazard/README.md)), and a drill leaves none running: its end
+stops the updater's unit and tears the app down.
 
 ## The hazard check (`run --hazard-check`)
 
@@ -129,7 +181,8 @@ the push.
 A stack run that is not up by stack.py's own record of it (its run manifest saying `app: external` and the manifest's
 host role, its `up/` directory, its staged recording, its databroker running under its `sdv.stack.run` label); a stack
 whose CAN provider is not running (the recording on vcan0 reaches the databroker only through it, and an app without
-fresh inputs is degraded, so no health check could pass); no vcan0; a QEMU that runs (D6: no guest); an `sdv-ota-app`
+fresh inputs is degraded, so no health check could pass); no vcan0, one that is down, or one that something else already sends on, such as the
+drive of a standing `sdv/vehicle` (`down`, then `up --without drive`); a QEMU that runs (the drill runs without a guest); an `sdv-ota-app`
 container; an active unit `ota-lite`; the twin-control marker; a record directory that exists; a state directory with
 anything in it; a record already in the spool; a manifest that is not a drill's; `REPO_COMMIT` set to anything but a
 commit; a `--sim-python` or `--ota-python` that is not an executable file; what `ota_lite.py unit start` would refuse

@@ -1,0 +1,18 @@
+[Unit]
+Description=sdv-link: the address on the boards' switch
+# After the bridge and after network-online.target, so the bridge's and the Wi-Fi's subnets are there for the overlap
+# check. With no Wi-Fi that target comes after its own time limit, and the link with it. Nothing waits for this unit: chronyd serves on the
+# address whenever it comes. Type=exec: a boot without the interface is not held while the script waits for it.
+After=NetworkManager.service network-online.target sdv-bridge.service
+Wants=network-online.target
+ConditionPathExists=/etc/sdv-local/link.conf
+
+[Service]
+Type=exec
+RemainAfterExit=yes
+TimeoutStopSec=30
+ExecStart=/usr/local/sbin/sdv-link.sh up
+ExecStop=/usr/local/sbin/sdv-link.sh down
+
+[Install]
+WantedBy=multi-user.target

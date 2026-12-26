@@ -14,7 +14,7 @@ WHAT IT DOES
   the status record (status.py, read only) and the cockpit agent's report file (cockpit.py, read only), its only files
   written the spool record, beside it the stamp of its own last start, and, with the downlink switch on, desired.json.
 
-THE TWO LAYERS OF THE EXCLUSION (design twin-allowlist.md section 6)
+THE TWO LAYERS OF THE EXCLUSION
   1. It subscribes to the effective set and to nothing else, each path an exact leaf, never a branch (_subscription).
   2. It serialises only values received for those paths (_read keeps nothing else), and AppState only as a record
      that validates (appstate.py).
@@ -24,20 +24,24 @@ THE TWO LAYERS OF THE EXCLUSION (design twin-allowlist.md section 6)
 
 BEHAVIOUR, in one place (the connector contract; every number is limits.py's and a design value)
   start      first the start stamp (startstamp.py): a start within START_SPACING_S of the previous start on the same
-             spool directory is refused, and nothing is opened. The limiter is new in every process; the stamp is
+             spool directory is refused, and nothing is opened. The limiter's telemetry window is new in every process; the stamp is
              what holds a restart loop. Then: connect; subscribe to the five reply topics; publish one `config` get.
              Nothing is sampled or sent until the get is answered (accepted, or rejected because no shadow exists
              yet) or CONFIG_GET_WAIT_S passed.
   tick       on the connector's own tick (1 Hz, or 10 Hz when `config` asks; no other rate) take the latest value of
              each effective path, add one row to the open batch (no row when no path has a value), and keep the
-             latest valid AppState record of each app.
+             latest valid AppState record of each app. A value the databroker kept from a writer that is gone is no value
+             (source.py, THE AGE): null in the row and in the next `vss` document. Such values are counted (values_old), and
+             the paths are logged (`age`) when they change.
+  cap        a get that waits for a place, or the updates that wait after too many rejections (limits.py, the hour's
+             caps): one `cap` line when it begins and one when it ends.
   batch      closed every 60 s at 1 Hz and every 10 s at 10 Hz and published; an empty batch is not sent. A change
              of the effective path set or of the rate closes and sends the open batch first, then starts a new one,
              so no batch mixes two row shapes.
   vss        the reported document goes when a value other than AppState's seq changed, no closer than 60 s to the
              previous one, and once at stop. Every document carries every allowlisted key, null where the path is
              narrowed out or has no value (shadowdoc.py). The first one waits for the source's first value,
-             FIRST_DOCUMENT_WAIT_S at most.
+             FIRST_DOCUMENT_WAIT_S at most. One the service rejected goes again at that spacing, though nothing changed.
   config     read once per connection (the get), then followed by its delta. Reported once per connection, and
              afterwards only when the effective rate, the path set or the status part (below) is not the one last
              reported: a delta repeats every desired attribute that still differs, so a report per delta would loop
@@ -45,7 +49,13 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              report, not into the log. The image ID and the scenario a report carries are the status record's.
              A message older than one already applied is not applied. When that message is the get's answer (a
              delta overtook it), the get counts as answered all the same; what the answer said of keys the delta
-             did not name is then not taken on this connection.
+             did not name is then not taken on this connection. A message with a version above
+             limits.SHADOW_VERSION_MAX is a bad message and not taken: every later one would look older than it.
+             A get nobody answered is asked again: while no answer was taken on the connection, limits.CONFIG_REASK_S
+             after the last one, and no more once one was (accepted, or rejected as no shadow; a readable one, and not a
+             throttled get's). Only a get's answer is sure to hold the settings that waited in the cloud from
+             before the connection: without this rule a few lost answers could hide them until the next one.
+             A report the service rejected goes again limits.SHADOW_RETRY_S later at the earliest.
              "Once" means once it went out: a get or a report that the limiter refused or the uplink failed stays
              due and goes when it may (limits, failed). A spool write that failed is not remembered as written:
              the same request, when the service repeats it, is written then, a second later at the earliest.
@@ -59,10 +69,28 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              so the shadow keeps no stale image. A refusal is counted (status_refused) and logged by its reason
              when the reason changes; no value of a status, valid or refused, is logged, and none of a get's answer
              is kept. With no status ever valid and none in the shadow the report is the rate and the path set alone.
+  link       whether a connection to the twin is in use, as cloud-link.json in the spool directory for sdv-cockpit-push: at each
+             change and every LINK_EVERY_S, also while the first connect is tried. It is removed at the stop; after a kill it
+             grows old, and its reader then takes the link as not known. It names no far end.
+  pi5        the Pi 5's record, read at the same tick from pi5-status.json in the same directory (status.read_pi5): how
+             the updater's hand-over of a release's payload to the Pi 5 ended. A valid one goes into `config` reported
+             as pi5_image_id and pi5_result, after the status keys, under the status's own rules: reported when it
+             changed, and two nulls once the shadow shows one and the record is gone or refused. A refusal is counted
+             with the status's (status_refused) and logged as a `status` line with record "pi5" when its reason
+             changes; a record that is not there is the usual case and is not logged at the start. With no such
+             file and none in the shadow, every report and every log line is byte for byte what it was without it.
+  security   the last security event of each cause, read at the same tick from security.json in the spool directory
+             (status.read_security): when, to the minute, and how often, as `security` in `config` reported, when it changed.
+             A repeated event is one record in ten minutes at the most (sdv/cpp/faultlog), so it is no flood of reports. `release`
+             (a refused release statement) belongs to the update; `token` and `sender` go only with the consent `security`
+             (consent.SECURITY). A cause that is not to be said, or gone, is null once the shadow shows it.
   cockpit    (off unless SDV_TWIN_COCKPIT_REPORT names the agent's report directory, and then byte for byte as before)
              the agent's report file, read once a tick (cockpit.py): a file refused for any reason is counted
              (cockpit_refused) and logged by its reason when the reason changes, and nothing of it is published; no
-             file publishes nothing and invents no cockpit_link. Into `config` reported goes each cockpit key whose
+             file publishes nothing and invents no cockpit_link. A file whose time stood still for
+             cockpit.REPORT_MAX_AGE_S is a stopped agent's (`stale`): cockpit_link `down` goes up, and no setting. No
+             file, or a refused one, takes down only an `up` the shadow shows, after the same time.
+             Into `config` reported goes each cockpit key whose
              file value differs from the shadow's reported value as the connector last knew it, or is touched:
              the reported view of a get's answer on this connection, then each report it sent. Never the file whole: a
              link flip sends cockpit_link alone, and nothing is re-sent on a new connection, whose first report
@@ -70,7 +98,8 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              compared by number (17 is 17.0). No cockpit key goes on a connection before a get's answer (accepted, or
              rejected as no shadow, 404) was taken on it. A get rejected otherwise (throttled, failed) leaves the
              known view as it was and asks again cockpit.MIN_INTERVAL_S later; a get with no answer in
-             limits.CONFIG_GET_WAIT_S is asked once more on that connection. A report that carries cockpit keys goes
+             limits.CONFIG_GET_WAIT_S is asked once more on that connection, and then as every unanswered one
+             (config, above). A report that carries cockpit keys goes
              no closer than cockpit.MIN_INTERVAL_S to the previous one that carried some (sent, refused or failed),
              and through the limiter's one shadow window with everything else. A key whose report the limiter refused,
              the uplink failed or the service rejected (update/rejected, which names no update: the last report with
@@ -82,10 +111,14 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              (cockpit.py). Who reads it is cockpit_rule.py; nothing here applies a cockpit value. A delta
              that names a cockpit key after a report with cockpit keys went out since the last get's answer asks for
              the get again, once (the answer gives the report's stamp, `reported_ts`). The file an earlier process
-             left is removed at the start, so none stands until this process's first get's answer; with the switch
-             off the directory is not touched. A failed write or removal is counted each time and logged when the
-             error's class changes. Neither a desired nor a reported value is ever logged.
-             desired.json is version 2 (each key's reported value beside its stamp, cockpit.py). A key whose
+             left is removed at the start, so none stands until this process's first get's answer, and this one's at the
+             stop; with the switch off the directory is not touched. OPEN WISHES: no delta says that a wish was taken
+             back, so while the view holds one the agent has not finally decided (outcome.json names no decision of its
+             stamp, or `would_apply`) the get goes again limits.WISH_REASK_S after the cloud last showed it, and an
+             answer without the key takes it out of the file. With no answer for cockpit.DESIRED_MAX_AGE_S the file is
+             removed until one comes. Until then the agent can still apply a wish that was taken back. A failed write
+             or removal is counted each time and logged when the error's class changes. Neither a desired nor a reported value is ever logged.
+             desired.json is version 3 (each key's reported value beside its stamp, and when it was made, cockpit.py). A key whose
              reported view is known to be stale (due or touched, or carried by a report since the last get's answer)
              is written with its reported value and stamp null until the answer of a get sent after the last report
              with cockpit content is taken into the view; the answer of a get sent before it (answers come in the
@@ -113,9 +146,27 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              report: its desired value null, and in reported `cockpit_last` its reason, or null after `applied` or
              `same` (cockpit.clears). Paced as a report with cockpit keys; one clear of a key and stamp until the next
              get's answer; one the limiter refused, the uplink failed or the service rejected is not taken as sent.
+             Neither a clear nor a cockpit key goes with a publish that would open a new connection (uplink.py, linked):
+             the operator may have written the key while the link was down. The get goes instead, and its answer decides.
              Counted (cockpit_cleared) and logged as a count of the `config` line; no key, value or reason logged.
+  orders     (SDV_TWIN_ORDERS=wish; without it everything here is byte for byte as it was) the settings, the requests and
+             the wishes come from the `wish` shadow, which the device may only read (wish.py): a get is a pair, `wish`
+             and `config` (an open wish's asks `wish` alone), and what stands in `config` desired is no order. A connection then makes seven
+             subscriptions, not five. The clear is no desired null: the report carries the decided wish's stamp and its value's mark in
+             `cockpit_decided` beside cockpit_last, so no message of this process holds a desired part.
+             The spool record that stands at the start is removed, at a refused start too:
+             it may be an order an earlier process took from `config`, which the updater has not acted on yet. An order
+             of `wish` stands there, and is written again with the first answer; the updater acts on a record once. A
+             record that cannot be removed ends the start (`error`, status 3). Every report says `orders`: "wish".
+             Without the setting, a shadow that shows that key gets it as null, so it never names a reader that is gone.
   limits     every publish goes through the limiter. What it refuses is dropped and counted, never queued; a shadow
-             publish it refused is not tried again before the moment the limiter named.
+             publish it refused is not tried again before the moment the limiter named. The hour's caps hold back
+             their own kind only: the gets, or after too many rejections the updates. A pair of gets is begun only when both
+             have a place. The limiter's shadow windows go on from the process before (limiter.py, restore).
+             The last limits.SHADOW_KEPT places of the shadow window are kept: a `vss` document and a repeated get wait
+             while no more are free (_room), so that a report (a clear, a changed image, scenario or result, the answer to
+             a delta, cockpit keys) and the get a delta or a report asks for still go. What waits is made anew when it goes, with the
+             values of that moment, and waits limits.SHADOW_WAIT_MAX_S at the longest before it may take a kept place too.
   failed     a publish the uplink FAILED (it raised: the publish may have gone out or not) is counted, logged by
              the error's class, and never sent again as it was. A telemetry batch is dropped. After a shadow
              publish that failed (the get, a `vss` document, a `config` report) nothing is tried on a shadow topic
@@ -134,6 +185,18 @@ BEHAVIOUR, in one place (the connector contract; every number is limits.py's and
              second ago), the stop waits the gap out, once (a second and a millisecond at the most), and sends;
              refused for the window's cap, the batch is dropped and counted like any other.
 
+THE USER'S CONSENT (consent.py). With SDV_TWIN_CONSENT the vehicle's own record says which purposes may be served. It is
+read at every step, and again right before each telemetry and `vss` publish; nothing of a purpose it does not permit
+is read, kept or sent. When a purpose ends:
+  drive      the open batch is thrown away unsent, the databroker subscription ends and the reported path set is empty;
+             a purpose the record says was WITHDRAWN also has the `vss` shadow cleared, once, by one document of nulls;
+  cockpit    the agent's report is not read; once withdrawn, the reported cockpit keys the shadow holds go as nulls;
+  remote     desired.json is removed at once and no wish is kept; a desired scenario is not handed on (an image is).
+A purpose nobody was asked about is served no more than a withdrawn one. `config` reports what the user said of each (`consent`:
+given, withdrawn, never asked, not readable), so that a twin with no drive data says why and does not look like a broken link.
+Nothing else waits on the device: a publish that was refused or failed is dropped, never stored. Each change is
+taken as a new connection is, so what a new consent permits starts from the config shadow as it stands.
+
 THE LOG is JSON lines on stdout (LOG_EVENTS). It never holds the endpoint, the thing's or the rule's name, a topic or
 a file path, and never a value it was sent or refused: a publish is named by what it is (telemetry, vss, config, get),
 an error by its class, an AppState problem by property and keyword, a spool write by which fields it set, a status read
@@ -151,7 +214,11 @@ log is both streams.
                     the uplink module or its settings, the databroker client) ends as status 2 and one line on stderr
                     that was written beforehand and repeats nothing.
   opening           connect and the five subscriptions. An UplinkError there is logged as connect-failed, by its
-                    class (status 1). The first get follows them and is a publish like any other: an UplinkError
+                    class, and both are tried again after a wait, limits.RECONNECT_MIN_S and twice as long each time up to
+                    RECONNECT_MAX_S, until they succeed or a stop is asked: a vehicle switched on before its network is
+                    there still reaches the twin. It is one start all the same: one stamp, one start line. A refusal of the
+                    limiter's own (LimitRefused) is not tried again: it would be refused for ever (status 1).
+                    The first get follows them and is a publish like any other: an UplinkError
                     there is publish-failed, the run goes on (with the defaults, once the get's wait is over), and
                     the get is asked again a spacing later (failed, above).
   everywhere        an error of any other class, before the loop, while opening or inside the loop, is the log's
@@ -175,10 +242,15 @@ THE ENVIRONMENT (the device directory's environment file, never the argv)
   SDV_TWIN_COCKPIT_DESIRED        the directory desired.json is written into (read-only to the agent);
   SDV_TWIN_COCKPIT_DOWNLINK       `1` writes desired.json; unset, empty or `0` writes nothing; any other value, or `1`
                                   without both cockpit directories, is a setting that is malformed (status 2).
+  SDV_TWIN_CONSENT                the consent record's directory (mounted read-only). Unset or empty the connector does not start
+                                  (status 2). A bench with no person's data says `bench-without-consent-record`: no switch.
+  SDV_TWIN_ORDERS                 `wish`: the orders come from the `wish` shadow, and the device needs its second policy
+                                  (without it the subscription is refused and the connector does not start); unset, empty
+                                  or `config`: from `config` desired, as before; any other value is malformed (status 2).
   Whatever else the uplink needs (the endpoint, the key, the certificate) is uplink_aws.py's to read; this file does
   not look at it.
 
-Exit status: 0 after a stop; 1 when the uplink could not be opened; 2 when the connector could not be put together
+Exit status: 0 after a stop; 1 when the uplink was never opened, up to the stop; 2 when the connector could not be put together
 (an argument, a setting that is missing or malformed, a part of the build that is absent); 3 when an error nobody
 expected ended it; 4 when the start was refused (it came within START_SPACING_S of the previous start on this spool
 directory, or the start stamp could not be kept): nothing was opened, and a restart before the time the log names
@@ -214,6 +286,7 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence
 import appstate
 import cockpit
 import config
+import consent
 import envelope
 import limits
 import shadowdoc
@@ -223,7 +296,8 @@ import startstamp
 import status as statusrec
 from limiter import Limiter, LimitRefused
 from topics import Topics, TopicsError
-from uplink import UplinkError
+from uplink import TrustError, UplinkError
+from wish import DECIDED_KEY, ORDERS_KEY, Join, drop_record
 
 HERE = Path(__file__).resolve().parent
 
@@ -236,12 +310,16 @@ ENV_STATUS = "SDV_TWIN_STATUS"
 ENV_COCKPIT_REPORT = "SDV_TWIN_COCKPIT_REPORT"
 ENV_COCKPIT_DESIRED = "SDV_TWIN_COCKPIT_DESIRED"
 ENV_COCKPIT_DOWNLINK = "SDV_TWIN_COCKPIT_DOWNLINK"
+ENV_CONSENT = "SDV_TWIN_CONSENT"
+BENCH = "bench-without-consent-record"          # ENV_CONSENT's word for no switch; never a default
+ENV_ORDERS = "SDV_TWIN_ORDERS"
 DEFAULT_DATABROKER = "127.0.0.1:55555"
 DEFAULT_SPOOL = "/run/sdv-local/spool/v1"
 DEFAULT_STATUS = statusrec.DEFAULT_STATUS_DIR
 
 LOG_EVENTS = ("start", "start-refused", "config-get", "config", "spool", "batch", "shadow", "appstate", "publish-failed",
-              "connect-failed", "error", "stop", "status", "cockpit", "desired")
+              "connect-failed", "error", "stop", "status", "cockpit", "desired", "consent", "clear-failed",
+              "clear-ok", "age", "cap")
 COUNTERS = (
     "sent_telemetry", "sent_vss", "sent_config", "sent_get",                  # publishes the uplink took
     "refused_telemetry", "refused_vss", "refused_config", "refused_get",      # ... the limiter refused: dropped
@@ -250,12 +328,16 @@ COUNTERS = (
     "deltas", "stale", "bad_messages", "ignored", "unexpected", "get_rejected", "rejected_vss", "rejected_config",
     "inbox_overflow", "spool_written", "spool_failed", "subscribes", "resumed", "status_refused",
     "cockpit_refused", "cockpit_keys_sent", "cockpit_dropped", "cockpit_gets", "desired_written", "desired_failed",
-    "outcome_refused", "cockpit_cleared",
+    "outcome_refused", "cockpit_cleared", "consent_dropped", "values_old",
 )
 
 _EPS = 1e-6                 # s: two clock readings this close are the same moment
 _NULLS: Tuple[None, None, None] = (None, None, None)          # the status part that clears a status once reported (_status_part)
+_PI5_NULLS: Tuple[None, None] = (None, None)                   # the same for the Pi 5's record (_pi5_part)
+_Part = Optional[Tuple[Optional[str], ...]]
 _MIN_SLEEP_S = 0.001
+NOTES = ("cockpit_last", DECIDED_KEY)          # what `config` reports of the cockpit beside its keys
+UNCLEARED = "uncleared"      # in `consent` reported: the withdrawn purposes whose values are still shown
 _ABSENT = object()          # a key the connector does not know the shadow to hold
 _WAIT_POLL_S = 0.1          # how often the inbox is looked at while the config get is unanswered
 
@@ -294,6 +376,11 @@ class SystemClock:
     def monotonic(self) -> float:
         return time.monotonic()
 
+    def boot_ms(self) -> int:
+        """The host's time since its boot, a suspend counted; no step of the wall clock moves it. The cockpit agent reads the same."""
+        clock = getattr(time, "CLOCK_BOOTTIME", None)          # None: not a Linux host
+        return (time.monotonic_ns() if clock is None else time.clock_gettime_ns(clock)) // 1_000_000
+
     def wall_ms(self) -> int:
         return time.time_ns() // 1_000_000
 
@@ -309,10 +396,14 @@ class ManualClock:
     def __init__(self, t: float = 0.0, wall_ms: int = 0) -> None:
         self._ms = int(round(t * 1000))
         self._wall0 = int(wall_ms) - self._ms
+        self.suspended_ms = 0              # what a test adds for a suspend: the monotonic clock does not count it
         self.on_sleep: List[Callable[["ManualClock"], Any]] = []
 
     def monotonic(self) -> float:
         return self._ms / 1000.0
+
+    def boot_ms(self) -> int:
+        return self._ms + self.suspended_ms
 
     def wall_ms(self) -> int:
         return self._wall0 + self._ms
@@ -341,27 +432,34 @@ class _Batch:
 
 class _Get:
     """One `config` get sent: when (the monotonic clock), whether a report with cockpit content went after it (`early`), and
-    whether its answer is overdue (`lost`)."""
-    __slots__ = ("t", "early", "lost")
+    whether its answer is overdue (`lost`). `alone`: it asked the `wish` shadow only, and shows nothing reported."""
+    __slots__ = ("t", "early", "lost", "alone")
 
-    def __init__(self, t: float, early: bool = False, lost: bool = False) -> None:
-        self.t, self.early, self.lost = t, early, lost
+    def __init__(self, t: float, early: bool = False, lost: bool = False, alone: bool = False) -> None:
+        self.t, self.early, self.lost, self.alone = t, early, lost, alone
 
 
 _LATE = _Get(0.0, early=True, lost=True)          # the get of an answer none unanswered stands for
+_LATE_ALONE = _Get(0.0, early=True, lost=True, alone=True)
+LINK_FILE = "cloud-link.json"        # in the spool directory: whether a connection to the twin is in use
+LINK_EVERY_S = 5.0                   # written again so often; sdv-cockpit-push takes one past LINK_MAX_AGE_NS as not known
 
 
 class Connector:
     """One connection's life. Built by build(), on the limiter and on nothing else."""
 
     def __init__(self, uplink: Any, source: Any, clock: Any, topics: Topics, frozen: Any, schema: Mapping[str, Any],
-                 spool_dir: Any, out: Any, *, status_dir: Any, cockpit_report_dir: Any = None, cockpit_desired_dir: Any = None) -> None:
+                 spool_dir: Any, out: Any, *, status_dir: Any, cockpit_report_dir: Any = None, cockpit_desired_dir: Any = None,
+                 consent_dir: Any = None) -> None:
         if not isinstance(uplink, Limiter):
             raise TypeError("the connector is built on the limiter and on nothing else (connector.build wraps the uplink)")
         self.uplink = uplink
         self.source = source
         self.clock = clock
         self.topics = topics
+        self._join = Join(topics) if topics.wish else None          # the orders are the `wish` shadow's (wish.py)
+        self._orders_shown = False           # orders in `config`: the shadow names `wish` as this car's, from before
+        self._wish_sent = False              # of a pair of gets, `wish`'s went out and `config`'s is still to go
         self.frozen = frozen
         self.schema = schema
         self.spool_dir = spool_dir
@@ -375,6 +473,9 @@ class Connector:
         self._resumed = False                # set by the uplink's thread, taken by step()
         self._stop_requested = False
         self._signal: Optional[int] = None
+        self._link_said: Optional[bool] = None          # what LINK_FILE says, None when it has to be written
+        self._link_next = 0.0
+        self._link_failed = False
         self._started = False
         self._stopped = False
         self._ready = False                  # the config get was answered, or its wait is over
@@ -388,24 +489,42 @@ class Connector:
         self._batch: Optional[_Batch] = None
         self._batch_counter = 0
         self._records: Dict[str, Dict[str, Any]] = {}
+        self._old: Tuple[str, ...] = ()      # the paths whose value was too old at the last read
         self._appstate_seen: Dict[str, Any] = {}
         self._vss_last: Optional[Dict[str, Any]] = None
         self._vss_t: Optional[float] = None
-        self._reported: Optional[Tuple[int, Tuple[str, ...], Optional[Tuple[Optional[str], ...]]]] = None
+        self._reported: Optional[Tuple[Any, ...]] = None
+        self._report_after = 0.0             # the settings of a report the service rejected do not go again before this
+        self._pi5: _Part = None                                           # the Pi 5's valid record read at the last tick, or None
+        self._pi5_why: Optional[str] = statusrec.MISSING
+        self._pi5_shown = False              # the shadow shows a Pi 5 record: as _status_shown
+        self._security: Dict[str, Dict[str, int]] = {}         # the valid security notice read at the last tick
+        self._security_why: Optional[str] = statusrec.MISSING
+        self._security_shown: Set[str] = set()                 # the causes the shadow shows
         self._status: Optional[Tuple[Optional[str], ...]] = None          # the valid status read at the last tick, or None
         self._status_why: Optional[str] = statusrec.MISSING               # why not at the last read: logged when it changes
         self._status_shown = False           # the shadow shows a status: a report of one went out, or a get's answer held one
         #                                      in reported (_shadow_status); from then on, nulls clear it
         self._hold = 0.0                     # no shadow publish is tried before this moment: the limiter named it, or
         #                                      the uplink failed one and this is SHADOW_RETRY_S later (_held)
+        self._capped: Set[str] = set()          # the hour's caps that hold something back now, as logged
+        self._hold_of = {"gets": 0.0, "rejected": 0.0}          # the same for one of the hour's caps: gets alone, or updates alone
+        self._get_alone = False              # the get due is an open wish's: with the orders in `wish` it asks that shadow only
+        self._get_owed = True               # the get due is a connection's first, or a wish or a report waits for it: a kept place is its
+        #                                      to take; a repeated one with no mark standing waits for room
+        self._waiting: Dict[str, float] = {}          # what waits for room in the shadow window (_room), since when
         self._refusal: Optional[LimitRefused] = None          # the limiter's last refusal, for the stop's one retry
         self._spool_pending: Optional[Dict[str, Optional[str]]] = None
         self._spool_last: Optional[Dict[str, Optional[str]]] = None
         self._spool_t: Optional[float] = None
+        self._spool_failed: Optional[Dict[str, Optional[str]]] = None          # the request whose last write failed
+        self._spool_shown = 0.0              # when the cloud last showed the request that is pending
+        self._spool_asks = 0                 # the gets sent to learn whether the failed one is still wanted
         # the cockpit part: off while cockpit_report_dir is None; desired.json only with cockpit_desired_dir
         self.cockpit_report_dir = cockpit_report_dir
         self.cockpit_desired_dir = cockpit_desired_dir
         self._connection = 1
+        self._ck_watch = cockpit.Watch()
         self._ck_file: Optional[Dict[str, Any]] = None        # the report file's valid object at the last tick, or None
         self._ck_why: Optional[str] = cockpit.MISSING          # why not at the last read: logged when it changes
         self._ck_known: Dict[str, Any] = {}                    # the shadow's cockpit part as last known: a get's answer, then each report
@@ -418,18 +537,37 @@ class Connector:
         # the stale rule, touched keys and the clear
         self._ck_touched: Set[str] = set()                     # keys whose file value differed from the known one since a report carried them
         self._ck_carried: Set[str] = set()                     # keys a report carried since the last get's answer taken into the view
-        self._ck_outcome: Optional[Dict[str, Tuple[int, str]]] = None          # outcome.json's decisions at the last tick
+        self._ck_outcome: Optional[Dict[str, cockpit.Decided]] = None          # outcome.json's decisions at the last tick
         self._ck_outcome_why: Optional[str] = cockpit.MISSING  # why not at the last read: logged when it changes
-        self._ck_cleared: Set[Tuple[str, int]] = set()         # (key, desired stamp) cleared since the last get's answer
-        self._ck_last_cleared: Set[Tuple[str, int]] = set()    # of the last config report sent: what it cleared
+        self._ck_cleared: Set[Tuple[str, int, str]] = set()    # the wishes (cockpit.wish) cleared since the last get's answer
+        self._ck_last_cleared: Set[Tuple[str, int, str]] = set()    # of the last config report sent: what it cleared
         self._ck_ever = False                                  # a get's answer was taken in this process (the touched marks need one)
         self._ck_gets: Deque[_Get] = collections.deque(maxlen=limits.SHADOW_MAX_PER_WINDOW)          # sent on this connection, no answer yet
+        self._ck_shown = 0.0                                   # when the cloud last showed every open wish of the view (_desired_take)
         self._ck_redrop = False                                # a dropped answer asked the get; no answer taken since
         self._desired_err: Optional[str] = None                # the class of the last failed write or removal, logged when it changes
-        self._view: Optional[cockpit.DesiredView] = cockpit.DesiredView(1) if cockpit_desired_dir is not None else None
+        self._ck_asking: Optional[int] = None                  # when the get now going out was asked (the time since boot, ms)
+        self._ck_asks: List[int] = []                          # when each get of this connection with no answer yet was asked
+        self._boot = cockpit.boot_id()
+        self._ck_made: Dict[Tuple[str, int, str], int] = {}    # when each wish was made, over every connection (cockpit.DesiredView)
+        self._view: Optional[cockpit.DesiredView] = cockpit.DesiredView(1, self._boot, self._ck_made) if cockpit_desired_dir is not None else None
+        self._ck_fault: Optional[Dict[str, Any]] = None        # the last error the cockpit part gave up its file for, as it was logged
         self._desired_pending: Optional[bytes] = None
         self._desired_written: Optional[bytes] = None
         self._desired_t: Optional[float] = None
+        # the user's consent: the two directories as given, and what the record permitted at the last step
+        self.consent_dir = consent_dir
+        self._cockpit_dirs = (cockpit_report_dir, cockpit_desired_dir)
+        self._consent = consent.EVERYTHING
+        self._wish_left = False                                # a wish that could not be removed: tried again at each step
+        self._ck_notes: Set[str] = set()                       # which of NOTES the shadow's reported state holds
+        self._ck_wiped: Set[str] = set()                       # the notes the last wipe cleared: a rejection brings them back
+        self._vss_wipe = False                                 # the `vss` shadow is still to be cleared (drive withdrawn)
+        self._vss_wipe_after = 0.0                             # a rejected clear does not go again before this
+        self._wipes = {"drive": 0, "cockpit": 0}               # the clears sent since the consent or the connection changed
+        self._uncleared_shown = False                          # the shadow's consent says that something was not cleared
+        self._uncleared_said = ""                              # and the log, last
+        self._desired_left = False           # a removal failed: the file still stands, and the removal goes again (_desired)
 
     # --- what the tests and the entry point read ---
 
@@ -439,7 +577,75 @@ class Connector:
 
     @property
     def effective(self) -> Tuple[str, ...]:
-        return self.config.paths
+        return self.config.paths if self._allowed("drive") else ()
+
+    # --- the user's consent ---
+
+    def _allowed(self, purpose: str) -> bool:
+        return purpose in self._consent.allowed
+
+    def _consent_read(self) -> bool:
+        """Read the record and act on what changed; whether anything did."""
+        got = consent.read(self.consent_dir)
+        before, self._consent = self._consent, got
+        if got == before:
+            return False
+        self._log("consent", purposes=sorted(got.allowed), withdrawn=sorted(got.withdrawn), said=dict(got.states), why=got.why)
+        if "drive" not in got.allowed:
+            if self._batch is not None and (self._batch.rows or self._batch.records):
+                self.counters["consent_dropped"] += 1
+            self._batch, self._records = None, {}
+        self._vss_wipe = "drive" in got.withdrawn
+        report_dir, desired_dir = self._cockpit_dirs
+        self.cockpit_report_dir = report_dir if "cockpit" in got.allowed else None
+        remote = self.cockpit_report_dir is not None and "remote" in got.allowed
+        self._wish_left = desired_dir is not None and not remote          # the wish that waits goes now, not with the next answer
+        self._wish_remove()
+        self.cockpit_desired_dir = desired_dir if remote else None
+        if self.cockpit_desired_dir is None:
+            self._view = self._desired_pending = self._desired_written = None
+        elif self._view is None:
+            self._view = cockpit.DesiredView(self._connection, self._boot, self._ck_made)
+        if self.cockpit_report_dir is None:
+            self._ck_file, self._ck_outcome = None, None
+            for marks in (self._ck_touched, self._ck_carried, self._ck_cleared, self._ck_last_cleared):
+                marks.clear()
+        if "remote" not in got.allowed and self._spool_pending is not None:
+            self._spool_pending = self._spool_part(self._spool_pending)
+        return True
+
+    def _wish_remove(self) -> None:
+        if self._wish_left:
+            self._wish_left = not self._desired_clear(self._cockpit_dirs[1])
+
+    def _spool_part(self, record: Dict[str, Optional[str]]) -> Optional[Dict[str, Optional[str]]]:
+        """What of a desired state's request may be handed on: without `remote` the image alone."""
+        if self._allowed("remote"):
+            return record
+        return dict(record, scenario=None) if record["image_id"] is not None else None
+
+    def _ck_wipe(self) -> Dict[str, None]:
+        """The nulls that clear the cockpit keys the shadow is known to report, once their purpose was withdrawn."""
+        if "cockpit" not in self._consent.withdrawn or not self._ck_answered:
+            return {}
+        return dict.fromkeys([*self._ck_known] + sorted(self._ck_notes))
+
+    def _uncleared(self) -> Tuple[str, ...]:
+        """The withdrawn purposes whose values the shadow still shows after limits.CLEAR_TRIES clears: said in `config`, and tried
+        again with the next connection."""
+        due = {"drive": self._vss_wipe, "cockpit": bool(self._ck_wipe())}
+        return tuple(p for p in sorted(due) if due[p] and self._wipes[p] >= limits.CLEAR_TRIES)
+
+    def _vss_clear(self, now: float) -> None:
+        """The document of nulls after `drive` was withdrawn. Refused, failed or rejected by the service, it stays due; the ones
+        that went out and were rejected are limits.CLEAR_TRIES at the most (_uncleared)."""
+        if not self._vss_wipe or self._held(now) or now + _EPS < self._vss_wipe_after or self._wipes["drive"] >= limits.CLEAR_TRIES:
+            return
+        payload = shadowdoc.reported(shadowdoc.vss_state(self.frozen, (), {}, {}))
+        if self._publish("vss", self.topics.vss_update, payload, now, clear=True) == "sent":
+            self._vss_wipe, self._vss_last = False, None
+            self._wipes["drive"] += 1
+            self._log("shadow", name="vss", bytes=len(payload), values=0)
 
     # --- the uplink's side: any thread ---
 
@@ -459,14 +665,26 @@ class Connector:
     # --- the loop ---
 
     def start(self) -> None:
-        """Mark the start, connect, subscribe to the reply topics and ask for the config. Raises StartRefused when
-        the start comes too soon after the previous one (nothing was opened), UplinkError when connect or a
-        subscription fails, and whatever else the uplink raises: run() turns each into a log line and a status. An
-        UplinkError at the get is not raised: it is a failed publish, and the get stays due (_get)."""
+        """_begin and _open once, for a caller that turns the loop itself (run() tries _open again)."""
+        self._begin()
+        self._open()
+
+    def _begin(self) -> None:
+        """Mark the start. Raises StartRefused when it comes too soon after the previous one: nothing was opened."""
+        self._desired_clear()                # before a refusal can come: a killed process's file outlives no start
+        if self._join is not None:           # at a refused start too: the record may hold an order from `config`
+            drop_record(self.spool_dir)
         startstamp.mark(self.spool_dir, self.clock.wall_ms())
+        self.uplink.restore(self.spool_dir)          # a refused start leaves the record as it is
         self._log("start", allowlist_version=self.frozen.VERSION, allowlist_digest="0x%08X" % self.frozen.DIGEST,
-                  catalogue=self.frozen.CATALOGUE_SHA256[:12], paths=len(self.frozen.PATHS), rate_hz=self.rate_hz)
-        self._desired_clear()
+                  catalogue=self.frozen.CATALOGUE_SHA256[:12], paths=len(self.frozen.PATHS), rate_hz=self.rate_hz,
+                  **({"orders": "wish"} if self._join is not None else {}))
+
+    def _open(self) -> None:
+        """Connect, subscribe to the reply topics and ask for the config. Raises UplinkError when connect or a subscription
+        fails, and whatever else the uplink raises: run() turns each into a log line. An UplinkError at the get is not
+        raised: it is a failed publish, and the get stays due (_get)."""
+        self._consent_read()                 # at each try: a withdrawal counts while there is no link too
         self.uplink.connect(self._on_resumed)
         for topic in self.topics.subscribe:
             self.uplink.subscribe(topic, self._on_message)
@@ -481,29 +699,40 @@ class Connector:
             return
         if now is None:
             now = self.clock.monotonic()
+        self.uplink.keep()
+        self._say_link(now)
+        self._cap("rejected", now + _EPS < self._hold_of["rejected"])
         left: List[Tuple[str, Any]] = []
-        if self._resumed:                    # a new connection: read the config again and report once more
+        changed = self._consent_read()
+        if self._resumed or changed:         # a new connection, or another consent: read the config again and report once more
+            if self._resumed:
+                self.counters["resumed"] += 1
             self._resumed = False
-            self.counters["resumed"] += 1
             self._version = None             # the shadow may have been made anew meanwhile
             self._reported = None
             self._vss_last = None
-            self._get_due = True
+            self._wipes = {"drive": 0, "cockpit": 0}
+            self._get_due = self._get_owed = True
             self._connection += 1
             self._ck_answered, self._ck_reasked, self._ck_reget_at, self._ck_last = False, False, None, {}
             self._ck_gets.clear()            # the old connection's answers never come
             self._ck_redrop = False
-            if self._view is not None:
-                self._view = cockpit.DesiredView(self._connection)
+            self._wish_sent, self._ck_asking, self._ck_asks = False, None, []
+            if self._join is not None:
+                self._join.reset()
+            if self.cockpit_desired_dir is not None:          # also after _ck_guard gave the last one up
+                self._view = cockpit.DesiredView(self._connection, self._boot, self._ck_made)
                 self._desired_pending = self._desired_written = None          # the old connection's bytes never go
                 self._desired_clear()          # the agent reads `missing` until this connection's answer
                 left = self._ck_old_inbox()
-        self._ck_age(now)
-        self._ck_reget(now)
+        self._ck_guard(self._ck_age, now)
+        self._ck_guard(self._ck_reget, now)
         self._get(now)
         self._drain(now, left)
+        self._wish_remove()
+        self._vss_clear(now)
         self._spool(now)
-        self._desired(now)
+        self._ck_guard(self._desired, now)
         if not self._ready:
             if now - self._t_get < limits.CONFIG_GET_WAIT_S - _EPS:
                 return
@@ -522,12 +751,27 @@ class Connector:
         self._report(now)
 
     def run(self) -> int:
-        """Start, step until a stop is requested, flush. 0 after a stop, 1 when the uplink could not be opened, 3 when
-        an error nobody expected ended it, while the connection was opened or in the loop (logged by class and place,
-        never by its text; of any class, an Exception or not), 4 when the start was refused. No error leaves this
-        method but one from the log itself and the interpreter's own interrupt (_own_interrupt)."""
+        """Start, step until a stop is requested, flush. 0 after a stop, 1 when the uplink was never opened (_open is tried
+        again until it is, or until the stop), 3 when an error nobody expected ended it, while the
+        connection was opened or in the loop (logged by class and place, never by its text; of any
+        class, an Exception or not), 4 when the start was refused. No error leaves this method but one from the log itself
+        and the interpreter's own interrupt (_own_interrupt)."""
         try:
-            self.start()
+            self._begin()
+            wait = float(limits.RECONNECT_MIN_S)
+            while not self._started and not self._stop_requested:
+                self._say_link(self.clock.monotonic())
+                try:
+                    self._open()
+                except LimitRefused:
+                    raise
+                except UplinkError as exc:
+                    self._log("connect-failed", error=type(exc).__name__)
+                    self._pause(wait)
+                    wait = min(wait * 2, float(limits.RECONNECT_MAX_S))
+            if not self._started:
+                self.stop(self._signal, read=False)
+                return 1
         except startstamp.StartRefused as refused:
             self._log("start-refused", why=refused.why, retry_after_s=refused.retry_after_s)
             self._stopped = True
@@ -568,14 +812,28 @@ class Connector:
             status = 3
         return status
 
+    def _pause(self, seconds: float) -> None:
+        """Wait, but no longer than a second after a stop was asked."""
+        end = self.clock.monotonic() + seconds
+        while not self._stop_requested and self.clock.monotonic() < end - _EPS:
+            self._say_link(self.clock.monotonic())
+            self.clock.sleep(min(1.0, end - self.clock.monotonic()))
+
     def stop(self, signum: Optional[int] = None, read: bool = True) -> None:
-        """The last flush: one last read of the source, the open batch, one last `vss` document; then everything
-        closed. Once. After an unexpected error (`read` false) the source is not read again: the rows already sampled
+        """desired.json removed; then the last flush: one last read of the source, the open batch, one last `vss` document;
+        then everything closed. Once. After an unexpected error (`read` false) the source is not read again: the rows already sampled
         go out, and no `vss` document is made of values nobody has."""
         if self._stopped:
             return
+        # THE ORDER: first what is local and cannot wait, then what may wait for the link. On a dead one the publishes below can
+        # outlast the time the container is given to stop, and nobody keeps desired.json up to date from here on.
+        self._desired_clear()
+        self._link_clear()
         now = self.clock.monotonic()
-        if self._started and self._subscribed is not None:
+        if self._started:
+            self._consent_read()
+            self._vss_clear(now)
+        if self._started and self._subscribed is not None and self._allowed("drive"):
             values: Optional[Dict[str, Any]] = None
             if read:
                 values = self._read()
@@ -589,7 +847,28 @@ class Connector:
         self._log("stop", signal=signum, counters=dict(self.counters), limiter=dict(self.uplink.counters),
                   uplink=self.uplink.below(), source=dict(getattr(self.source, "counters", None) or {}))
 
+    def _say_link(self, now: float) -> None:
+        """LINK_FILE at a change and every LINK_EVERY_S: a file that stays young says that this process still turns."""
+        up = self._started and bool(self.uplink.linked())
+        if up == self._link_said and now < self._link_next - _EPS:
+            return
+        try:
+            cockpit.write_atomic(self.spool_dir, LINK_FILE, json.dumps({"version": 1, "up": up}, separators=(",", ":")).encode("ascii"))
+        except OSError as exc:               # tried again at the next turn; the reader takes the old one as not known
+            if not self._link_failed:
+                self._log("link-file", error=type(exc).__name__)
+            self._link_said, self._link_failed = None, True
+            return
+        self._link_said, self._link_next, self._link_failed = up, now + LINK_EVERY_S, False
+
+    def _link_clear(self) -> None:
+        try:
+            os.remove(str(Path(self.spool_dir) / LINK_FILE))
+        except OSError:                      # none there, or it grows old
+            pass
+
     def _close(self) -> None:
+        self._link_clear()
         for close in (self.source.close, self.uplink.close):
             try:
                 close()
@@ -605,11 +884,18 @@ class Connector:
     def _read(self) -> Dict[str, Any]:
         """The latest value of each effective path, and nothing else the source may have handed over; and each app's
         AppState record when all of its leaves give one that validates."""
-        raw = self.source.latest()
+        raw = self.source.latest(self.clock.wall_ms)
+        old = tuple(sorted(self.source.old))
+        self.counters["values_old"] += len(old)
+        if old != self._old:                 # a path that grew old, or is written again: once, not at every tick
+            self._old = old
+            self._log("age", old=list(old))
         values = {p: raw[p] for p in self.effective if raw.get(p) is not None}
         records: Dict[str, Dict[str, Any]] = {}
         for branch in self.frozen.APPSTATE_BRANCHES:
             leaves = [leaf for leaf in self.frozen.APPSTATE_FIELDS if leaf.rsplit(".", 1)[0] == branch]
+            if self.source.old.intersection(leaves):          # its heartbeat has ended: no part of what it said last stands
+                values = {p: v for p, v in values.items() if p not in leaves}
             if not any(leaf in values for leaf in leaves):
                 self._appstate_seen[branch] = None          # the app is not there, or its leaves are narrowed out: nothing to drop
                 continue
@@ -632,7 +918,9 @@ class Connector:
         k = int(math.floor((now - self._base) * self.rate_hz + _EPS))
         self._next_tick = self._base + (k + 1) / float(self.rate_hz)
         self._read_status()
-        self._read_cockpit()
+        self._ck_guard(self._read_cockpit)
+        if not self._allowed("drive"):
+            return
         values = self._read()
         if self._batch is None:
             self._batch = _Batch(envelope.telemetry_paths(self.frozen, self.effective), now)
@@ -671,18 +959,20 @@ class Connector:
         old; or `force`, the one at stop."""
         state = shadowdoc.vss_state(self.frozen, self.effective, values, self._records)
         if not force:
-            if self._held(now):
-                return
             if self._vss_t is None and not values and now - self._t_ready < limits.FIRST_DOCUMENT_WAIT_S - _EPS:
                 return                       # the first document waits a moment for the source's first value
             if self._vss_t is not None and now - self._vss_t < limits.SHADOW_MIN_INTERVAL_S - _EPS:
                 return
             if self._vss_last is not None and not shadowdoc.changed(self._vss_last, state, self._seq_keys):
+                self._waiting.pop("vss", None)
                 return
+            if not self._room("vss", now) or self._held(now):
+                return                       # it goes at the first tick with room, with the values read then
         try:
             payload = shadowdoc.reported(state)
         except shadowdoc.DocRefused:
             self.counters["doc_refused"] += 1
+            self._waiting.pop("vss", None)
             self._vss_t = now
             return
         outcome = self._publish("vss", self.topics.vss_update, payload, now)
@@ -696,25 +986,55 @@ class Connector:
     def _get(self, now: float) -> None:
         """The `config` get, while one is due: once per connection, and until it went out. One the limiter refused or
         the uplink failed stays due, and is not asked again while shadow publishes are held back."""
-        if not self._get_due or self._held(now):
+        if not self._get_due:
+            self._cap("gets", False)
+        if not self._get_due or self._held(now, get=True):
             return
-        if self._publish("get", self.topics.config_get, b"", now) == "sent":
-            self._get_due = False
+        alone = self._join is not None and self._join.whole and self._get_alone and not self._get_owed and not self._wish_sent
+        need = 2 if self._join is not None and not alone and not self._wish_sent else 1
+        short = self.uplink.get_room() < need + (0 if self._get_owed else limits.GET_KEPT)
+        self._cap("gets", short)
+        if short:
+            return                           # no place for it yet: a pair is not begun that could not be ended
+        if not self._get_owed and not self._room("get", now):
+            return
+        if not self._wish_sent:
+            self._ck_asking = self.clock.boot_ms()          # before the first publish of it: no answer to it can be older
+        if self._join is not None and not self._wish_sent:          # the pair's first half
+            half = self._publish("get", self.topics.wish_get, b"", now)
+            if half != "sent":
+                self._ck_ask(half)
+                return
+            self._wish_sent = not alone
+            self._join.asked(alone)
+        went = "sent" if alone else self._publish("get", self.topics.config_get, b"", now)
+        self._ck_ask(went)
+        if went == "sent":
+            self._wish_sent = False
+            self._get_due = self._get_owed = self._get_alone = False
             self._t_get = now
-            self._ck_gets.append(_Get(now))
+            self._ck_gets.append(_Get(now, alone=alone))
 
     def _drain(self, now: float, first: Sequence[Tuple[str, Any]] = ()) -> None:
         """Take `first`, then what the inbox holds."""
         if self._overflowed:
             self.counters["inbox_overflow"] = self._overflowed
         for topic, payload in first:
-            self._handle(topic, payload, now)
+            self._take(topic, payload, now)
         while True:
             try:
                 topic, payload = self._inbox.popleft()
             except IndexError:
                 return
+            self._take(topic, payload, now)
+
+    def _take(self, topic: str, payload: Any, now: float) -> None:
+        """One message to _handle: as it came, or, with the orders in the `wish` shadow, what the join makes of it."""
+        if self._join is None:
             self._handle(topic, payload, now)
+            return
+        for made, body in self._join.take(topic, payload):
+            self._handle(made, body, now)
 
     def _handle(self, topic: str, payload: Any, now: float) -> None:
         t = self.topics
@@ -722,8 +1042,15 @@ class Connector:
             self.counters["rejected_vss" if topic == t.vss_update_rejected else "rejected_config"] += 1
             if topic == t.config_update_rejected:
                 self._ck_unknown()
-            return                           # counted; its text is the service's and is not logged. The next document is the retry
-        of = self._ck_answer() if topic == t.config_get_accepted or topic == t.config_get_rejected else None
+                self._reported, self._report_after = None, now + limits.SHADOW_RETRY_S
+            else:
+                self._vss_last = None        # due again, a document interval after the one refused
+                if "drive" in self._consent.withdrawn:
+                    self._vss_wipe, self._vss_wipe_after = True, now + limits.SHADOW_RETRY_S
+            return                           # its text is the service's and is not logged
+        answers = topic == t.config_get_accepted or topic == t.config_get_rejected
+        of = self._ck_answer() if answers else None
+        asked, one = self._ck_asked_at(topic == t.config_get_accepted) if answers else (None, True)
         if topic == t.config_get_rejected:
             self.counters["get_rejected"] += 1
             answer = config.parse(payload)
@@ -743,7 +1070,8 @@ class Connector:
             return
         doc = config.parse(payload)
         state = doc.get("state") if doc is not None else None
-        if doc is None or not isinstance(state, dict):
+        version = config.version_of(doc) if doc is not None else None
+        if doc is None or not isinstance(state, dict) or (version is not None and version > limits.SHADOW_VERSION_MAX):
             self.counters["bad_messages"] += 1
             if topic == t.config_get_accepted and self._ck_answered:          # before one, _ck_reget's own rule
                 self._ck_again(now)
@@ -751,17 +1079,16 @@ class Connector:
         if topic == t.config_get_accepted and not self._ready:
             self._ready = True               # the get was answered, whatever the answer's version: no wait, no time-out
             self._log("config-get", outcome="accepted")
-        if topic == t.config_get_accepted:
+        if topic == t.config_get_accepted and of is not None and not of.alone:
             self._shadow_status(state.get("reported"))          # before the version: an answer too old to apply shows it too
             self._ck_known = self._ck_kept(of, cockpit.reported_view(state.get("reported")))
             self._ck_answered, self._ck_since_answer, self._ck_reget_at = True, False, None
             self._ck_ever = True
-        version = config.version_of(doc)
         if version is not None:
             if self._version is not None and version < self._version:
                 if topic == t.config_get_accepted and self._view is not None and not self._ck_redrop:
                     self._ck_redrop = True
-                    self._get_due = True             # a dropped answer ends no stale mark: the get once more
+                    self._get_due, self._get_alone = True, False          # a dropped answer ends no stale mark: the get once more
                     self.counters["cockpit_gets"] += 1
                 elif topic == t.config_get_accepted and self._view is not None:
                     self._ck_reget_at = now + cockpit.MIN_INTERVAL_S          # its answer dropped too: the paced get
@@ -773,7 +1100,7 @@ class Connector:
         else:
             self.counters["deltas"] += 1
             handed = self._apply(state, False, now)
-        self._desired_take(topic == t.config_get_accepted, doc, handed, now, of)
+        self._ck_guard(self._desired_take, topic == t.config_get_accepted, doc, handed, now, of, asked, one)
 
     def _apply(self, desired: Any, full: bool, now: float) -> Dict[str, Any]:
         """Take one desired state. Nothing is published here but the batch a change closes: the report follows from
@@ -787,26 +1114,53 @@ class Connector:
                 self._base = now
                 self._next_tick = now
         if outcome.spool is not None:
-            self._spool_pending = outcome.spool
+            self._spool_pending, self._spool_shown = self._spool_part(outcome.spool), now
+        elif full:
+            self._spool_pending = self._spool_failed = None          # taken back; a delta does not name what is gone
         return outcome.cockpit
 
-    def _desired_take(self, whole: bool, doc: Dict[str, Any], handed: Dict[str, Any], now: float, of: Optional[_Get]) -> None:
+    def _ck_guard(self, part: Callable[..., Any], *args: Any) -> Any:
+        """One piece of the cockpit part. An error of it nobody expected must not end the link: the view and desired.json are given
+        up, so the agent takes no wish, until the next connection or a change of the consent makes a new view. The same error is logged once."""
+        try:
+            return part(*args)
+        except Exception as exc:  # noqa: BLE001 -- whatever it is, the twin's other parts go on
+            self._view = self._desired_pending = self._desired_written = None
+            self._ck_file = self._ck_outcome = None
+            fault = _error_fields(exc)
+            if fault != self._ck_fault:
+                self._ck_fault = fault
+                self._log("cockpit", ok=False, why="given-up", **fault)
+            self._desired_clear()
+            return None
+
+    def _desired_take(self, whole: bool, doc: Dict[str, Any], handed: Dict[str, Any], now: float, of: Optional[_Get],
+                      asked: Optional[int], one: bool) -> None:
         """The cockpit part of one desired state into the connection's view, with the downlink switch on: a get's answer
         replaces it, a delta merges into it. A delta that names a cockpit key after a report with cockpit keys went out
         since the last get's answer asks for the get once more (its answer holds the report's stamp). Only the answer of
         a get sent after the last report with cockpit content, taken into the view, ends the carried and cleared marks.
         `of` is the get the answer is taken for (_ck_answer). One sent before that report asks the get once more unless one
-        sent after it is due or in flight: at once, or, when `of` was counted lost, cockpit.MIN_INTERVAL_S later."""
+        sent after it is due or in flight: at once, or, when `of` was counted lost, cockpit.MIN_INTERVAL_S later. `asked` is when
+        that get was asked, for the age of the wishes, and `one` whether no other was unanswered; a wish the view cannot date asks
+        the get too, unless one is under way."""
         if self._view is None:
             return
-        taken = self._view.taken
-        self.counters["cockpit_dropped"] += self._view.take_get(doc, handed) if whole else self._view.take_delta(doc, handed)
+        taken, open_before = self._view.taken, self._ck_open()
+        heard = self.clock.boot_ms()
+        view = self._view
+        self.counters["cockpit_dropped"] += view.take_get(doc, handed, heard, asked, one) if whole else view.take_delta(doc, handed, heard)
         if self._view.taken != taken:
             self._ck_redrop = False
-        if whole and of is not None and of.early:
-            asked = self._get_due or any(not get.early and not get.lost for get in self._ck_gets)          # its answer or loss settles it
+        if self._view.taken != taken or not (whole or open_before):
+            self._ck_shown = now             # a delta says nothing of an open wish that was there before it
+        if whole and of is not None and of.alone:
+            if self._view.taken == taken:
+                self._ck_again(now)          # and no more: it shows nothing reported, so it ends no mark
+        elif whole and of is not None and of.early:
+            asked = self._get_due or any(not (get.early or get.lost or get.alone) for get in self._ck_gets)          # its answer or loss settles it
             if not asked and not of.lost:
-                self._get_due = True
+                self._get_due = self._get_owed = True
                 self.counters["cockpit_gets"] += 1
             elif not asked and (self._ck_carried or self._ck_cleared):
                 self._ck_reget_at = now + cockpit.MIN_INTERVAL_S          # a late answer: the paced get
@@ -816,15 +1170,26 @@ class Connector:
             self._ck_again(now)              # an answer the view could not take
         if not whole and handed and self._ck_since_answer:
             self._ck_since_answer = False
-            self._get_due = True
+            self._get_due = self._get_owed = True
             self.counters["cockpit_gets"] += 1
+        if self._view.unsure and not self._get_owed and all(get.lost for get in self._ck_gets):
+            self.counters["cockpit_gets"] += not self._get_due          # one that waits for a place, as a late order's does, is made this one
+            self._get_due = self._get_owed = True
         self._desired_pending = self._view.encode()
 
     def _desired(self, now: float) -> None:
         """desired.json, when its bytes are not the ones last written: at most one try a second. A write that failed is
-        counted and logged by the error's class and tried again a second later at the earliest."""
+        counted and logged by the error's class and tried again a second later at the earliest, and so is a removal."""
         if self._view is not None and self._view.shadow_version is not None:
             self._desired_pending = self._view.encode(self._ck_stale())
+        if self._desired_left and (self._desired_t is None or now - self._desired_t >= limits.SPOOL_MIN_GAP_S - _EPS):
+            self._desired_t = now
+            self._desired_clear()
+        if self._ck_open() and now - self._ck_shown >= cockpit.DESIRED_MAX_AGE_S - _EPS:
+            if self._desired_written is not None:
+                self._desired_written = None
+                self._desired_clear()        # it may have been taken back: the agent reads `missing` until an answer
+            return
         data = self._desired_pending
         if data is None or data == self._desired_written or self._view is None:
             return
@@ -837,6 +1202,7 @@ class Connector:
             self._desired_failed(exc)
             return
         self._desired_err = None
+        self._desired_left = False           # the write replaced it
         self._desired_written = data
         self.counters["desired_written"] += 1
         self._log("desired", ok=True, keys=len(self._view.keys))
@@ -847,34 +1213,50 @@ class Connector:
             self._desired_err = type(exc).__name__
             self._log("desired", ok=False, error=self._desired_err)
 
-    def _desired_clear(self) -> None:
-        """At the start, with the downlink switch on: desired.json of an earlier process removed, so a file that stands is
-        this process's. None there is fine; a failure is counted and logged (_desired_failed)."""
-        if self.cockpit_desired_dir is None:
-            return
+    def _desired_clear(self, directory: Any = None) -> bool:
+        """With the downlink switch on: desired.json removed, at the start an earlier process's, later this one's. None there is
+        fine; a failure is counted and logged (_desired_failed), and the next steps try again (_desired). Whether none stands now."""
+        directory = self.cockpit_desired_dir if directory is None else directory
+        if directory is None:
+            return True
+        self._desired_left = False
         try:
-            os.remove(str(Path(self.cockpit_desired_dir) / cockpit.DESIRED_FILE))
+            os.remove(str(Path(directory) / cockpit.DESIRED_FILE))
         except FileNotFoundError:
-            return
+            return True
         except OSError as exc:
+            self._desired_left = True
             self._desired_failed(exc)
+            return False
+        return True
 
     def _ck_reget(self, now: float) -> None:
-        """With the cockpit part on, the get once more: when the paced one is due (_ck_reget_at: after a get/rejected that was
-        not 404, a second dropped answer, a late or unusable answer or a lost get), and once a connection when its first get had no
-        answer for limits.CONFIG_GET_WAIT_S. Through the limiter, as every get."""
-        if self.cockpit_report_dir is None or self._get_due:
+        """The get once more: while no answer was taken on this connection, limits.CONFIG_REASK_S after the last one. With
+        the cockpit part on also when the paced one is due (_ck_reget_at: after a get/rejected that was not 404, a second
+        dropped answer, a late or unusable answer or a lost get), once a connection when its first get had no answer for
+        limits.CONFIG_GET_WAIT_S, and limits.WISH_REASK_S after the cloud last showed a wish that is still open (again
+        limits.CONFIG_REASK_S after one with no answer): no delta says that one was taken back. Through the limiter, as every get."""
+        if self._get_due:
             return
+        cockpit_on = self.cockpit_report_dir is not None
         if self._ck_reget_at is not None:
             if now + _EPS < self._ck_reget_at:
                 return
-            self._ck_reget_at = None
-        elif self._ck_answered or self._ck_reasked or now - self._t_get < limits.CONFIG_GET_WAIT_S - _EPS:
-            return
+            self._ck_reget_at, self._get_alone = None, False
+            self._get_owed = bool(self._ck_carried or self._ck_cleared)          # a standing mark waits for this answer
+        elif self._ck_answered:
+            if (not self._ck_open() or now - self._ck_shown < limits.WISH_REASK_S - _EPS
+                    or now - self._t_get < limits.CONFIG_REASK_S - _EPS):
+                return
+            self._get_alone = True
         else:
+            soon = cockpit_on and not self._ck_reasked
+            if now - self._t_get < (limits.CONFIG_GET_WAIT_S if soon else limits.CONFIG_REASK_S) - _EPS:
+                return
             self._ck_reasked = True
         self._get_due = True
-        self.counters["cockpit_gets"] += 1
+        if cockpit_on:
+            self.counters["cockpit_gets"] += 1
 
     def _ck_age(self, now: float) -> None:
         """A get with no answer for limits.CONFIG_GET_WAIT_S is counted lost. While a mark stands the get then goes
@@ -894,13 +1276,34 @@ class Connector:
         """The get an answer (accepted or rejected) is taken for: the oldest one unanswered, lost or not, as answers come in
         the gets' order. So the late answer of a lost get sent before the last report with cockpit content, which the service
         may have processed first, is not taken for a later get's. With none unanswered it is of one no longer remembered:
-        taken as a lost one sent before that report."""
-        return self._ck_gets.popleft() if self._ck_gets else _LATE
+        taken as a lost one sent before that report. A pair's answer is not taken for the get of `wish` alone, nor the other way."""
+        alone = self._join is not None and self._join.alone
+        for get in self._ck_gets:
+            if get.alone == alone:
+                self._ck_gets.remove(get)
+                return get
+        return _LATE_ALONE if alone else _LATE
+
+    def _ck_ask(self, went: str) -> None:
+        """A get, or half a pair, that was sent or that failed and may have gone out: when it was asked. With too many unanswered the
+        newest is left out, so that an answer is taken for an older one, never for a newer."""
+        if went != "refused" and self._ck_asking is not None and len(self._ck_asks) < limits.SHADOW_MAX_PER_WINDOW:
+            self._ck_asks.append(self._ck_asking)
+
+    def _ck_asked_at(self, accepted: bool) -> Tuple[Optional[int], bool]:
+        """When the get of an answer was asked: the oldest one unanswered, however long ago, so that no answer that lay unread in a host
+        that slept is taken for a later get's; None when none is unanswered. And whether it was the only one. A pair that is refused may
+        be refused twice, so with the pair a refusal ends none."""
+        one = len(self._ck_asks) == 1
+        if not self._ck_asks or not accepted and self._join is not None:
+            return None, one
+        return self._ck_asks.pop(0), one
 
     def _ck_waits(self) -> bool:
         """With the downlink switch on, whether an answer taken into the view is still needed: a mark stands, a dropped
-        answer's get has had none taken, or the view took none on this connection."""
-        return self._view is not None and bool(self._ck_carried or self._ck_cleared or self._ck_redrop or not self._view.answered)
+        answer's get has had none taken, the view took none on this connection, or a wish of it has no time yet."""
+        return self._view is not None and bool(self._ck_carried or self._ck_cleared or self._ck_redrop or not self._view.answered
+                                               or self._view.unsure)
 
     def _ck_again(self, now: float) -> None:
         """A get/accepted nothing could be taken from (no JSON object, too large, no version or timestamp): its get is spent,
@@ -924,7 +1327,9 @@ class Connector:
         """At a new connection, before its get is sent: what the inbox holds, without the get answers. Those are the old
         connection's: one taken for the new get's would end a mark with the view from before a report. Counted `stale`."""
         held = [self._inbox.popleft() for _ in range(len(self._inbox))]
-        kept = [m for m in held if m[0] not in (self.topics.config_get_accepted, self.topics.config_get_rejected)]
+        t = self.topics
+        answers = (t.config_get_accepted, t.config_get_rejected, t.wish_get_accepted, t.wish_get_rejected)
+        kept = [m for m in held if m[0] not in answers]
         self.counters["stale"] += len(held) - len(kept)
         return kept
 
@@ -939,7 +1344,11 @@ class Connector:
                 self._ck_known[key] = before
         self._ck_touched.update(self._ck_last)          # a rejected report's keys are touched again
         self._ck_last = {}
+        self._ck_notes |= self._ck_wiped
+        self._ck_wiped = set()
         self._ck_cleared -= self._ck_last_cleared          # a rejected clear is not taken as sent
+        if self._join is not None:
+            self._join.rejected(self._ck_last_cleared)
         self._ck_last_cleared = set()
 
     def _read_cockpit(self) -> None:
@@ -947,7 +1356,8 @@ class Connector:
         its reason when the reason changes; no value of what was read is logged, valid or refused."""
         if self.cockpit_report_dir is None:
             return
-        got = cockpit.read_report(self.cockpit_report_dir)
+        got = self._ck_watch.read(self.cockpit_report_dir, self.clock.wall_ms(), self.clock.monotonic(),
+                                   self._ck_known.get(cockpit.LINK_KEY))
         self._ck_file = got.values
         if got.why != self._ck_why:
             self._ck_why = got.why
@@ -1001,13 +1411,16 @@ class Connector:
             return {}
         return cockpit.clears(self._view.keys, self._ck_outcome, self._ck_cleared)
 
+    def _ck_open(self) -> bool:
+        """Whether the view holds a wish the agent may still write (cockpit.undecided)."""
+        return self._view is not None and bool(cockpit.undecided(self._view.keys, self._ck_outcome or {}))
+
     def _ck_undecided(self, keys: Mapping[str, Any]) -> bool:
-        """A key of `keys` the view holds and outcome.json holds no decision of the view's desired stamp for."""
+        """A key of `keys` the view holds and outcome.json holds no decision of the view's wish for."""
         if self._view is None:
             return False
         decided = self._ck_outcome or {}
-        return any(k in self._view.keys and (decided[k][0] if k in decided else None) != self._view.keys[k]["desired_ts"]
-                   for k in keys)
+        return any(k in self._view.keys and not (k in decided and cockpit.names(self._view.keys[k], decided[k])) for k in keys)
 
     def _read_status(self) -> None:
         """The updater's status record, once a tick (status.py). A refusal is counted and logged by its reason when the
@@ -1020,6 +1433,20 @@ class Connector:
             if got.why is not None and got.why != statusrec.MISSING:
                 self.counters["status_refused"] += 1
             self._log("status", ok=got.why is None, why=got.why)
+        pi5 = statusrec.read_pi5(self.status_dir)
+        self._pi5 = None if pi5.record is None else tuple(pi5.record[key] for key in statusrec.PI5_KEYS)
+        if pi5.why != self._pi5_why:
+            self._pi5_why = pi5.why
+            if pi5.why is not None and pi5.why != statusrec.MISSING:
+                self.counters["status_refused"] += 1
+            self._log("status", ok=pi5.why is None, why=pi5.why, record="pi5")
+        notice = statusrec.read_security(self.spool_dir)
+        self._security = notice.record or {}
+        if notice.why != self._security_why:
+            self._security_why = notice.why
+            if notice.why is not None and notice.why != statusrec.MISSING:
+                self.counters["status_refused"] += 1
+            self._log("status", ok=notice.why is None, why=notice.why, record="security")
 
     def _shadow_status(self, reported: Any) -> None:
         """A get's answer: when the shadow's reported state holds a key of the status, the shadow shows a status this process
@@ -1028,6 +1455,15 @@ class Connector:
         that is there and change nothing where none is. Nothing of the answer is kept or logged."""
         if isinstance(reported, dict) and any(key in reported for key in statusrec.KEYS):
             self._status_shown = True
+        if isinstance(reported, dict) and any(key in reported for key in statusrec.PI5_KEYS):
+            self._pi5_shown = True
+        shown = reported.get("security") if isinstance(reported, dict) else None
+        self._security_shown.update(c for c in statusrec.SECURITY_CAUSES if isinstance(shown, dict) and c in shown)
+        self._ck_notes = {key for key in NOTES if isinstance(reported, dict) and key in reported}
+        said = reported.get("consent") if isinstance(reported, dict) else None
+        self._uncleared_shown = isinstance(said, dict) and UNCLEARED in said
+        if self._join is None and not self._orders_shown and isinstance(reported, dict) and ORDERS_KEY in reported:
+            self._orders_shown, self._reported = True, None          # it says `wish`, which this connector does not read
 
     def _status_part(self) -> Optional[Tuple[Optional[str], ...]]:
         """What `config` reported carries of the status: the valid one; else three nulls once the shadow shows a status
@@ -1037,24 +1473,72 @@ class Connector:
             return self._status
         return _NULLS if self._status_shown else None
 
+    def _pi5_part(self) -> _Part:
+        """What `config` reported carries of the Pi 5's record, as _status_part: the valid one; else two nulls once the
+        shadow shows one; else nothing."""
+        if self._pi5 is not None:
+            return self._pi5
+        return _PI5_NULLS if self._pi5_shown else None
+
+    def _security_part(self) -> Dict[str, Optional[Dict[str, int]]]:
+        """What `config` reported carries of the security notice: each cause that may be said, and null for one the shadow shows and
+        that is gone or may not be said."""
+        may = {"release": consent.UPDATE, "token": consent.SECURITY, "sender": consent.SECURITY}
+        said = {c: self._security[c] for c in statusrec.SECURITY_CAUSES if c in self._security and self._allowed(may[c])}
+        return {c: said.get(c) for c in statusrec.SECURITY_CAUSES if c in said or c in self._security_shown}
+
     def _report(self, now: float) -> None:
         """`config` reported: once per connection, then only when the effective rate, the path set or the status part
-        changed. A report the limiter refused for its window or the uplink failed stays due: it is made anew, from the
-        settings and the status then in force, when shadow publishes are no longer held back."""
+        changed, and again after the service rejected one. Cockpit keys and a clear are made from this connection's view, so
+        they go only on this connection: not after a publish of this step opened a new one, nor with one that would.
+        A report the limiter refused for its window or the uplink failed stays due: it is made anew, from the settings and
+        the status then in force, when shadow publishes are no longer held back."""
+        if self._resumed:
+            return                           # a publish of this step opened a new connection: the next step reads its config first
         part = self._status_part()
-        current = (self.rate_hz, self.effective, part)
+        pi5_part = self._pi5_part()
+        uncleared = ",".join(self._uncleared())
+        if uncleared != self._uncleared_said:
+            self._uncleared_said = uncleared
+            if uncleared:
+                self._log("clear-failed", purposes=uncleared)
+            else:
+                self._log("clear-ok")
+        security = self._security_part()
+        current = (self.rate_hz, self.effective, part, pi5_part, security, self._consent.states + ((UNCLEARED, uncleared),))
         if self._held(now):
             return
         keys = self._cockpit_due(now)
-        clear = self._ck_clears(now)
-        if current == self._reported and not keys and not clear:
+        clear: Dict[str, Optional[str]] = self._ck_guard(self._ck_clears, now) or {}
+        if (keys or clear) and not self.uplink.linked():
+            keys, clear = {}, {}             # a wish written meanwhile would be cleared unseen: the get opens the link instead
+            if not self._get_due:
+                self.counters["cockpit_gets"] += 1
+            self._get_due = self._get_owed = True
+        # with a wipe there is neither a key nor a clear: the cockpit part is off
+        wipe = self._ck_wipe() if self._wipes["cockpit"] < limits.CLEAR_TRIES and now + _EPS >= self._report_after else {}
+        if not keys and not clear and not wipe and (current == self._reported or now + _EPS < self._report_after):
             return
+        if self._overdue("vss", now) and self.uplink.shadow_room() <= 1:
+            return                           # the last place is the document's that has waited too long
         status = None if part is None else dict(zip(statusrec.KEYS, part))
+        pi5 = None if pi5_part is None else dict(zip(statusrec.PI5_KEYS, pi5_part))
         if keys or clear:
             self._ck_t = now                 # it goes, may go, or is refused: the next one is MIN_INTERVAL_S away at the earliest
         try:
-            state = shadowdoc.config_state(self.rate_hz, self.effective, status, keys, clear)
-            payload = shadowdoc.reported(state, {k: None for k in clear}) if clear else shadowdoc.reported(state)
+            decided = None
+            if self._join is not None and self._view is not None:
+                decided = {k: cockpit.decided_mark(cockpit.wish(k, self._view.keys[k])) for k in clear}
+            state = dict(shadowdoc.config_state(self.rate_hz, self.effective, status, keys, clear, pi5, decided), **wipe)
+            if security:
+                state["security"] = security
+            if self._consent.states:
+                state["consent"] = dict(self._consent.states)
+                if uncleared or self._uncleared_shown:
+                    state["consent"][UNCLEARED] = uncleared or None
+            if self._join is not None or self._orders_shown:
+                state[ORDERS_KEY] = "wish" if self._join is not None else None
+            payload = shadowdoc.reported(state, {k: None for k in clear}) if clear and self._join is None else shadowdoc.reported(state)
         except shadowdoc.DocRefused:
             self.counters["doc_refused"] += 1
             self._reported = current
@@ -1066,6 +1550,19 @@ class Connector:
             if part is not None:
                 self._status_shown = True
                 fields["status"] = "cleared" if part == _NULLS else "reported"
+            if pi5_part is not None:
+                self._pi5_shown = True
+                fields["pi5"] = "cleared" if pi5_part == _PI5_NULLS else "reported"
+            if security:
+                self._security_shown = set(security)
+                fields["security"] = sum(event is not None for event in security.values())
+            if wipe:
+                self._ck_last, self._ck_known = self._ck_known, {}          # a rejection makes them due again
+                self._ck_wiped, self._ck_notes = self._ck_notes, set()
+                self._wipes["cockpit"] += 1
+                fields["cockpit"] = "cleared"
+                self._get_due = self._get_owed = True          # the answer shows whether they are gone
+            self._uncleared_shown = bool(uncleared)
             if keys:
                 self._ck_last = {k: self._ck_known.get(k, _ABSENT) for k in keys}
                 self._ck_known.update(keys)
@@ -1075,66 +1572,112 @@ class Connector:
                 self._ck_last_cleared = set()          # a report with keys supersedes the last clear: a rejection is of this one
                 if self._ck_undecided(keys):         # one get, the delta's flag shared
                     self._ck_since_answer = False
-                    self._get_due = True
+                    self._get_due = self._get_owed = True
                     self.counters["cockpit_gets"] += 1
                 self.counters["cockpit_keys_sent"] += len(keys)
                 fields["cockpit"] = len(keys)
             if clear and self._view is not None:
-                self._ck_last_cleared = {(k, self._view.keys[k]["desired_ts"]) for k in clear}
+                self._ck_last_cleared = {cockpit.wish(k, self._view.keys[k]) for k in clear}
                 self._ck_cleared |= self._ck_last_cleared
+                if self._join is not None:
+                    self._join.acknowledged(self._ck_last_cleared)
                 self.counters["cockpit_cleared"] += len(clear)
                 fields["cleared"] = len(clear)
             if self._view is not None and (keys or clear):
                 for get in self._ck_gets:
                     get.early = True         # its answer may show the view from before this report
             self._log("config", rate_hz=self.rate_hz, paths=len(self.effective), **fields)
-        elif outcome == "refused" and now >= self._hold:
+        elif outcome == "refused" and (self._refusal is None or self._refusal.retry_after_s is None):
             self._reported = current         # refused, and waiting does not help (its size): not tried again as it is
 
     def _spool(self, now: float) -> None:
         """Write the requested image ID and scenario into the spool: at most one try a second, the last request wins,
-        and a request equal to the last one WRITTEN is not written again. A write that failed is counted and logged,
-        and is not remembered as written: nothing tries it again by itself, but the same request, when it comes again
-        (the service repeats it in every delta), is written then."""
+        and a request equal to the last one WRITTEN is not written again. A write that failed is counted, is logged once, and is
+        tried again every SPOOL_RETRY_S until it is written or another request takes its place, or a get's answer has none any
+        more: SPOOL_SURE_S after the cloud last showed it, it waits for the answer of a get, and after SPOOL_ASKS of them it is
+        given up. One get serves this and the cockpit part; one whose answer is lost goes again after SPOOL_SURE_S and counts among them."""
         record = self._spool_pending
+        if record is None and self._spool_failed is not None and not self._get_due and now - self._t_get > limits.SPOOL_SURE_S - _EPS:
+            record = self._spool_failed          # still not known whether it is wanted: asked again, below
         if record is None:
             return
         if record == self._spool_last:
-            self._spool_pending = None
+            self._spool_pending = self._spool_failed = None
             return
-        if self._spool_t is not None and now - self._spool_t < limits.SPOOL_MIN_GAP_S - _EPS:
+        again = record == self._spool_failed
+        self._spool_asks = self._spool_asks if again else 0
+        fields = {name: record[name] is not None for name in spool.FIELDS}          # which fields, never what
+        if again and now - self._spool_shown > limits.SPOOL_SURE_S - _EPS:
+            self._spool_pending = None
+            if self._spool_asks < limits.SPOOL_ASKS:
+                self._spool_asks += 1
+                self._get_due, self._get_alone = True, False
+            else:
+                self._spool_failed = None
+                self._log("spool", ok=False, error="given-up", **fields)
+            return
+        gap = limits.SPOOL_RETRY_S if again else limits.SPOOL_MIN_GAP_S
+        if self._spool_t is not None and now - self._spool_t < gap - _EPS:
             return
         self._spool_pending, self._spool_t = None, now
-        fields = {name: record[name] is not None for name in spool.FIELDS}          # which fields, never what
         try:
             spool.write(self.spool_dir, record)
         except (OSError, spool.SpoolRefused) as exc:
             self.counters["spool_failed"] += 1
-            self._log("spool", ok=False, error=type(exc).__name__, **fields)
+            if record != self._spool_failed:
+                self._log("spool", ok=False, error=type(exc).__name__, **fields)
+            self._spool_pending = self._spool_failed = record
             return
+        self._spool_failed = None
         self._spool_last = record            # only now: a request whose write failed is still to be written
         self.counters["spool_written"] += 1
         self._log("spool", ok=True, **fields)
 
     # --- the wire and the log ---
 
-    def _held(self, now: float) -> bool:
-        """Whether shadow publishes are held back at `now`: the limiter refused one and named a later moment, or the
-        uplink failed one less than SHADOW_RETRY_S ago. (Two readings of the clock _EPS apart are the same moment.)"""
-        return now + _EPS < self._hold
+    def _cap(self, what: str, held: bool) -> None:
+        """One line when an hour's cap begins to hold something back, and one when it no longer does."""
+        if held != (what in self._capped):
+            (self._capped.add if held else self._capped.discard)(what)
+            self._log("cap", what=what, held=held)
 
-    def _publish(self, what: str, topic: str, payload: bytes, now: float) -> str:
+    def _held(self, now: float, get: bool = False) -> bool:
+        """Whether shadow publishes are held back at `now`: the limiter refused one and named a later moment, or the
+        uplink failed one less than SHADOW_RETRY_S ago. (Two readings of the clock _EPS apart are the same moment.) One refused
+        for an hour's cap holds back its own kind: the gets, or the updates."""
+        return now + _EPS < max(self._hold, self._hold_of["gets" if get else "rejected"])
+
+    def _room(self, what: str, now: float) -> bool:
+        """Whether a shadow publish that comes by itself (a document, a repeated get) may go now: more
+        places are free in the limiter's window than the kept ones, or any is and it has waited limits.SHADOW_WAIT_MAX_S."""
+        free = self.uplink.shadow_room()
+        if free > limits.SHADOW_KEPT:
+            return True
+        self._waiting.setdefault(what, now)
+        return free > 0 and self._overdue(what, now)
+
+    def _overdue(self, what: str, now: float) -> bool:
+        return what in self._waiting and now - self._waiting[what] >= limits.SHADOW_WAIT_MAX_S - _EPS
+
+    def _publish(self, what: str, topic: str, payload: bytes, now: float, clear: bool = False) -> str:
         """One publish through the limiter: sent, refused (by the limiter: dropped and counted) or failed (by the
         uplink: counted and logged by its class, never its text). A shadow publish that was refused or that failed
         holds every shadow publish back for a while (_held); a telemetry publish holds nothing back."""
         self._refusal = None
+        self._waiting.pop(what, None)
+        if what in ("telemetry", "vss") and not clear and "drive" not in consent.read(self.consent_dir).allowed:
+            self.counters["consent_dropped"] += 1          # withdrawn since the step read it: the next step acts on it
+            return "refused"
         try:
             self.uplink.publish(topic, payload, limits.QOS)
         except LimitRefused as exc:
             self._refusal = exc
             self.counters["refused_" + what] += 1
             if what != "telemetry" and exc.retry_after_s is not None:
-                self._hold = now + exc.retry_after_s
+                if exc.why in self._hold_of:
+                    self._hold_of[exc.why] = now + exc.retry_after_s
+                else:
+                    self._hold = now + exc.retry_after_s
             return "refused"
         except UplinkError as exc:
             self.counters["failed_" + what] += 1
@@ -1155,12 +1698,13 @@ class Connector:
 # --- the entry point --------------------------------------------------------------------------------
 
 def build(uplink: Any, source: Any, clock: Any, topics: Topics, frozen: Any, schema: Mapping[str, Any], spool_dir: Any,
-          out: Any, *, status_dir: Any, cockpit_report_dir: Any = None, cockpit_desired_dir: Any = None) -> Connector:
+          out: Any, *, status_dir: Any, cockpit_report_dir: Any = None, cockpit_desired_dir: Any = None,
+          consent_dir: Any = None) -> Connector:
     """The connector on `uplink`, with the limiter in between: the one place a connector is made. `status_dir` is where
     the updater's status record is read (status.py); `cockpit_report_dir`, given, turns the cockpit part on, and
-    `cockpit_desired_dir`, given, desired.json (cockpit.py)."""
+    `cockpit_desired_dir`, given, desired.json (cockpit.py); `consent_dir`, given, holds the user's record (consent.py)."""
     return Connector(Limiter(uplink, topics, clock), source, clock, topics, frozen, schema, spool_dir, out, status_dir=status_dir,
-                     cockpit_report_dir=cockpit_report_dir, cockpit_desired_dir=cockpit_desired_dir)
+                     cockpit_report_dir=cockpit_report_dir, cockpit_desired_dir=cockpit_desired_dir, consent_dir=consent_dir)
 
 
 def _sdk_uplink(env: Mapping[str, str], topics: Topics) -> Any:
@@ -1183,9 +1727,13 @@ REFUSALS = {
               "connector)" % ENV_SCHEMA,
     "sdk": "this build holds no SDK uplink (uplink_aws.py, or the SDK it imports)",
     "uplink": "the uplink cannot be set up from its settings (the device directory's environment file)",
+    "ca": "the root certificate (ca.pem of the device directory, or the file SDV_TWIN_CA names) is not the one pinned in "
+          "ca.json, or there is no ca.json; nothing was connected",
     "databroker": "this build holds no databroker client (grpc and kuksa-client)",
     "cockpit": "%s is 1 (desired.json written), 0 or unset; with 1, %s and %s must both name a directory"
                % (ENV_COCKPIT_DOWNLINK, ENV_COCKPIT_REPORT, ENV_COCKPIT_DESIRED),
+    "orders": "%s is wish, config or unset" % ENV_ORDERS,
+    "consent": "%s must name the directory of the user's consent record; a bench without one says %s" % (ENV_CONSENT, BENCH),
 }
 
 
@@ -1200,8 +1748,11 @@ class _Refused(Exception):
 def _assemble(env: Mapping[str, str], make_uplink: Optional[Callable[[Mapping[str, str], Topics], Any]],
               make_source: Optional[Callable[[str], Any]], clock: Any, out: Any, frozen: Any) -> Connector:
     """The connector from its settings, or _Refused. Each part's own error ends here, and its text with it."""
+    orders = env.get(ENV_ORDERS) or "config"
+    if orders not in ("config", "wish"):
+        raise _Refused("orders")
     try:
-        topics = Topics(env.get(ENV_THING), env.get(ENV_RULE))
+        topics = Topics(env.get(ENV_THING), env.get(ENV_RULE), wish=orders == "wish")
     except TopicsError:
         raise _Refused("names") from None
     if frozen is None:
@@ -1223,10 +1774,15 @@ def _assemble(env: Mapping[str, str], make_uplink: Optional[Callable[[Mapping[st
     desired_dir = (env.get(ENV_COCKPIT_DESIRED) or None) if switch == "1" else None
     if switch == "1" and (report_dir is None or desired_dir is None):
         raise _Refused("cockpit")
+    consent_dir = env.get(ENV_CONSENT, "")
+    if not consent_dir:
+        raise _Refused("consent")
     try:
         uplink = (make_uplink or _sdk_uplink)(env, topics)
     except ImportError:
         raise _Refused("sdk") from None
+    except TrustError:
+        raise _Refused("ca") from None
     except UplinkError:          # its text may name the endpoint, the thing or the key's path: uplink.py allows it to
         raise _Refused("uplink") from None
     try:
@@ -1234,7 +1790,8 @@ def _assemble(env: Mapping[str, str], make_uplink: Optional[Callable[[Mapping[st
     except ImportError:
         raise _Refused("databroker") from None
     return build(uplink, source, clock, topics, frozen, schema, env.get(ENV_SPOOL) or DEFAULT_SPOOL, out,
-                 status_dir=env.get(ENV_STATUS) or DEFAULT_STATUS, cockpit_report_dir=report_dir, cockpit_desired_dir=desired_dir)
+                 status_dir=env.get(ENV_STATUS) or DEFAULT_STATUS, cockpit_report_dir=report_dir, cockpit_desired_dir=desired_dir,
+                 consent_dir=None if consent_dir == BENCH else consent_dir)
 
 
 def main(argv: Optional[Sequence[str]] = None, env: Optional[Mapping[str, str]] = None,

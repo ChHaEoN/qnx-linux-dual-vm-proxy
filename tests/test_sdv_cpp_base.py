@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -477,6 +478,8 @@ RESERVED_ALL = ("sdvcpp", "sdvcpp_proto", "sdvcpp_clock_real", "sdvcpp_clock_vir
      "line 1: source 'sub/../main.cpp' " + OUTSIDE),
     ("fragment:sdvcpp_target(fake-tool SOURCES ./main.cpp)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n",
      "line 1: source './main.cpp' " + OUTSIDE),
+    ("fragment:sdvcpp_target(fake-tool SOURCES a$b.cpp)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n",
+     "line 1: source 'a$b.cpp' " + OUTSIDE),
     ("fragment:sdvcpp_target(fake-tool SOURCES main.cpp)\nsdvcpp_target(fake_vectors SOURCES ${D}/x.cpp)\n",
      "line 2: source '${D}/x.cpp' " + OUTSIDE),
     ('fragment:sdvcpp_target(fake-tool SOURCES "main.cpp")\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n',
@@ -496,6 +499,7 @@ RESERVED_ALL = ("sdvcpp", "sdvcpp_proto", "sdvcpp_clock_real", "sdvcpp_clock_vir
     ("fragment:SDVCPP_TARGET(fake-tool SOURCES main.cpp)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n", FRAG % 1),
     ("fragment:sdvcpp_target(fake-tool SOURCES)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n", FRAG % 1),
     ("fragment:sdvcpp_target(fake-tool main.cpp)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n", FRAG % 1),
+    ("fragment:sdvcpp_target(fake-tool main.cpp x.cpp)\nsdvcpp_target(fake_vectors SOURCES main.cpp)\n", FRAG % 1),
     ("fragment:sdvcpp_target(fake-tool SOURCES main.cpp)\r\nsdvcpp_target(fake_vectors SOURCES main.cpp)\r\n", FRAG % 1),
     ("fragment:sdvcpp_target(fake-tool SOURCES main.cpp)\n",
      "sdv/cpp/fakepkg/targets.cmake defines ['fake-tool'], not the targets its targets.json names"),
@@ -613,6 +617,8 @@ def test_the_build_script_computes_pythons_digest_on_a_staged_tree_with_a_nested
                                                                                                                tmp_path, names):
     if not POSIX or shutil.which("bash") is None or shutil.which("sha256sum") is None:
         skip_or_fail("the build script is bash with coreutils")
+    # names whose order the C locale and a language's collation do not share: the digest's lines are in C order
+    write_tree(fake / "fakepkg", {"B.cpp": "b\n", "_u.cpp": "u\n", "a-b.cpp": "a\n"})
     stage = tmp_path / "stage"
     bi.stage_sources(stage, names)
     if "fake-tool" in names:
@@ -795,6 +801,7 @@ def test_the_cmake_project_defines_every_target_through_one_function_and_include
 def test_the_readme_states_the_package_target_contract():
     text = (PKG / "README.md").read_text(encoding="utf-8")
     for words in ("sdv/cpp/<pkg>/", "targets.json", '{"targets": [', "targets.cmake", "sdvcpp_target(<t> SOURCES",
+                  "nothing follows it on its line",
                   "[a-z0-9_-]+", "every regular file under `sdv/cpp/<pkg>/`", "LC_ALL=C", "`<t>-test`", "--sources",
                   "not defined", "only when", "a symbolic link", "no shared file", "no `set()`", "`PARENT_SCOPE`",
                   "no `.` or `..` part", "not absolute", "stay inside it", "`#include`", "`__pycache__`",
@@ -1754,6 +1761,18 @@ def test_the_log_refuses_a_link(cpp, tmp_path):
     assert got["ok"] is False and (tmp_path / "real").read_bytes() == b""
 
 
+def test_the_log_refuses_a_fifo_and_does_not_wait_for_a_reader(cpp, tmp_path):
+    fifo = tmp_path / "log.jsonl"
+    os.mkfifo(fifo)
+    case = {"op": "log", "path": str(fifo), "records": [{"a": 1}]}
+    assert one(cpp, case, timeout=20)["ok"] is False
+    fd = os.open(str(fifo), os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        assert one(cpp, case, timeout=20)["ok"] is False and os.read(fd, 10) == b""
+    finally:
+        os.close(fd)
+
+
 # --- the runner ---------------------------------------------------------------------------------------------------------
 
 def test_runner_passes_argv_without_a_shell(cpp):
@@ -1803,9 +1822,9 @@ def parent_proc(got):
     return int(fields[11]) + int(fields[12]), int(blk[0], 16)
 
 
-# The driver's mask as a child sees it: glibc's posix_spawn blocks every signal in the parent until the child has exec'd,
-# and the child's shell can read /proc before the parent has restored its mask, so the read is repeated (at most 50 times,
-# 20 ms apart) while SIGPIPE shows blocked. A mask that stays blocked still shows it on the last read.
+# The driver's mask as a child sees it: the runner blocks every signal in the parent until the fork is made, and the child's
+# shell can read /proc before the parent has restored its mask, so the read is repeated (at most 50 times, 20 ms apart)
+# while SIGPIPE shows blocked. A mask that stays blocked still shows it on the last read.
 PARENT_MASK = {"op": "run", "argv": ["/bin/sh", "-c",
                                      "for i in $(seq 50); do s=$(cat /proc/$PPID/status); m=$(printf '%s\\n' \"$s\" | "
                                      "sed -n 's/^SigBlk:[[:space:]]*//p'); [ $(( 0x${m#${m%????}} & 0x1000 )) -eq 0 ] && break; "
@@ -1854,6 +1873,68 @@ def test_runner_child_holds_only_its_three_descriptors(cpp):
         os.close(w)
     assert (got["status"], got["code"]) == ("exit", 0), got
     assert sorted(int(x) for x in bytes.fromhex(got["stdout_hex"]).decode().split()) == [0, 1, 2, 3], got
+
+
+def test_runner_a_child_ends_with_a_caller_that_is_killed(cpp, tmp_path):
+    """SIGKILL to the caller, which can then stop nothing itself: the program it was running is gone too."""
+    pid_file = tmp_path / "pid"
+    p = subprocess.Popen([str(cpp["sdvcpp_vectors"])], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    p.stdin.write((json.dumps({"op": "run", "argv": ["/bin/sh", "-c", 'echo $$ > "%s.t" && mv "%s.t" "%s"; exec sleep 60' % ((pid_file,) * 3)],
+                               "timeout_s": 60}) + "\n").encode())
+    p.stdin.flush()
+    end = time.monotonic() + 20
+    while not pid_file.exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    child = Path("/proc") / pid_file.read_text().strip() / "stat"
+
+    def alive():
+        try:
+            return child.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    assert alive()
+    p.kill()
+    p.wait(timeout=20)
+    p.stdin.close()
+    end = time.monotonic() + 10
+    while alive() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not alive()
+
+
+def test_runner_starts_a_program_with_default_signals_whatever_its_caller_ignores(cpp):
+    """SIGXFSZ, SIGHUP and SIGPIPE ignored in the caller are back at their defaults in the program, no signal blocked."""
+    argv = [str(cpp["sdvcpp_vectors"])]
+    p = subprocess.run(["/bin/sh", "-c", "trap '' HUP PIPE XFSZ; exec \"$0\""] + argv, capture_output=True, timeout=60,
+                       input=(json.dumps({"op": "run", "argv": ["/bin/cat", "/proc/self/status"], "timeout_s": 10}) + "\n").encode())
+    status = dict(ln.split(":", 1) for ln in bytes.fromhex(json.loads(p.stdout)["stdout_hex"]).decode().splitlines())
+    assert int(status["SigIgn"], 16) == int(status["SigBlk"], 16) == 0, status
+
+
+def test_runner_refuses_while_sigchld_is_ignored_and_runs_nothing(cpp, tmp_path):
+    """A binary started with SIGCHLD ignored keeps it so, and the kernel then drops how its programs ended. The runner says
+    so before any spawn: it does not wait out its timeout for an end it cannot see."""
+    mark = tmp_path / "ran"
+    p = subprocess.run(["env", "--ignore-signal=CHLD", str(cpp["sdvcpp_vectors"])], capture_output=True, timeout=60,
+                       input=(json.dumps({"op": "run", "argv": ["/bin/sh", "-c", "echo ran > %s" % mark], "timeout_s": 2}) + "\n").encode())
+    got = json.loads(p.stdout)
+    assert (got["status"], got.get("errno")) == ("spawn-error", "ECHILD"), got
+    assert not mark.exists(), "a program ran whose end nobody can know"
+
+
+def test_each_program_that_runs_others_takes_sigchlds_default_back_at_its_start():
+    """The six programs, by their main; run() is called in no other deployed one."""
+    callers = {"appstatus/sdv_app_status.cpp", "cockpitorin/sdv_cockpit_orin.cpp", "cockpitpush/sdv_cockpit_push.cpp", "otapi5/sdv_ota_pi5.cpp",
+               "display/sdv_display_egress.cpp", "keeper/sdv_stack_keeper.cpp"}
+    root = REPO / "sdv" / "cpp"
+    mains = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8").partition("\nint main(")[2] for p in root.rglob("sdv_*.cpp")}
+    assert {name for name, main in mains.items() if "sdv::run::keep_child_ends();" in main} == callers
+    for name, main in mains.items():
+        before, call, after = main.partition("sdv::run::keep_child_ends();")
+        assert not call or ("try" not in before and "init(" not in before and "return" in after), name
+    runs = {p.relative_to(root).parts[0] for p in root.rglob("*.cpp")
+            if re.search(r"\brun::run\(|\bvhal::(run|adb|docker)", p.read_text(encoding="utf-8"))}
+    assert runs - {"lib", "src"} <= {name.split("/")[0] for name in callers}
 
 
 def test_runner_bounds_each_stream_and_says_so(cpp):
@@ -2203,7 +2284,7 @@ R6 = "00000000000000000000000000000000:0000"
 TCP4 = [tcp_line("0100007F:13AD"), tcp_line("00000000:13AD"), tcp_line("010200C0:13AD"), tcp_line("0100007F:13AE"),
         tcp_line("00000000:13AD", state="01"), tcp_line("0100007F:0x13ad"), tcp_line("0100007F:13_AD"), tcp_line("0100007G:13AD"),
         tcp_line("01007F:13AD"), tcp_line("0100007F13AD"), "garbage\n", "   1: x\n", tcp_line("0200007F:+13AD"),
-        tcp_line("020200C0:13AD")]
+        tcp_line("020200C0:13AD"), tcp_line("0300007F:_13AD"), tcp_line("0400007F:1__3AD")]
 TCP6 = [tcp_line("00000000000000000000000001000000:13AD", rem=R6), tcp_line("0000000000000000FFFF00000100007F:13AD", rem=R6),
         tcp_line("00000000000000000000000000000000:13AD", rem=R6), tcp_line("B80D0120000000000000000001000000:13AD", rem=R6),
         tcp_line("000080FE000000000000000001000000:13AD", rem=R6), tcp_line("B80D0120000000000000000000000000:13AD", rem=R6),
@@ -2468,6 +2549,79 @@ def test_kuksa_the_channel_names_the_dns_scheme_so_grpc_takes_none_from_the_targ
     assert got == [{"channel": "dns:///" + t} for t in good] + [{"channel": None}] * len(bad), got
 
 
+def test_kuksa_a_token_goes_to_loopback_only(cpp, tmp_path):
+    """kuksa.hpp's THE TOKEN: sdv/vssauth/token_run.py's rule, on the same targets; with no token asked for, any target is taken."""
+    (tmp_path / "token").write_text("a.b.c", encoding="ascii")
+    good = ["127.0.0.1:55555", "127.9.8.7:1", "localhost:55555", "[::1]:55555"]
+    bad = ["203.0.113.5:55555", "127.0.0.1.example:55555", "127.example.invalid:55555", "127.0.0:55555", "127.0.0.0001:1", "localhost.example:1",
+           "[::2]:55555", "databroker.invalid:55555", "dns:///localhost:5"]
+    cases = [{"op": "kuksa-token", "target": t} for t in good + bad]
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C"}
+    block = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+    for cert in (None, "", "no certificate", block * 2, block[:-1]):          # nothing to know the databroker by: no start
+        if cert is not None:
+            (tmp_path / "broker.pem").write_text(cert, encoding="ascii", newline="\n")
+        got = vectors(cpp, cases[:1], env=dict(env, SDV_VSS_TOKEN_FILE=str(tmp_path / "token")))
+        assert "the databroker's certificate (broker.pem, beside the token)" in got[0]["problem"], cert
+    (tmp_path / "broker.pem").write_text(block, encoding="ascii", newline="\n")
+    got = vectors(cpp, cases, env=dict(env, SDV_VSS_TOKEN_FILE=str(tmp_path / "token")))
+    assert got[:len(good)] == [{"problem": "", "sent": True}] * len(good), got
+    assert all(g["sent"] is False and "not on loopback" in g["problem"] for g in got[len(good):]), got
+    assert vectors(cpp, cases, env=env) == [{"problem": "", "sent": False}] * len(cases)
+    sys.path.insert(0, str(REPO / "sdv" / "vssauth"))
+    try:
+        import token_run
+    finally:
+        sys.path.remove(str(REPO / "sdv" / "vssauth"))
+    assert [bool(token_run.LOOPBACK.fullmatch(t)) for t in good + bad] == [True] * len(good) + [False] * len(bad)
+
+
+def test_kuksa_grpcs_own_trace_does_not_print_the_token(cpp, tmp_path):
+    """GRPC_TRACE has gRPC write each call's metadata to stderr, a program's log. With a token both variables are taken away first."""
+    sys.path.insert(0, str(REPO / "sdv" / "vssauth"))
+    try:
+        import vss_auth
+    finally:
+        sys.path.pop(0)
+    d = tmp_path / "dep"
+    vss_auth.make(str(d), "vcan", 1.0)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(d / "broker" / "tls.pem"), str(d / "broker" / "tls.key"))
+        ctx.set_alpn_protocols(["h2"])
+        heard = []
+
+        def serve():
+            try:
+                c = ctx.wrap_socket(s.accept()[0], server_side=True)
+                c.sendall(bytes([0, 0, 0, 4, 0, 0, 0, 0, 0]))          # SETTINGS: the client then sends its call
+                while True:
+                    heard.append(c.recv(65536))
+                    if not heard[-1]:
+                        return
+            except OSError:
+                return
+        threading.Thread(target=serve, daemon=True).start()
+        ask = json.dumps({"op": "kuksa-get", "target": "127.0.0.1:%d" % s.getsockname()[1], "path": "Vehicle.Speed", "timeout_s": 2})
+        got = subprocess.run([str(cpp["sdvcpp_vectors"])], input=ask + "\n", capture_output=True, text=True, timeout=60, env={
+            "PATH": "/usr/bin:/bin", "GRPC_VERBOSITY": "DEBUG", "GRPC_TRACE": "all", "SDV_VSS_TOKEN_FILE": str(d / "vss-witness" / "token")})
+    token = (d / "vss-witness" / "token").read_text().strip()
+    assert sum(map(len, heard)) > len(token), "the call reached the databroker"
+    assert "authorization" not in got.stderr and token.split(".")[2][:24] not in got.stderr
+
+
+@pytest.mark.parametrize("cert", ["missing", "one that is no certificate"])
+def test_kuksa_a_client_that_cannot_know_its_databroker_makes_no_call(cpp, broker, tmp_path, cert):
+    """channel.hpp: with a token file and no usable certificate beside it there is no channel, least of all one without TLS."""
+    target, log = broker
+    (tmp_path / "token").write_text("a.b.c", encoding="ascii")
+    if cert != "missing":
+        (tmp_path / "broker.pem").write_text("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", encoding="ascii", newline="\n")
+    got = one(cpp, {"op": "kuksa-get", "target": target, "path": "Vehicle.Speed", "timeout_s": 2},
+              env={"PATH": "/usr/bin:/bin", "LANG": "C", "SDV_VSS_TOKEN_FILE": str(tmp_path / "token")})
+    assert got["ok"] is False and broker_log(log) == [], got
+
+
 @pytest.mark.parametrize("call", ["get", "subscribe", "publish"])
 def test_kuksa_each_call_ends_at_its_deadline_on_a_databroker_that_never_answers(cpp, broker, call):
     """kuksa.hpp: every call has a deadline. The fake databroker takes the call and never answers (Subscribe sends
@@ -2681,10 +2835,11 @@ def test_the_test_variant_stops_on_a_sleep_answered_other_than_ok(cpp, answer):
     assert p.returncode == 2 and b"sleep" in p.stderr and p.stdout == b"", (answer, p.returncode, p.stdout, p.stderr)
 
 
-@pytest.mark.parametrize("answer", [b"1\n", b"1 2 x\n", b"x 2\n", b"1 2 \n"])
+@pytest.mark.parametrize("answer", [b"1\n", b"1 2 x\n", b"x 2\n", b"1 2 \n",
+                                    b"9223372036854775808 0\n", b"0 9223372036854775808\n"])
 def test_the_test_variant_stops_on_a_time_that_is_not_two_numbers(cpp, answer):
     """clock.hpp: the control socket's answer to `now` is `<mono_ns> <wall_ns>` and nothing else: one number, a third word,
-    a first word that is no number and a trailing space all end the process with exit 2 and nothing on stdout."""
+    a first word that is no number, a trailing space and a number past int64 all end the process with exit 2 and nothing on stdout."""
     a, b = socket.socketpair()
 
     def control():

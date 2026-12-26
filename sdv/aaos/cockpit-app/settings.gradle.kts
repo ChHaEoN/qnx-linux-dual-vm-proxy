@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "cockpit-app"
 include(":app")
+// The on-device assistant: off unless the build is given -PcockpitAssistant=true.
+if (providers.gradleProperty("cockpitAssistant").orNull == "true") include(":assistant")

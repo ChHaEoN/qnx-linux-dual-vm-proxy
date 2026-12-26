@@ -4,15 +4,19 @@
 //
 //   sdv-ota-pi5 --sources
 //   sdv-ota-pi5 push --statement FILE --payload DIR (--serial HOST:PORT | --serial-file F) --adb PATH --state DIR
-//               --test-key FILE --test-key-pin HEX --repo DIR [--adb-image ID] [--armed FILE] [--measurement FILE]
+//               KEYS --repo DIR [--adb-image ID] [--armed FILE] [--measurement FILE]
 //               [--kuksa HOST:PORT] [--docker PATH] [--docker-word W]... [--proc DIR] [--ip PATH] [--sys-net DIR] [--home D]
-//   sdv-ota-pi5 push-verified --payload DIR --serial-file F --adb PATH --state DIR --test-key FILE --test-key-pin HEX
+//               [--time-state FILE] [--parked RULE] [--bench] [--after-reset]
+//   sdv-ota-pi5 push-verified --payload DIR --serial-file F --adb PATH --state DIR KEYS
 //               --repo DIR [--adb-image ID] --armed FILE --measurement FILE --kuksa HOST:PORT --docker PATH
-//               [--docker-word W]... --proc DIR --ip PATH --sys-net DIR --home D     < the hand-over frame
+//               [--docker-word W]... --proc DIR --ip PATH --sys-net DIR --home D [--parked RULE] [--bench]     < the hand-over frame
 //
-// push is the push by hand (ota_pi5.py's push, its --manifest replaced by the test key and its pin: D-C2); push-verified is
+//   KEYS: --test-key FILE --test-key-pin HEX, or --release-key FILE --release-key-pin HEX, or both. A statement is held to the key of
+//   its own kind, and each kind has its own record of the highest accepted sequence (pi5-accepted, pi5-accepted-release).
+//
+// push is the push by hand (ota_pi5.py's push, its --manifest replaced by the keys and their pins: D-C2); push-verified is
 // what ota-lite's hook spawns (plan 6.3): the statement and its signature come only in the stdin frame (otapi5.hpp), are
-// verified again here (the test key's pin, the companion), and no path of them is read. The adb image's pinned ID comes on
+// verified again here (the key's pin, the companion), and no path of them is read. The adb image's pinned ID comes on
 // --adb-image (ota-lite reads adb_image.json: D-C1; absent, the push refuses at `device` as the Python does when the pin is
 // unset). adb, docker and ip are absolute paths (sdvcpp's runner looks nothing up on a PATH: D-C5); docker's further words
 // come one per --docker-word. Every tool runs with sdvcpp's fixed environment (PATH, LANG=C), no shell, in a process
@@ -39,8 +43,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
+#include <map>
 #include <optional>
 #include <pwd.h>
 #include <string>
@@ -54,6 +60,7 @@
 #include "sdvcpp/json.hpp"
 #include "sdvcpp/kuksa.hpp"
 #include "sdvcpp/run.hpp"
+#include "sdvcpp/sha256.hpp"
 #include "sdvcpp/text.hpp"
 #include "sdvcpp/vhal.hpp"
 
@@ -73,8 +80,22 @@ const std::string STATUS_FILE = "pi5-status.json";
 const std::string STATUS_TMP = ".pi5-status.json.tmp";
 const std::string LOG_FILE = "ota-pi5.jsonl";
 const std::string LOCK_FILE = "ota-pi5.lock";
+const std::string RECORD_FILE = "pi5-accepted";                     // of the test statements
+const std::string RECORD_FILE_RELEASE = "pi5-accepted-release";     // of the releases, which count their own sequences
+const std::string OLD_VERIFIER = ": its verifier is probably an older one that keeps no record; install the new vendor image first";
+const std::size_t RECORD_MAX = 256;
 const std::string SLOT_PROP = "vendor.sdv.ota_slot";
 const std::string SPEED_LEAF = "Vehicle.Speed";
+const std::string GEAR_LEAF = "Vehicle.Powertrain.Transmission.CurrentGear";
+const std::string ENGAGEMENT_LEAF = "Vehicle.DualVm.DriveState.Engagement";
+const std::string PARK_LEAF = "Vehicle.Powertrain.Transmission.IsParkLockEngaged";
+const std::string BRAKE_LEAF = "Vehicle.Chassis.ParkingBrake.IsEngaged";
+const int STANDSTILL_S = 10;                        // ota_lite.STANDSTILL_S
+const std::string MARK_LEAF = "Vehicle.DualVm.ParkState.Source";     // ota_lite.MARK_LEAF, and SIMULATED
+const std::string SIMULATED = "simulated";
+const int NOT_FOUND = 5;                            // gRPC's code: this databroker does not serve the leaf
+const std::int64_t VALUE_MAX_AGE_NS = 1000000000LL; // ota_kuksa.MAX_AGE_S
+const std::int64_t MARK_MAX_AGE_NS = 3000000000LL;  // ota_kuksa.MARK_MAX_AGE_S
 const std::int64_t CONFIRM_NS = 60000000000LL;      // design values (D7), as ota_pi5.py's
 const std::int64_t CONFIRM_POLL_NS = 2000000000LL;
 const double CONFIRM_S = 60.0;
@@ -194,7 +215,7 @@ public:
         rec.set("event", Value::string(event));
         for (auto& kv : fields.o) rec.set(kv.first, kv.second);
         std::string data = json_line(rec);
-        int fd = ::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        int fd = ::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
         if (fd < 0) throw otapi5::OsError{otapi5::errno_kind(errno)};
         struct stat st {};
         if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -286,15 +307,116 @@ LockGot take_lock(const std::string& state, int& fd, Stop& why) {
     return LockGot::Taken;
 }
 
+// --- the highest accepted statement (ota_pi5's parse_record, read_record, write_record, check_order) --------------------
+
+struct Claim {
+    long long sequence = 0;
+    std::string sha;
+    bool operator==(const Claim& o) const { return sequence == o.sequence && sha == o.sha; }
+};
+using Record = std::map<std::string, Claim>;
+
+bool parse_record(const std::string& text, const char* first, const char* second, Record& out) {
+    out.clear();
+    std::size_t at = 0;
+    for (const char* name : {first, second}) {
+        const std::string head = std::string(name) + " ";
+        if (text.compare(at, head.size(), head) != 0) continue;
+        std::size_t p = at + head.size(), digits = p;
+        while (p < text.size() && text[p] >= '0' && text[p] <= '9') ++p;
+        if (p == digits || p - digits > 16 || text[digits] == '0' || text.size() - p < 66 || text[p] != ' ' || text[p + 65] != '\n')
+            return false;
+        std::string sha = text.substr(p + 1, 64);
+        if (!std::all_of(sha.begin(), sha.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })) return false;
+        out[name] = Claim{std::stoll(text.substr(digits, p - digits)), sha};
+        at = p + 66;
+    }
+    return at == text.size();
+}
+
+Record read_record(const std::string& state, const std::string& name) {
+    int fd = ::open((state + "/" + name).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT) return {};
+    if (fd < 0)
+        throw stop("anti-rollback", name + " cannot be opened as a regular file (" + otapi5::strerror_text(errno) + ")");
+    struct stat st {};
+    char buf[RECORD_MAX + 1];
+    ssize_t n = 0;
+    int e = 0;
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        do {
+            n = ::read(fd, buf, sizeof buf);
+        } while (n < 0 && errno == EINTR);
+        e = errno;
+    }
+    ::close(fd);
+    if (n < 0) throw otapi5::OsError{otapi5::errno_kind(e)};
+    Record out;
+    if (n == 0 || static_cast<std::size_t>(n) > RECORD_MAX ||
+        !parse_record(std::string(buf, static_cast<std::size_t>(n)), "accepted", "trying", out))
+        throw stop("anti-rollback", name + " is not in its form");
+    return out;
+}
+
+void write_record(const std::string& state, const std::string& name, const Record& rec) {
+    std::string data;
+    for (const char* line : {"accepted", "trying"}) {
+        auto it = rec.find(line);
+        if (it != rec.end()) data += std::string(line) + " " + fmt_d(it->second.sequence) + " " + it->second.sha + "\n";
+    }
+    const std::string tmp = state + "/." + name + ".tmp";
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) throw otapi5::OsError{otapi5::errno_kind(errno)};
+    bool ok = ::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) && ::fsync(fd) == 0;
+    int e = errno;
+    ::close(fd);
+    if (!ok) throw otapi5::OsError{otapi5::errno_kind(e)};
+    if (::rename(tmp.c_str(), (state + "/" + name).c_str()) != 0) throw otapi5::OsError{otapi5::errno_kind(errno)};
+    fd = ::open(state.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) throw otapi5::OsError{otapi5::errno_kind(errno)};
+    ok = ::fsync(fd) == 0;
+    e = errno;
+    ::close(fd);
+    if (!ok) throw otapi5::OsError{otapi5::errno_kind(e)};
+}
+
+std::optional<Claim> claim_of(const Record& rec, const char* name) {
+    auto it = rec.find(name);
+    return it == rec.end() ? std::nullopt : std::optional<Claim>(it->second);
+}
+
+void check_order(const Claim& c, const std::optional<Claim>& have, const std::string& whose) {
+    if (have && c.sequence < have->sequence)
+        throw stop("anti-rollback", "the statement's sequence " + fmt_d(c.sequence) + " is below " + fmt_d(have->sequence) +
+                                        ", the highest accepted one in " + whose + " record");
+    if (have && c.sequence == have->sequence && c.sha != have->sha)
+        throw stop("anti-rollback", "the statement's sequence " + fmt_d(have->sequence) + " was accepted for another statement, by " +
+                                        whose + " record");
+}
+
+// the Orin's clock as the verifier's activate takes it
+std::string now_text() {
+    std::time_t t = static_cast<std::time_t>(sdv::clock::wall_ns() / 1000000000LL);
+    struct tm tm {};
+    ::gmtime_r(&t, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buf;
+}
+
 // --- the inputs --------------------------------------------------------------------------------------------------------
 
 struct Args {
     bool verified = false;                           // push-verified
-    std::string statement, payload, serial, serial_file, adb, state, test_key, test_key_pin, repo, adb_image;
+    std::string statement, payload, serial, serial_file, adb, state, test_key, test_key_pin, release_key, release_key_pin, repo, adb_image;
     bool has_serial = false, has_adb_image = false;
+    bool after_reset = false;                        // push only
+    std::string time_state = "/run/sdv-time/state";  // push only: push-verified's statement passed ota-lite's gate
     std::string armed = "/run/sdv-local/ota-armed", measurement = "/run/sdv-local/measurement";
     std::string kuksa = "127.0.0.1:55555", proc = "/proc", ip = "/usr/sbin/ip", sys_net = "/sys/class/net", home;
     std::vector<std::string> docker = {"/usr/bin/docker"};
+    bool bench = false;                              // the manifest says that this board stands on a bench (ota_manifest.is_bench)
+    std::string parked = "speed";                    // the manifest's ota.parked: ota_lite.PARKED's rules
 };
 
 // --- the push ----------------------------------------------------------------------------------------------------------
@@ -315,6 +437,11 @@ private:
     otapi5::Payload parts_;
     std::string step_ = "statement";
     bool activated_ = false;
+    std::string slot_;                                   // the slot activated
+    Claim claim_;                                        // the statement's sequence and sha256
+    bool test_ = true;                                   // the statement's kind, by which the key and the records are chosen
+    const std::string& record_file() const { return test_ ? RECORD_FILE : RECORD_FILE_RELEASE; }
+    Record record_;                                      // this Orin's record of that kind
     bool source_made_ = false;
     std::optional<sdv::kuksa::Client> source_;
 
@@ -336,7 +463,7 @@ private:
         bool ok = line.size() > head.size() && line.size() <= head.size() + REASON_MAX && line.compare(0, head.size(), head) == 0;
         for (std::size_t i = head.size(); ok && i < line.size(); ++i) {
             char c = line[i];
-            ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || std::strchr(" ,'()._-", c) != nullptr;
+            ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c != '\0' && std::strchr(" ,'()._-", c) != nullptr);
         }
         return ok ? line : "(the device's message is not shown)";
     }
@@ -383,11 +510,16 @@ private:
     }
 
     void read_serial_file();
+    void gate_clock();
     void own_checks();
     bool gate_parked();
+    bool reads_parked(const std::string& leaf);
+    bool simulated(const std::string& leaf);
     void may_run();
     void server_and_route();
     std::string device();
+    void device_order();
+    std::string accepted();
     void clear_pending();
     void wait_exec(const std::string& why);
     std::string inactive_slot();
@@ -396,6 +528,8 @@ private:
     bool answers(const std::string& row);
     bool restart(bool reset, bool quiet);
     bool confirmed(const std::string& slot);
+    enum class Trial { Pending, Confirmed, Gone, Unknown };
+    Trial trial_state();
     std::string rollback(bool quiet);
     std::string rollback_after_error();
     void note(bool quiet, const std::string& event, Value fields) const {
@@ -439,6 +573,27 @@ void Push::read_serial_file() {
     serial_ = serial;
 }
 
+// ota_lite.gate_clock: the time gate's file must read `network`, else no statement's not_after is judged
+void Push::gate_clock() {
+    const std::string why = "the clock is not checked: the time state ";
+    int fd = ::open(a_.time_state.c_str(), O_RDONLY | O_CLOEXEC);
+    char buf[64];
+    ssize_t n = -1;
+    if (fd >= 0) {
+        do {
+            n = ::read(fd, buf, sizeof buf);
+        } while (n < 0 && errno == EINTR);
+    }
+    int e = errno;
+    if (fd >= 0) ::close(fd);
+    if (n < 0) throw stop("may-run", why + "cannot be read (" + otapi5::strerror_text(e) + ")");
+    std::string word(buf, static_cast<std::size_t>(n));
+    const char* blanks = " \t\n\r\v\f";                // bytes.strip()'s
+    std::size_t first = word.find_first_not_of(blanks);
+    word = first == std::string::npos ? "" : word.substr(first, word.find_last_not_of(blanks) - first + 1);
+    if (word != "network") throw stop("may-run", why + "is not network");
+}
+
 void Push::own_checks() {
     step_ = "statement";
     std::string data = data_, sig = sig_;
@@ -454,10 +609,14 @@ void Push::own_checks() {
     if (!otapi5::release_parse(data, "statement", claimed, refused)) throw stop("statement", refused);
     if (otapi5::image_id_ok(claimed.get("image_id"))) image_id_ = claimed.get("image_id")->s;
     const Value* test = claimed.get("test");
-    if (test == nullptr || !test->is_bool() || !test->b)
-        throw stop("statement", "a release statement: the Pi 5 payload joins no release (OT.O6)");
+    test_ = test != nullptr && test->is_bool() && test->b;
+    const std::string kind = test_ ? "test" : "release";
+    const std::string& key = test_ ? a_.test_key : a_.release_key;
+    if (key.empty()) throw stop("statement", "a " + kind + " statement, and no " + kind + " key is pinned");
+    if (!a_.verified) gate_clock();
     Value st;
-    if (!otapi5::verify(data, sig, otapi5::expand(a_.test_key, a_.home), a_.test_key_pin, sdv::clock::wall_ns(), st, refused))
+    if (!otapi5::verify(data, sig, otapi5::expand(key, a_.home), test_ ? a_.test_key_pin : a_.release_key_pin, sdv::clock::wall_ns(), st,
+                        refused))
         throw stop("statement", refused);
     log_("statement", F().b("ok", true).s("image_id", st.get("image_id")->s).n("sequence", st.get("sequence")->i));
     step_ = "payload";
@@ -470,9 +629,59 @@ void Push::own_checks() {
     parts_.bodies["statement.sig"] = sig;
     log_("payload", F().b("ok", true).s("payload", parts_.digest).n("files", static_cast<long long>(parts_.files.size()))
                         .n("rows", static_cast<long long>(parts_.vhal.size())));
+    step_ = "anti-rollback";
+    claim_ = Claim{st.get("sequence")->i, sdv::sha256_hex(data)};
+    record_ = read_record(a_.state, record_file());
+    check_order(claim_, claim_of(record_, "accepted"), "this Orin's");
 }
 
-// ota_lite.gate_armed_and_parked on the databroker's speed leaf
+// A number that reads 0, or for a switch a true, and was written at most VALUE_MAX_AGE_NS ago (ota_kuksa._value's rule). The databroker keeps a signal's
+// last value when its provider ends, so one that is older, carries no timestamp or is ahead of this clock proves nothing.
+bool parked_now(const sdv::kuksa::Datapoint& dp, bool is_switch) {
+    const std::int64_t age = sdv::clock::wall_ns() - dp.ts_ns;
+    if (!dp.has_ts || age < 0 || age > VALUE_MAX_AGE_NS) return false;
+    using K = sdv::kuksa::Value::Kind;
+    const sdv::kuksa::Value& v = dp.value;
+    if (is_switch) return v.kind == K::Bool && v.b;
+    switch (v.kind) {
+        case K::Int32: case K::Int64: return v.i == 0;
+        case K::Uint32: case K::Uint64: return v.u == 0;
+        case K::Float: case K::Double: return v.d == 0.0;
+        default: return false;
+    }
+}
+
+// Whether MARK_LEAF says that the switch `leaf`, just read, is a simulated car's. The mark counts until it is known to be older than
+// MARK_MAX_AGE_NS: its time is when the databroker took it, which is before the values written after it, so the two are not compared.
+// A databroker that does not serve the mark has none; one that cannot be read counts as one that says so.
+bool Push::simulated(const std::string& leaf) {
+    sdv::kuksa::Datapoint mark;
+    const sdv::kuksa::Status s = source_->get_value(MARK_LEAF, RPC_TIMEOUT_S, mark);
+    if (s.code == NOT_FOUND) return false;
+    if (!s.ok()) {
+        log_("speed-error", F().s("error", sdv::kuksa::code_name(s.code)));
+        return true;
+    }
+    if (mark.value.kind != sdv::kuksa::Value::Kind::String || mark.value.s != SIMULATED ||
+        (mark.has_ts && mark.ts_ns < sdv::clock::wall_ns() - MARK_MAX_AGE_NS))
+        return false;
+    log_("parked-simulated", F().s("leaf", leaf));
+    return true;
+}
+
+// ota_lite.reads_parked(leaf)
+bool Push::reads_parked(const std::string& leaf) {
+    sdv::kuksa::Datapoint dp;
+    const sdv::kuksa::Status s = source_->get_value(leaf, RPC_TIMEOUT_S, dp);
+    if (s.ok()) {
+        const bool is_switch = leaf == PARK_LEAF || leaf == BRAKE_LEAF;
+        return parked_now(dp, is_switch) && (!is_switch || a_.bench || !simulated(leaf));
+    }
+    log_("speed-error", F().s("error", sdv::kuksa::code_name(s.code)));     // the gRPC code's name, where the Python logs its class
+    return false;
+}
+
+// ota_lite.gate_armed_and_parked on the databroker's leaves
 bool Push::gate_parked() {
     struct stat st {};
     if (::stat(a_.armed.c_str(), &st) != 0) throw stop("may-run", "the ota-armed marker is not set");
@@ -480,23 +689,24 @@ bool Push::gate_parked() {
         source_.emplace(a_.kuksa);
         source_made_ = true;
     }
-    bool parked = false;
-    sdv::kuksa::Datapoint dp;
-    sdv::kuksa::Status s = source_->get_value(SPEED_LEAF, RPC_TIMEOUT_S, dp);
-    if (!s.ok()) {                                       // the gRPC code's name, where the Python logs its class
-        log_("speed-error", F().s("error", sdv::kuksa::code_name(s.code)));
-    } else {
-        using K = sdv::kuksa::Value::Kind;
-        const sdv::kuksa::Value& v = dp.value;
-        switch (v.kind) {
-            case K::Int32: case K::Int64: parked = v.i == 0; break;
-            case K::Uint32: case K::Uint64: parked = v.u == 0; break;
-            case K::Float: case K::Double: parked = v.d == 0.0; break;
-            default: parked = false;
-        }
+    if (a_.parked == "speed") {
+        const bool parked = reads_parked(SPEED_LEAF);
+        log_("parked", F().b("parked", parked));
+        return parked;
     }
-    log_("parked", F().b("parked", parked));
-    return parked;
+    std::vector<std::string> leaves = {SPEED_LEAF, GEAR_LEAF};                  // ota_lite.PARKED
+    if (a_.parked == "secured") leaves.push_back(ENGAGEMENT_LEAF);
+    if (a_.parked == "held") leaves = {SPEED_LEAF, PARK_LEAF, BRAKE_LEAF, ENGAGEMENT_LEAF};
+    for (int i = 0; i <= STANDSTILL_S; ++i) {
+        if (i > 0) sdv::clock::sleep_ns(1000000000LL);
+        for (const std::string& leaf : leaves)
+            if (!reads_parked(leaf)) {
+                log_("parked", F().b("parked", false).s("rule", a_.parked).s("leaf", leaf));
+                return false;
+            }
+    }
+    log_("parked", F().b("parked", true).s("rule", a_.parked));
+    return true;
 }
 
 std::optional<long long> sink_process(const std::string& proc) {
@@ -570,16 +780,15 @@ void Push::server_and_route() {
     if (!sdv::vhal::route_device(runner, a_.ip, host(), a_.sys_net, dev, refused)) throw stop("device", hide(refused));
     std::vector<std::string> wide;
     for (const auto& l : sdv::vhal::listeners(a_.proc, 5037)) {
-        if (l.second) continue;
-        std::string w = l.first == "0.0.0.0" || l.first == "::" ? l.first : "an address of this host";
+        std::string w = l.second ? "loopback" : l.first == "0.0.0.0" || l.first == "::" ? l.first : "an address of this host";
         if (std::find(wide.begin(), wide.end(), w) == wide.end()) wide.push_back(w);
     }
     if (!wide.empty()) {
         std::sort(wide.begin(), wide.end());
         std::string joined;
         for (std::size_t i = 0; i < wide.size(); ++i) joined += (i ? ", " : "") + wide[i];
-        throw stop("device", hide("something listens on port 5037 beyond loopback (" + joined +
-                                  "): the adb server listens on 127.0.0.1 only"));
+        throw stop("device", hide("something listens on port 5037 (" + joined +
+                                  "): the adb server listens on no TCP port, stop that one first"));
     }
     log_("server", F().b("ok", true));
 }
@@ -601,6 +810,8 @@ std::string Push::device() {
     if (r.rc != 0) throw stop("device", "adb shell did not answer (exit " + fmt_d(r.rc) + ")", "unreachable");
     if (strip(r.out) != "0") throw stop("device", "the device's adb shell is not root");
     log_("device", F().b("ok", true));
+    step_ = "anti-rollback";
+    device_order();
     step_ = "slot";
     wait_exec("the launcher named no slot it ran within 60 s: its start since the boot or its last restart has not reached "
               "its exec");
@@ -611,25 +822,67 @@ std::string Push::device() {
     step_ = "verify";
     verify_slot(slot);
     step_ = "activate";
-    r = shell(VERIFIER + " activate " + slot + " " + FINGERPRINT);
+    r = shell(VERIFIER + " activate " + slot + " " + FINGERPRINT + " " + now_text());
     if (r.rc != 0) {
-        std::string why = "the device's verifier refused to activate (exit " + fmt_d(r.rc) + "): " + scrub(r.err);
+        std::string why = "the device's verifier refused to activate, or did not run (exit " + fmt_d(r.rc) + "): " + scrub(r.err);
         Ran rb = shell(VERIFIER + " rollback");
         log_("rollback", F().b("ok", rb.rc == 0).s("after", "activate"));
         failed("activate", why);
     }
     activated_ = true;
+    slot_ = slot;
     log_("activate", F().s("slot", slot));
     step_ = "confirm";
     if (restart(true, false) && confirmed(slot)) {
+        Record trying = record_;
+        trying["trying"] = claim_;
+        write_record(a_.state, record_file(), trying);
         r = shell(VERIFIER + " confirm");
         if (r.rc == 0) {
-            log_("confirm", F().b("ok", true));
-            return "applied";
+            log_.quiet("confirm", F().b("ok", true));    // confirmed: no failed log write may undo it
+            return accepted();
         }
         log_("confirm", F().b("ok", false).s("reason", "sdv-ota-verify confirm failed (exit " + fmt_d(r.rc) + ")"));
     }
     return rollback(false);
+}
+
+// ota_pi5.Push.device_order: the Pi 5's own record against this Orin's, then the statement against both
+void Push::device_order() {
+    Ran r = shell(VERIFIER + " accepted");
+    if (r.rc != 0)
+        failed("anti-rollback", "the Pi 5's record of the highest accepted statement could not be read (exit " + fmt_d(r.rc) + ")" +
+                                    (r.rc == 2 ? OLD_VERIFIER : ""));
+    Record found;
+    if (!parse_record(r.out, "release", "test", found))
+        throw stop("anti-rollback", "the Pi 5's record of the highest accepted statement is not in its form");
+    std::optional<Claim> theirs = claim_of(found, test_ ? "test" : "release"), trying = claim_of(record_, "trying");
+    if (trying && theirs && *theirs == *trying) {        // a confirm whose answer was lost
+        record_ = Record{{"accepted", *trying}};
+        write_record(a_.state, record_file(), record_);
+    }
+    std::optional<Claim> ours = claim_of(record_, "accepted");
+    bool lost = ours && (!theirs || theirs->sequence < ours->sequence || (theirs->sequence == ours->sequence && !(*theirs == *ours)));
+    auto seq = [](const std::optional<Claim>& c) { return c ? Value::integer(c->sequence) : Value::null(); };
+    Value line = F().b("lost", lost);
+    line.set("orin", seq(ours));
+    line.set("device", seq(theirs));
+    log_("accepted", line);
+    if (lost && !a_.after_reset)
+        throw stop("anti-rollback", "the Pi 5's record of the highest accepted statement is missing or not this Orin's: its data was "
+                                    "wiped or the record was changed; after a reset, push by hand with --after-reset");
+    check_order(claim_, ours, "this Orin's");
+    check_order(claim_, theirs, "the Pi 5's");
+}
+
+// ota_pi5.Push.accepted: this Orin's record raised; a write that fails leaves `trying` for the next push to settle
+std::string Push::accepted() {
+    try {
+        write_record(a_.state, record_file(), Record{{"accepted", claim_}});
+    } catch (const otapi5::OsError& e) {
+        log_.quiet("accepted", F().b("ok", false).s("reason", record_file() + " could not be written (" + e.kind + ")"));
+    }
+    return "applied";
 }
 
 void Push::clear_pending() {
@@ -686,12 +939,14 @@ void Push::push_slot(const std::string& slot) {
         r = adb({"shell", "-T", "cat > " + d + "/" + name}, ADB_PUSH_S, parts_.bodies.at(name));
         if (r.rc != 0) failed("push", "the write of " + name + " failed (exit " + fmt_d(r.rc) + ")");
     }
+    r = shell("sync", ADB_PUSH_S);                       // on the flash before activate makes the slot current
+    if (r.rc != 0) failed("push", "the slot's files could not be synced (exit " + fmt_d(r.rc) + ")");
     log_("pushed", F().s("slot", slot).n("files", static_cast<long long>(names.size())));
 }
 
 void Push::verify_slot(const std::string& slot) {
     Ran r = shell(VERIFIER + " verify " + slot + " " + FINGERPRINT);
-    if (r.rc != 0) throw stop("verify", "the device's verifier refused (exit " + fmt_d(r.rc) + "): " + scrub(r.err));
+    if (r.rc != 0) throw stop("verify", "the device's verifier refused or did not run (exit " + fmt_d(r.rc) + "): " + scrub(r.err));
     std::vector<std::string> rows = words(r.out);
     bool same = rows == parts_.vhal;
     for (const std::string& row : rows) {
@@ -737,9 +992,37 @@ bool Push::confirmed(const std::string& slot) {
     }
 }
 
+// ota_pi5.Push.trial_state: what became of the pushed slot's trial, read on the device
+Push::Trial Push::trial_state() {
+    Ran r = shell("id -u");                              // another user than root cannot see into the slot root
+    if (r.rc != 0 || strip(r.out) != "0") return Trial::Unknown;
+    r = shell(pending_query());
+    std::string s = strip(r.out);
+    if (r.rc == 0 && s == "pending") return Trial::Pending;
+    if (r.rc != 0 || s != "none") return Trial::Unknown;
+    r = shell("readlink " + DEVICE_ROOT + "/current || echo none");
+    s = strip(r.out);
+    if (r.rc != 0 || (s != "a" && s != "b" && s != "none")) return Trial::Unknown;
+    return s == slot_ ? Trial::Confirmed : Trial::Gone;
+}
+
 std::string Push::rollback(bool quiet) {
-    Ran r = shell(VERIFIER + " rollback");
-    if (r.rc != 0)
+    Trial state = trial_state();
+    Ran r;
+    r.rc = 0;
+    if (state != Trial::Confirmed) {
+        r = shell(VERIFIER + " rollback");
+        state = trial_state();                           // its exit 0 says nothing: a confirm may have ended just before it
+    }
+    if (state == Trial::Confirmed) {
+        log_.quiet("confirm", F().b("ok", true).s("read", "nothing pending and the pushed slot current"));
+        return accepted();
+    }
+    if (r.rc != 0 && state != Trial::Pending && state != Trial::Gone)
+        throw stop("rollback", "the rollback failed (exit " + fmt_d(r.rc) + ") and the device's state could not be read: whether the "
+                               "pushed slot is confirmed is not known; the launcher rolls an unconfirmed trial back at its next "
+                               "start", "unreachable");
+    if (r.rc != 0 && state == Trial::Pending)
         throw stop("rollback", "the rollback could not be made (exit " + fmt_d(r.rc) + "): the launcher rolls the unconfirmed "
                                "trial back at its next start", "unreachable");
     note(quiet, "rollback", F().b("ok", true));
@@ -750,6 +1033,9 @@ std::string Push::rollback(bool quiet) {
     if (!restart(false, quiet))
         throw stop("rollback", "the launcher could not be restarted after the rollback: it runs the rolled-back slot at its next "
                                "start", "unreachable");
+    if (state != Trial::Gone)
+        throw stop("rollback", "the device did not say after the rollback that it was made: whether the pushed slot is confirmed "
+                               "is not known", "unreachable");
     return "rolled-back";
 }
 
@@ -839,6 +1125,14 @@ Args parse_args(int argc, char** argv) {
             std::printf("usage: %s %s ... (see the header of sdv/cpp/otapi5/sdv_ota_pi5.cpp)\n", NAME, cmd.c_str());
             throw Usage{""};
         }
+        if (k == "--bench") {
+            a.bench = true;
+            continue;
+        }
+        if (k == "--after-reset" && !a.verified) {     // with --bench the options that have no value
+            a.after_reset = true;
+            continue;
+        }
         if (i + 1 >= argc) throw Usage{NO_PARSE};
         std::string v = argv[++i];
         seen.push_back(k);                             // a repeated option: the last one holds, as argparse's
@@ -850,8 +1144,11 @@ Args parse_args(int argc, char** argv) {
         else if (k == "--state") a.state = v;
         else if (k == "--test-key") a.test_key = v;
         else if (k == "--test-key-pin") a.test_key_pin = v;
+        else if (k == "--release-key") a.release_key = v;
+        else if (k == "--release-key-pin") a.release_key_pin = v;
         else if (k == "--repo") a.repo = v;
         else if (k == "--adb-image") { a.adb_image = v; a.has_adb_image = true; }
+        else if (k == "--time-state" && !a.verified) a.time_state = v;
         else if (k == "--armed") a.armed = v;
         else if (k == "--measurement") a.measurement = v;
         else if (k == "--kuksa") a.kuksa = v;
@@ -860,6 +1157,7 @@ Args parse_args(int argc, char** argv) {
             if (!docker_given) throw Usage{NO_PARSE};
             a.docker.push_back(v);
         }
+        else if (k == "--parked") a.parked = v;
         else if (k == "--proc") a.proc = v;
         else if (k == "--ip") a.ip = v;
         else if (k == "--sys-net") a.sys_net = v;
@@ -867,7 +1165,7 @@ Args parse_args(int argc, char** argv) {
         else throw Usage{NO_PARSE};
     }
     auto has = [&](const char* k) { return std::find(seen.begin(), seen.end(), k) != seen.end(); };
-    std::vector<const char*> need = {"--payload", "--adb", "--state", "--test-key", "--test-key-pin", "--repo"};
+    std::vector<const char*> need = {"--payload", "--adb", "--state", "--repo"};
     if (a.verified) {
         for (const char* k : {"--serial-file", "--armed", "--measurement", "--kuksa", "--docker", "--proc", "--ip", "--sys-net", "--home"})
             need.push_back(k);
@@ -877,15 +1175,24 @@ Args parse_args(int argc, char** argv) {
     }
     for (const char* k : need)
         if (!has(k)) throw Usage{NO_PARSE};
+    if (has("--test-key") != has("--test-key-pin") || has("--release-key") != has("--release-key-pin") || a.test_key.empty() != !has("--test-key") ||
+        a.release_key.empty() != !has("--release-key") || (a.test_key.empty() && a.release_key.empty()))
+        throw Usage{NO_PARSE};
     if (a.has_serial && !serial_ok(a.serial)) throw Usage{"--serial is not an IPv4 HOST:PORT"};
     for (const std::string* p : {&a.adb, &a.ip, &a.docker[0]})
         if (p->empty() || (*p)[0] != '/') throw Usage{"--adb, --ip and --docker name absolute paths"};
     if (!a.verified && (a.statement.size() < 5 || a.statement.compare(a.statement.size() - 5, 5, ".json") != 0))
         throw Usage{"--statement names no <name>.json"};
-    if (!hex64(a.test_key_pin)) throw Usage{"--test-key-pin is not 64 lower-case hex"};
+    if (!a.test_key.empty() && !hex64(a.test_key_pin)) throw Usage{"--test-key-pin is not 64 lower-case hex"};
+    if (!a.release_key.empty() && !hex64(a.release_key_pin)) throw Usage{"--release-key-pin is not 64 lower-case hex"};
+    if (a.test_key_pin == a.release_key_pin) throw Usage{"--test-key-pin and --release-key-pin are one key"};
     if (a.has_adb_image && !(a.adb_image.size() == 71 && a.adb_image.compare(0, 7, "sha256:") == 0 && hex64(a.adb_image.substr(7))))
         throw Usage{"--adb-image is not sha256:<64 hex>"};
+    if (a.parked != "speed" && a.parked != "standstill" && a.parked != "secured" && a.parked != "held")
+        throw Usage{"--parked is speed, standstill, secured or held"};
     if (!sdv::kuksa::target_ok(a.kuksa)) throw Usage{"--kuksa is not HOST:PORT"};
+    const std::string no_token = sdv::kuksa::token_problem(a.kuksa);
+    if (!no_token.empty()) throw Usage{no_token};
     if (!a.verified) {
         std::vector<std::string> problems = state_dir_problems(a.state, a.repo);
         if (!problems.empty()) {
@@ -896,6 +1203,7 @@ Args parse_args(int argc, char** argv) {
     }
     if (a.home.empty()) a.home = login_home();
     a.test_key_pin = "sha256:" + a.test_key_pin;
+    a.release_key_pin = "sha256:" + a.release_key_pin;
     return a;
 }
 
@@ -906,6 +1214,7 @@ int main(int argc, char** argv) {
         std::printf("%s\n", SDVCPP_SOURCES);
         return 0;
     }
+    sdv::run::keep_child_ends();
     sdv::clock::init();
     otapi5::init_crypto();
     Args a;

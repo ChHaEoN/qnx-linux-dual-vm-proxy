@@ -39,7 +39,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 PIN = "e4fba937dbd9882455b42da53c331221581138e2"       # eclipse-score/communication v0.7.0
-STAGED = ("BUILD.overlay", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h")
+STAGED = ("BUILD.overlay", "cl_ends.h", "cl_gw.cpp", "cl_late.h", "cl_score.cpp", "cl_score.h")
 PACKAGE = "score/someip/sdv_score"
 RESULTS = ("libcl_score.so", "cl-gw")
 TRAVEL = ("LICENSE", "NOTICE", "baselibs.NOTICE")      # S-CORE's own, with every deployed binary
@@ -59,6 +59,9 @@ CONFIG: Dict[str, Tuple[str, ...]] = {                 # arch: upstream's own co
 LOADER = b"ld-linux-aarch64.so.1"                      # what tells an arm64 program from a QNX one
 SDP_REPOSITORY = "score_bazel_cpp_toolchains++gcc+score_qcc_aarch64_toolchain_pkg"
 CACHE_ENV = "SDVSCORE_CACHE"
+# aspect_tools_telemetry, a module among upstream's, reports each fetch to its maker. It reads this in a repository rule:
+# the option hands it there whatever the .bazelrc says of the environment, and bazel_env covers a bazel without the option.
+NO_REPORT = "--repo_env=DO_NOT_TRACK=1"
 
 
 class ScoreError(Exception):
@@ -153,6 +156,11 @@ def check_sdp(arch: str, sdp: Optional[Path]) -> None:
         raise ScoreError("--sdp: no BUILD.bazel is there")
 
 
+def bazel_env() -> Dict[str, str]:
+    """The caller's environment for bazel: no setting of git's, and no report to a module's maker."""
+    return {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "DO_NOT_TRACK": "1"}
+
+
 def _bazel() -> str:
     found = shutil.which("bazel") or shutil.which("bazel", path=str(Path.home() / "bin"))
     if found is None:
@@ -214,10 +222,9 @@ def build(clone: Path, arch: str, sdp: Optional[Path] = None) -> Path:
                 shutil.copyfile(str(HERE / name), str(package / ("BUILD" if name == "BUILD.overlay" else name)))
             argv = ["nice", "-n", "19", bazel, "--nohome_rc", "--nosystem_rc", "--max_idle_secs=600", "build", *FLAGS, *CONFIG[arch],
                     *(["--override_repository=%s=%s" % (SDP_REPOSITORY, sdp)] if sdp is not None else []),
-                    "--jobs=%d" % JOBS, "--color=no", "--curses=no", "--show_progress_rate_limit=60",
+                    "--jobs=%d" % JOBS, NO_REPORT, "--color=no", "--curses=no", "--show_progress_rate_limit=60",
                     *("//%s:%s" % (PACKAGE, name) for name in RESULTS)]
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            if subprocess.run(argv, cwd=str(clone), env=env).returncode != 0:
+            if subprocess.run(argv, cwd=str(clone), env=bazel_env()).returncode != 0:
                 raise BuildFailed("bazel failed")
             return _store(clone, arch)
         finally:

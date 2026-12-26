@@ -27,11 +27,14 @@
 
 #include "cl_app.h"
 #include "cl_feed.h"
+#include "cl_layer.h"
 #include "cl_link.h"
 #include "cl_render.h"
+#include "cl_sign.h"
 #include "cl_state.h"
 #include "cl_step.h"
 #include "cl_super.h"
+#include "../score/cl_ends.h"
 
 #define APP_RECV_BYTES 65536	/* more than any UDP payload, so a datagram's length is its own */
 #define APP_CLOCK_YEAR_MIN 2026	/* --clock: a date before it is a clock nobody set */
@@ -55,12 +58,16 @@ static struct sigaction dfl;		/* SIG_DFL, put back for SIGTERM and SIGINT by the
 static const cl_app_r2 *r2ops;		/* --renderer v2: the back end's table, else NULL (v1) */
 static void *r2ctx;			/* its renderer, once the display is open */
 static int beat_fd = -1;		/* --heartbeat: the supervisor's pipe, or -1 */
+static volatile uint32_t *pictures;	/* --heartbeat: the count cl-sign reads (cl_sign.h), or NULL */
+static int pictures_fd = -1;		/* its object, kept open to ask whether it is still there */
 
 /* --source feed: the step, and what v2's mode needs beside it. A frame and a dump of v2 are drawn from here. */
 static struct app_feed {
 	cl_step step;
 	uint64_t longest_gap_ms;	/* between two accepted in a row, since v2's last mode step (cl_mode.h) */
 	int (*clock_min)(void);		/* --clock: the minute of the day or -1; else NULL */
+	uint64_t foreign;		/* --feed-peer: datagrams of other addresses, of the feed's and the */
+	uint64_t foreign_backup;	/* backup source's socket */
 } feed;
 
 /* --source score: the reader, once it is open, and how many of its takes failed. */
@@ -111,7 +118,7 @@ static void on_late_start(int sig)
 /* The command line. */
 typedef struct app_opts {
 	const char *render_state, *dump, *size, *route, *source, *link, *bind, *peer, *renderer, *budget,
-		   *level, *score_lib, *score_config;
+		   *level, *score_lib, *score_config, *feed_bind, *feed_peer, *feed_ends;
 	int pattern, swap_rb, heartbeat, clock;
 	int r2;			/* --renderer v2, or --budget-check */
 	int width, height;	/* --size; 0 when it is not given */
@@ -121,6 +128,9 @@ typedef struct app_opts {
 	int level_id;		/* --level */
 	uint32_t bind_addr;	/* --bind and --peer, in host order */
 	uint32_t peer_addr;
+	uint32_t feed_bind_addr;	/* --feed-bind and --feed-peer, the same; 0 when not given */
+	uint32_t feed_peer_addr;
+	cl_ends ends;		/* --feed-ends: the file's two words, which then stand for those two options */
 } app_opts;
 
 static int usage(void)
@@ -134,7 +144,8 @@ static int usage(void)
 	    "       qnx-cluster --budget-check 0|1|2|all [--renderer v2] [--route window|pixmap] [--size WxH]\n"
 	    "                   [--swap-rb]\n"
 	    "       and --renderer v1|v2 with the first and the third (the others are v1's); with v2 --level 0|1|2\n"
-	    "       and --clock with the third; --heartbeat with the second to the fifth\n");
+	    "       and --clock with the third; --heartbeat with the second to the fifth;\n"
+	    "       --feed-bind ADDR and --feed-peer ADDR, or --feed-ends FILE, with the third and --source score\n");
 	return 2;
 }
 
@@ -210,6 +221,32 @@ static int parse_host(const char *s, uint32_t *addr)
 	return 0;
 }
 
+/* --feed-bind and --feed-peer, or both from --feed-ends's file, once the source is known: 0, or a refusal's exit
+ * status. */
+static int parse_feed_ends(app_opts *o)
+{
+	if (!o->feed_bind && !o->feed_peer && !o->feed_ends)
+		return 0;
+	if (o->source_id == CL_APP_SOURCE_LINK || o->render_state || o->pattern)
+		return refuse(o->feed_ends ? "--feed-ends is taken with --source feed or score only" :
+			      "--feed-bind and --feed-peer are taken with --source feed or score only");
+	if (o->feed_ends) {
+		if (o->feed_bind || o->feed_peer)
+			return refuse("--feed-ends takes the place of --feed-bind and --feed-peer");
+		if (cl_ends_read(o->feed_ends, &o->ends) != 0 || parse_host(o->ends.host, &o->feed_bind_addr) != 0 ||
+		    parse_host(o->ends.peer, &o->feed_peer_addr) != 0)
+			return refuse("--feed-ends: " CL_ENDS_REFUSED);
+		o->feed_bind = o->ends.host;
+		o->feed_peer = o->ends.peer;
+		return 0;
+	}
+	if (o->feed_bind && parse_host(o->feed_bind, &o->feed_bind_addr) != 0)
+		return refuse("--feed-bind: not an IPv4 literal in loopback or RFC 1918");
+	if (o->feed_peer && parse_host(o->feed_peer, &o->feed_peer_addr) != 0)
+		return refuse("--feed-peer: not an IPv4 literal in loopback or RFC 1918");
+	return 0;
+}
+
 /* --source, --link, --bind, --peer and the two --score options: 0, or a refusal's exit status. */
 static int parse_source(app_opts *o)
 {
@@ -269,7 +306,8 @@ static int parse_renderer(app_opts *o)
 		    strcmp(o->budget, "all") != 0)
 			return refuse("--budget-check: not 0, 1, 2 or all");
 		if ((o->renderer && !o->r2) || o->pattern || o->dump || o->render_state || o->source || o->link ||
-		    o->bind || o->peer || o->level || o->heartbeat || o->clock)
+		    o->bind || o->peer || o->feed_bind || o->feed_peer || o->feed_ends || o->level || o->heartbeat ||
+		    o->clock)
 			return refuse("--budget-check takes --renderer v2, --route, --size and --swap-rb only");
 		o->r2 = 1;
 	}
@@ -289,7 +327,8 @@ static int parse(int argc, char **argv, app_opts *o)
 {
 	static const char *const valued[] = { "--render-state", "--dump", "--size", "--route", "--source", "--link",
 					      "--bind", "--peer", "--renderer", "--budget-check", "--level",
-					      "--score-lib", "--score-config" };
+					      "--score-lib", "--score-config", "--feed-bind", "--feed-peer",
+					      "--feed-ends" };
 	static const char *const flags[] = { "--pattern", "--swap-rb", "--heartbeat", "--clock" };
 	enum { VALUED = sizeof valued / sizeof valued[0], FLAGS = sizeof flags / sizeof flags[0] };
 	int i, r;
@@ -313,6 +352,9 @@ static int parse(int argc, char **argv, app_opts *o)
 		slot[10] = &o->level;
 		slot[11] = &o->score_lib;
 		slot[12] = &o->score_config;
+		slot[13] = &o->feed_bind;
+		slot[14] = &o->feed_peer;
+		slot[15] = &o->feed_ends;
 		flag[0] = &o->pattern;
 		flag[1] = &o->swap_rb;
 		flag[2] = &o->heartbeat;
@@ -362,7 +404,8 @@ static int parse(int argc, char **argv, app_opts *o)
 	}
 	if (o->pattern && o->dump)
 		return refuse("--pattern takes --route, --size and --swap-rb only");
-	return parse_source(o);
+	r = parse_source(o);
+	return r != 0 ? r : parse_feed_ends(o);
 }
 
 /* CLOCK_MONOTONIC in us: 0, or -1 when it cannot be read. The one clock read. */
@@ -531,6 +574,7 @@ static void hold_signals(int on)
 /*
  * --heartbeat's pipe, before anything else is opened: the supervisor's descriptor must be a pipe that can be written
  * (cl_super.h). It is kept from any program started here, never blocks, and its reader's end is no signal. 0, or -1.
+ * With it goes the count of pictures; a host that gives no shared memory costs the Orin's sign and nothing else.
  */
 static int open_heartbeat(void)
 {
@@ -547,15 +591,22 @@ static int open_heartbeat(void)
 	    fcntl(CL_SUPER_HEARTBEAT_FD, F_SETFD, FD_CLOEXEC) != 0)
 		return -1;
 	beat_fd = CL_SUPER_HEARTBEAT_FD;
+	pictures = cl_layer_make(CL_SIGN_NAME, &pictures_fd);
+	if (!pictures)
+		fprintf(stderr, "qnx-cluster: no count of pictures: the Orin is not told of them\n");
 	return 0;
 }
 
 /* The heartbeat: one byte for a frame that was posted. A full pipe or a signal loses the byte; another error ends the
- * beats, not the frames. */
+ * beats, not the frames. The count goes on without them. */
 static void beat(void)
 {
 	const unsigned char byte = 1;
 
+	if (pictures)
+		pictures = cl_layer_held(CL_SIGN_NAME, pictures, &pictures_fd);
+	if (pictures)
+		cl_layer_store(pictures, cl_layer_load(pictures) + 1);
 	if (beat_fd < 0 || write(beat_fd, &byte, 1) >= 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 		return;
 	fprintf(stderr, "qnx-cluster: the heartbeat cannot be written: no more beats\n");
@@ -629,33 +680,60 @@ static int wait_for(uint64_t next_frame, uint64_t now)
 	return next_frame > now ? (int)(next_frame - now) : 0;
 }
 
-int cl_app_take(cl_step *ctx, uint64_t *longest_gap_ms, uint64_t now_ms, const unsigned char *buf, size_t len)
+int cl_app_take(cl_step *ctx, uint64_t *longest_gap_ms, uint64_t now_ms, uint64_t from, const unsigned char *buf,
+		size_t len)
 {
 	uint64_t gap;
 	int r;
 
 	cl_tick(ctx, now_ms);
 	gap = cl_step_since_accepted(ctx);
-	r = cl_feed_step(ctx, now_ms, buf, len);
+	r = cl_feed_step_live(ctx, now_ms, from, buf, len);
 	if (r == CL_FEED_OK && gap > *longest_gap_ms)
 		*longest_gap_ms = gap;
 	return r;
 }
 
-int cl_app_drain(int fd, cl_step *ctx, uint64_t *longest_gap_ms, unsigned char *buf, size_t size, uint64_t start_ms,
-		 const volatile sig_atomic_t *stop)
+/* Is from, of len bytes, the IPv4 address peer (host order)? */
+static int is_from(const struct sockaddr_in *from, socklen_t len, uint32_t peer)
 {
-	int n = 0;
+	return len >= (socklen_t)sizeof *from && from->sin_family == AF_INET && from->sin_addr.s_addr == htonl(peer);
+}
+
+/* recvfrom(), with the sender's address and port as one number in *sender, and with a peer (not 0) whether the
+ * datagram is another address's, in *foreign. */
+static ssize_t recv_of(int fd, unsigned char *buf, size_t size, uint32_t peer, uint64_t *sender, int *foreign)
+{
+	struct sockaddr_in from;
+	socklen_t len = sizeof from;
+	ssize_t r;
+
+	memset(&from, 0, sizeof from);
+	r = recvfrom(fd, buf, size, 0, (struct sockaddr *)&from, &len);
+	*sender = ((uint64_t)ntohl(from.sin_addr.s_addr) << 16) | ntohs(from.sin_port);
+	*foreign = peer && r >= 0 && !is_from(&from, len, peer);
+	return r;
+}
+
+int cl_app_drain(int fd, cl_step *ctx, uint64_t *longest_gap_ms, unsigned char *buf, size_t size, uint64_t start_ms,
+		 const volatile sig_atomic_t *stop, uint32_t peer, uint64_t *foreign)
+{
+	int n = 0, other;
 
 	while (n < CL_APP_DRAIN_MAX && !*stop) {
-		uint64_t now;
-		ssize_t r = recv(fd, buf, size, 0);
+		uint64_t now, sender;
+		ssize_t r = recv_of(fd, buf, size, peer, &sender, &other);
 
 		if (r < 0)
 			return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? n : -1;
 		if (mono_ms(&now) != 0)
 			return -1;
-		(void)cl_app_take(ctx, longest_gap_ms, now - start_ms, buf, (size_t)r);
+		if (other) {
+			(*foreign)++;	/* not the feeder's address: dropped before the step sees it */
+			n++;
+			continue;
+		}
+		(void)cl_app_take(ctx, longest_gap_ms, now - start_ms, sender, buf, (size_t)r);
 		n++;
 	}
 	return n;
@@ -677,7 +755,7 @@ int cl_app_link_drain(int fd, cl_link_rx *rx, uint32_t peer, unsigned char *buf,
 		if (mono_ms(&now) != 0)
 			return -1;
 		n++;
-		if (len < (socklen_t)sizeof from || from.sin_family != AF_INET || from.sin_addr.s_addr != htonl(peer)) {
+		if (!is_from(&from, len, peer)) {
 			(*foreign)++;	/* not the guest's address: dropped before the link sees it */
 			continue;
 		}
@@ -740,15 +818,15 @@ static int bound_socket(uint32_t addr, uint16_t port)
 /*
  * The second source's read, v2 only: as cl_app_drain, from its own socket and into the renderer's table. A receive that
  * fails closes the socket for good, after a line: the values go stale by their own rule, and the cluster runs on.
- * Returns how many were read, CL_APP_DRAIN_MAX when more may wait.
+ * Returns how many were read, CL_APP_DRAIN_MAX when more may wait. peer as cl_app_drain's.
  */
-static int drain_backup(int *fd, unsigned char *buf, size_t size, uint64_t start_ms)
+static int drain_backup(int *fd, unsigned char *buf, size_t size, uint64_t start_ms, uint32_t peer)
 {
-	int n = 0;
+	int n = 0, other;
 
 	while (*fd >= 0 && n < CL_APP_DRAIN_MAX && !stop_flag) {
-		uint64_t now;
-		ssize_t r = recv(*fd, buf, size, 0);
+		uint64_t now, sender;
+		ssize_t r = recv_of(*fd, buf, size, peer, &sender, &other);
 
 		if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 			break;
@@ -758,16 +836,19 @@ static int drain_backup(int *fd, unsigned char *buf, size_t size, uint64_t start
 			*fd = -1;
 			break;
 		}
-		r2ops->backup(r2ctx, now - start_ms, buf, (size_t)r);
+		if (other)
+			feed.foreign_backup++;
+		else
+			r2ops->backup(r2ctx, now - start_ms, sender, buf, (size_t)r);
 		n++;
 	}
 	return n;
 }
 
 /* --source feed's way in: the socket of the vehicle feed. The descriptor, or -1 after a line on stderr. */
-static int feed_open(const cl_app_platform *p)
+static int feed_open(const cl_app_platform *p, const app_opts *o)
 {
-	int fd = bound_socket(p->addr, p->port);
+	int fd = bound_socket(o->feed_bind ? o->feed_bind_addr : p->addr, p->port);
 
 	if (fd < 0)
 		fprintf(stderr, "qnx-cluster: the socket cannot be opened\n");
@@ -776,14 +857,14 @@ static int feed_open(const cl_app_platform *p)
 
 /* One pass of --source feed's read into the step. How many datagrams, CL_APP_DRAIN_MAX when more may wait ("full"), or
  * -1 when a receive or the clock failed. */
-static int feed_take(int fd, unsigned char *buf, size_t size, uint64_t start_ms)
+static int feed_take(int fd, unsigned char *buf, size_t size, uint64_t start_ms, uint32_t peer)
 {
-	return cl_app_drain(fd, &feed.step, &feed.longest_gap_ms, buf, size, start_ms, &stop_flag);
+	return cl_app_drain(fd, &feed.step, &feed.longest_gap_ms, buf, size, start_ms, &stop_flag, peer, &feed.foreign);
 }
 
 /*
  * --source score's way in: the reader, through the back end's loader. 0, or -1 after a line on stderr. The bound on the
- * start runs on until the first pass is over (score_take), which looks for the provider and subscribes.
+ * start and SIGABRT's line stay until the first pass is over (score_take), which looks for the provider and subscribes.
  */
 static int score_open(const cl_app_platform *p, const app_opts *o)
 {
@@ -801,13 +882,15 @@ static int score_open(const cl_app_platform *p, const app_opts *o)
 	act.sa_handler = on_abort;
 	(void)sigaction(SIGABRT, &act, NULL);
 	r = p->score_open(&score, o->score_lib, o->score_config, CL_APP_SCORE_INSTANCE);
-	(void)sigaction(SIGABRT, &dfl, NULL);
+	if (r != 0)
+		(void)sigaction(SIGABRT, &dfl, NULL);
 	return r;
 }
 
 /*
  * One pass of --source score's read into the step, as feed_take. The clock is read before each take and is the
- * datagram's time, so a block between the two makes it old, not new. A take that fails is counted and ends the pass.
+ * datagram's time, so a block between the two makes it old, not new. A take that fails is counted and ends the pass;
+ * the first one is a line on stderr. The program goes on, and its backup source with it.
  */
 static int score_take(unsigned char *buf, size_t size, uint64_t start_ms)
 {
@@ -821,35 +904,40 @@ static int score_take(unsigned char *buf, size_t size, uint64_t start_ms)
 		if (mono_us(&us) != 0)
 			return -1;
 		r = score.take(score.rx, us * 1000u, buf, size, &len);
-		if (r < 0)
-			score_errors++;
+		if (r < 0 && score_errors++ == 0)
+			fprintf(stderr, "qnx-cluster: --source score: a take failed: "
+				"counted as an error, and tried again\n");
 		if (r <= 0)
 			break;
-		(void)cl_app_take(&feed.step, &feed.longest_gap_ms, us / 1000u - start_ms, buf, len);
+		(void)cl_app_take(&feed.step, &feed.longest_gap_ms, us / 1000u - start_ms, 0, buf, len);
 		n++;
 	}
 	if (score_starting) {
 		(void)alarm(0);
 		(void)sigaction(SIGALRM, &dfl, NULL);
+		(void)sigaction(SIGABRT, &dfl, NULL);
 		score_starting = 0;
 	}
 	return n;
 }
 
 /* The second source's socket, v2 only: the descriptor, or -1 where there is none; one that cannot open ends nothing. */
-static int backup_open(const cl_app_platform *p)
+static int backup_open(const cl_app_platform *p, const app_opts *o)
 {
 	int fd;
 
 	if (!r2ops || !p->backup_port)
 		return -1;
-	fd = bound_socket(p->addr, p->backup_port);
+	fd = bound_socket(o->feed_bind ? o->feed_bind_addr : p->addr, p->backup_port);
 	if (fd < 0)
 		fprintf(stderr, "qnx-cluster: the backup source's socket cannot be opened: running without it\n");
 	return fd;
 }
 
-/* The cluster's loop from start_ms on: its two reads, then the dump, the frame or the wait. fd is the feed's socket, or
+/* The cluster's loop from start_ms on: its two reads, then the dump, the frame or the wait. A frame that is due
+ * is drawn after one pass, also when more waits. Another sender's datagram taken first after a stall (cl_run_take) is
+ * not drawn for it: the followed feeder's next one lies at most a tick behind it, in the same pass unless
+ * CL_APP_DRAIN_MAX others come between, which takes a flood. fd is the feed's socket, or
  * -1 under --source score. The exit status. */
 static int cluster_loop(const cl_app_platform *p, const app_opts *o, cl_app_display *d, int fd, int *backup_fd,
 			uint64_t start)
@@ -859,8 +947,10 @@ static int cluster_loop(const cl_app_platform *p, const app_opts *o, cl_app_disp
 	uint64_t now, next_frame = 0;
 
 	while (!stop_flag) {
-		int n = score.rx ? score_take(buf, sizeof buf, start) : feed_take(fd, buf, sizeof buf, start);
-		int full = drain_backup(backup_fd, buf, sizeof buf, start) == CL_APP_DRAIN_MAX || n == CL_APP_DRAIN_MAX;
+		const uint32_t peer = o->feed_peer_addr;
+		int n = score.rx ? score_take(buf, sizeof buf, start) : feed_take(fd, buf, sizeof buf, start, peer);
+		int full = drain_backup(backup_fd, buf, sizeof buf, start, peer) == CL_APP_DRAIN_MAX ||
+			   n == CL_APP_DRAIN_MAX;
 
 		if (n < 0 || mono_ms(&now) != 0) {
 			fprintf(stderr, "qnx-cluster: the socket or the clock failed\n");
@@ -893,14 +983,22 @@ static int cluster_loop(const cl_app_platform *p, const app_opts *o, cl_app_disp
 	return 0;
 }
 
+/* --feed-peer's line of counts, after the others: the datagrams of other addresses, by socket. */
+static void print_foreign(void)
+{
+	printf("qnx-cluster: foreign feed %llu backup %llu\n", (unsigned long long)feed.foreign,
+	       (unsigned long long)feed.foreign_backup);
+	fflush(stdout);
+}
+
 static int run_cluster(const cl_app_platform *p, const app_opts *o, cl_app_display *d)
 {
 	uint64_t start;
 	int fd = -1, backup_fd, rc = 1;
 
-	if (o->source_id == CL_APP_SOURCE_SCORE ? score_open(p, o) != 0 : (fd = feed_open(p)) < 0)
+	if (o->source_id == CL_APP_SOURCE_SCORE ? score_open(p, o) != 0 : (fd = feed_open(p, o)) < 0)
 		return 1;
-	backup_fd = backup_open(p);
+	backup_fd = backup_open(p, o);
 	cl_step_init(&feed.step);
 	if (mono_ms(&start) != 0) {
 		fprintf(stderr, "qnx-cluster: the clock cannot be read\n");
@@ -909,6 +1007,8 @@ static int run_cluster(const cl_app_platform *p, const app_opts *o, cl_app_displ
 		fflush(stdout);
 		rc = cluster_loop(p, o, d, fd, &backup_fd, start);
 		print_counts(&feed.step);
+		if (o->feed_peer)
+			print_foreign();
 	}
 	if (fd >= 0)
 		close(fd);

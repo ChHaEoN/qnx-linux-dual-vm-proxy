@@ -4,10 +4,10 @@
 #
 #   time-check.sh [--orin] [--guest [USER@]HOST] [--pi4-host] [--pi5 --serial SERIAL] [--allow-own]
 #
-#   orin: network | own | unsynced | unreadable   from the gate's state word and `chronyc -c tracking`, which only root
+#   orin: network | own | own-step | unsynced | unreadable   from the gate's state word and `chronyc -c tracking`, which only root
 #                                         can read (no UDP command port): `sudo -n` is tried, then `unreadable`
 #   guest: synced | unsynced | unreachable   `chronyc -c tracking` over ssh
-#   pi4-host: synced | unsynced | unreachable   `ntpq -pn` output of the COM4 console, read from stdin
+#   pi4-host: synced | unsynced | unreachable   `ntpq -pn` output of the Pi 4's console, read from stdin
 #   pi5: near | far | unreachable         `date +%s` through orin-adb, within 2 s of the Orin's own
 #
 # "synced" needs a selected source and a remaining correction under 0.5 s: chrony can call itself
@@ -69,6 +69,7 @@ if [ "$do_orin" = 1 ]; then
     case $st:$j in
         network:ok) word=network ;;
         own:ok|own:local) word=own ;;
+        own-step:*) [ -z "$out" ] || word=own-step ;;
     esac
     echo "orin: $word"
     case $word in
@@ -79,7 +80,7 @@ if [ "$do_orin" = 1 ]; then
 fi
 
 if [ -n "$guest" ]; then
-    out=$("$sshx" -o BatchMode=yes -o ConnectTimeout=5 "$guest" chronyc -c tracking 2>/dev/null)
+    out=$("$sshx" -o BatchMode=yes -o ConnectTimeout=5 "$guest" chronyc -c tracking </dev/null 2>/dev/null)
     if [ $? -ne 0 ] || [ -z "$out" ]; then
         echo "guest: unreachable"
         bad
@@ -108,7 +109,7 @@ fi
 if [ "$do_pi5" = 1 ]; then
     ANDROID_SERIAL=$serial
     export ANDROID_SERIAL
-    dev=$("$adb" shell date +%s 2>/dev/null | tr -d '\r\n ' | grep -E '^[0-9]+$')
+    dev=$("$adb" shell date +%s </dev/null 2>/dev/null | tr -d '\r\n ' | grep -E '^[0-9]+$')
     now=$("$datex" +%s)
     if [ -z "$dev" ]; then
         echo "pi5: unreachable"

@@ -191,6 +191,14 @@ static int32_t clamp_out(long r, long lo, long hi)
 	return (int32_t)r;
 }
 
+/* The speed in tenths of km/h, rounded up, so that no display shows less than was received (UN R39, 5.4). A binary32
+ * stands for every number that rounds to it, so the one next below it, toward zero, is the one rounded up: 50 km/h
+ * comes as 13.888889f, a hair above, and is 500. The product is exact in binary64. */
+static int32_t speed_up(float v)
+{
+	return clamp_out((long)ceil((double)nextafterf(fabsf(clamp_in(v)), 0.0f) * 36.0), 0, CL_SPEED_KMH10_MAX);
+}
+
 void cl_state_from_feed(const cl_feed *feed, cl_state *vals)
 {
 	int periodic_ok = feed->age_ms <= CL_FEED_AGE_MAX_MS;
@@ -200,7 +208,7 @@ void cl_state_from_feed(const cl_feed *feed, cl_state *vals)
 	for (s = 0; s < CL_SLOT_COUNT; s++)
 		vals->present[s] = (uint8_t)(((feed->flags >> s) & 1u) && (s == CL_SLOT_HAZARD || periodic_ok));
 	if (vals->present[CL_SLOT_V])
-		vals->speed_kmh10 = clamp_out(lrintf(fabsf(clamp_in(feed->v)) * 36.0f), 0, CL_SPEED_KMH10_MAX);
+		vals->speed_kmh10 = speed_up(feed->v);
 	if (vals->present[CL_SLOT_CTL_V])
 		vals->ctl_kmh10 = clamp_out(lrintf(fabsf(clamp_in(feed->ctl_v)) * 36.0f), 0, CL_CTL_KMH10_MAX);
 	if (vals->present[CL_SLOT_AX])

@@ -62,7 +62,7 @@ class SdkConstantsTest {
 
     @Test fun theUnitNamesFollowTheSdksUnitCodes() {
         val sdk = mapOf(
-            VehicleUnit.METER_PER_SEC to "m/s", VehicleUnit.MILES_PER_HOUR to "mph",
+            VehicleUnit.MILES_PER_HOUR to "mph",
             VehicleUnit.KILOMETERS_PER_HOUR to "km/h", VehicleUnit.CELSIUS to "\u00B0C",
             VehicleUnit.FAHRENHEIT to "\u00B0F",
             VehicleUnit.KILOMETER to "km", VehicleUnit.MILE to "mi", VehicleUnit.LITER to "L",

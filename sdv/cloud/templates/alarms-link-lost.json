@@ -1,0 +1,52 @@
+[
+  {
+    "Key": "link-lost",
+    "AlarmName": "@@ALARM_LINK_LOST@@",
+    "Namespace": "AWS/IoT",
+    "MetricName": "Success",
+    "Dimensions": [
+      {
+        "Name": "RuleName",
+        "Value": "@@LINK_LOST_RULE@@"
+      },
+      {
+        "Name": "ActionType",
+        "Value": "@@FAILURE_ACTION_TYPE@@"
+      }
+    ],
+    "Statistic": "Sum",
+    "Period": 300,
+    "EvaluationPeriods": 1,
+    "DatapointsToAlarm": 1,
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Threshold": 1,
+    "TreatMissingData": "notBreaching",
+    "ActionsEnabled": true,
+    "AlarmActions": "@@NOTICE_ACTIONS@@"
+  },
+  {
+    "Key": "link-lost-failed",
+    "AlarmName": "@@ALARM_LINK_LOST_FAILED@@",
+    "Namespace": "AWS/IoT",
+    "MetricName": "Failure",
+    "Dimensions": [
+      {
+        "Name": "RuleName",
+        "Value": "@@LINK_LOST_RULE@@"
+      },
+      {
+        "Name": "ActionType",
+        "Value": "@@FAILURE_ACTION_TYPE@@"
+      }
+    ],
+    "Statistic": "Sum",
+    "Period": 300,
+    "EvaluationPeriods": 1,
+    "DatapointsToAlarm": 1,
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Threshold": 1,
+    "TreatMissingData": "notBreaching",
+    "ActionsEnabled": true,
+    "AlarmActions": "@@NOTICE_ACTIONS@@"
+  }
+]

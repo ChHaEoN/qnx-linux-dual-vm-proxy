@@ -20,19 +20,37 @@ one the agent runs DRY at most. The connector's own switch must be on too for an
 THE DOWNLINK (DRY and APPLY, in a poll whose gate is open and whose link is up, after rule 1 has taken, numbered and
 reported the poll's local changes). The desired file is read once (opened without waiting, a regular file of at most
 DESIRED_MAX_BYTES) and parsed by cockpit_rule; a file missing or refused holds every key, logged by its reason when the
-reason changes and counted. Each settable key whose ledger sequence number is not the one DOWNLINK_FILE keeps for it
+reason changes and counted. A file that was not written anew for cockpit_rule.DESIRED_STILL_S, counted on
+the monotonic clock over every poll (a closed gate's looks at the file's time and opens nothing), decides no key until
+it is: a live connector writes a file with an open wish anew within that time or removes it, so this one's is gone
+(killed), and nobody knows whether the wish still stands. An agent that starts counts from its own first poll. Each
+settable key whose ledger sequence number is not the one DOWNLINK_FILE keeps for it
 has a local change to account for: one rule 1 took in this poll, or earlier while the switch was off, before a failed
 write of DOWNLINK_FILE or before a crash (no DOWNLINK_FILE beside a ledger: every key the ledger holds). It sets the
 key's pending mark, unless the ledger holds the value of the key's open intent (the agent's own write), and the number
 is kept. An open intent is then read back (cockpit_rule.readback). Then each settable key goes through
-cockpit_rule.decide; `busy` is the scenario check (ScenarioCheck: a container labelled sdv.aaos.tap by `docker ps`, a
-vhal_sink.py process, or a process of a run vhal_launch's rule names; a query that fails counts as busy), asked at most
-once a poll and only when a key reaches that row. A decision is logged by its key and outcome and counted; no desired
-or reported value is logged.
+cockpit_rule.decide; `busy` is the scenario check (ScenarioCheck: a process of a run vhal_launch's rule names; a /proc
+that cannot be read counts as busy), asked at most once a poll and only when a key reaches that row. `motion` asks
+car_motion.CarMotion anew each time: the agent's own subscriber on the databroker, started with DRY and APPLY, so that the word on
+the car's standstill needs neither the bridge nor the Pi 5. A decision is logged by its key and outcome and counted, and when no wish
+is taken for the car's motion, why; no desired or reported value is logged.
 
-THE APPLY (APPLY, the decision table's row 11; one a poll, none while any intent is open). The intent (the desired stamp
-and the value) is written to DOWNLINK_FILE first; then one line through the poll's shell sends `cmd car_service
-set-property-value` in the units service script's form (cockpit_rule.set_command) and the key's `--get`. A reply other
+WHAT NEVER WAITS. At the start of every poll, before the device is asked anything, the desired file's undecided wishes go
+through the table's rows that need no value of the car: a wish that is too old is `expired` and one met while the car
+moves is `not_standing`, for good, also while the gate is closed, the link is down or the shadow's reported stamp
+is awaited. So no wish the agent has met waits through a drive the databroker tells of. While nobody knows whether the car stands a wish waits, for
+its ten minutes at most. What a wish met between two polls is not seen: the poll decides (cockpit_rule.refused_for_driving).
+
+THE APPLY (APPLY, the decision table's row 12; one a poll, none while any intent is open). The intent (the desired stamp
+and the value) is written to DOWNLINK_FILE first; the device is then asked for its time since its boot, and the
+databroker's word is asked once more: a car that moves now
+makes it `not_standing` with nothing sent, one nobody can tell of any more takes the intent back until the
+next poll, a wish whose time ran out `expired`. Then one line through the poll's shell sends
+`cmd car_service set-property-value` in the units service script's form (cockpit_rule.set_command) and the key's `--get`. The set stands
+behind a test of the device's own time against the standstill's end, or the wish's own when that comes first, turned into that
+time: a line that runs later writes nothing, says SET_LATE, and the wish is `expired`, or waits for the next poll. So a set begins at
+most STANDS_MAX_S after the stamp of the speed of 0.
+A reply other
 than the success line is logged without its text; the read-back decides: the value is `applied` and the ledger takes it
 with the key's next sequence number, which DOWNLINK_FILE keeps as accounted for (the report shows it; the agent's own
 write sets no pending mark); a third value is a local change, taken so, pending, and decided `superseded_local`; the
@@ -41,11 +59,18 @@ link and keeps the intent, the poll's other keys wait for the next poll, and `se
 was sent. At a start with an intent on disk the first open-gate poll that reads the key decides it, `applied` when it
 holds the intent's value, else `apply_failed`; it is never sent again.
 
-THE DOWNLINK'S FILES. STATE_DIR/DOWNLINK_FILE: each settable key's last decided desired stamp and outcome, its pending
+THE DOWNLINK'S FILES. STATE_DIR/DOWNLINK_FILE: each settable key's last decided desired stamp, outcome and value mark, its pending
 mark, its intent and the ledger's sequence number it last accounted for (cockpit_rule's form); one not of its form, or
 that cannot be read, refuses the start of DRY and APPLY, as the ledger does, since a lost stamp could apply an old value
 again. REPORT_DIR/OUTCOME_FILE: each decided key's stamp and outcome, no value, for the connector's later clear. Both
 are written temp-then-rename and only when their bytes differ from the file's; the ledger's form is unchanged.
+
+THE LAST REFUSAL (APPLY only). REPORT_DIR/cockpit_rule.REFUSED_FILE names the setting of the last wish that was refused
+and why, by the outcome's own word (cockpit_rule.REFUSALS), for the cockpit app's links page: app_status.py sends it. It is
+information for the user and nothing reads it back. The same refusal again changes the file's bytes by one newline, so that it is sent
+again. It goes once a wish with a newer stamp is applied or finds the car at its value,
+after REFUSAL_SHOWN_S, and when no desired file stands, as after the consent was taken back; the start and a clean stop remove it.
+Its time is set at every poll, so the file of an agent that was killed goes old. A failed write of it is logged and changes nothing else.
 
 THE POLL (`maybe_poll` every POLL_S, or `poll`; `stop` at a clean stop). With no shell the agent first walks the
 connect path: `adb connect`, the device by its serial, `adb root`, the boot, the VHAL's service in `dumpsys -l`, a new
@@ -95,7 +120,7 @@ leaves its last link state: neither can be told from a live agent by the file al
 the report file and makes no directory.
 
 Every period and timeout here is a design value. Standard library only, and sdv/aaos's cockpit_table, cockpit_rule,
-vhal_core, vhal_form, vhal_map and vhal_launch (vhal_sink in the CLI). Nothing here is a result.
+vhal_core, vhal_form, vhal_map and vhal_launch (vhal_sink and car_motion in the CLI). Nothing here is a result.
 """
 from __future__ import annotations
 
@@ -105,7 +130,6 @@ import os
 import re
 import signal
 import stat
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -122,7 +146,9 @@ import vhal_map as vm  # noqa: E402
 
 POLL_S = 5.0           # design: the units service's poll period
 ACK_TIMEOUT_S = 5.0    # design: a poll's reply must reach its marker within this
+ONCE_WAIT_S = 10.0     # design: --once waits this long at most for the word on whether the car stands
 LOOP_S = 0.2           # design: the CLI's loop looks at the poll this often
+REFUSAL_SHOWN_S = 600.0    # design: the last refusal is shown for this long at most, on the monotonic clock
 LOG_TEXT_MAX = 200     # design: device text is logged cut to this many characters
 LEDGER_FILE = "ledger.json"
 REPORT_FILE = "report.json"
@@ -133,6 +159,7 @@ BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 MARKER = "vendor.sdv.units_restored"
 KEY_MARK = "__ck_k"
 END_MARK = "__ck_t"
+SET_LATE = "__ck_late"  # the device's word that the car's standstill had ended before the set
 BOOT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 VALUE_MARK = vf.form_named("board").get_value_mark     # "VehiclePropValue{": each --get value line opens with it
 NUM = r"-?\d{1,20}"      # design: a number of more digits is not of the --get shape (no int conversion of it)
@@ -144,7 +171,6 @@ INT_TEXT = re.compile(NUM + r"\Z")
 FLOAT_TEXT = re.compile(r"-?\d{1,20}(\.\d{1,20})?\Z")
 # the set's success line, the AAOS emulator's reply (cmd car_service set-property-value); not checked on the board
 SET_OK_RE = re.compile(r"Property \S+ area ID \S+ is set to \S+ successfully\Z")
-SCENARIO_QUERY_S = 10.0    # design: one docker query of the scenario check
 
 Value = ct.Value
 
@@ -261,7 +287,9 @@ def ledger_problems(doc: Any) -> List[str]:
 
 
 def load_ledger(path: Path) -> Ledger:
-    """The ledger at path; an empty one when there is no file; Refused when the file is not a ledger."""
+    """The ledger at path; an empty one when there is no file; Refused when it is a link or not a ledger."""
+    if path.is_symlink():
+        raise Refused("the ledger %s is a link: a ledger is a file of the state directory" % path)
     try:
         data = path.read_bytes()
     except FileNotFoundError:
@@ -292,7 +320,8 @@ def encode_report(ledger: Ledger, link: str) -> bytes:
 
 
 def write_atomic(directory: Path, name: str, data: bytes) -> None:
-    """data to directory/name by temp-then-rename: a temporary name in the same directory, fsync, then the rename."""
+    """data to directory/name by temp-then-rename: a temporary name in the same directory, fsync, the rename, then an
+    fsync of the directory, so the rename survives a power cut (POSIX; elsewhere a directory cannot be opened)."""
     target = directory / name
     tmp = directory / ("." + name + ".tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
@@ -302,6 +331,13 @@ def write_atomic(directory: Path, name: str, data: bytes) -> None:
     finally:
         os.close(fd)
     os.replace(str(tmp), str(target))
+    if os.name != "posix":
+        return
+    dfd = os.open(str(directory), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 # --- the poll line ---------------------------------------------------------------------------------------------------
@@ -321,12 +357,21 @@ def poll_line(seq: int, form: vf.Form) -> str:
     return vm.check_shell_text("; ".join(parts)) + "\n"
 
 
-def set_line(seq: int, form: vf.Form, entry: ct.Entry, value: Value) -> str:
-    """One apply's line: the set after marker 0, the key's --get after marker 1, then the line's marker and one LF."""
-    parts = ["echo; echo %s 0" % KEY_MARK, cr.set_command(entry, value),
-             "echo; echo %s 1" % KEY_MARK, form.get_command(entry.prop_id),
-             "echo; echo %s %d" % (END_MARK, seq)]
-    return vm.check_shell_text("; ".join(parts)) + "\n"
+def uptime_line(seq: int) -> str:
+    """The question for the device's time since its boot, after marker 0, then the line's marker and one LF."""
+    return vm.check_shell_text("echo; echo %s 0; %s; echo; echo %s %d" % (KEY_MARK, vm.UPTIME_COMMAND, END_MARK, seq)) + "\n"
+
+
+def set_line(seq: int, form: vf.Form, entry: ct.Entry, value: Value, end_ms: int) -> str:
+    """One apply's line: the set after marker 0, only while the device's time since its boot is before end_ms, the key's --get
+    after marker 1, then the line's marker and one LF. The test counts in 1/100 s, as the device's file does: a shell of 32-bit
+    numbers holds that for 248 days."""
+    before = vm.check_shell_text("echo; echo %s 0" % KEY_MARK)
+    guarded = ["read -r t x < /proc/uptime", "if [ ${t%%.*}${t#*.} -lt %d ]" % max(0, end_ms // 10),
+               "then " + vm.check_shell_text(cr.set_command(entry, value)), "else echo %s" % SET_LATE, "fi"]
+    after = vm.check_shell_text("; ".join(["echo; echo %s 1" % KEY_MARK, form.get_command(entry.prop_id),
+                                           "echo; echo %s %d" % (END_MARK, seq)]))
+    return "; ".join([before, *guarded, after]) + "\n"
 
 
 def set_succeeded(lines: Sequence[str]) -> bool:
@@ -382,53 +427,17 @@ def load_downlink(path: Path) -> Dict[str, cr.KeyState]:
 
 # --- the scenario check ----------------------------------------------------------------------------------------------
 
-Runner = Callable[[Sequence[str], float], Tuple[int, str]]
-
-
-def _run(argv: Sequence[str], timeout: float) -> Tuple[int, str]:
-    p = subprocess.run(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=timeout, check=False)
-    return p.returncode, p.stdout.decode("utf-8", "replace")
-
-
-def sink_processes(proc_root: Any, own_pid: Optional[int] = None) -> List[int]:
-    """The pids of vhal_sink.py processes (an argument of that file name), read from proc_root; one that cannot be
-    read is passed over. OSError when proc_root itself cannot be listed."""
-    own = os.getpid() if own_pid is None else own_pid
-    found = []
-    for d in sorted(Path(proc_root).iterdir(), key=lambda p: p.name):
-        if not d.name.isdigit() or int(d.name) == own:
-            continue
-        try:
-            raw = (d / "cmdline").read_bytes()
-        except OSError:
-            continue
-        if any(os.path.basename(a.decode("utf-8", "replace")) == "vhal_sink.py" for a in raw.split(b"\0") if a):
-            found.append(int(d.name))
-    return found
-
-
 class ScenarioCheck:
-    """A scenario runs on the Orin, read as the bridge's labels are: busy when `docker ps`
-    lists a running container labelled sdv.aaos.tap, when a vhal_sink.py process runs (a sink before its ready byte
-    shows no label), or when a process of a run vhal_launch's rule names runs; a query that fails counts as busy."""
+    """A process of a run vhal_launch's rule names (an exit test, a record run, a guest) runs on this host; a /proc that
+    cannot be read counts as one. The bridge is none: whether the car drives beside it is the databroker's word."""
 
-    def __init__(self, run: Runner, docker: str, proc_root: Any = "/proc", own_pid: Optional[int] = None) -> None:
-        self.run = run
-        self.docker = docker
+    def __init__(self, proc_root: Any = "/proc", own_pid: Optional[int] = None) -> None:
         self.proc_root = proc_root
         self.own_pid = own_pid
 
     def __call__(self) -> bool:
         try:
-            rc, text = self.run([self.docker, "ps", "-q", "--no-trunc", "--filter", "label=" + vl.TAP_LABEL],
-                                SCENARIO_QUERY_S)
-        except Exception:
-            return True
-        if rc != 0 or text.split():
-            return True
-        try:
-            return bool(vl.scan_processes(self.proc_root, self.own_pid) or sink_processes(self.proc_root, self.own_pid))
+            return bool(vl.scan_processes(self.proc_root, self.own_pid))
         except OSError:
             return True
 
@@ -439,7 +448,8 @@ class Agent:
     def __init__(self, device: vc.Device, clock: vc.Clock, log: Callable[[str], None],
                  state_dir: Union[str, Path], report_dir: Union[str, Path], form: Optional[vf.Form] = None,
                  downlink: str = cr.OFF, desired_dir: Union[str, Path, None] = None,
-                 scenario: Optional[Callable[[], bool]] = None, serial_hidden: bool = False) -> None:
+                 scenario: Optional[Callable[[], bool]] = None, serial_hidden: bool = False,
+                 motion: Any = None) -> None:
         self.device = device
         self.serial_hidden = serial_hidden       # --serial-file: the log says the serial file's device, never the serial
         self.clock = clock
@@ -461,13 +471,17 @@ class Agent:
         self.downlink = downlink
         # the connector's directory: kept under OFF too, opened only under DRY and APPLY
         self.desired_dir: Optional[Path] = Path(desired_dir) if desired_dir is not None else None
+        self._desired_seen: Tuple[Optional[Tuple[int, int]], float] = (None, 0.0)     # which desired file stands, and since when (_see_desired)
         self.dl: Dict[str, cr.KeyState] = {}
         self.counts: Dict[str, int] = {}
         self._before: Dict[str, Value] = {}       # an intent's key: the value read before its set (this run only)
         self._polls: Dict[str, int] = {}          # an intent's key: the later polls that read it
         self._last_downlink = cr.encode_state({})
         self._last_outcome = cr.encode_outcome({})
-        self.scenario = scenario if scenario is not None else ScenarioCheck(_run, "docker")
+        self.scenario = scenario if scenario is not None else ScenarioCheck()
+        self.motion = motion                     # car_motion.CarMotion, or None: nobody knows then whether the car stands
+        host_boot = getattr(self.clock, "boot_id", None)
+        self.boot: str = host_boot() if host_boot is not None else ""          # empty: no file of version 3 is taken
         if downlink != cr.OFF:
             if desired_dir is None or not Path(desired_dir).is_dir():
                 raise Refused("--downlink %s needs --desired-dir, the connector's directory" % downlink)
@@ -485,6 +499,9 @@ class Agent:
         self._first_run = first                  # a first run's changes hold no stamp (_rule1)
         self.ledger = load_ledger(self.state_dir / LEDGER_FILE)
         self.link: Optional[str] = None
+        self._refusal: Optional[Tuple[bytes, float]] = None       # the last refused wish's file, and when it was refused
+        self._refusal_written: Optional[bytes] = None
+        self._refused_ts = 0                     # the stamp of the wish _refusal names
         self.reports_written = 0
         self.ledgers_written = 0
         self._shell: Optional[vc.Shell] = None
@@ -493,6 +510,7 @@ class Agent:
         self._last_report = self._report_on_disk()
         self._reported = self.ledger      # what the report file was last written from (the ledger may lag it)
         self._noted: Dict[str, str] = {}
+        self._show_refusal()                     # one that an earlier process left says nothing of this one's wishes
         if first:
             self.log("no ledger at %s: a first run, every sequence number starts at 1%s"
                      % (self.state_dir / LEDGER_FILE,
@@ -523,7 +541,69 @@ class Agent:
         self.poll()
         return True
 
+    def _see_desired(self) -> None:
+        """Whether the desired file is another than at the last look, unopened. Its time is only compared with the one before;
+        how long it stood is counted on the monotonic clock, so no step of the wall clock makes an old file new."""
+        if self.downlink == cr.OFF or self.desired_dir is None:
+            return
+        try:
+            st = os.stat(str(self.desired_dir / cr.DESIRED_FILE))
+            which: Optional[Tuple[int, int]] = (st.st_mtime_ns, st.st_ino)
+        except OSError:
+            which = None
+        if which != self._desired_seen[0]:
+            self._desired_seen = (which, self.clock.monotonic())
+
+    def _show_refusal(self) -> None:
+        """The last refusal's file as it should be now: written with the time of now, or gone."""
+        if self._refusal is not None and (self._desired_seen[0] is None
+                                          or self.clock.monotonic() - self._refusal[1] > REFUSAL_SHOWN_S):
+            self._refusal = None
+        path = self.report_dir / cr.REFUSED_FILE
+        try:
+            if self._refusal is None:
+                if os.path.lexists(str(path)):
+                    os.unlink(str(path))
+            elif self._refusal[0] == self._refusal_written and path.exists():
+                os.utime(str(path))
+            else:
+                write_atomic(self.report_dir, cr.REFUSED_FILE, self._refusal[0])
+                self._refusal_written = self._refusal[0]
+            self._noted.pop("refusal", None)
+        except OSError as exc:
+            self._note("refusal", "the last refusal's file failed (%s): the screen may not show it" % exc.__class__.__name__)
+
+    def _boot_ms(self) -> int:
+        """The host's time since its boot, which the connector's `made` is on; a clock with none stands by its monotonic time."""
+        boot_ms = getattr(self.clock, "boot_ms", None)
+        return int(boot_ms() if boot_ms is not None else self.clock.monotonic() * 1000)
+
+    def _refuse_waiting(self) -> None:
+        """The refusals that need no value of the car (WHAT NEVER WAITS), whatever this poll then finds."""
+        if self.downlink == cr.OFF or self.desired_dir is None or self._desired_still():
+            return
+        data, _why = read_desired(self.desired_dir)
+        doc = cr.parse_desired(data, self.downlink, self.boot)[0] if data is not None else None
+        if doc is None:
+            return                           # _downlink says why
+        states = dict(self.dl)
+        for e in ct.ENTRIES:
+            if e.key not in doc.keys:
+                continue
+            d = cr.decide(self.downlink, False, False, e, doc, None, states.get(e.key, cr.KeyState()), lambda: True, lambda: self._car()[0], False,
+                          self._boot_ms())
+            if d.kind == cr.DECIDED and d.outcome is not None:
+                states[e.key] = self._decided(e.key, d.state, d.state.decided_ts, d.outcome, doc.keys[e.key].desired)
+        if states != self.dl:
+            self._save(states)
+
+    def _desired_still(self) -> bool:
+        return self.clock.monotonic() - self._desired_seen[1] > cr.DESIRED_STILL_S
+
     def poll(self) -> None:
+        self._see_desired()                  # with the gate closed or the link down too: its age counts from its last change
+        self._refuse_waiting()
+        self._show_refusal()
         if self._shell is None and not self._connect():
             self._report(self._reported, LINK_DOWN)
             return
@@ -590,11 +670,20 @@ class Agent:
         data = encode_report(ledger, link)
         if data == self._last_report:
             self._reported = ledger
-            return
+            if self._touch():
+                return
         write_atomic(self.report_dir, REPORT_FILE, data)
         self._last_report = data
         self._reported = ledger
         self.reports_written += 1
+
+    def _touch(self) -> bool:
+        """The report file's time set: it says that the agent runs (app_status.py, the connector). False: it was taken away."""
+        try:
+            os.utime(str(self.report_dir / REPORT_FILE))
+        except FileNotFoundError:
+            return False
+        return True
 
     @staticmethod
     def _boot_id(lines: Sequence[str]) -> Optional[str]:
@@ -646,10 +735,11 @@ class Agent:
         nothing at all under OFF."""
         if self.downlink == cr.OFF or self.desired_dir is None:
             return
+        self._see_desired()
         data, why = read_desired(self.desired_dir)
         doc: Optional[cr.DesiredDoc] = None
         if data is not None:
-            doc, why = cr.parse_desired(data, self.downlink)
+            doc, why = cr.parse_desired(data, self.downlink, self.boot)
         if doc is None:
             self._count("desired_held")
             self._note("desired", "the desired file is held (%s): nothing is decided" % why)
@@ -657,6 +747,12 @@ class Agent:
             self._note("desired", "the desired file is taken")
         states = dict(self.dl)
         states = self._rule1(states, doc, fresh)
+        self._first_run = False                  # only the first poll that took values is a first run's
+        if doc is not None and self._desired_still():
+            self._note("desired-still", "the desired file has not changed for long: no wish in it is decided until it does")
+            doc = None                       # the connector may be gone, and a wish in it taken back since
+        elif doc is not None:
+            self._noted.pop("desired-still", None)
         states = self._rule2(shell, states, taken, doc)
         self._save(states)
 
@@ -667,7 +763,7 @@ class Agent:
         ledger, not this poll's changes, is the source: a change whose state was not saved is still found. The pend
         keeps what the desired file shows now only for the one change this poll took; a change found by the gap alone
         may be in the shadow already, which reports a key again only when its value changes, so its pend holds no
-        stamp and a version 2 file showing the car's value confirms it. So does a change taken at a first run (no ledger
+        stamp and a file showing the car's value as reported confirms it. So does a change taken at a first run (no ledger
         at the start): beside a shadow that holds the car's values it is no news to the shadow."""
         for key, (value, n) in sorted(self.ledger.props.items()):
             e = ct.BY_KEY[key]
@@ -696,12 +792,13 @@ class Agent:
             else:
                 out = cr.readback(st.intent, None, taken[key], 0)
             if out is not None:
-                states[key] = self._decided(key, st, st.intent.desired_ts, out)
+                states[key] = self._decided(key, st, st.intent.desired_ts, out, st.intent.value)
         asked: List[bool] = []
 
         def busy() -> bool:
             if not asked:
                 asked.append(bool(self.scenario()))
+                self._touch()                # the query may take long, and a set after it: the file must not look abandoned
             return asked[0]
 
         wrote = False
@@ -710,10 +807,10 @@ class Agent:
                 continue
             st = states.get(e.key, cr.KeyState())
             may_write = not wrote and all(s.intent is None for s in states.values())
-            d = cr.decide(self.downlink, True, True, e, doc, taken.get(e.key), st, busy, may_write)
-            if d.kind == cr.DECIDED and d.outcome is not None:
-                states[e.key] = self._decided(e.key, d.state, d.state.decided_ts, d.outcome)
-            elif d.kind == cr.WRITE and d.state.intent is not None:
+            d = cr.decide(self.downlink, True, True, e, doc, taken.get(e.key), st, busy, lambda: self._car()[0], may_write, self._boot_ms())
+            if d.kind == cr.DECIDED and d.outcome is not None and doc is not None:
+                states[e.key] = self._decided(e.key, d.state, d.state.decided_ts, d.outcome, doc.keys[e.key].desired)
+            elif d.kind == cr.WRITE and d.state.intent is not None and doc is not None:
                 states[e.key] = d.state
                 wrote = True
                 states = self._apply(shell, e, d.state.intent, taken[e.key], states, doc)
@@ -723,24 +820,77 @@ class Agent:
                 states[e.key] = d.state
         return states
 
-    def _decided(self, key: str, st: cr.KeyState, desired_ts: Optional[int], outcome: str) -> cr.KeyState:
+    def _car(self) -> Tuple[str, int]:
+        """cockpit_rule.car_motion's word now, and for how many ms it holds."""
+        now = self.clock.monotonic() * 1000
+        word, until = self.motion.word() if self.motion is not None else (cr.UNKNOWN, now)
+        if word == cr.STANDS:
+            self._noted.pop("motion", None)
+        else:
+            self._note("motion", "no wish is taken: %s" % ("the car moves" if word == cr.MOVES else "whether the car stands is not known"))
+        return word, max(0, int(until - now))
+
+    def _decided(self, key: str, st: cr.KeyState, desired_ts: Optional[int], outcome: str,
+                 value: Any) -> cr.KeyState:
         assert desired_ts is not None
         self._before.pop(key, None)
         self._polls.pop(key, None)
         self._count("decided_" + outcome)
         self.log("%s: decided %s" % (key, outcome))
-        return cr.decided(st, desired_ts, outcome)
+        if self.downlink == cr.APPLY:
+            if outcome in cr.REFUSALS:
+                data = cr.encode_refused(key, outcome)
+                if data == self._refusal_written:
+                    data += b"\n"                # the same words again are news: the push sends only a file whose bytes changed
+                self._refusal, self._refused_ts = (data, self.clock.monotonic()), desired_ts
+            elif desired_ts > self._refused_ts:
+                self._refusal = None
+        return cr.decided(st, desired_ts, outcome, value)
 
     def _apply(self, shell: vc.Shell, e: ct.Entry, intent: cr.Intent, before: Value,
-               states: Dict[str, cr.KeyState], doc: Optional[cr.DesiredDoc]) -> Dict[str, cr.KeyState]:
-        """Row 11 under APPLY: the intent on disk, then the set and the key's --get in one line, then the read-back."""
+               states: Dict[str, cr.KeyState], doc: cr.DesiredDoc) -> Dict[str, cr.KeyState]:
+        """Row 12 under APPLY: the intent on disk, then the set and the key's --get in one line, then the read-back."""
         self._before[e.key] = before
         self._polls[e.key] = 0
         self._save(states)
+
+        def refused(outcome: str) -> Dict[str, cr.KeyState]:
+            states[e.key] = self._decided(e.key, states[e.key], intent.desired_ts, outcome, intent.value)
+            return states
+
+        def taken_back() -> Dict[str, cr.KeyState]:
+            """Nothing was written, and nobody knows whether the car still stands: the wish waits for the next poll."""
+            self._before.pop(e.key, None)
+            self._polls.pop(e.key, None)
+            states[e.key] = replace(states[e.key], intent=None)
+            self._save(states)
+            return states
         self._seq += 1
-        segs, end = self._exchange(shell, self._seq, set_line(self._seq, self.form, e, intent.value), 2)
+        segs, end = self._exchange(shell, self._seq, uptime_line(self._seq), 1)
+        if end != "done":
+            self._lose("no answer to the question for the device's time before a set")
+            self._report(self._reported, LINK_DOWN)
+            return refused("apply_failed")
+        there = vm.uptime_ms(segs.get(0, []))
+        if there is None:
+            self.log("%s: the device's time since its boot was not given: nothing is set" % e.key)
+            return refused("apply_failed")
+        car, left = self._car()              # read after the reply, so the end on the device is early by the way back
+        if cr.refused_for_driving(doc.keys[e.key], car):
+            return refused("not_standing")
+        if car != cr.STANDS:
+            return taken_back()
+        life = cr.life_ms(doc, doc.keys[e.key], self._boot_ms())
+        if life is None or life < 0:
+            return refused("expired")
+        ran_out, left = life < left, min(life, left)
+        self._seq += 1
+        segs, end = self._exchange(shell, self._seq, set_line(self._seq, self.form, e, intent.value, there + left), 2)
         if end != "unsent":
             self._count("sets_sent")
+        if end == "done" and [s.strip() for s in segs.get(0, []) if s.strip()] == [SET_LATE]:
+            self._count("sets_late")
+            return refused("expired") if ran_out else taken_back()
         if end != "done":
             self._lose("no line marker after a set within ACK_TIMEOUT_S" if end == "timeout"
                        else "the shell ended after a set")
@@ -758,8 +908,8 @@ class Agent:
         self._take(e.key, c)
         st = replace(states[e.key], seq=self.ledger.props[e.key][1])     # the agent's own take: accounted for
         if out == "superseded_local":
-            st = cr.note_local_change(st, doc.keys.get(e.key) if doc is not None else None, e)
-        states[e.key] = self._decided(e.key, st, intent.desired_ts, out)
+            st = cr.note_local_change(st, doc.keys.get(e.key), e)
+        states[e.key] = self._decided(e.key, st, intent.desired_ts, out, intent.value)
         return states
 
     def _take(self, key: str, value: Value) -> None:
@@ -784,6 +934,7 @@ class Agent:
         if out != self._last_outcome:
             write_atomic(self.report_dir, cr.OUTCOME_FILE, out)
             self._last_outcome = out
+        self._show_refusal()
 
     # --- the connect path ----------------------------------------------------------------------------------------
 
@@ -843,6 +994,8 @@ class Agent:
     def stop(self) -> None:
         """A clean stop: the report says the link is down (its values kept), then the shell is closed. A crash writes
         nothing: the report then keeps its last link state."""
+        self._refusal = None
+        self._show_refusal()
         try:
             self._report(self._reported, LINK_DOWN)
         except OSError as exc:
@@ -863,6 +1016,18 @@ class Agent:
 class RealClock:
     def monotonic(self) -> float:
         return time.monotonic()
+
+    def boot_ms(self) -> int:
+        """A suspend counted: the connector's clock for `made` (sdv/connector)."""
+        clock = getattr(time, "CLOCK_BOOTTIME", None)          # None: not a Linux host
+        return (time.monotonic_ns() if clock is None else time.clock_gettime_ns(clock)) // 1_000_000
+
+    def boot_id(self) -> str:
+        """The kernel's id of this boot; empty where there is none."""
+        try:
+            return Path(BOOT_ID_PATH).read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            return ""
 
     def sleep(self, seconds: float) -> None:
         time.sleep(seconds)
@@ -888,15 +1053,16 @@ def parser() -> argparse.ArgumentParser:
                     help="off (the default: the read side alone), dry (decide and record, write nothing) or apply "
                          "(refused while the connector writes a desired file of version 1)")
     ap.add_argument("--desired-dir", help="the connector's directory of the desired file, for dry and apply")
-    ap.add_argument("--docker", default="docker", help="docker's path, for the scenario check (default: on PATH)")
+    ap.add_argument("--docker", default="docker",
+                    help="docker's path, for the subscriber that tells whether the car stands (car_motion.py), with dry and apply")
     return ap
 
 
 def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = None,
          err: Any = None, install_signals: bool = True, stop: Optional[List[int]] = None,
-         run: Optional[Runner] = None, proc_root: Any = "/proc") -> int:
-    """The CLI; `stop` is the loop's stop list (a signal appends to it), `run` and `proc_root` the scenario check's
-    docker runner and /proc, given by the tests."""
+         proc_root: Any = "/proc", motion: Any = None) -> int:
+    """The CLI; `stop` is the loop's stop list (a signal appends to it), `proc_root` the scenario check's /proc,
+    `motion` what tells whether the car stands (car_motion.CarMotion), all given by the tests."""
     args = parser().parse_args(argv)
     err = err if err is not None else sys.stderr
 
@@ -915,22 +1081,32 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
         import vhal_sink
         device = vhal_sink.AdbDevice(args.adb, serial, serial_by_env=by_file)
     clock = clock if clock is not None else RealClock()
+    if motion is None and args.downlink != cr.OFF:
+        import car_motion
+        motion = car_motion.CarMotion(log, args.docker)
     try:
         agent = Agent(device, clock, log, args.state_dir, args.report_dir, downlink=args.downlink,
                       desired_dir=args.desired_dir,
-                      scenario=ScenarioCheck(run if run is not None else _run, args.docker, proc_root), serial_hidden=by_file)
+                      scenario=ScenarioCheck(proc_root), serial_hidden=by_file, motion=motion)
     except Refused as exc:
         log("refused: %s" % exc)
         return 1
     if args.once:
         ok = False
         try:
+            if motion is not None:
+                motion.start()
+                until = clock.monotonic() + ONCE_WAIT_S
+                while motion.word()[0] == cr.UNKNOWN and clock.monotonic() < until:
+                    clock.sleep(LOOP_S)
             agent.poll()
             ok = agent.link == LINK_UP
         except OSError as exc:
             log("a file write failed (%s) in the one poll: the ledger stands as it was" % exc.__class__.__name__)
         finally:
             agent.stop()
+            if motion is not None:
+                motion.stop()
         return 0 if ok else 1
     stopping: List[int] = stop if stop is not None else []
     old: Dict[int, Any] = {}
@@ -938,6 +1114,8 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
         for s in STOP_SIGNALS:
             old[s] = signal.signal(s, lambda n, _f: stopping.append(n))
     try:
+        if motion is not None:
+            motion.start()
         while not stopping:
             try:
                 agent.maybe_poll()
@@ -948,6 +1126,8 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
         return 0
     finally:
         agent.stop()
+        if motion is not None:
+            motion.stop()
         for num, handler in old.items():
             signal.signal(num, handler)
 

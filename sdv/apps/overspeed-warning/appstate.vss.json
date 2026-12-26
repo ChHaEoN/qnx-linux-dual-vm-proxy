@@ -1,0 +1,95 @@
+{
+  "Vehicle": {
+    "children": {
+      "DualVm": {
+        "children": {
+          "AppState": {
+            "children": {
+              "OverspeedWarning": {
+                "children": {
+                  "ActuateResult": {
+                    "allowed": [
+                      "none",
+                      "ok",
+                      "unavailable",
+                      "error"
+                    ],
+                    "datatype": "string",
+                    "description": "Outcome of the app's last Actuate call. none = no call since start.",
+                    "type": "sensor"
+                  },
+                  "App": {
+                    "datatype": "string",
+                    "description": "The app's name as in its manifest entry.",
+                    "type": "sensor"
+                  },
+                  "AppVersion": {
+                    "datatype": "string",
+                    "description": "The app's own version, MAJOR.MINOR.PATCH, fixed at image build time.",
+                    "type": "sensor"
+                  },
+                  "ImageId": {
+                    "datatype": "string",
+                    "description": "Image ID of the running container, passed in by whoever started it.",
+                    "type": "sensor"
+                  },
+                  "IsHazardRequested": {
+                    "datatype": "boolean",
+                    "description": "Value the app last requested through Actuate on Vehicle.Body.Lights.Hazard.IsSignaling. False if it has requested nothing since start.",
+                    "type": "sensor"
+                  },
+                  "SchemaVersion": {
+                    "datatype": "uint8",
+                    "description": "Version of the AppState record schema the app writes.",
+                    "type": "sensor"
+                  },
+                  "Seq": {
+                    "datatype": "uint32",
+                    "description": "Heartbeat counter. 1 at the first heartbeat after each container start, then plus 1 per heartbeat. A decrease marks a restart.",
+                    "type": "sensor"
+                  },
+                  "State": {
+                    "allowed": [
+                      "starting",
+                      "running",
+                      "degraded",
+                      "stopping"
+                    ],
+                    "datatype": "string",
+                    "description": "The app's own lifecycle state, computed from its own process and its own non-Monitor VSS inputs; never from the value or freshness of the Monitor branch.",
+                    "type": "sensor"
+                  }
+                },
+                "description": "The overspeed-warning app's heartbeat and own state.",
+                "type": "branch"
+              }
+            },
+            "description": "Heartbeat and own state of each Linux-side app, one sub-branch per app. Contains nothing derived from the Monitor branch.",
+            "type": "branch"
+          },
+          "Overspeed": {
+            "children": {
+              "IsWarning": {
+                "datatype": "boolean",
+                "description": "True while the overspeed-warning app warns: the speed is above the app's limit. False when the app has no fresh speed; its State says so.",
+                "type": "sensor"
+              },
+              "LimitKmh": {
+                "datatype": "uint8",
+                "description": "The app's speed limit, fixed at image build time.",
+                "type": "sensor",
+                "unit": "km/h"
+              }
+            },
+            "description": "The overspeed-warning app's result.",
+            "type": "branch"
+          }
+        },
+        "description": "Project-specific signals of the dual-VM study. Not part of the VSS standard catalogue.",
+        "type": "branch"
+      }
+    },
+    "description": "High-level vehicle data.",
+    "type": "branch"
+  }
+}

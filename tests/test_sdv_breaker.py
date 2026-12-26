@@ -22,8 +22,10 @@ What is held here (the breaker contract, and what the package's brief added)
   the pairs         TWIN_POLICY is one name or one per certificate in its order; each certificate's own policy is
                     detached; one listing per distinct policy; the count is taken over the entries as given, and the
                     pairs are made before duplicates are dropped. Any other count, an empty entry or a certificate
-                    with two policies detaches nothing. counts.policies appears only when P > 1. A trip makes
-                    3C + K + P + 2 calls; the time is 45 s for the largest set and 30 s for the one-car twin.
+                    with two policies detaches nothing. counts.policies appears only when P > 1. An entry may join
+                    a certificate's policies by ":"; each is detached. A trip makes (3 + 2A)C + 2 calls, A the policies of
+                    a car, and 2 more for the pull certificate; the time is 60 s for the largest set, 30 s for the one-car twin.
+  the pull cut      the alarm whose name ends in -pulls, and the manual trip-pull, cut the pull certificate and no car.
   the verdict       the read-backs give it. One step fails: the others run and it raises at the end. A second
                     delivery is harmless, also when the service answers an error for work already done. A cut that
                     is not there raises although every call was accepted; so does a read-back that could not be
@@ -107,6 +109,7 @@ CERT_1 = "0123456789abcdef" * 4
 CERT_2 = "fedcba9876543210" * 4
 CERT_3 = "00112233445566778899aabbccddeeff" * 2
 CERT_4 = "0f1e2d3c4b5a6978" * 4
+PULL = "a1b2c3d4e5f60718" * 4                   # the image pulls' certificate, which is no car's
 POLICY_2 = "example-device-policy-2"                # the fleet's pairs (video 3 fleet P2): car k's own policy
 POLICY_3 = "example-device-policy-3"
 REQUEST = "an-example-request-id"
@@ -226,6 +229,18 @@ def raises(rig: Rig, event: Any, **change: Optional[str]) -> str:
     return message
 
 
+def with_pull(certs: Sequence[str] = (CERT_1,), clients: Sequence[str] = (CLIENT,), policies: Optional[Sequence[str]] = None) -> Rig:
+    """A twin whose environment names the image pulls' certificate too, ACTIVE as on a board day."""
+    rig = Rig(certs, clients, policies=policies)
+    rig.account["certs"][PULL] = {"status": "ACTIVE", "policies": ["example-pull-policy"]}
+    rig.env["TWIN_PULL_CERTIFICATE_ARN"] = arn(PULL)
+    return rig
+
+
+PULL_CUT: List[List[Any]] = [["iot", "update_certificate", {"certificateId": PULL, "newStatus": "INACTIVE"}],
+                             ["iot", "describe_certificate", {"certificateId": PULL}]]
+
+
 # ================================================================================================= the event rules
 
 UNPARSED: List[Any] = [
@@ -254,6 +269,7 @@ def rows() -> List[Tuple[int, Any, str, str, Optional[str]]]:
         (6, sns("OK"), "none", "sns", "OK"),
         (6, sns("INSUFFICIENT_DATA"), "none", "sns", "INSUFFICIENT_DATA"),
         (6, sns("INSUFFICIENT_DATA", "OK"), "none", "sns", "INSUFFICIENT_DATA"),
+        (8, {"manual": "trip-pull"}, "pull-trip", "manual", None),
     ]
     out += [(7, event, "trip", "unparsed", None) for event in UNPARSED]
     out += [(7, direct(state), "trip", "unparsed", None) for state in ("alarm", "Ok", 7, None, ["OK"], "")]
@@ -276,11 +292,11 @@ def test_every_row_of_the_event_table(row: int, event: Any, mode: str, invoked_b
     assert (decided[0], decided[1], decided[3]) == (mode, invoked_by, state), decided
     assert decided[2] == (ALARM if invoked_by in ("alarm", "sns") else None)        # the alarm's name, as the event gives it
     # and what the function then does: the full trip, the read-backs alone, or nothing at all
-    rig = Rig()
+    rig = Rig() if mode != "pull-trip" else with_pull()
     record = rig.run(event)
-    assert rig.calls == {"trip": writes([CERT_1]) + reads([CERT_1]), "status": reads([CERT_1]), "none": []}[mode]
+    assert rig.calls == {"trip": writes([CERT_1]) + reads([CERT_1]), "status": reads([CERT_1]), "none": [], "pull-trip": PULL_CUT}[mode]
     assert (record["mode"], record["invoked_by"], record["alarm_state"]) == (mode, invoked_by, state)
-    assert rig.is_cut() is (mode == "trip") and record["cut"] is {"trip": True, "status": False, "none": None}[mode]
+    assert rig.is_cut() is (mode == "trip") and record["cut"] is {"trip": True, "status": False, "none": None, "pull-trip": None}[mode]
     log, = rig.logs
     assert (log["mode"], log["invoked_by"], log["alarm"], log["request_id"]) == (mode, invoked_by, decided[2], REQUEST)
 
@@ -289,7 +305,7 @@ def test_the_docstrings_table_has_the_rows_that_are_tested() -> None:
     doc = str(B.__doc__)
     table = doc[doc.index("THE EVENT RULES"):doc.index("THE STEPS")]
     numbered = [int(m.group(1)) for m in re.finditer(r"^  ([0-9])  ", table, re.M)]
-    assert numbered == [1, 2, 3, 4, 5, 6, 7] and sorted({r[0] for r in rows()}) == numbered
+    assert numbered == [1, 2, 3, 4, 5, 6, 7, 8] and sorted({r[0] for r in rows()}) == numbered
     for word in ('{"manual": "trip"}', '{"manual": "status"}', "alarmData.state.value", "Records[].Sns.Message", "NewStateValue", "ALARM",
                  "INSUFFICIENT_DATA", "anything else"):
         assert word in table, word
@@ -503,13 +519,118 @@ def test_an_empty_entry_of_twin_policy_is_a_failure_and_no_detach_is_attempted(v
 
 
 def test_more_policies_than_the_time_is_counted_for_are_all_acted_on_and_it_raises() -> None:
-    certs = [CERT_1, CERT_2, CERT_3, CERT_4]
-    policies = [POLICY, POLICY_2, POLICY_3, "example-device-policy-4"]
-    assert len(policies) == B.MAX_POLICIES + 1
-    rig = Rig(certs, [CLIENT], policies=policies)
+    certs = [CERT_1, CERT_2, CERT_3]
+    own = [["%s-%d-%d" % (POLICY, i, j) for j in range(3 if i == 0 else 2)] for i in range(3)]
+    assert sum(len(x) for x in own) == B.MAX_POLICIES + 1
+    rig = carrying(Rig(certs, [CLIENT]), own)
     message = raises(rig, {"manual": "trip"})
-    assert "TWIN_POLICY names 4 policies, more than the %d the function's time is counted for" % B.MAX_POLICIES in message
-    assert rig.calls == writes(certs, [CLIENT], policies) + reads(certs, policies) and rig.is_cut()
+    assert "TWIN_POLICY names 7 policies, more than the %d the function's time is counted for" % B.MAX_POLICIES in message
+    assert "1 failure(s)" in message
+    assert rig.is_cut()
+
+
+def carrying(rig: Rig, own: Sequence[Sequence[str]]) -> Rig:
+    """Each certificate of `rig` with several policies of its own, joined by ":" in its entry of TWIN_POLICY."""
+    for cert, names in zip(rig.certs, own):
+        rig.account["certs"][cert]["policies"] = list(names)
+        rig.account["policies"].update({p: {} for p in names})
+    rig.env["TWIN_POLICY"] = ",".join(":".join(names) for names in own)
+    return rig
+
+
+def test_a_certificate_with_two_policies_has_each_detached_and_read_back() -> None:
+    wish, wish_2 = POLICY + "-wish", POLICY_2 + "-wish"
+    rig = carrying(Rig([CERT_1, CERT_2], [CLIENT, CLIENT_2]), [[POLICY, wish], [POLICY_2, wish_2]])
+    record = rig.run({"manual": "trip"})
+    assert rig.is_cut() and record["cut"] is True and record["counts"]["policies"] == 4
+    assert [c[2] for c in rig.calls if c[1] == "detach_policy"] == [
+        {"policyName": p, "target": arn(c)} for p, c in ((POLICY, CERT_1), (wish, CERT_1), (POLICY_2, CERT_2), (wish_2, CERT_2))]
+    assert [c[2]["policyName"] for c in rig.calls if c[1] == "list_targets_for_policy"] == [POLICY, wish, POLICY_2, wish_2]
+    one = {"write": "ok", "state": "INACTIVE", "detach": "ok", "policy": "detached", "more": [{"detach": "ok", "policy": "detached"}]}
+    assert record["certificates"] == [one, one]
+    # the second policy alone still attached is no cut, although the first is gone; said by its number
+    rig = carrying(Rig(), [[POLICY, wish]])
+    rig.fault("detach_policy", ignored=True, times=2)
+    message = raises(rig, {"manual": "trip"})
+    assert "certificate 1 of 1: its policy 1 of 2 is still attached; certificate 1 of 1: its policy 2 of 2 is still attached" in message
+    rig = carrying(Rig(), [[POLICY, wish]])
+    rig.account["certs"][CERT_1]["policies"] = [wish]
+    rig.fault("detach_policy", code="AccessDeniedException", status=403, times=2)
+    message = raises(rig, {"manual": "trip"})
+    assert "certificate 1 of 1: the call that detaches its policy 2 of 2 was refused as not authorised" in message
+    assert rig.logs[0]["record"]["cut"] is False
+
+
+def test_a_further_policy_that_is_not_there_counts_as_detached_and_a_first_one_does_not() -> None:
+    wish = POLICY + "-wish"
+    rig = carrying(Rig(), [[POLICY, wish]])
+    del rig.account["policies"][wish]
+    rig.account["certs"][CERT_1]["policies"] = [POLICY]
+    record = rig.run({"manual": "trip"})
+    assert record["cut"] is True and record["certificates"][0]["more"][0]["policy"] == "detached"
+    rig = carrying(Rig(), [[POLICY, wish]])
+    del rig.account["policies"][POLICY]
+    assert "policy 1 of 2: its targets could not be read" in raises(rig, {"manual": "trip"})
+    rig = carrying(Rig(), [[POLICY, wish]])                         # and only that answer: another error is a read that was not made
+    rig.fault("list_targets_for_policy", code="ThrottlingException", status=429, times=2)
+    assert "policy 2 of 2: its targets could not be read" in raises(rig, {"manual": "trip"})
+
+
+@pytest.mark.parametrize("name", ["example-pulls", "x-pulls"])
+def test_the_pulls_alarm_cuts_the_pull_certificate_and_no_car(name: str) -> None:
+    rig = with_pull([CERT_1, CERT_2], [CLIENT, CLIENT_2], [POLICY, POLICY_2])
+    before = json.dumps({k: v for k, v in rig.account.items() if k != "certs"}, sort_keys=True)
+    event = direct("ALARM")
+    event["alarmData"]["alarmName"] = name
+    record = rig.run(event)
+    assert rig.calls == PULL_CUT and record["mode"] == "pull-trip" and record["pull"] == {"write": "ok", "state": "INACTIVE"}
+    assert json.dumps({k: v for k, v in rig.account.items() if k != "certs"}, sort_keys=True) == before
+    assert {c: rig.account["certs"][c] for c in (CERT_1, CERT_2)} == {
+        CERT_1: {"status": "ACTIVE", "policies": [POLICY]}, CERT_2: {"status": "ACTIVE", "policies": [POLICY_2]}}
+    assert rig.logs[0]["acts_on"]["pull_certificate"] == arn(PULL)
+    # its OK does nothing; the name decides on the direct path alone, and an alarm whose name only holds the word cuts the cars
+    event["alarmData"]["state"]["value"] = "OK"
+    assert with_pull().run(event)["mode"] == "none"
+    for other in ("example-pulls-2", "pulls", "example-pullsx", 7, None):
+        event = direct("ALARM")
+        event["alarmData"]["alarmName"] = other
+        assert B.decide(event)[0] == "trip", other
+    assert B.PULL_ALARM_END == "-pulls" and TW.PULL_ALARMS == ("pulls",) and TW.PULL_VARIABLE == B.PULL_ENV
+
+
+@pytest.mark.parametrize("value,said", [(None, "TWIN_PULL_CERTIFICATE_ARN is not set"),
+                                        ("not-an-arn", "TWIN_PULL_CERTIFICATE_ARN is no certificate's ARN")])
+def test_a_pull_cut_with_no_usable_certificate_raises_and_never_cuts_the_cars(value: Optional[str], said: str) -> None:
+    rig = with_pull()
+    message = raises(rig, {"manual": "trip-pull"}, TWIN_PULL_CERTIFICATE_ARN=value)
+    assert message == "the pull cut did not complete: 1 failure(s): " + said and rig.calls == []
+    # in a trip of the cars an unset one is the twin without pulls, an unusable one a failure; the cars are cut either way
+    rig = with_pull()
+    if value is None:
+        assert "pull" not in rig.run({"manual": "trip"}, TWIN_PULL_CERTIFICATE_ARN=None)
+    else:
+        assert said in raises(rig, {"manual": "trip"}, TWIN_PULL_CERTIFICATE_ARN=value)
+    assert rig.account["certs"][CERT_1] == {"status": "INACTIVE", "policies": []}
+
+
+def test_every_other_trip_cuts_the_pull_certificate_too_and_the_status_reads_it() -> None:
+    rig = with_pull()
+    assert rig.run({"manual": "status"})["pull"] == {"state": "ACTIVE"} and "update_certificate" not in rig.ops()
+    record = rig.run(direct("ALARM"))
+    assert record["cut"] is True and record["pull"] == {"write": "ok", "state": "INACTIVE"}
+    assert rig.account["certs"][PULL] == {"status": "INACTIVE", "policies": ["example-pull-policy"]}      # its own policy stays
+    # each way the cut can fail is a failure of its own, in the trip and in the pull cut
+    for event in ({"manual": "trip"}, {"manual": "trip-pull"}):
+        first = 1 if event == {"manual": "trip"} else 0             # the car's certificate comes first
+        for how, said in (({"ignored": True}, "the pull certificate is not INACTIVE"),
+                          ({"code": "AccessDeniedException", "status": 403}, "the pull certificate: the call that deactivates it was refused"),
+                          ({"no_answer": True}, "the pull certificate: the call that deactivates it got no answer")):
+            rig = with_pull()
+            rig.fault("update_certificate", times=1 + first, **how)
+            assert said in raises(rig, event), (event, how)
+        rig = with_pull()
+        rig.fault("describe_certificate", code="ThrottlingException", status=429, times=1 + first)
+        assert "the pull certificate's state could not be read" in raises(rig, event), event
 
 
 def test_a_policy_whose_targets_cannot_be_read_is_said_by_its_number_and_the_others_are_judged() -> None:
@@ -1161,27 +1282,32 @@ def test_the_handler_makes_its_two_clients_in_one_place_with_short_time_outs_and
     assert log["request_id"] == REQUEST and log["invoked_by"] == "alarm" and log["alarm"] == ALARM and log["record"] == record
     # the time the function has, counted: every call of the largest set it takes, each as long as a silent endpoint lets it
     # last when its name resolves to the number of addresses the file names (the connect time-out is per address)
-    # (fleet P2: the largest set is three cars, each with its own policy: 3C + K + P + 2 calls)
-    calls = 3 * B.MAX_CERTIFICATES + B.MAX_CLIENT_IDS + B.MAX_POLICIES + 2
-    largest = Rig([CERT_1, CERT_2, CERT_3][:B.MAX_CERTIFICATES], [CLIENT, CLIENT_2, CLIENT_3][:B.MAX_CLIENT_IDS],
-                  policies=[POLICY, POLICY_2, POLICY_3][:B.MAX_POLICIES])
+    # (the largest set: three cars, each with two policies of its own, and the pull certificate)
+    calls = 25
+    largest = carrying(with_pull([CERT_1, CERT_2, CERT_3], [CLIENT, CLIENT_2, CLIENT_3], [POLICY, POLICY_2, POLICY_3]),
+                       [[p, p + "-wish"] for p in (POLICY, POLICY_2, POLICY_3)])
     largest.run({"manual": "trip"})
-    assert len(largest.calls) == calls
+    assert len(largest.calls) == calls == (3 + 2 * 2) * 3 + 2 + 2
     assert counted(B.ADDRESSES) == calls * B.ATTEMPTS * (B.ADDRESSES * B.CONNECT_TIMEOUT_S + B.READ_TIMEOUT_S) + B.RESERVE_S <= B.FUNCTION_TIMEOUT_S
     assert B.ATTEMPTS == 1 and B.CONNECT_TIMEOUT_S > 0 and B.READ_TIMEOUT_S > 0 and B.RESERVE_S >= 5 and B.MAX_CERTIFICATES >= 3
-    assert B.MAX_CERTIFICATES == B.MAX_CLIENT_IDS == B.MAX_POLICIES == 3
-    # THE DRIVER'S TWO TIME-OUTS (design values): the one-car twin keeps its 30 s, a set of two or three cars has the file's time.
+    assert B.MAX_CERTIFICATES == B.MAX_CLIENT_IDS == 3 and B.MAX_POLICIES == 6
+    # THE DRIVER'S TIME-OUTS (design values): the one-car twin keeps its 30 s, two cars have 45 s, three the file's time.
     # Each is the create call's and the read-back's, by one function of the set's size
     driver = (REPO / "sdv" / "cloud" / "twinctl.py").read_text(encoding="utf-8")
-    assert TW.ONE_CAR_TIMEOUT_S == 30 and TW.FLEET_TIMEOUT_S == B.FUNCTION_TIMEOUT_S == 45
-    assert [TW.function_timeout(n) for n in (1, 2, 3)] == [30, 45, 45]
+    assert [TW.function_timeout(n) for n in (1, 2, 3)] == [30, 45, 60] and B.FUNCTION_TIMEOUT_S == 60
     assert '"--timeout", str(function_timeout(' in driver and '"Timeout": function_timeout(' in driver
-    for cars in (1, 2, 3):                      # each set's count at or under the time it is given
-        assert counted(B.ADDRESSES, cars, cars, cars) <= TW.function_timeout(cars), cars
-    assert counted(B.ADDRESSES, 2, 2, 2) > TW.ONE_CAR_TIMEOUT_S                  # two cars need more than the one car's 30 s
+    for cars in (1, 2, 3):                      # each set's count, with two policies a car and the pull certificate, at or under its time
+        assert counted(B.ADDRESSES, cars) <= TW.function_timeout(cars), cars
+        assert cars == 3 or counted(B.ADDRESSES, cars + 1) > TW.function_timeout(cars), cars
     assert TW.BREAKER_CALL_S == B.ATTEMPTS * (B.ADDRESSES * B.CONNECT_TIMEOUT_S + B.READ_TIMEOUT_S) and TW.BREAKER_RESERVE_S == B.RESERVE_S
-    for cars in (1, 2, 3):
-        assert TW.breaker_counted_s(cars, cars, cars) == counted(B.ADDRESSES, cars, cars, cars), cars
+    # the driver's count of an environment is the calls the function then makes, for each form it can have
+    for cars, wish, pull in [(c, w, p) for c in (1, 2, 3) for w in (False, True) for p in (False, True)]:
+        certs, clients, own = [CERT_1, CERT_2, CERT_3][:cars], [CLIENT, CLIENT_2, CLIENT_3][:cars], [POLICY, POLICY_2, POLICY_3][:cars]
+        some = with_pull(certs, clients, own) if pull else Rig(certs, clients, policies=own)
+        carrying(some, [[p, p + "-wish"] if wish else [p] for p in own])
+        some.run({"manual": "trip"})
+        assert TW.breaker_counted_s(some.env) == len(some.calls) * TW.BREAKER_CALL_S + TW.BREAKER_RESERVE_S, (cars, wish, pull)
+    assert TW.breaker_counted_s(Rig([CERT_1, CERT_2]).env) == len(writes([CERT_1, CERT_2]) + reads([CERT_1, CERT_2])) * 2 + 8     # one name for two
     assert TW.HANDLER == "breaker.handler" and callable(B.handler)
 
 
@@ -1222,15 +1348,11 @@ def test_a_failed_calls_journal_entry_keeps_the_errors_class_beside_what_the_ser
     assert [e for e in log["calls"] if e["answer"] == "ok"] and not [e for e in log["calls"] if e["answer"] == "ok" and "type" in e]
 
 
-def counted(addresses: int, certificates: Optional[int] = None, client_ids: Optional[int] = None, policies: Optional[int] = None) -> int:
+def counted(addresses: int, cars: int = 3) -> int:
     """THE TIME IT HAS, as the module's docstring counts it: every call of a trip, each as long as an endpoint that answers
     nothing lets it last when its name resolves to `addresses` addresses (the connect time-out once per address, the read
-    time-out once), and the reserve. For the largest set the time is counted for, unless another is given. A trip makes
-    3C + K + P + 2 calls (fleet P2: P the distinct policies; with one, 3C + K + 3)."""
-    c = B.MAX_CERTIFICATES if certificates is None else certificates
-    k = B.MAX_CLIENT_IDS if client_ids is None else client_ids
-    p = B.MAX_POLICIES if policies is None else policies
-    return int((3 * c + k + p + 2) * B.ATTEMPTS * (addresses * B.CONNECT_TIMEOUT_S + B.READ_TIMEOUT_S) + B.RESERVE_S)
+    time-out once), and the reserve. For `cars` cars with two policies each and the pull certificate: (3 + 2 * 2)C + 2 + 2 calls."""
+    return int((7 * cars + 4) * B.ATTEMPTS * (addresses * B.CONNECT_TIMEOUT_S + B.READ_TIMEOUT_S) + B.RESERVE_S)
 
 
 def test_the_time_is_counted_for_the_addresses_the_file_names_and_no_call_is_said_to_be_bounded() -> None:
@@ -1242,14 +1364,13 @@ def test_the_time_is_counted_for_the_addresses_the_file_names_and_no_call_is_sai
     assert isinstance(B.ADDRESSES, int) and not isinstance(B.ADDRESSES, bool) and B.ADDRESSES >= 1
     # it holds for the number the file names and for not one more: the constant is the largest the function's time covers
     assert counted(B.ADDRESSES) <= B.FUNCTION_TIMEOUT_S < counted(B.ADDRESSES + 1)
-    assert counted(B.ADDRESSES, 1, 1, 1) <= TW.ONE_CAR_TIMEOUT_S           # the twin as decided: one certificate, one client id, one policy
-    assert counted(B.ADDRESSES, 1, 1, 1) == 22 and counted(B.ADDRESSES) == 42 and counted(B.ADDRESSES + 1) == 59      # timeout arithmetic
+    assert [counted(B.ADDRESSES, cars) for cars in (1, 2, 3)] == [30, 44, 58]                # timeout arithmetic
     doc = " ".join(str(B.__doc__).split())
     time = doc[doc.index("THE TIME IT HAS"):doc.index("WHAT IT RETURNS, RAISES AND LOGS")]
     for gone in ("whatever its endpoint does", "one call ends within 2 s", "3C + K + 3 calls", "8 s of the 30"):
         assert gone not in doc, gone
     for said in ("per ADDRESS", "ADDRESSES = %d" % B.ADDRESSES, "per read of the socket", "the runtime ends the function", "Errors metric",
-                 "A3 row 13", "3C + K + P + 2 calls", "17 calls", "42 s", "at 45 s", "runs at 30 s", "7 calls"):
+                 "A3 row 13", "(3 + 2A)C + 2 calls", "25 calls", "58 s", "at 45 s", "runs at 30 s", "11 calls", "18 calls"):
         assert said in time, said
     readme = " ".join((REPO / "sdv" / "cloud" / "README.md").read_text(encoding="utf-8").split())
     its_time = readme[readme.index("**Its time is counted"):readme.index("**What it returns and raises")]
@@ -1348,7 +1469,7 @@ def test_no_enable_attach_or_activate_exists_in_the_file() -> None:
     more = ("enable", "attach", "create", "put", "set", "update_")
     assert not [op for _plane, op, _node in calls if op.startswith(more) and op != "update_certificate"]
     status = [k.value for _plane, _op, node in calls for k in node.keywords if k.arg == "newStatus"]
-    assert len(status) == 1 and isinstance(status[0], ast.Constant) and status[0].value == "INACTIVE"
+    assert len(status) == 2 and all(isinstance(s, ast.Constant) and s.value == "INACTIVE" for s in status)      # the cars' and the pulls'
     # a client is only ever handed to _send: nothing is called on one directly, and no operation's name is put together
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
@@ -1360,7 +1481,7 @@ def test_no_enable_attach_or_activate_exists_in_the_file() -> None:
     for word in ("enable_topic_rule", "attach_policy", "attach_thing_principal", "set_as_active", '"ACTIVE"', "'ACTIVE'"):
         assert word not in source, word
     # and the fake it is tested on has no such call to land on either
-    assert sorted(m for m in vars(STUB.FakeIot) if not m.startswith("_")) == sorted(op for plane, op, _n in calls if plane == "iot")
+    assert sorted(m for m in vars(STUB.FakeIot) if not m.startswith("_")) == sorted({op for plane, op, _n in calls if plane == "iot"})
 
 
 def test_the_words_on_what_the_role_can_and_cannot_do_are_what_the_policy_and_the_code_hold() -> None:
@@ -1425,11 +1546,13 @@ def test_the_leak_scan_finds_nothing_in_the_zip_or_in_the_source(tmp_path: Path)
     source = SOURCE.read_bytes()
     data = TW.zip_bytes(source)
     (tmp_path / "zip").mkdir()
-    (tmp_path / "zip" / "breaker.zip.txt").write_bytes(data)                    # stored, not compressed: the scanner reads the source in it
+    with zipfile.ZipFile(io.BytesIO(data)) as z:                                # the scanner calls the archive itself unreadable
+        (tmp_path / "zip" / "breaker.zip.txt").write_bytes(z.read(TW.ZIP_ENTRY))
     (tmp_path / "zip" / "breaker.py").write_bytes(source)
     assert LS.scan(str(tmp_path / "zip"), []) == []
     assert LS.findings(source.decode("utf-8"), False, []) == [] and source in data
     # the scan is not blind to such a file: one identifier in the source and both are findings
     (tmp_path / "bad").mkdir()
-    (tmp_path / "bad" / "breaker.zip.txt").write_bytes(TW.zip_bytes(source + b"# " + arn(CERT_1).encode() + b"\n"))
+    with zipfile.ZipFile(io.BytesIO(TW.zip_bytes(source + b"# " + arn(CERT_1).encode() + b"\n"))) as z:
+        (tmp_path / "bad" / "breaker.zip.txt").write_bytes(z.read(TW.ZIP_ENTRY))
     assert {label for _rel, label, _tok in LS.scan(str(tmp_path / "bad"), [])} >= {"arn", "certificate id"}

@@ -40,6 +40,8 @@ are stand-ins in every test: nothing here needs ROS installed, a container or an
 What this does NOT show: that the feeder runs in Jazzy's container with the real rclpy, message packages and
 kuksa-client 0.6.0 (WP3b builds the image, WP4b runs it); the real QoS of Autoware's publishers or GearReport's values
 at 1.9.0 (WP4a reads them); that VSS makes the monitor more independent; any timing.
+
+"SDV Phase 8", "WP3a" and "spec 2.8" name a phase, packages and sections of the project's design notes.
 """
 import ast
 import enum
@@ -82,6 +84,8 @@ STEER_ANGLE = "Vehicle.Chassis.Axle.Row1.SteeringAngle"
 YAW = "Vehicle.AngularVelocity.Yaw"
 CURRENT_GEAR = "Vehicle.Powertrain.Transmission.CurrentGear"
 SPEED = "Vehicle.Speed"
+PARK_LOCK = "Vehicle.Powertrain.Transmission.IsParkLockEngaged"
+PARK_SOURCE = "Vehicle.DualVm.ParkState.Source"
 CC = "Vehicle.DualVm.ControlCommand."
 CTL = "Vehicle.DualVm.Monitor.CtlClaim."
 # Spec 2.8's leaves, written out here (not the module's constants).
@@ -89,7 +93,7 @@ CC_LEAVES = ("Velocity", "Acceleration", "IsAccelerationDefined", "Jerk", "IsJer
              "SteeringTireRotationRate", "IsSteeringTireRotationRateDefined", "ProfileId", "StampInterval")
 CTL_LEAVES = ("Verdict", "Reason", "LastSeq", "Packed", "Replied", "Accepted", "Rejected", "Dropped", "LostOnReconnect",
               "Reconnects", "IsConnected")
-STANDARD = {LONG_VEL, ACC_LONG, STEER_ANGLE, YAW, CURRENT_GEAR, SPEED}
+STANDARD = {LONG_VEL, ACC_LONG, STEER_ANGLE, YAW, CURRENT_GEAR, SPEED, PARK_LOCK, PARK_SOURCE}
 OVERLAY_PATHS = {CC + leaf for leaf in CC_LEAVES} | {CTL + leaf for leaf in CTL_LEAVES}
 COUNTERS = {"Packed": "packed", "Replied": "replied", "Accepted": "accepted", "Rejected": "rejected", "Dropped": "dropped",
             "LostOnReconnect": "lost_on_reconnect", "Reconnects": "reconnects"}
@@ -554,7 +558,7 @@ def test_the_write_sets_are_2_8s():
     assert m.RUN_TYPES == ("planning-sim", "carla-autoware")
     assert set(m.write_set("planning-sim")) == STANDARD | OVERLAY_PATHS
     assert set(m.write_set("carla-autoware")) == OVERLAY_PATHS
-    assert len(m.write_set("planning-sim")) == 27 and len(m.write_set("carla-autoware")) == 21
+    assert len(m.write_set("planning-sim")) == 29 and len(m.write_set("carla-autoware")) == 21
     assert tuple(m.CONTROL_COMMAND) == tuple(CC + leaf for leaf in CC_LEAVES)
     assert tuple(m.CTL_CLAIM) == tuple(CTL + leaf for leaf in CTL_LEAVES)
     with pytest.raises(ValueError):
@@ -685,7 +689,9 @@ def _expected_gear(name):
 @pytest.mark.parametrize("name", sorted(_gear_constants()))
 def test_each_gear_report_name_maps_to_current_gear(name):
     got = _items(_gear(name, _gear_constants()[name]))
-    assert got == {CURRENT_GEAR: _expected_gear(name)}
+    assert got == {CURRENT_GEAR: _expected_gear(name), PARK_SOURCE: "simulated", PARK_LOCK: name == "PARK"}     # NEUTRAL and NONE: 0, not park
+    assert list(got).index(PARK_SOURCE) < list(got).index(PARK_LOCK), "a writer that ends between the two leaves no park lock without its mark"
+    assert type(got[PARK_LOCK]) is bool
     assert type(got[CURRENT_GEAR]) is int
 
 
@@ -822,7 +828,9 @@ def test_the_standard_paths_datatypes_and_units_are_the_generated_catalogues():
     for p, unit in units.items():
         assert nodes[p].get("unit") == unit, p
         assert m.UNITS[p] == unit, p
-    for p in STANDARD | {CTL + leaf for leaf in CTL_LEAVES}:
+    beside = _attribution().leaf_nodes(json.loads((REPO / "sdv" / "vss" / "drive-state.json").read_text(encoding="utf-8")))
+    assert m.BESIDE == (PARK_SOURCE,) and beside[PARK_SOURCE]["datatype"] == m.DATATYPES[PARK_SOURCE] and PARK_SOURCE not in nodes
+    for p in STANDARD - {PARK_SOURCE} | {CTL + leaf for leaf in CTL_LEAVES}:
         assert nodes[p]["datatype"] == m.DATATYPES[p], p
     for p in m.CONTROL_COMMAND:                                       # in the catalogue once WP1b loads overlay-ctl.vspec
         if p in nodes:
@@ -1257,6 +1265,7 @@ def _fake_kuksa(served):
         UINT64 = 6
         FLOAT = 7
         DOUBLE = 8
+        STRING = 9
 
     class Field(enum.Enum):
         VALUE = 1
@@ -1312,7 +1321,9 @@ def _fake_kuksa(served):
         setattr(grpc, name, obj)
     pkg = types.ModuleType("kuksa_client")
     pkg.grpc = grpc
-    return {"kuksa_client": pkg, "kuksa_client.grpc": grpc}
+    channels = types.ModuleType("grpc")
+    channels.insecure_channel = lambda target, options=None, compression=None: (target, options)
+    return {"grpc": channels, "kuksa_client": pkg, "kuksa_client.grpc": grpc}
 
 
 def test_kuksa_out_writes_with_set_try_v2_and_the_given_datatypes(monkeypatch):
@@ -1356,10 +1367,12 @@ class FakeRos:
     uses them. spin delivers the given messages to the subscribed callbacks, then waits until `until()` holds, then
     raises KeyboardInterrupt (a Ctrl-C); when try_shutdown is called while it waits (from another thread), it raises
     ExternalShutdownException at once, as rclpy's executor does when the context is shut down under it. init raises
-    init_error when one is given."""
+    init_error when one is given. publishers is what count_publishers answers; spin runs the timers' callbacks while it waits."""
 
-    def __init__(self, deliveries, until, init_error=None):
+    def __init__(self, deliveries, until, init_error=None, publishers=1):
         self.deliveries = deliveries
+        self.publishers = publishers
+        self.timers = []
         self.until = until
         self.init_error = init_error
         self.subs = []
@@ -1385,6 +1398,13 @@ class FakeRos:
             def create_subscription(self, msg_type, topic, callback, qos_profile):
                 ros.subs.append((msg_type, topic, qos_profile))
                 self.callbacks[topic] = callback
+
+            def create_timer(self, _period, callback):
+                ros.timers.append(callback)
+
+            def count_publishers(self, topic):
+                assert topic == VERDICT
+                return ros.publishers
 
             def destroy_node(self):
                 ros.events.append(("destroy",))
@@ -1413,6 +1433,8 @@ class FakeRos:
                 if ros.shut:
                     ros.ended_by_shutdown = True
                     raise ExternalShutdownException
+                for look in ros.timers:
+                    look()
                 time.sleep(0.01)
             raise KeyboardInterrupt
 
@@ -1437,7 +1459,7 @@ class FakeRos:
         return out
 
 
-def _run_main(monkeypatch, capsys, run_type, deliveries, served=None, expect_sets=0):
+def _run_main(monkeypatch, capsys, run_type, deliveries, served=None, expect_sets=0, publishers=1):
     m = _mod("mapping")
     kuksa = _fake_kuksa(dict(m.DATATYPES) if served is None else served)
     client_cls = kuksa["kuksa_client.grpc"].VSSClient
@@ -1446,7 +1468,7 @@ def _run_main(monkeypatch, capsys, run_type, deliveries, served=None, expect_set
     def until():
         return bool(client_cls.instances) and len(client_cls.instances[-1].sets) >= expect_sets
 
-    ros = FakeRos(deliveries, until)
+    ros = FakeRos(deliveries, until, publishers=publishers)
     for name, mod in list(ros.modules().items()) + list(kuksa.items()):
         monkeypatch.setitem(sys.modules, name, mod)
     rc = _mod("feeder_node").main(["--run-type", run_type, "--databroker", "127.0.0.1:55555"])
@@ -1491,6 +1513,39 @@ def test_main_in_carla_autoware_subscribes_to_the_verdict_only(monkeypatch, caps
     assert [t for _m, t, _q in ros.subs] == [VERDICT]
     paths = {u.entry.path for updates, _v2, _t in clients[-1].sets for u in updates}
     assert paths and paths <= OVERLAY_PATHS
+
+
+def test_a_claim_node_that_is_gone_leaves_is_connected_false(monkeypatch, capsys):
+    """The claim node's last message said connected, and it sends no other: the topic's last publisher gone, one write of the one leaf."""
+    msg = String(_data(_verdicts()["replied-reject"]))
+    assert json.loads(msg.data)["connected"] is True
+    rc, _ros, clients, _lines, err = _run_main(monkeypatch, capsys, "carla-autoware", [(VERDICT, msg)], expect_sets=2, publishers=0)
+    assert rc == 0, err
+    sets = [{u.entry.path: u.entry.value.value for u in updates} for updates, _t, _w in clients[-1].sets]
+    assert len(sets) == 2 and sets[0][CTL + "IsConnected"] is True and sets[1] == {CTL + "IsConnected": False}, sets
+
+
+def test_the_publisher_watch_waits_for_a_message_and_two_empty_looks_and_says_it_once():
+    fn = _mod("feeder_node")
+    queue, n = [], [0]
+    watch = fn.PublisherWatch(lambda: n[0], types.SimpleNamespace(put=queue.append), clock=lambda: 7)
+    for _ in range(3):
+        watch.look()
+    assert queue == [], "no message yet: nothing was written that is wrong"
+    watch.message()
+    watch.look()                                     # discovery behind the message
+    n[0] = 1
+    watch.look()
+    n[0] = 0
+    watch.look()
+    assert queue == []
+    for _ in range(3):
+        watch.look()
+    assert [u["topic"] for u in queue] == ["verdict-publisher-gone"] and queue[0]["recv_ns"] == 7
+    watch.message()                                  # a message still unread when its publisher went, or a new claim node
+    watch.look()
+    watch.look()
+    assert len(queue) == 2
 
 
 def test_main_refuses_to_start_when_a_write_set_path_is_not_served(monkeypatch, capsys):

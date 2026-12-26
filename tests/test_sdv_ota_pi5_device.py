@@ -10,8 +10,10 @@ What it holds:
     vhal rows. Each refusal is one line on stderr and exit 1 (never the fingerprint), usage exit 2. `activate` runs
     verify first, then writes `pending`, `previous` and `current`, each by rename(2) of a new name (read here from the
     directory's inotify events); `confirm` and `rollback` as sdv_ota_verify.c's header says;
-  * the launcher, sdv-ota-launch.sh, under `sh` with stub getprop, setprop and log and a stub verifier: a trial never
-    confirmed is rolled back at the next start, a pending slot gets its one trial, the first of current and previous
+  * the launcher, sdv-ota-launch.sh, under dash, bash and, where it is installed, mksh (Android's shell), with stub getprop,
+    setprop and log and a stub verifier: a trial never
+    confirmed is rolled back at the next start, a pending slot gets its one trial and is not run when that trial cannot be
+    marked, the first of current and previous
     that verifies runs, else the vendor copy; the marker vendor.sdv.units_restored is set to 0 and vendor.sdv.ota_slot
     to none at the top, before `trial` is written, and vendor.sdv.ota_slot to the slot (or `vendor`) just before exec;
   * the init .rc and Android.bp, as text.
@@ -21,7 +23,7 @@ Ed25519 is absent; in WSL they run. Keys and signatures are made in pytest's tmp
 digest here is made up.
 
 Does not demonstrate: the binary built in the AOSP tree against BoringSSL, on the AVD's ABI or on the Pi 5; Android's
-own shell (mksh) or init; SELinux enforcing; any timing.
+own build of mksh, its toybox or init; SELinux enforcing; any timing.
 """
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ BP = PI5 / "Android.bp"
 
 PREFIX = "sdvtest/aosp_rpi5_car/rpi5:"
 FP = PREFIX + "15/TEST.991231.001/1:userdebug/test-keys"
+NOW = "2099-01-02T03:04:05Z"                  # the Orin's time, as activate is given it
 ROW1, ROW2 = "0x1140050e", "0x11400600"          # ascending
 MARKER = "vendor.sdv.units_restored"
 SLOT_PROP = "vendor.sdv.ota_slot"
@@ -149,6 +152,8 @@ class Verifier:
             st["test"] = True
         else:
             st["cloud_gate"] = {"record": "20991231-ota-s1", "run_id": "run-1"}
+            st["compat"]["ota_lite_min"] = "1.3.0"
+            st["companion_gates"] = [{"companion": c, "record": "20991231-payload", "run_id": "run-1"} for c in companions]
         st.update(over)
         return st
 
@@ -262,7 +267,10 @@ def test_a_missing_key_file_verifies_nothing_of_its_kind(v):
     v.reset()
     v.slot("a", test=False)
     (v.keys / "test-ed25519.der").unlink()
-    assert v.run("verify", "a", FP).returncode == 0
+    assert v.run("verify", "a", FP).returncode == 0           # a release's payload, on a board that holds the release key alone
+    v.reset()
+    v.slot("a", test=False, key="test")
+    refused(v.run("verify", "a", FP))                         # and under no other key
 
 
 @pytest.mark.parametrize("body", [b"", b"\0" * 44, SPKI + b"\0" * 31, SPKI + b"\0" * 33])
@@ -366,6 +374,15 @@ def _canon_bad(v: Verifier, digest: str) -> List[Any]:
         pytest.param(good.replace(digest.encode(), digest.upper().encode()), id="companion-upper-case-hex"),
         pytest.param(good.replace(digest.encode() + b'"', digest.encode() + b'0"'), id="companion-longer"),
         pytest.param(good[:-1] + b',"zz":' + b"[" * 17 + b"]" * 17 + b"}", id="depth-17-arrays"),
+        # one byte put in, taken out or changed, each where a reader that went on after a fault would still end well
+        pytest.param(good.replace(b'"allowed_scenarios":["s42"]', b'"allowed_scenarios":[,"s42"]'), id="array-opens-with-a-comma"),
+        pytest.param(good[:-1] + b',"zz":[[1,]}', id="inner-array-ends-with-a-comma-and-the-outer-is-not-closed"),
+        pytest.param(good.replace(digest.encode() + b'"]', digest.encode() + b'",]'), id="companions-end-with-a-comma"),
+        pytest.param(good.replace(digest.encode() + b'"]', digest.encode() + b'",'), id="companions-not-closed"),
+        pytest.param(good.replace(b'"},"host_role"', b'",,"host_role"'), id="object-not-closed"),
+        pytest.param(good[:-3] + b'\\"}', id="string-ends-in-a-backslash"),
+        pytest.param(good[:-1] + b',"zz":[[1,[2]],{"k":[true,false,null}]}', id="inner-array-not-closed"),
+        pytest.param(good[:-1] + b',"zz":[[1,[2]],{"k":[true,false,null]]}', id="inner-object-not-closed"),
     ]
 
 
@@ -441,6 +458,10 @@ def _lst_bad(v: Verifier) -> List[Any]:
         pytest.param(w(head + [""] + tail), id="blank-before-files"),
         pytest.param(w(head + tail[:2] + [""] + tail[2:]), id="blank-before-run"),
         pytest.param(w(head + tail[:2] + ["run A.sh"]), id="run-other-case"),
+        pytest.param(w(head + tail) + b" ", id="a-space-after-the-final-lf"),
+        pytest.param(w([head[0], " " + head[1][1:]] + tail), id="fingerprint-line-misnamed"),
+        pytest.param(w(head + ["vhal  " + ROW1[1:]] + tail), id="vhal-space-for-its-0"),
+        pytest.param(w(head + ["file %s0a.sh" % h1, tail[1], tail[2]]), id="file-no-space-after-the-hash"),
     ]
 
 
@@ -483,7 +504,7 @@ def test_activate_writes_pending_previous_and_current(v):
     v.slot("a")
     v.slot("b")
     os.symlink("a", str(v.root / "current"))
-    p = v.run("activate", "b", FP)
+    p = v.run("activate", "b", FP, NOW)
     assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
     assert (v.root / "pending").read_bytes() == b"b\n"
     assert (v.link("current"), v.link("previous")) == ("b", "a")
@@ -493,7 +514,7 @@ def test_activate_writes_pending_previous_and_current(v):
 
 def test_activate_with_no_current_leaves_previous_unset(v):
     v.slot("a")
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     assert (v.link("current"), v.link("previous")) == ("a", None)
     assert (v.root / "pending").read_bytes() == b"a\n"
 
@@ -511,7 +532,7 @@ def test_activate_runs_verify_first_and_changes_nothing_when_it_fails(v, fault):
             (d / "extra").write_bytes(b"")
     os.symlink("a", str(v.root / "current"))
     before = sorted(os.listdir(str(v.root)))
-    refused(v.run("activate", "b", "other/x:1" if fault == "fingerprint" else FP))
+    refused(v.run("activate", "b", "other/x:1" if fault == "fingerprint" else FP, NOW))
     assert sorted(os.listdir(str(v.root))) == before
     assert v.link("current") == "a"
 
@@ -519,14 +540,14 @@ def test_activate_runs_verify_first_and_changes_nothing_when_it_fails(v, fault):
 def test_activate_refuses_the_current_slot(v):
     v.slot("a")
     os.symlink("a", str(v.root / "current"))
-    refused(v.run("activate", "a", FP))
+    refused(v.run("activate", "a", FP, NOW))
     assert not (v.root / "pending").exists() and v.link("previous") is None
 
 
 def test_activate_refuses_a_current_link_naming_no_slot(v):
     v.slot("b")
     os.symlink("../elsewhere", str(v.root / "current"))
-    refused(v.run("activate", "b", FP))
+    refused(v.run("activate", "b", FP, NOW))
     assert v.link("current") == "../elsewhere"
 
 
@@ -570,7 +591,7 @@ def test_activate_switches_each_link_by_rename_never_by_unlink_and_link(v):
     v.slot("b")
     os.symlink("a", str(v.root / "current"))
     os.symlink("b", str(v.root / "previous"))
-    ev = _events(v.root, lambda: v.run("activate", "b", FP))
+    ev = _events(v.root, lambda: v.run("activate", "b", FP, NOW))
     for name in ("current", "previous", "pending"):
         assert ("DELETE", name) not in ev and ("CREATE", name) not in ev, ev
         assert ("MOVED_TO", name) in ev, ev
@@ -590,7 +611,7 @@ def test_rollback_switches_current_by_rename(v):
 
 def test_confirm_removes_pending_and_trial(v):
     v.slot("a")
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     (v.root / "trial").write_bytes(b"")
     p = v.run("confirm")
     assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
@@ -606,7 +627,7 @@ def test_rollback_points_current_at_previous_and_removes_pending_and_trial(v):
     v.slot("a")
     v.slot("b")
     os.symlink("a", str(v.root / "current"))
-    assert v.run("activate", "b", FP).returncode == 0
+    assert v.run("activate", "b", FP, NOW).returncode == 0
     (v.root / "trial").write_bytes(b"")
     p = v.run("rollback")
     assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
@@ -616,7 +637,7 @@ def test_rollback_points_current_at_previous_and_removes_pending_and_trial(v):
 
 def test_rollback_with_no_previous_removes_current(v):
     v.slot("a")
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     assert v.run("rollback").returncode == 0
     assert v.link("current") is None and not (v.root / "pending").exists()
 
@@ -662,6 +683,7 @@ verify)
     echo "sdv-ota-verify: refused" >&2
     exit 1 ;;
 rollback)
+    [ -z "$STUB_ROLLBACK_FAILS" ] || exit 1
     P=$(cat "$R/pending" 2>/dev/null)
     if [ -n "$P" ] && [ "$P" = "$(readlink "$R/current" 2>/dev/null)" ]; then
         V=$(readlink "$R/previous" 2>/dev/null)
@@ -677,8 +699,9 @@ exit 2
 class Launch:
     """The launcher's stand-in device: a slot root, stub getprop/setprop/log on PATH, a stub verifier, a vendor copy."""
 
-    def __init__(self, tmp: Path) -> None:
+    def __init__(self, tmp: Path, shell: str = "sh") -> None:
         self.tmp = tmp
+        self.shell = shell
         self.root = tmp / "sdv-ota"
         self.root.mkdir()
         self.bin = tmp / "bin"
@@ -707,20 +730,22 @@ class Launch:
     def link(self, name: str, target: str) -> None:
         os.symlink(target, str(self.root / name))
 
-    def run(self, good: str = "a b") -> List[str]:
+    def run(self, good: str = "a b", rollback_fails: bool = False) -> List[str]:
         env = {"PATH": "%s:%s" % (self.bin, os.environ.get("PATH", "/usr/bin:/bin")), "STUB_CALLS": str(self.calls),
                "STUB_FP": FP, "STUB_GOOD": good, "SDV_OTA_ROOT": str(self.root), "SDV_OTA_VERIFY": str(self.verify),
-               "SDV_OTA_VENDOR_COPY": str(self.vendor), "SDV_OTA_SH": "sh"}
-        done = subprocess.run(["sh", str(LAUNCHER)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+               "SDV_OTA_VENDOR_COPY": str(self.vendor), "SDV_OTA_SH": "sh", "STUB_ROLLBACK_FAILS": "1" if rollback_fails else ""}
+        done = subprocess.run([self.shell, str(LAUNCHER)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         assert done.returncode == 0, done.stdout
         return self.calls.read_text(encoding="ascii").splitlines()
 
 
-@pytest.fixture
-def ln(tmp_path: Path) -> Launch:
+@pytest.fixture(params=["dash", "bash", "mksh"])
+def ln(tmp_path: Path, request: Any) -> Launch:
     if os.name != "posix":
         pytest.skip("the launcher runs under a POSIX sh (WSL)")
-    return Launch(tmp_path)
+    if shutil.which(request.param) is None:
+        pytest.skip(request.param + " is not on PATH")
+    return Launch(tmp_path, request.param)
 
 
 def _ran(calls: List[str]) -> List[str]:
@@ -775,6 +800,51 @@ def test_a_trial_never_confirmed_is_rolled_back_at_the_next_start(ln):
     assert _ran(calls) == ["ran slot a"]
     assert not (ln.root / "pending").exists() and not (ln.root / "trial").exists()
     assert os.readlink(str(ln.root / "current")) == "a"
+
+
+@posix_only
+@pytest.mark.parametrize("current,previous,pending,ran", [
+    ("b", "a", b"b\n", "slot a"),            # the verifier refused before it moved current
+    ("b", "x", b"b\n", "vendor "),           # previous names no slot
+    ("b", None, b"b\n", "vendor "),
+    ("b", "a", b"zz\n", "slot a"),           # pending names no slot: the current slot is the one doubted
+    ("a", "b", b"b\n", "slot a"),            # current was moved, or never switched: the confirmed slot runs
+])
+def test_a_failed_rollback_never_runs_the_unconfirmed_slot(ln, current, previous, pending, ran):
+    ln.slot("a")
+    ln.slot("b")
+    ln.link("current", current)
+    if previous is not None:
+        ln.link("previous", previous)
+    (ln.root / "pending").write_bytes(pending)
+    (ln.root / "trial").write_bytes(b"")
+    calls = ln.run(rollback_fails=True)
+    assert "verify-stub rollback" in calls and _ran(calls) == ["ran " + ran]
+
+
+@posix_only
+@pytest.mark.parametrize("previous,pending,ran", [
+    ("a", b"b\n", "slot a"),
+    (None, b"b\n", "vendor "),
+    ("a", b"zz\n", "slot a"),                # pending names no slot: the current slot is the one doubted
+])
+def test_a_pending_slot_whose_trial_cannot_be_marked_is_not_run_and_the_launcher_goes_on(ln, previous, pending, ran):
+    """With no mark every start would be the first trial again, for ever, and the slot would never be rolled back. A link to
+    nowhere in trial's place cannot be written by any user, root included. A failed redirection of `:` ends dash and mksh."""
+    ln.slot("a")
+    ln.slot("b")
+    ln.link("current", "b")
+    if previous is not None:
+        ln.link("previous", previous)
+    (ln.root / "pending").write_bytes(pending)
+    os.symlink("/nowhere/at/all", str(ln.root / "trial"))
+    for _ in range(2):
+        ln.calls.write_bytes(b"")
+        calls = ln.run()
+        assert _ran(calls) == ["ran " + ran]
+        assert "log -t sdv_ota_launch trial could not be written: slot b is not run" in calls
+        assert calls[-2] == "setprop %s %s" % (SLOT_PROP, "a" if ran == "slot a" else "vendor")
+    assert (ln.root / "pending").read_bytes() == pending and os.readlink(str(ln.root / "current")) == "b"
 
 
 @posix_only
@@ -1043,7 +1113,7 @@ def test_activate_removes_trial_then_switches_previous_then_writes_pending_then_
     os.symlink("a", str(v.root / "current"))
     os.symlink("b", str(v.root / "previous"))           # stale: it names the slot being activated
     (v.root / "trial").write_bytes(b"")                 # stale: nothing is pending
-    rc, steps = _traced(v, tracer, "activate", "b", FP)
+    rc, steps = _traced(v, tracer, "activate", "b", FP, NOW)
     assert rc == 0
     assert steps == ["unlink trial", "rename previous", "fsync dir", "rename pending", "fsync dir", "rename current",
                      "fsync dir"]
@@ -1051,20 +1121,20 @@ def test_activate_removes_trial_then_switches_previous_then_writes_pending_then_
     assert (v.root / "pending").read_bytes() == b"b\n" and not (v.root / "trial").exists()
 
 
-def test_confirm_removes_trial_then_pending_each_synced(v, tracer):
+def test_confirm_raises_the_record_then_removes_trial_then_pending_each_synced(v, tracer):
     v.slot("a")
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     (v.root / "trial").write_bytes(b"")
     rc, steps = _traced(v, tracer, "confirm")
     assert rc == 0
-    assert steps == ["unlink trial", "fsync dir", "unlink pending", "fsync dir"]
+    assert steps == ["rename accepted", "fsync dir", "unlink trial", "fsync dir", "unlink pending", "fsync dir"]
 
 
 def test_rollback_moves_current_then_removes_trial_then_pending_each_synced(v, tracer):
     v.slot("a")
     v.slot("b")
     os.symlink("a", str(v.root / "current"))
-    assert v.run("activate", "b", FP).returncode == 0
+    assert v.run("activate", "b", FP, NOW).returncode == 0
     (v.root / "trial").write_bytes(b"")
     rc, steps = _traced(v, tracer, "rollback")
     assert rc == 0
@@ -1120,7 +1190,7 @@ def test_a_current_link_of_two_characters_is_refused_by_activate(v):
     v.slot("b")
     os.symlink("ab", str(v.root / "current"))
     before = sorted(os.listdir(str(v.root)))
-    assert "names no slot" in refused(v.run("activate", "b", FP))
+    assert "names no slot" in refused(v.run("activate", "b", FP, NOW))
     assert sorted(os.listdir(str(v.root))) == before and os.readlink(str(v.root / "current")) == "ab"
 
 
@@ -1132,7 +1202,7 @@ def test_activate_with_a_pending_trial_changes_nothing(v):
     (v.root / "pending").write_bytes(b"a\n")
     (v.root / "trial").write_bytes(b"")
     before = sorted(os.listdir(str(v.root)))
-    assert "pending" in refused(v.run("activate", "b", FP))
+    assert "pending" in refused(v.run("activate", "b", FP, NOW))
     assert sorted(os.listdir(str(v.root))) == before
     assert v.link("current") == "a" and v.link("previous") is None and (v.root / "pending").read_bytes() == b"a\n"
 
@@ -1143,29 +1213,35 @@ def test_activate_removes_a_stale_trial(v):
     v.slot("b")
     os.symlink("a", str(v.root / "current"))
     (v.root / "trial").write_bytes(b"")
-    assert v.run("activate", "b", FP).returncode == 0
+    assert v.run("activate", "b", FP, NOW).returncode == 0
     assert not (v.root / "trial").exists() and (v.root / "pending").read_bytes() == b"b\n"
 
 
 def test_activate_with_no_current_removes_a_previous_naming_the_slot_and_keeps_one_naming_the_other(v):
     v.slot("a")
     os.symlink("a", str(v.root / "previous"))
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     assert (v.link("current"), v.link("previous")) == ("a", None)
     v.reset()
     v.slot("a")
     v.slot("b")
     os.symlink("b", str(v.root / "previous"))
-    assert v.run("activate", "a", FP).returncode == 0
+    assert v.run("activate", "a", FP, NOW).returncode == 0
     assert (v.link("current"), v.link("previous")) == ("a", "b")
 
 
-def test_confirm_refuses_a_pending_slot_that_is_not_current(v):
+@pytest.mark.parametrize("trial", [False, True])
+def test_confirm_refuses_a_pending_slot_that_is_not_current(v, trial):
+    """Both slots are there and verify, so nothing but the rule refuses: the slot confirmed is the one that runs."""
     v.slot("a")
-    os.symlink("a", str(v.root / "current"))
-    (v.root / "pending").write_bytes(b"b\n")
-    refused(v.run("confirm"))
-    assert (v.root / "pending").read_bytes() == b"b\n"
+    v.slot("b")
+    os.symlink("b", str(v.root / "current"))
+    (v.root / "pending").write_bytes(b"a\n")
+    if trial:
+        (v.root / "trial").write_bytes(b"")
+    assert refused(v.run("confirm")).endswith("the pending slot is not the current slot")
+    assert (v.root / "pending").read_bytes() == b"a\n" and (v.root / "trial").exists() == trial
+    assert not (v.root / "accepted").exists() and v.link("current") == "b"
 
 
 def _real_starts(v: Verifier, n: int) -> List[str]:
@@ -1209,8 +1285,166 @@ def test_a_stop_inside_activate_never_loses_the_confirmed_slot(v, tracer, previo
     if previous:
         os.symlink(previous, str(v.root / "previous"))
     (v.root / "trial").write_bytes(b"")                 # stale: so `trial` is a step too
-    rc, _steps = _traced(v, tracer, "activate", "b", FP, stop_after=stop)
+    rc, _steps = _traced(v, tracer, "activate", "b", FP, NOW, stop_after=stop)
     assert rc == 137
     assert _real_starts(v, 2) == ran
     assert v.link("current") == "a"
     assert not (v.root / "pending").exists() and not (v.root / "trial").exists()
+
+
+# --- the order and the expiry -------------------------------------------------------------------------------------------
+
+SEQ = 7
+
+
+def _line(d: Path, kind: str = "test") -> str:
+    data = (d / "statement.json").read_bytes()
+    return "%s %d %s\n" % (kind, json.loads(data)["sequence"], _sha(data))
+
+
+def _accept(v: Verifier, slot: str, **over: Any) -> str:
+    """`slot` written, activated and confirmed, as a push does: the record's line of it."""
+    d = v.slot(slot, **over)
+    assert v.run("activate", slot, FP, NOW).returncode == 0 and v.run("confirm").returncode == 0
+    return _line(d, "test" if over.get("test", True) else "release")
+
+
+def _refused_and_unchanged(v: Verifier, slot: str, now: str = NOW) -> str:
+    before = {n: (v.root / n).read_bytes() for n in os.listdir(str(v.root)) if (v.root / n).is_file()}, v.link("current")
+    why = refused(v.run("activate", slot, FP, now))
+    assert before == ({n: (v.root / n).read_bytes() for n in os.listdir(str(v.root)) if (v.root / n).is_file()}, v.link("current"))
+    return why
+
+
+def test_accepted_prints_nothing_on_a_first_run_and_the_record_after_a_confirm(v):
+    p = v.run("accepted")
+    assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
+    v.slot("a", sequence=SEQ)
+    assert v.run("activate", "a", FP, NOW).returncode == 0
+    assert v.run("accepted").stdout == ""                       # a trial is not accepted yet
+    assert v.run("confirm").returncode == 0
+    assert v.run("accepted").stdout == _line(v.root / "a") == (v.root / "accepted").read_text(encoding="ascii")
+    assert (v.root / "accepted").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_rolled_back_trial_leaves_the_record(v):
+    line = _accept(v, "a", sequence=SEQ)
+    v.slot("b", sequence=SEQ + 5)
+    assert v.run("activate", "b", FP, NOW).returncode == 0 and v.run("rollback").returncode == 0
+    assert v.run("accepted").stdout == line
+
+
+def test_activate_refuses_an_older_statement_and_another_one_of_the_same_sequence(v):
+    _accept(v, "a", sequence=SEQ)
+    v.slot("b", sequence=SEQ - 1)
+    assert "below the highest accepted" in _refused_and_unchanged(v, "b")
+    shutil.rmtree(str(v.root / "b"))
+    v.slot("b", sequence=SEQ, version="1.3.1")
+    assert "accepted for another statement" in _refused_and_unchanged(v, "b")
+
+
+@pytest.mark.parametrize("sequence", [SEQ, SEQ + 1, 2 ** 53 - 1])
+def test_the_same_statement_and_a_newer_one_are_accepted(v, sequence):
+    _accept(v, "a", sequence=SEQ)
+    assert v.run("accepted").stdout != "" and _accept(v, "b", sequence=sequence) == v.run("accepted").stdout
+
+
+def test_each_kind_has_its_own_record_and_the_release_line_comes_first(v):
+    t = _accept(v, "a", sequence=SEQ)
+    r = _accept(v, "b", sequence=2, test=False)
+    assert v.run("accepted").stdout == r + t
+
+
+@pytest.mark.parametrize("not_after,ok", [("2099-01-02T03:04:06Z", True), (NOW, False), ("2099-01-02T03:04:04Z", False),
+                                          ("2098-12-31T23:59:59Z", False)])
+def test_activate_judges_not_after_by_the_time_it_is_given(v, not_after, ok):
+    v.slot("a", not_after=not_after)
+    if ok:
+        assert v.run("activate", "a", FP, NOW).returncode == 0
+    else:
+        assert "not_after has passed" in _refused_and_unchanged(v, "a")
+
+
+@pytest.mark.parametrize("over,why", [({"sequence": 0}, "sequence"), ({"sequence": -3}, "sequence"), ({"sequence": "7"}, "sequence"),
+                                      ({"sequence": 10 ** 16}, "sequence"), ({"not_after": "2099-12-31"}, "not_after"),
+                                      ({"not_after": None}, "not_after"), ({"not_after": "2099-12-31T00:00:00+"}, "not_after")])
+def test_a_signed_statement_without_a_sequence_or_not_after_in_its_form_is_not_activated(v, over, why):
+    v.slot("a", **over)
+    assert v.run("verify", "a", FP).returncode == 0
+    assert "holds no %s in its form" % why in _refused_and_unchanged(v, "a")
+
+
+@pytest.mark.parametrize("now", ["", "0", "2099-01-02", "2099-01-02T03:04:05", "2099-01-02T03:04:05z", "2099-01-02 03:04:05Z",
+                                 NOW + "Z", "209x-01-02T03:04:05Z"])
+def test_a_time_of_another_form_is_a_usage_error(v, now):
+    v.slot("a")
+    assert v.run("activate", "a", FP, now).returncode == 2
+    assert v.run("activate", "a", FP).returncode == 2
+    assert v.link("current") is None
+
+
+def test_verify_holds_a_slot_to_neither_the_record_nor_a_time(v):
+    """the launcher's check at every start: a lapsed payload goes on running, and an older `previous` stays a way back."""
+    _accept(v, "a", sequence=SEQ)
+    v.slot("b", sequence=1, not_after="2001-01-01T00:00:00Z")
+    assert v.run("verify", "b", FP).returncode == 0
+
+
+@pytest.mark.parametrize("body", [b"", b"\n", b"test 7 " + b"d" * 64, b"test 0 " + b"d" * 64 + b"\n", b"test 07 " + b"d" * 64 + b"\n",
+                                  b"test 7 " + b"D" * 64 + b"\n", b"test 7 " + b"d" * 63 + b"\n", b"test  7 " + b"d" * 64 + b"\n",
+                                  b"test 12345678901234567 " + b"d" * 64 + b"\n", b"tes", b"test ", b"test 7", b"x" * 300,
+                                  b"test 1 " + b"d" * 64 + b"\nrelease 1 " + b"d" * 64 + b"\n",
+                                  (b"test 1 " + b"d" * 64 + b"\n") * 2, b"other 1 " + b"d" * 64 + b"\n",
+                                  b"test  " + b"d" * 64 + b"\n", b"test 3\n" + b"d" * 64 + b"\n"], ids=str)
+def test_a_record_of_another_form_refuses_and_is_never_read_as_none(v, body):
+    v.slot("a", sequence=SEQ)
+    (v.root / "accepted").write_bytes(body)
+    assert "accepted" in _refused_and_unchanged(v, "a")
+    refused(v.run("accepted"))
+    os.symlink("a", str(v.root / "current"))
+    (v.root / "pending").write_bytes(b"a\n")
+    refused(v.run("confirm"))
+    assert (v.root / "pending").exists() and (v.root / "accepted").read_bytes() == body
+
+
+def test_a_record_that_is_a_link_is_refused(v):
+    v.slot("a")
+    os.symlink("elsewhere", str(v.root / "accepted"))
+    refused(v.run("activate", "a", FP, NOW))
+    refused(v.run("accepted"))
+
+
+def test_confirm_reads_the_statement_only_under_its_signature(v):
+    """the slot changed while its trial ran: the record is not raised to a sequence nobody signed."""
+    d = v.slot("a", sequence=SEQ)
+    assert v.run("activate", "a", FP, NOW).returncode == 0
+    data = (d / "statement.json").read_bytes()
+    (d / "statement.json").write_bytes(data.replace(b'"sequence":7', b'"sequence":9'))
+    assert "signature" in refused(v.run("confirm"))
+    assert not (v.root / "accepted").exists() and (v.root / "pending").exists()
+
+
+@posix_only
+@pytest.mark.parametrize("stop,current,confirmed", [(".accepted.tmp", "a", False), ("accepted", "a", False), ("trial", "b", True),
+                                                    ("pending", "b", True)])
+def test_a_stop_inside_confirm_never_leaves_an_older_statement_open(v, tracer, stop, current, confirmed):
+    """a power cut on the Pi 5 between the accept and its end. Before the record is raised or right after it, the next start
+    rolls the trial back to a; the raised record stays, the same statement goes in again and an older one does not."""
+    old = _accept(v, "a", files=_runs("a"), sequence=SEQ)
+    d = v.slot("b", files=_runs("b"), sequence=SEQ + 1)
+    assert v.run("activate", "b", FP, NOW).returncode == 0
+    assert _real_starts(v, 1) == ["ran slot b"]
+    if stop == ".accepted.tmp":
+        (v.root / stop).write_bytes(b"left by an earlier stop")
+    rc, _steps = _traced(v, tracer, "confirm", stop_after=stop)
+    assert rc == 137
+    assert v.run("accepted").stdout == (old if stop == ".accepted.tmp" else _line(d))
+    if stop == "trial":                                         # pending alone: the next start is a trial again
+        assert v.run("confirm").returncode == 0
+    assert _real_starts(v, 2)[-1] == "ran slot " + current and v.link("current") == current
+    if not confirmed:
+        assert v.run("activate", "b", FP, NOW).returncode == 0 and v.run("confirm").returncode == 0
+    assert v.run("accepted").stdout == _line(d)
+    shutil.rmtree(str(v.root / "a"))
+    v.slot("a", sequence=SEQ)
+    assert "below the highest accepted" in _refused_and_unchanged(v, "a")

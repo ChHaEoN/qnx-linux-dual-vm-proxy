@@ -138,6 +138,15 @@ def pem_body_line() -> str:
     return base64.encodebytes((SAID * 5).encode("ascii")).decode("ascii").split("\n")[0]
 
 
+def test_the_redactor_masks_the_joined_forms_and_copies_no_text_with_a_nul(rd: Any) -> None:
+    for text, want in (("demo-123456789012-eu-central-1", "demo-<account>-eu-central-1"), ("role_123456789012", "role_<account>"),
+                       ("account 1234-5678-9012", "account <account>"), ("mac 02-00-5E-10-00-01", "mac <mac>"),
+                       ("from 203.0.113.7.", "from <ip>."), ("guest 52-54-00-11-11-11", "guest 52-54-00-11-11-11")):
+        assert rd.redact_text(text, rd.NONE) == want
+    with pytest.raises(rd.RedactError, match="NUL"):
+        rd.redact_named("a.txt", "i-0123456789abcdef0".encode("utf-16-le"), rd.NONE)
+
+
 def labels(text: str, is_json: bool = False, literals: Tuple[str, ...] = ()) -> Set[str]:
     return {label for label, _tok in LS.findings(text, is_json, literals)}
 
@@ -176,7 +185,7 @@ def raw_capture(root: Path) -> Dict[str, Set[str]]:
             "UserId": ROLE_ID + ":example-session", "Account": ACCOUNT,
             "Arn": "arn:aws:sts::123456789012:assumed-role/example-operator/example-session"}, indent=4) + "\n", {"iam unique id", "arn"}),
         "iam/ids.txt": ("user %s key %s\n" % (USER_ID, KEY_ID), {"iam unique id"}),
-        "s3/owner.json": (json.dumps({"Owner": {"ID": CANONICAL}, "Buckets": [{"Name": BUCKET}]}) + "\n", set()),
+        "s3/owner.json": (json.dumps({"Owner": {"ID": CANONICAL}, "Buckets": [{"Name": BUCKET}]}) + "\n", {"12-digit number"}),
         "shadow/vss.jsonl": ('{"thing": "example-thing", "version": 3}\n\n{"clientToken": "%s", "timestamp": 1759600000}\n' % UUID, {"uuid"}),
         "manifest.sha256": ("%s  iot/describe-endpoint.json\nsha256:%s\n" % (SHA, SHA), set()),
         "images.json": (json.dumps({"image_id": "sha256:" + SHA, "blob": "blobs/sha256/" + SHA}) + "\n", set()),
@@ -212,7 +221,7 @@ def test_with_the_literals_every_file_that_holds_a_bare_id_is_flagged_too(tmp_pa
     the scanner names them only when it is given them."""
     raw_capture(tmp_path / "raw")
     before = _leaks(_leakscan(tmp_path / "raw").stdout)
-    assert "s3/owner.json" not in before and "local literal" not in set().union(*before.values())
+    assert before["s3/owner.json"] == {"12-digit number"} and "local literal" not in set().union(*before.values())
     values = [v for vs in LITERALS.values() for v in vs]
     r = _leakscan(tmp_path / "raw", *values)
     got = _leaks(r.stdout)

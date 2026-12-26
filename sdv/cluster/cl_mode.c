@@ -96,12 +96,29 @@ static int follow_refusals(cl_mode *m, const cl_mode_in *in, uint64_t now)
 	return now - m->refusing.since_ms > CL_STALE_MS;
 }
 
-/* The source: the holds, the losses and the return. */
-static void step_source(cl_mode *m, const cl_mode_in *in, int unbroken, uint64_t now)
+static int autopilot(const cl_state *st)
+{
+	if (!st->xfresh[CL_XSLOT_ENGAGE] || st->engage > CL_ENGAGE_ENDING)
+		return AP_NONE;
+	if (st->engage == CL_ENGAGE_MANUAL)
+		return AP_MANUAL;
+	/* A level sent before stays fresh for a while: one that did not come with its engagement is not that one's. */
+	if (!st->xfresh[CL_XSLOT_TAKEOVER] || (st->xpresent[CL_XSLOT_ENGAGE] && !st->xpresent[CL_XSLOT_TAKEOVER]))
+		return AP_NO_LEVEL;
+	if (st->takeover >= 2)
+		return AP_LEVEL2;
+	return st->takeover == 1 || st->engage == CL_ENGAGE_ENDING ? AP_LEVEL1 : AP_LEVEL0;
+}
+
+/* The source: the holds, the losses and the return. A takeover request waits for no hold. 1: the primary's is met. */
+static int step_source(cl_mode *m, const cl_mode_in *in, int unbroken, uint64_t now)
 {
 	int backup = in->backup.speed_fresh;
 	int backup_held = held(&m->backup, backup, now, CL_MODE_HOLD_MS);
-	int primary_held = m->primary.on && now - m->primary.since_ms >= CL_MODE_HOLD_MS;
+	int ap = autopilot(&in->primary);
+	int asks = ap == AP_LEVEL1 || ap == AP_LEVEL2;
+	int proven = m->primary.on && now - m->primary.since_ms >= CL_MODE_HOLD_MS;
+	int primary_held = proven || (m->primary.on && asks);
 
 	switch (m->source) {
 	case CL_MODE_SRC_PRIMARY:
@@ -121,6 +138,7 @@ static void step_source(cl_mode *m, const cl_mode_in *in, int unbroken, uint64_t
 			m->source = CL_MODE_SRC_BACKUP;
 		break;
 	}
+	return proven;
 }
 
 /* The difference of two speeds is over the tolerance. */
@@ -134,9 +152,9 @@ static int speeds_differ(int32_t primary, int32_t backup)
 }
 
 /* The two sources disagree on the speed or the gear. */
-static void step_disagreement(cl_mode *m, const cl_mode_in *in, uint64_t now)
+static void step_disagreement(cl_mode *m, const cl_mode_in *in, int proven, uint64_t now)
 {
-	int on = m->source == CL_MODE_SRC_PRIMARY && in->backup.speed_fresh;
+	int on = m->source == CL_MODE_SRC_PRIMARY && proven && in->backup.speed_fresh;
 	int speed = in->primary.fresh[CL_SLOT_V];
 	int gear = in->primary.fresh[CL_SLOT_GEAR];
 	int speeds = speed && speeds_differ(in->primary.speed_kmh10, in->backup.speed_kmh10);
@@ -153,26 +171,16 @@ static void step_disagreement(cl_mode *m, const cl_mode_in *in, uint64_t now)
 		m->e05 = (uint8_t)differed;
 }
 
-/* Where the speed or the gear is drawn from, each source's value being fresh or not. */
-static uint8_t drawn_from(const cl_mode *m, int primary, int backup)
+/* Where the speed or the gear is drawn from, each source's value being fresh or not. A request brought PRIMARY before
+ * its hold: until that is met the primary's are not drawn, and the backup's are when its own hold is. */
+static uint8_t drawn_from(const cl_mode *m, int proven, uint64_t now, int primary, int backup)
 {
-	if (backup && (m->source == CL_MODE_SRC_BACKUP || m->e05))
-		return CL_MODE_FROM_BACKUP;
-	return primary && m->source == CL_MODE_SRC_PRIMARY ? CL_MODE_FROM_PRIMARY : CL_MODE_FROM_NONE;
-}
+	int waits = m->source == CL_MODE_SRC_PRIMARY && !proven;
+	int stands_in = waits && m->backup.on && now - m->backup.since_ms >= CL_MODE_HOLD_MS;
 
-static int autopilot(const cl_state *st)
-{
-	if (!st->xfresh[CL_XSLOT_ENGAGE] || st->engage > CL_ENGAGE_ENDING)
-		return AP_NONE;
-	if (st->engage == CL_ENGAGE_MANUAL)
-		return AP_MANUAL;
-	/* A level sent before stays fresh for a while: one that did not come with its engagement is not that one's. */
-	if (!st->xfresh[CL_XSLOT_TAKEOVER] || (st->xpresent[CL_XSLOT_ENGAGE] && !st->xpresent[CL_XSLOT_TAKEOVER]))
-		return AP_NO_LEVEL;
-	if (st->takeover >= 2)
-		return AP_LEVEL2;
-	return st->takeover == 1 || st->engage == CL_ENGAGE_ENDING ? AP_LEVEL1 : AP_LEVEL0;
+	if (backup && (m->source == CL_MODE_SRC_BACKUP || m->e05 || stands_in))
+		return CL_MODE_FROM_BACKUP;
+	return primary && !waits && m->source == CL_MODE_SRC_PRIMARY ? CL_MODE_FROM_PRIMARY : CL_MODE_FROM_NONE;
 }
 
 /* The time left came with the level that is shown: not while takeover 2 stands over a lower level, nor with level 0. */
@@ -201,19 +209,22 @@ static void animate(cl_mode *m, uint64_t elapsed)
 	m->anim_q = (uint16_t)(q < 0 ? 0 : q > CL_MODE_ANIM_ONE ? CL_MODE_ANIM_ONE : q);
 }
 
-/* The drive state, from the primary's autopilot. */
-static void step_drive(cl_mode *m, const cl_mode_in *in, uint64_t elapsed)
+/* The drive state, from the primary's autopilot. 1 while level 2 is received. */
+static int step_drive(cl_mode *m, const cl_mode_in *in, uint64_t elapsed)
 {
 	int ap = autopilot(&in->primary);
 
+	/* Engaged is drawn from the last datagram alone; a request stands as long as its slots are fresh. */
+	if (ap == AP_LEVEL0 && !in->primary.xpresent[CL_XSLOT_ENGAGE] && m->drive != CL_MODE_DRIVE_TO2)
+		ap = AP_NO_LEVEL;
 	animate(m, elapsed);
 	if (m->source != CL_MODE_SRC_PRIMARY) {			/* off PRIMARY: manual */
 		drive_to(m, CL_MODE_DRIVE_MANUAL, 1);
 		m->unknown = 0;
-		return;
+		return 0;
 	}
 	if (ap == AP_NONE && m->drive == CL_MODE_DRIVE_MANUAL)	/* nothing shown, nothing known: the feed v1 */
-		return;
+		return 0;
 	m->unknown = ap == AP_NONE || ap == AP_NO_LEVEL;
 	switch (ap) {
 	case AP_MANUAL:						/* manual */
@@ -234,6 +245,16 @@ static void step_drive(cl_mode *m, const cl_mode_in *in, uint64_t elapsed)
 		drive_to(m, CL_MODE_DRIVE_MANUAL, 1);
 		break;
 	}
+	return ap == AP_LEVEL2;
+}
+
+/* The alert of a request at takeover 2: 1 in its dark halves. */
+static uint8_t step_alert(cl_mode *m, const cl_mode_in *in, int asks, uint64_t now)
+{
+	int over = held(&m->asked, asks, now, CL_MODE_ALERT_MS);
+
+	return (in->policy & CL_MODE_ALERT_AFRESH) && asks && !over &&
+	       (now - m->asked.since_ms) / CL_MODE_ALERT_HALF_MS % 2u;
 }
 
 /* The fields that are missing under PRIMARY. */
@@ -285,7 +306,7 @@ cl_mode cl_mode_step(cl_mode mode, const cl_mode_in *in, uint64_t now_ms)
 {
 	const cl_state *st = &in->primary;
 	uint64_t elapsed;
-	int unbroken, refused, shown, gear;
+	int unbroken, refused, proven, shown, gear;
 
 	if (!mode.begun) {						/* the bulb check */
 		mode.begun = 1;
@@ -303,11 +324,11 @@ cl_mode cl_mode_step(cl_mode mode, const cl_mode_in *in, uint64_t now_ms)
 	}
 	unbroken = follow_primary(&mode, in, now_ms);
 	refused = follow_refusals(&mode, in, now_ms);
-	step_source(&mode, in, unbroken, now_ms);
-	step_disagreement(&mode, in, now_ms);
-	mode.speed_src = drawn_from(&mode, st->fresh[CL_SLOT_V], in->backup.speed_fresh);
-	mode.gear_src = drawn_from(&mode, st->fresh[CL_SLOT_GEAR], in->backup.gear_fresh);
-	step_drive(&mode, in, elapsed);
+	proven = step_source(&mode, in, unbroken, now_ms);
+	step_disagreement(&mode, in, proven, now_ms);
+	mode.speed_src = drawn_from(&mode, proven, now_ms, st->fresh[CL_SLOT_V], in->backup.speed_fresh);
+	mode.gear_src = drawn_from(&mode, proven, now_ms, st->fresh[CL_SLOT_GEAR], in->backup.gear_fresh);
+	mode.dark = step_alert(&mode, in, step_drive(&mode, in, elapsed), now_ms);
 
 	shown = mode.source == CL_MODE_SRC_PRIMARY || mode.source == CL_MODE_SRC_BACKUP;
 	mode.hazard = shown && mode.primary.on && st->present[CL_SLOT_HAZARD] && st->hazard == 1;	/* the hazard */

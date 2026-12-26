@@ -1,14 +1,15 @@
 """startstamp.py -- the twin connector's start spacing, held on the device (sdv/connector; SDV Phase 4; prep gap i).
 
-Standard library only. With the spool record (spool.py) this is one of the two files
-the connector writes, and the only one it reads back.
+Standard library only. With the spool record (spool.py) and the limiter's windows (limiter.py) this is one of the three files
+the connector writes into its spool directory. It reads this one and the windows back.
 
-WHY. The limiter bounds one process (limiter.py): its windows are new in every process. A start costs a `config` get,
-a first `vss` document and a `config` report, and a stop a last document: four shadow publishes a cycle, however
-short the process lived. Twelve processes a second apart, each far inside its own cap of 10 in 300 s, are 48 shadow
-publishes in twelve seconds. So a start within limits.START_SPACING_S (120 s) of the previous start is refused before
-anything is opened, and what a restart policy, a crash loop or a hasty hand can cause on one spool directory is at
-most limits.starts_per_window() starts in any closed 300 s.
+WHY. The limiter's telemetry window is new in every process (limiter.py; the shadow windows go on). And a start costs a
+connection, which no window counts. A start costs a `config` get,
+a first `vss` document and a `config` report, and a stop a last document: four shadow publishes a cycle (five with
+the orders in `wish`, whose get is a pair), however short the process lived. Twelve processes a second apart, each far
+inside its own cap of 10 in 300 s, are 48 shadow publishes in twelve seconds. So a start within limits.START_SPACING_S
+(120 s) of the previous start is refused before anything is opened, and what a restart policy, a crash loop or a hasty
+hand can cause on one spool directory is at most limits.starts_per_window() starts in any closed 300 s.
 
 HOW. mark(DIRECTORY, wall_ms) is called once, first thing in a start (connector.Connector.start):
     no stamp there                  the first start on this directory: the stamp is written, the start goes on.

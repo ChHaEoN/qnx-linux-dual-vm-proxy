@@ -2,7 +2,8 @@
  * cl_super.c -- the cluster's supervisor (sdv/cluster; the rules are in cl_super.h).
  *
  * POSIX only, one thread: poll() on the heartbeat pipes and on a pipe the signal handlers write to, and the one clock
- * read (CLOCK_MONOTONIC). The first part, a child's life, makes no system call. Integers only.
+ * read (CLOCK_MONOTONIC). The first part, a child's life, makes no system call. Integers only. The one call beyond
+ * POSIX is Linux's prctl(), in run_child().
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -17,6 +18,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include "cl_super.h"
 
@@ -200,6 +204,7 @@ typedef struct child {
 	pid_t pid;		/* 0: none */
 	int fd;			/* the heartbeat pipe's read end, -1: none */
 	int silent;		/* it was ended for its silence */
+	char last[96];		/* how it ended when it was given up */
 } child;
 
 static volatile sig_atomic_t stop_flag;
@@ -276,14 +281,21 @@ static void handle(int sig, void (*handler)(int))
 
 /*
  * In the new child, with every signal blocked: the signals as a program expects them, the heartbeat's end at its place,
- * and the program. Every other descriptor above 2 is close-on-exec.
+ * and the program. Every other descriptor above 2 is close-on-exec. super is the supervisor's process: on Linux the
+ * kernel kills the child when that ends, and a child whose supervisor went before the kernel was asked does not begin.
  */
-static void run_child(const cl_super_spec *spec, int beat)
+static void run_child(const cl_super_spec *spec, int beat, pid_t super)
 {
 	static const int sigs[] = { SIGTERM, SIGINT, SIGHUP, SIGCHLD, SIGPIPE };
 	sigset_t none;
 	unsigned int i;
 
+#ifdef __linux__
+	if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != super)
+		_exit(SUPER_EXEC_FAILED);
+#else
+	(void)super;
+#endif
 	for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
 		handle(sigs[i], SIG_DFL);
 	/* beat is never the heartbeat's number already: the wake pipe, opened first, or an inherited one has that. */
@@ -305,10 +317,11 @@ static void ended(child *c, const cl_super_values *v, uint64_t now, const char *
 	c->pid = 0;
 	c->silent = 0;
 	cl_super_exited(&c->life, v, now);
-	if (c->life.state == CL_SUPER_DOWN)
-		fprintf(stderr, "cl-super: %s: %s%s %d; down: %d starts in %lu ms are spent\n", c->spec->name, quiet,
-			cause, code, v->starts, (unsigned long)v->window_ms);
-	else if (c->life.state == CL_SUPER_WAITING)
+	if (c->life.state == CL_SUPER_DOWN) {
+		snprintf(c->last, sizeof c->last, "%s%s %d; down: %d starts in %lu ms are spent", quiet, cause, code,
+			v->starts, (unsigned long)v->window_ms);
+		fprintf(stderr, "cl-super: %s: %s\n", c->spec->name, c->last);
+	} else if (c->life.state == CL_SUPER_WAITING)
 		fprintf(stderr, "cl-super: %s: %s%s %d; start %llu in %llu ms\n", c->spec->name, quiet, cause, code,
 			(unsigned long long)(c->life.starts + 1), (unsigned long long)(c->life.due_ms - now));
 }
@@ -317,6 +330,7 @@ static void start(child *c, const cl_super_values *v, uint64_t now)
 {
 	int p[2] = { -1, -1 };
 	sigset_t all, old;
+	pid_t super = getpid();
 	int e;
 
 	cl_super_started(&c->life, v, now);
@@ -330,7 +344,7 @@ static void start(child *c, const cl_super_values *v, uint64_t now)
 	c->pid = fork();
 	e = errno;
 	if (c->pid == 0)
-		run_child(c->spec, p[1]);
+		run_child(c->spec, p[1], super);
 	sigprocmask(SIG_SETMASK, &old, NULL);
 	c->fd = p[0];
 	if (p[1] >= 0)
@@ -422,11 +436,11 @@ static int setup(uint64_t *now)
 	return 0;
 }
 
-/* Wait for a signal, a heartbeat or the next deadline. 0, or -1 when poll() cannot. */
-static int wait_for_any(const child *c, int n, const cl_super_values *v, uint64_t now)
+/* Wait for a signal, a heartbeat, the next deadline or until. 0, or -1 when poll() cannot. */
+static int wait_for_any(const child *c, int n, const cl_super_values *v, uint64_t now, uint64_t until)
 {
 	struct pollfd fds[CL_SUPER_CHILDREN_MAX + 1];
-	uint64_t wait = SUPER_POLL_MAX_MS;
+	uint64_t wait = until > now && until - now < SUPER_POLL_MAX_MS ? until - now : SUPER_POLL_MAX_MS;
 	char buf[64];
 	int i;
 
@@ -459,8 +473,72 @@ static int any_left(const child *c, int n)
 	return 0;
 }
 
+/* ------------------------------------------------------------ the sign */
+
+typedef struct sign {
+	const char *path;	/* NULL: none is kept */
+	int there;		/* the file may be there */
+	int down;		/* how many children it was last written for */
+} sign;
+
+/* The file with a line for each child that is given up, whole or not at all. */
+static int sign_write(const sign *s, const child *c, int n)
+{
+	char part[CL_SUPER_SIGN_MAX + 8];
+	int i, bad = 0;
+	FILE *f;
+
+	snprintf(part, sizeof part, "%s.new", s->path);
+	f = fopen(part, "w");
+	if (!f)
+		return -1;
+	for (i = 0; i < n; i++)
+		if (c[i].life.state == CL_SUPER_DOWN)
+			bad |= fprintf(f, "%s: %s\n", c[i].spec->name, c[i].last) < 0;
+	bad |= fclose(f) != 0;
+	return bad || rename(part, s->path) != 0 ? -1 : 0;
+}
+
+/* Keep the sign as the children are now. When it is next due to go, or CL_SUPER_NEVER. */
+static uint64_t sign_keep(sign *s, const child *c, int n, const cl_super_values *v, uint64_t now)
+{
+	uint64_t last = 0;
+	int i, down = 0, running = 0;
+
+	if (!s->path)
+		return CL_SUPER_NEVER;
+	for (i = 0; i < n; i++) {
+		const cl_super_life *l = &c[i].life;
+
+		down += l->state == CL_SUPER_DOWN;
+		running += l->state == CL_SUPER_RUNNING;
+		if (l->starts != 0 && l->start_ms[(l->starts - 1) % (uint64_t)v->starts] > last)
+			last = l->start_ms[(l->starts - 1) % (uint64_t)v->starts];
+	}
+	if (down > s->down) {
+		s->down = down;
+		s->there = 1;
+		if (sign_write(s, c, n) != 0)
+			fprintf(stderr, "cl-super: the sign is not written, error %d\n", errno);
+	}
+	if (!s->there || running < n)
+		return CL_SUPER_NEVER;
+	if (now < last + v->window_ms)
+		return last + v->window_ms;
+	(void)unlink(s->path);
+	s->there = 0;
+	return CL_SUPER_NEVER;
+}
+
 int cl_super_run(const cl_super_values *v, const cl_super_spec *specs, int n)
 {
+	return cl_super_run_signed(v, specs, n, NULL);
+}
+
+int cl_super_run_signed(const cl_super_values *v, const cl_super_spec *specs, int n, const char *path)
+{
+	sign s = { path, 1, 0 };	/* one left by the supervisor before */
+	uint64_t due;
 	child c[CL_SUPER_CHILDREN_MAX];
 	uint64_t now;
 	int i, w, stopping = 0, failed = 0;
@@ -489,9 +567,10 @@ int cl_super_run(const cl_super_values *v, const cl_super_spec *specs, int n)
 				c[i].silent = 1;
 			act(&c[i], v, what, now);
 		}
+		due = sign_keep(&s, c, n, v, now);
 		if (!any_left(c, n))
 			break;
-		w = wait_for_any(c, n, v, now);
+		w = wait_for_any(c, n, v, now, due);
 		if ((mono_ms(&now) != 0 || w != 0) && !failed) {	/* the clock is read when poll() failed too */
 			fprintf(stderr, "cl-super: cannot wait for its children, error %d\n", errno);
 			failed = 1;

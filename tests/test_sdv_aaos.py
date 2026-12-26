@@ -7,7 +7,7 @@ What is tested, and how:
   a table written out here from its sources, each line naming them; each id's group, area and type bits; the enum
   values each row writes; that a row's conversion yields only the values it declares; the fixed order R4, R5, R1, R2,
   R3, R6; that no row writes an excluded property (PARKING_BRAKE_ON among them).
-- The conversions: R1 identity with -3.2, 0.0 and 12.5; R2 km/h / 3.6; R3 the sign flip with +10 and -7.5;
+- The conversions: R1 as it is with -3.2, 0.0 and 12.5; R2 km/h / 3.6; R3 the sign flip with +10 and -7.5;
   R4 and R5 for 0, +1, +3, +9, +10 (no write), -1, -2, -10 (no write) and a float gear (no write); R6 for false and
   true; NaN, the infinities, a float32 overflow, a bool and a string refused. Gear 0 is GEAR_NEUTRAL on both rows,
   and no gear ever becomes GEAR_PARK.
@@ -26,7 +26,7 @@ What is tested, and how:
   clock; its output is one stream cut at each LF. Every line it is sent must pass the character set. Each row of
   the failure table has a test: the refusals at start in their order, each before the next effect, and an adb call that raises
   there refusing it by name; an unsupported row named once and never written; a failure counted, logged at most once
-  per row per FAIL_LOG_S (saying how many it held back) and not retried until the value changes; the ack timeout
+  per row per FAIL_LOG_S (saying how many it held back) and set again every SET_RETRY_S; the ack timeout
   killing the shell; the EOF and a broken pipe; the reconnect path every RECONNECT_S, in its order, an adb call that
   raises on it logged and tried again, and the full resend after it; an out-of-range value never written and never
   clamped; the source lost: the last values held, and the report with the time since the last value; close,
@@ -149,6 +149,8 @@ class FakeClock:
         self.t += s
 
 
+BEAT = "cmd activity broadcast --async -a sdv.cockpit.action.BRIDGE -p sdv.cockpit --es rows "
+PID_ASK = "dumpsys --pid %s" % SERVICE      # asked through the shell every VHAL_CHECK_S; no part of dev.lines
 CMD = re.compile(r"dumpsys (\S+) --(set|get) 0x([0-9a-f]{8})(?: (-[if]) (\S+))?\Z")
 
 
@@ -208,9 +210,23 @@ class FakeShell:
         self.closed = False
 
     def send(self, line):
-        assert ALLOWED.match(line), repr(line)
         if self.closed or self.ended:
             raise vc.ShellEnded("the fake shell has ended")
+        if "; setsid sh -c '" in line:         # the guard's start, the one line with a script in it; no part of dev.lines
+            self.dev.guards.append(line)
+            self.out += ["", line.split("; ")[1][5:], "", line[:-1].rsplit("; echo ", 1)[1]]
+            return
+        assert ALLOWED.match(line), repr(line)
+        if PID_ASK in line:
+            self.dev.pid_asks += 1
+            mark, end = [p[5:] for p in line[:-1].split("; ") if p.startswith("echo ")]
+            how = self.dev.vhal_pid
+            self.out += ["", mark, "Can't find service: x" if how is None else str(how), "", end]
+            return
+        if "; cat /proc/uptime; " in line or BEAT in line or "; setprop " in line:   # kept apart, as the pid's question is
+            for part in line[:-1].split("; "):
+                self.out += self.aside(part)
+            return
         self.sent.append(line)
         self.dev.lines.append(line)
         text = "".join(x + "\n" for x in self.dev.prefix)
@@ -233,6 +249,29 @@ class FakeShell:
         if rest and self.ended:
             lines.append(rest)   # at an EOF a last line with no LF is still read; after a hang it never comes
         self.out.extend(lines)
+
+    def aside(self, part):
+        """One command of the time's question, the limits or the beat; no part of dev.lines."""
+        dev = self.dev
+        if part == "echo" or part.startswith("echo "):
+            return [part[5:]]
+        if part == "cat /proc/uptime":         # the device's own clock, read between the question's way and the answer's
+            dev.clock.t += dev.uptime_way[0]
+            up = "%.3f" % (dev.clock.t + dev.booted)
+            dev.clock.t += dev.uptime_way[1]
+            return [up[:-1] + " 1.00" if dev.uptime_reply is None else dev.uptime_reply]
+        if part == "getprop debug.sdv.guard":
+            return ["77.%d" % (100 * (dev.clock.t + dev.booted - 0.2)) if dev.guard_looks else ""]
+        if part == "getprop debug.sdv.cleared":
+            return [dev.cleared]
+        if part.startswith("setprop debug.sdv.until "):
+            dev.limits.append((len(dev.lines), [int(x) for x in part.split(" ")[2].split(".")]))
+            return []
+        assert part.startswith(BEAT), part
+        rows, _, until = part.split(BEAT)[1].partition(" --el until ")
+        dev.beats.append((dev.clock.t, rows))
+        dev.untils.append(int(until) if until else None)
+        return [dev.beat_reply]
 
     def readline(self, timeout):
         assert timeout >= 0
@@ -258,6 +297,18 @@ class FakeDevice:
         self.boot_after = 0
         self.services_list = ["  SurfaceFlinger", "  " + SERVICE, "  activity"]
         self.script = {}
+        self.vhal_pid = 409
+        self.pid_asks = 0
+        self.beats = []
+        self.untils = []                       # each beat's end, on the device's clock in ms; None: it names no row
+        self.booted = 5000.0                   # the device's clock less the sink's
+        self.uptime_way = (0.0, 0.0)
+        self.uptime_reply = None
+        self.guards = []                       # the lines that started the guard
+        self.guard_looks = True
+        self.cleared = ""
+        self.limits = []                       # (how many lines were written before it, the limits)
+        self.beat_reply = "Broadcasting: Intent { act=x }"
         self.prefix = []
         self.crlf = False
         self.calls = []
@@ -388,7 +439,7 @@ def test_no_row_writes_an_excluded_property():
 # --- the conversions -------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("x", [-3.2, 0.0, 12.5])
-def test_r1_is_the_identity(x):
+def test_r1_is_the_value_itself(x):
     assert bits(vm.convert(vm.row("R1"), x)) == bits(f32(x))
 
 
@@ -443,6 +494,18 @@ def test_a_float_row_refuses_nan_infinity_overflow_and_non_numbers(x):
     for name in ("R1", "R2", "R3"):
         with pytest.raises(vm.OutOfRange):
             vm.convert(vm.row(name), x)
+
+
+def test_a_speed_that_no_car_has_is_not_written():
+    """The lowest raw value of the DBC's signal comes out of the databroker as 1179.6 km/h."""
+    for x in (300.1, 1179.6, -300.1):
+        with pytest.raises(vm.OutOfRange):
+            vm.convert(vm.row("R2"), x)
+    assert vm.convert(vm.row("R2"), 300) == vm.f32(300 / 3.6)
+    for x in (83.4, 300.0001, 327.67, -327.68, -83.4):          # the same car's speed in m/s
+        with pytest.raises(vm.OutOfRange):
+            vm.convert(vm.row("R1"), x)
+    assert [vm.convert(vm.row("R1"), s * vm.f32(300 / 3.6)) for s in (1, -1)] == [vm.f32(300 / 3.6), -vm.f32(300 / 3.6)]
 
 
 def test_an_integer_value_on_a_float_row_is_taken_as_a_float():
@@ -530,7 +593,8 @@ def test_no_character_outside_the_set_reaches_the_shell():
         cmds = []
         for r in vm.ROWS:
             if r.vhal_type == "FLOAT":
-                v = vm.convert(r, rng.choice(floats))
+                bound = {"R1": vm.SPEED_MAX_KMH / 3.6, "R2": vm.SPEED_MAX_KMH}.get(r.name, math.inf)
+                v = vm.convert(r, rng.choice([x for x in floats if abs(x) <= bound]))
             else:
                 v = vm.convert(r, rng.choice([0, 1, 5, 9, -1, -9]) if r.name != "R6" else rng.choice([False, True]))
             cmds.append((r.prop_id, vm.set_command(r, v)))
@@ -799,7 +863,7 @@ def test_the_first_tick_writes_every_row_once_in_the_fixed_order():
     assert sets(sh.sent[1]) == [(0x11400400, "-i", "8"), (0x11400401, "-i", "16"), (0x11600207, "-f", "12.5"),
                                 (0x11600208, "-f", "12.5"), (0x11600209, "-f", "-10"), (0x11400e03, "-i", "0")]
     cmds = [(ROW_ID[n], vm.set_command(vm.row(n), vm.convert(vm.row(n), DRIVE[vm.row(n).source]))) for n in ORDER]
-    assert sh.sent[1] == vm.shell_line(2, cmds)
+    assert sh.sent[1] == vm.shell_line(5, cmds)          # after the guard, the process id and the limits
     for n in ORDER:
         assert (sink.counts[n].written, sink.counts[n].failed) == (1, 0), n
     assert not [x for x in logs if "unexpected" in x]
@@ -823,12 +887,14 @@ def test_a_change_of_one_binary32_step_is_written_and_only_that_row():
     offer(sink)
     sink.tick()
     up = struct.unpack("<f", struct.pack("<I", bits(12.5) + 1))[0]
+    clock.advance(vc.SPACING_S)
     sink.offer(SPEED, up)
     sink.tick()
     assert last_sets(dev) == [(ROW_ID["R1"], "-f", vm.format_float(up))]
     sink.offer(STEER, -0.0)
     sink.tick()
     assert last_sets(dev) == [(ROW_ID["R3"], "-f", "0")]
+    clock.advance(vc.SPACING_S)
     sink.offer(STEER, 0.0)
     sink.tick()
     assert last_sets(dev) == [(ROW_ID["R3"], "-f", "-0")]
@@ -838,6 +904,8 @@ def test_values_between_two_ticks_are_coalesced_and_counted_on_a_fake_clock():
     sink, dev, clock, logs = started()
     offer(sink)
     assert sink.maybe_tick()
+    clock.advance(vc.SPACING_S)
+    sink.maybe_tick()
     for v in (1.0, 2.0, 3.0, 4.0, 5.0):
         sink.offer(SPEED, v)
         clock.advance(vc.TICK_S / 8)
@@ -851,6 +919,83 @@ def test_values_between_two_ticks_are_coalesced_and_counted_on_a_fake_clock():
     assert (sink.counts["R4"].coalesced, sink.counts["R5"].coalesced) == (1, 1)
     assert sink.counts["R2"].coalesced == 0
     assert len(dev.lines) == 3
+
+
+class CarServiceReader:
+    """What a reader at 5 Hz has of a row, by CarService's rule (AOSP's ContCarPropertyEventTracker, with a variable update
+    rate): the VHAL makes an event of a changed value only and never repeats it; an event is dropped when it is stamped less than
+    95 % of the period after the last one that was let through."""
+
+    def __init__(self, dev, clock, rng, name):
+        self.vhal = self.has = None
+        self.next = 0.0
+        want = re.compile(r"--set 0x%08x -f ([^;\n ]+)" % ROW_ID[name])
+        opened = dev.open_shell
+
+        def open_shell():
+            shell = opened()
+            send = shell.send
+
+            def slow(line):                         # the way there, the set, and the way back
+                clock.t += rng.uniform(0.0, 0.06)
+                for text in want.findall(line):
+                    self.event(clock.t, float(text))
+                send(line)
+                clock.t += rng.uniform(0.0, 0.06)
+            shell.send = slow
+            return shell
+        dev.open_shell = open_shell
+
+    def event(self, at, value):
+        if value != self.vhal:
+            self.vhal = value
+            if at >= self.next:
+                self.next, self.has = at + 0.19, value
+
+
+@pytest.mark.parametrize("name", ["R1", "R2"])
+def test_a_reader_at_5_hz_gets_the_last_speed_of_every_stop(name):
+    """Android's driving state and the app are such readers. A stop's 0 is said once, or a tenth of a second apart and equal."""
+    rng = random.Random(name)
+    sink, dev, clock, logs = make()
+    reader = CarServiceReader(dev, clock, rng, name)
+    sink.start()
+    wrong = 0
+    for _stop in range(200):
+        for v in [3.0 - 0.17 * i for i in range(rng.randrange(1, 17))] + [0.0] * 10:
+            offer(sink, {**DRIVE, SPEED: v, SPEED_KMH: v * 3.6})
+            clock.advance(vc.TICK_S / 2)
+            sink.maybe_tick()
+        assert reader.vhal == 0.0
+        wrong += reader.has != 0.0
+    assert wrong == 0, "%d of 200 stops" % wrong
+
+
+def test_a_value_that_waits_is_the_latest_and_counts_as_unwritten_until_it_is_in():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    for v in (9.0, 8.0):
+        offer(sink, {**DRIVE, SPEED: v, GEARP: 2})
+        sink.tick()
+        assert not sink.settled and ROW_ID["R1"] not in [i for i, _f, _v in last_sets(dev)]     # the gear does not wait
+        clock.advance(vc.SPACING_S / 2 + 1e-6)
+    sink.tick()
+    assert last_sets(dev) == [(ROW_ID["R1"], "-f", "8")] and sink.settled
+
+
+def test_the_end_of_a_beat_and_of_a_limit_is_that_of_the_value_in_the_vhal_not_of_the_one_that_waits():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    said, sink._next_beat = clock.t, 0.0
+    clock.advance(0.15)
+    offer(sink, {**DRIVE, SPEED: 3.0})
+    sink.tick()
+    booted = dev.booted
+    assert dev.untils[-1] <= (said + booted + vc.VALUE_MAX_S) * 1000 + 1
+    r1, r2 = dev.limits[-1][1][:2]
+    assert r1 <= (said + booted + vc.VALUE_MAX_S) * 100 + 1 < r2
 
 
 def test_maybe_tick_keeps_the_tick_s_period():
@@ -869,6 +1014,7 @@ def test_the_order_within_a_tick_is_fixed_whatever_the_order_of_arrival():
     sink, dev, clock, logs = started()
     offer(sink)
     sink.tick()
+    clock.advance(vc.SPACING_S)
     sink.offer(HAZARD, True)
     sink.offer(STEER, 1.0)
     sink.offer(SPEED, -2.0)
@@ -885,7 +1031,7 @@ def test_a_tick_with_nothing_to_write_sends_nothing():
 
 # --- the sink: the failure cases ------------------------------------------------------------------------------
 
-def test_a_failed_set_is_counted_logged_at_most_once_per_fail_log_s_and_not_retried():
+def test_a_failed_set_is_counted_logged_at_most_once_per_fail_log_s():
     sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail"})
     offer(sink)
     sink.tick()
@@ -904,6 +1050,35 @@ def test_a_failed_set_is_counted_logged_at_most_once_per_fail_log_s_and_not_retr
     sink.tick()
     assert sink.counts["R1"].failed == 3
     assert len([x for x in logs if "R1" in x and "failed" in x]) == 2
+
+
+def test_a_failed_set_is_set_again_until_it_is_in_or_replaced():
+    """The failed row alone, not before SET_RETRY_S, and not once more after it is in."""
+    sink, dev, clock, logs = started(script={("set", ROW_ID["R1"]): "fail"})
+    offer(sink)
+    sink.tick()
+
+    def after(seconds, speaks=True):
+        n = len(dev.lines)
+        clock.advance(seconds)
+        if speaks:                          # the same value again
+            offer(sink)
+        sink.tick()
+        return [ln for ln in dev.lines[n:] if "--set" in ln]
+    assert after(vc.SET_RETRY_S - 0.1) == []
+    again = after(0.1)
+    assert len(again) == 1 and again[0].count("--set") == 1 and "%#x" % ROW_ID["R1"] in again[0]
+    assert sink.counts["R1"].failed == 2 and after(vc.SET_RETRY_S - 0.1) == []
+    dev.script.clear()
+    assert len(after(0.1)) == 1 and (sink.counts["R1"].written, sink.counts["R1"].failed) == (1, 2)
+    assert after(vc.SET_RETRY_S) == [] and sink.settled
+    # replaced: the new value goes at once, and the old one never again
+    dev.script[("set", ROW_ID["R1"])] = "fail"
+    sink.offer(SPEED, 13.0)
+    assert "13" in after(0.1, False)[0]
+    dev.script.clear()
+    sink.offer(SPEED, 14.0)
+    assert "14" in after(0.1, False)[0] and after(0.5, False) == []
 
 
 @pytest.mark.parametrize("name", list(ORDER))
@@ -981,6 +1156,7 @@ def test_no_marker_within_ack_timeout_s_kills_the_shell_then_the_reconnect_resen
     sink.tick()
     assert len(dev.calls) == n_calls and len(dev.shells) == 1
     clock.advance(0.5)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert dev.calls[n_calls:] == ["get_state", "root", "boot_completed", "services", "open_shell"]
     assert sink.connected
@@ -996,6 +1172,7 @@ def test_an_eof_reconnects_and_resends_every_row():
     assert (sink.counts["R4"].written, sink.counts["R5"].written) == (1, 1)
     assert sink.counts["R1"].failed == 1
     clock.advance(vc.RECONNECT_S)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert sink.connected and len(dev.shells) == 2
     assert len(dev.shells[1].sent) == 1
@@ -1013,6 +1190,7 @@ def test_a_shell_that_ended_between_ticks_is_found_at_the_next_send():
     sink.tick()
     assert not sink.connected
     clock.advance(vc.RECONNECT_S)
+    offer(sink, {**DRIVE, SPEED: 3.0})                       # the source speaks on
     sink.tick()
     assert sink.connected
     assert [i for i, _f, _v in last_sets(dev)] == [ROW_ID[n] for n in ORDER]
@@ -1029,6 +1207,7 @@ def test_a_shell_that_ends_while_nothing_changes_is_found_at_the_next_tick():
     sink.tick()
     assert not sink.connected and len(dev.lines) == 2
     clock.advance(vc.RECONNECT_S)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert sink.connected and len(dev.lines) == 3
     assert sets(dev.shells[1].sent[0]) == sets(dev.lines[1])
@@ -1055,6 +1234,7 @@ def test_the_reconnect_path_tries_every_reconnect_s_until_the_device_is_back():
     assert sink.counts["R1"].coalesced >= 5
     dev.state = "device"
     clock.advance(vc.RECONNECT_S)
+    offer(sink, {**DRIVE, SPEED: 2.5})
     sink.tick()
     assert sink.connected
     assert (ROW_ID["R1"], "-f", "2.5") in last_sets(dev)
@@ -1078,6 +1258,7 @@ def test_the_reconnect_path_checks_root_the_boot_and_the_vhal_each_time(attr, va
     assert dev.calls[base:] == calls and not sink.connected and len(dev.shells) == 1
     setattr(dev, attr, {"root_ok": True, "boot_after": 0, "services_list": ["  " + SERVICE]}[attr])
     clock.advance(vc.RECONNECT_S)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert sink.connected and len(dev.shells) == 2 and len(dev.lines) == 3
     assert sets(dev.shells[1].sent[0]) == sets(dev.lines[1])
@@ -1099,24 +1280,29 @@ def test_an_out_of_range_value_is_never_written_and_counted_once_per_value():
     assert (sink.counts["R4"].out_of_range, sink.counts["R1"].out_of_range) == (2, 1)
     sink.offer(GEARP, 2)
     sink.tick()
-    assert last_sets(dev) == [(ROW_ID["R5"], "-i", "32")]
+    assert last_sets(dev) == [(ROW_ID["R4"], "-i", "8"), (ROW_ID["R5"], "-i", "32")]
 
 
-def test_after_a_reconnect_a_row_whose_latest_value_is_out_of_range_gets_its_last_valid_value_again():
+def test_a_guarded_row_whose_latest_value_is_out_of_range_ends_and_is_not_set_again():
     sink, dev, clock, logs = started()
     offer(sink)
     sink.tick()
+    limits = dev.limits[-1][1]
     sink.offer(GEARP, 10)
     sink.offer(SPEED, math.inf)
     sink.tick()
+    clock.advance(vc.BEAT_S)
+    offer(sink, {SPEED_KMH: 45.0, GEARP: 10, SPEED: math.inf})
+    sink.tick()
     assert len(dev.lines) == 2
+    now = dev.limits[-1][1]
+    assert (now[0], now[2], now[3]) == (limits[0], limits[2], limits[3]) and now[1] > limits[1]   # R1, R4 and R5 run out
     lost_shell(dev)
     sink.tick()
     clock.advance(vc.RECONNECT_S)
+    offer(sink, {**DRIVE, GEARP: 10, SPEED: math.inf})
     sink.tick()
-    assert len(dev.lines) == 3 and dev.shells[1].sent == [dev.lines[2]]
-    assert sets(dev.lines[2]) == sets(dev.lines[1])
-    assert (sink.counts["R4"].out_of_range, sink.counts["R1"].out_of_range) == (1, 1)
+    assert [i for i, _f, _v in sets(dev.lines[2])] == [ROW_ID["R2"], ROW_ID["R3"], ROW_ID["R6"]]
 
 
 def test_a_row_with_only_out_of_range_values_is_never_written():
@@ -1128,31 +1314,31 @@ def test_a_row_with_only_out_of_range_values_is_never_written():
     lost_shell(dev)
     sink.tick()
     clock.advance(vc.RECONNECT_S)
+    sink.offer(SPEED, 1.0)
     sink.tick()
     assert len(dev.lines) == 3 and dev.shells[1].sent == [dev.lines[2]]
     assert sets(dev.lines[2]) == [(ROW_ID["R1"], "-f", "1")]
 
 
-def test_a_lost_source_holds_the_last_values_and_reports_the_time_since_the_last_value():
-    """Hold, never invent a park state or a speed of 0; report the time since the last value."""
+def test_a_lost_source_writes_nothing_and_reports_the_time_since_the_last_value():
+    """Never invent a park state or a speed of 0, and never write the old speed or gear again."""
     sink, dev, clock, logs = started()
     assert "source lost" in sink.source_lost()
     offer(sink)
     sink.tick()
     clock.advance(3.5)
     msg = sink.source_lost()
-    assert msg in logs and msg.startswith("source lost: 3.5 s since the last value")
+    assert msg in logs and msg.startswith("source lost: 3.5 s since the last value; the speed and the gear end on the device")
     sink.tick()
     clock.advance(vc.TICK_S)
     sink.tick()
     assert len(dev.lines) == 2
-    first = sets(dev.lines[1])
     lost_shell(dev)
     sink.tick()
     clock.advance(vc.RECONNECT_S)
     sink.tick()
     assert len(dev.lines) == 3 and dev.shells[1].sent == [dev.lines[2]]
-    assert sets(dev.lines[2]) == first
+    assert [i for i, _f, _v in sets(dev.lines[2])] == [ROW_ID["R3"], ROW_ID["R6"]]
     assert not any(f == "-i" and v == "4" for line in dev.lines for _i, f, v in sets(line))
 
 
@@ -1222,6 +1408,7 @@ def test_the_design_values():
     assert (vc.TICK_S, vc.ACK_TIMEOUT_S, vc.RECONNECT_S, vc.BOOT_WAIT_S, vc.FAIL_LOG_S) == (0.1, 5.0, 2.0, 300.0, 10.0)
     assert 0 < vc.BOOT_POLL_S <= vc.RECONNECT_S
     assert (vc.LOG_TEXT_MAX, vc.DRAIN_MAX) == (200, 100)
+    assert (vc.VHAL_CHECK_S, vc.FINISH_S) == (5.0, 15.0) and vc.FINISH_S > vc.ACK_TIMEOUT_S + vc.RECONNECT_S
 
 
 # --- the sink: output with no LF at its end --------------------------------------------------------------------
@@ -1311,11 +1498,13 @@ def test_a_broken_shell_in_a_tick_is_its_end_and_the_reconnect_resends(where, ex
     sink.tick()
     sh = dev.shells[0]
     setattr(sh, where, raising(exc("adb pipe")))
+    clock.advance(vc.SPACING_S)
     sink.offer(SPEED, 3.0)
     sink.tick()
     assert not sink.connected and sh.closed
     assert [x for x in logs if x.startswith("shell lost: the shell ended")], logs
     clock.advance(vc.RECONNECT_S)
+    offer(sink, {**DRIVE, SPEED: 3.0})                       # the source speaks on
     sink.tick()
     assert sink.connected and len(dev.shells) == 2
     assert [i for i, _f, _v in last_sets(dev)] == [ROW_ID[n] for n in ORDER]
@@ -1331,6 +1520,7 @@ def test_a_broken_shell_found_by_an_idle_tick_is_its_end():
     sink.tick()
     assert not sink.connected and sh.closed and len(dev.lines) == 2
     clock.advance(vc.RECONNECT_S)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert sink.connected and sets(dev.shells[1].sent[0]) == sets(dev.lines[1])
 
@@ -1369,6 +1559,7 @@ def test_an_adb_call_that_raises_on_the_reconnect_path_is_logged_and_tried_again
     assert len([x for x in logs if x.startswith(want)]) == 1, logs
     delattr(dev, call)
     clock.advance(vc.RECONNECT_S)
+    offer(sink)                             # the source speaks on
     sink.tick()
     assert sink.connected and len(dev.shells) == 2
     assert [i for i, _f, _v in last_sets(dev)] == [ROW_ID[n] for n in ORDER]
@@ -1453,7 +1644,7 @@ def test_the_capped_log_says_how_many_it_held_back_when_it_opens_again():
     sink.offer(SPEED, 14.0)
     sink.tick()
     r1 = [x for x in logs if x.startswith("R1 ") and "--set" in x]
-    assert len(r1) == 2 and r1[0].endswith("changes") and r1[1].endswith("changes (1 like it held back)"), r1
+    assert len(r1) == 2 and r1[0].endswith("until it is in") and r1[1].endswith("is in (1 like it held back)"), r1
 
 
 def test_stray_output_on_an_idle_tick_is_logged_once_within_fail_log_s():
@@ -1823,6 +2014,7 @@ def test_rows_whose_send_failed_are_counted_failed():
     offer(sink)
     sink.tick()
     dev.shells[0].send = raising(BrokenPipeError("pipe"))
+    clock.advance(vc.SPACING_S)
     sink.offer(SPEED, 3.0)
     sink.offer(GEARP, 2)
     sink.tick()
@@ -1881,3 +2073,128 @@ def test_del_is_logged_as_a_question_mark():
     offer(sink)
     sink.tick()
     assert "tick: unexpected output: a?b" in logs, logs
+
+
+# --- the sink: a VHAL that restarts while the shell lives, and the end of the input -------------------------------------
+
+def run_for(sink, clock, seconds, values=None):
+    """Tick for `seconds`, `values` offered at each tick."""
+    end = clock.t + seconds
+    while clock.t < end:
+        offer(sink, values or {})
+        sink.maybe_tick()
+        clock.advance(vc.TICK_S)
+
+
+@pytest.mark.parametrize("gone_first", [False, True])
+def test_a_restarted_vhal_behind_a_living_shell_gets_every_row_again(gone_first):
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.maybe_tick()
+    assert dev.pid_asks == 1 and len(last_sets(dev)) == 6
+    n = len(dev.lines)
+    dev.vhal_pid = None if gone_first else 977          # its rows are at the defaults; no value changes from here on
+    if gone_first:
+        dev.services_list = ["  activity"]
+        run_for(sink, clock, vc.VHAL_CHECK_S + 1.0, DRIVE)
+        assert not sink.connected and len(dev.lines) == n
+        dev.vhal_pid, dev.services_list = 977, ["  " + SERVICE]
+    run_for(sink, clock, vc.VHAL_CHECK_S + 2 * vc.RECONNECT_S, DRIVE)
+    got = [len(sets(x)) for x in dev.lines[n:]]
+    assert got[0] == 6 and set(got[1:]) <= {1}, logs   # and again for AGAIN_S, one row a tick
+    assert any(("gone" if gone_first else "has restarted") in x for x in logs), logs
+
+
+def test_an_unchanged_process_id_is_asked_at_its_rate_and_changes_nothing():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    run_for(sink, clock, 4 * vc.VHAL_CHECK_S)
+    assert 4 <= dev.pid_asks <= 5 and len(dev.shells) == 1 and len([x for x in dev.lines if "--set" in x]) == 1
+
+
+def test_an_image_that_gives_no_process_id_is_named_and_the_sink_goes_on():
+    sink, dev, clock, logs = started(vhal_pid=None)
+    offer(sink)
+    run_for(sink, clock, 3 * vc.VHAL_CHECK_S)
+    assert len(dev.shells) == 1 and len(last_sets(dev)) == 6
+    assert any("process id was not given" in x for x in logs), logs
+
+
+def test_the_finish_waits_for_the_reconnect_and_writes_the_last_values():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    assert sink.finish() and sink.settled
+    lost_shell(dev)
+    sink.offer(STEER, 5.0)
+    assert sink.finish(), logs
+    assert len(dev.shells) == 2 and sink.settled
+    assert (ROW_ID["R3"], "-f", "-5") in last_sets(dev) and len(last_sets(dev)) == 2   # its speed and gear are over
+
+
+def test_the_finish_sees_a_vhal_that_restarted_just_before_the_end():
+    sink, dev, clock, _logs = started()
+    offer(sink)
+    sink.maybe_tick()
+    dev.vhal_pid = 977
+    assert sink.finish() and len(dev.shells) == 2 and len(last_sets(dev)) == 2
+
+
+def test_the_finish_gives_up_after_finish_s_and_says_so():
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.maybe_tick()
+    lost_shell(dev)
+    dev.state = "offline"
+    sink.offer(SPEED, 0.0)
+    t0 = clock.t
+    assert not sink.finish()
+    assert vc.FINISH_S <= clock.t - t0 <= vc.FINISH_S + 1.0
+    assert any("the last values are not all written: no link" in x for x in logs), logs
+    assert "not all written" in sink.source_lost()
+
+
+def test_the_finish_names_a_row_the_vhal_does_not_take_and_does_not_wait():
+    sink, dev, clock, logs = started(script={("set", ROW_ID["R6"]): "fail"})
+    offer(sink)
+    t0 = clock.t
+    assert not sink.finish() and clock.t - t0 < 1.0
+    assert any(x.endswith("the last values are not all written: R6") for x in logs), logs
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.05, 0.1, 0.15, 0.19, 0.25])
+@pytest.mark.parametrize("name, path, last", [("R1", SPEED, 3.0), ("R3", STEER, -7.0)])
+def test_the_finish_writes_a_last_value_that_waits_for_its_spacing(name, path, last, gap):
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    clock.advance(gap)
+    sink.offer(path, last)
+    t0 = clock.t
+    assert sink.finish() and sink.settled, logs
+    want = vm.format_float(vm.convert(vm.ROW_BY_NAME[name], last))
+    assert last_sets(dev) == [(ROW_ID[name], "-f", want)] and clock.t - t0 <= vc.SPACING_S + 2 * vc.TICK_S
+
+
+@pytest.mark.parametrize("how", ["the adb is dead", "the wait never ends"])
+def test_the_finish_never_waits_for_ever_for_a_value_that_waits(how):
+    sink, dev, clock, logs = started()
+    offer(sink)
+    sink.tick()
+    sink.offer(STEER, 1.0)
+    if how == "the adb is dead":
+        dev.shells[0].ended, dev.state = True, "offline"
+    else:
+        sink._next_set["R3"] = math.inf
+    t0 = clock.t
+    assert not sink.finish() and clock.t - t0 <= vc.FINISH_S + 2 * vc.ACK_TIMEOUT_S
+    assert logs[-1] == "the last values are not all written: " + ("no link to the VHAL" if how == "the adb is dead" else "R3")
+
+
+def test_a_stop_ends_the_finish():
+    sink, dev, clock, _logs = started()
+    offer(sink)
+    sink.maybe_tick()
+    lost_shell(dev)
+    dev.state = "offline"
+    t0 = clock.t
+    assert not sink.finish(lambda: True) and clock.t - t0 < 1.0

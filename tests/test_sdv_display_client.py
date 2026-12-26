@@ -55,10 +55,11 @@ const DS = vm.runInContext(src + '\n;DS', ctx)
   const out = []
   DS.start(v => {
     const keys = Object.keys(v.values).sort()
-    out.push({t: perf, status: v.status, quality: v.quality, kind: v.kind, demo: v.demo, keys, beats: v.beats,
+    out.push({t: perf, status: v.status, quality: v.quality, kind: v.kind, snapshot: v.snapshot, demo: v.demo, keys, beats: v.beats,
       trueAge: keys.length && delivered && typeof delivered.age === 'number' ? delivered.age + perf - delivered.t0 : null,
       trueWallAge: keys.length && delivered && typeof delivered.age === 'number' ? delivered.age + wall - delivered.w0 : null,
-      mode: DS.fmt('mode', v.values.mode), estop: DS.fmt('estop', v.values.estop)})
+      mode: DS.fmt('mode', v.values.mode), speed: DS.fmt('speed_kmh', v.values.speed_kmh), old: v.takeoverOld, stale: v.stale,
+      hazard: DS.fmt('hazard', v.values.hazard), estop: DS.fmt('estop', v.values.estop)})
   })
   while (perf < sc.run) {
     perf += 10
@@ -71,7 +72,7 @@ const DS = vm.runInContext(src + '\n;DS', ctx)
     }
     for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r))
   }
-  process.stdout.write(JSON.stringify(out))
+  process.stdout.write(JSON.stringify(sc.scale ? DS.scale : out))
 })()
 """
 
@@ -93,20 +94,34 @@ def ok(start: int, age: int = 300, delay: int = 0, **extra: Any) -> Dict[str, An
 
 
 def run(tmp_path: Path, phases: List[Dict[str, Any]], run_ms: int, events: Optional[List[Dict[str, int]]] = None,
-        search: str = "") -> List[Dict[str, Any]]:
+        search: str = "", scale: bool = False) -> Any:
     harness, scenario = tmp_path / "harness.js", tmp_path / "scenario.json"
     harness.write_text(HARNESS, encoding="utf-8")
-    scenario.write_text(json.dumps({"phases": phases, "run": run_ms, "events": events or [], "search": search}),
+    scenario.write_text(json.dumps({"phases": phases, "run": run_ms, "events": events or [], "search": search, "scale": scale}),
                         encoding="utf-8")
     out = subprocess.run([NODE or "node", str(harness), str(DISPLAY_JS), str(scenario)], capture_output=True,
                          encoding="utf-8", timeout=120)
     assert out.returncode == 0, out.stderr
-    samples: List[Dict[str, Any]] = json.loads(out.stdout)
-    return samples
+    return json.loads(out.stdout)
 
 
 def between(samples: List[Dict[str, Any]], lo: int, hi: int) -> List[Dict[str, Any]]:
     return [s for s in samples if lo <= s["t"] < hi]
+
+
+# --- the dial's end -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("search,want", [
+    ("", 100), ("?demo", 100), ("?scale=10", 10), ("?demo&scale=20", 20), ("?scale=60", 60), ("?scale=200", 200),
+    ("?scale=", 100), ("?scale=0", 100), ("?scale=-10", 100), ("?scale=15", 100), ("?scale=1e9", 100), ("?scale=x", 100), ("?scale=NaN", 100)])
+def test_the_dial_ends_at_road_speeds_unless_another_end_is_asked_for(tmp_path, search, want):
+    assert run(tmp_path, [ok(0)], 10, search=search, scale=True) == want
+
+
+@pytest.mark.parametrize("speed,want", [(0, "0.0"), (12.5, "12.5"), (31.04, "31.1"), (50.1, "50.1"), (0.01, "0.1"), (300, "300.0")])
+def test_the_speed_is_never_shown_below_the_one_received(tmp_path, speed, want):
+    """UN R39, 5.4: up to the next tenth."""
+    assert {s["speed"] for s in run(tmp_path, [ok(0, 100, speed_kmh=speed)], 500) if s["keys"]} == {want}
 
 
 # --- age limits ------------------------------------------------------------------------------------------------------
@@ -193,6 +208,45 @@ def test_a_wall_clock_step_back_keeps_the_monotonic_limit(tmp_path):
     assert [s for s in between(samples, 1000, 3000) if s["status"] == "lost"]
 
 
+# --- the driving mode ---------------------------------------------------------------------------------------------------
+
+TAKE_OVER = "請立即接手"
+
+
+@pytest.mark.parametrize("after", [{"kind": "refuse"}, {"kind": "hang"}, {"kind": "ok", "status": 500, "body": {}},
+                                   {"kind": "ok", "status": 503, "body": {"error": "no-fresh-data", "stale": []}},
+                                   {"kind": "ok", "status": 200, "body": body(100)}, {"kind": "ok", "status": 200, "body": body(100, mode="?")},
+                                   {"kind": "ok", "status": 200, "body": dict(body(100, mode="autonomous"), age_ms={"mode": 1500})}])
+def test_a_takeover_stays_on_the_page_whatever_is_lost(tmp_path, after):
+    samples = run(tmp_path, [ok(0, 100, mode="takeover"), {"from": 1000, **after}], 6000)
+    assert between(samples, 200, 1000)[0]["mode"] == TAKE_OVER and not between(samples, 200, 1000)[0]["old"]
+    assert all(s["mode"] == TAKE_OVER for s in between(samples, 200, 6001))
+    late = between(samples, 3200, 6001)
+    assert late and all(s["old"] and "mode" in s["stale"] for s in late)
+
+
+@pytest.mark.parametrize("mode,shown", [("manual", "手動"), ("autonomous", "駕駛輔助")])
+def test_only_another_mode_ends_a_takeover_and_that_one_ages_out(tmp_path, mode, shown):
+    samples = run(tmp_path, [ok(0, 100, mode="takeover"), {"from": 1000, "kind": "refuse"}, ok(4000, 100, mode=mode),
+                             {"from": 5000, "kind": "refuse"}], 8000)
+    assert between(samples, 3800, 4000)[0]["mode"] == TAKE_OVER
+    assert {s["mode"] for s in between(samples, 4300, 5000)} == {shown} and not between(samples, 4300, 5000)[0]["old"]
+    assert {s["mode"] for s in between(samples, 7000, 8000)} == {"—"}
+
+
+def test_a_takeover_that_is_old_already_is_shown_as_old(tmp_path):
+    samples = run(tmp_path, [ok(0, 90000, mode="takeover")], 600)
+    late = between(samples, 200, 600)
+    assert late and all(s["mode"] == TAKE_OVER and s["old"] and s["keys"] == ["mode"] for s in late)
+
+
+@pytest.mark.parametrize("hazard,shown", [("on", "警示燈 開"), ("off", "警示燈 關"), (None, "警示燈 —"), (True, "警示燈 —")])
+def test_the_hazard_lights_are_on_off_or_unknown(tmp_path, hazard, shown):
+    samples = run(tmp_path, [ok(0, 100, **({} if hazard is None else {"hazard": hazard})), {"from": 1000, "kind": "refuse"}], 4000)
+    assert {s["hazard"] for s in between(samples, 200, 1000)} == {shown}
+    assert {s["hazard"] for s in between(samples, 3200, 4000)} == {"警示燈 —"}
+
+
 # --- heartbeats --------------------------------------------------------------------------------------------------------
 
 def test_a_heartbeat_turns_late_at_its_own_limit(tmp_path):
@@ -201,6 +255,16 @@ def test_a_heartbeat_turns_late_at_its_own_limit(tmp_path):
     samples = run(tmp_path, [b, {"from": 50, "kind": "refuse"}], 1500)
     assert [s for s in samples if s["t"] < 400 and s["beats"]["orin"] == "ok"]
     assert all(s["beats"]["orin"] != "ok" for s in samples if s["t"] >= 500)
+
+
+@pytest.mark.parametrize("sent,shown", [
+    ({"pi4": "ok", "cluster": "ok"}, ("ok", "ok")), ({"pi4": "ok", "cluster": "late"}, ("ok", "gone")), ({"pi4": "ok"}, ("ok", "unknown")),
+    ({"pi4": "late", "cluster": "late"}, ("late", "unknown")), ({"pi4": "late", "cluster": "ok"}, ("late", "unknown")), ({}, ("unknown", "unknown"))])
+def test_the_page_names_the_cluster_or_the_board_never_both(tmp_path, sent, shown):
+    b = ok(0, 100)
+    b["body"]["heartbeat"], b["body"]["heartbeat_age_ms"] = sent, {k: 100 for k, v in sent.items() if v == "ok"}
+    samples = run(tmp_path, [b], 1000)
+    assert {(s["beats"]["pi4"], s["beats"]["cluster"]) for s in between(samples, 200, 1000)} == {shown}
 
 
 # --- the formal mode and the labels ------------------------------------------------------------------------------------
@@ -212,8 +276,9 @@ def test_the_formal_mode_never_shows_the_demo(tmp_path):
 
 
 @pytest.mark.parametrize("source,kind", [("replay:seed=1", "sim"), ("replay:run.jsonl", "replay"),
+                                         ("orin:databroker", "vehicle"), ("orin", "unlabelled"),
                                          ("carla", "unlabelled"), (None, "unlabelled")])
-def test_only_demo_and_replay_sources_are_labelled(tmp_path, source, kind):
+def test_each_source_is_labelled_by_its_prefix(tmp_path, source, kind):
     b = ok(0, 100)
     if source is None:
         del b["body"]["source"]
@@ -221,6 +286,21 @@ def test_only_demo_and_replay_sources_are_labelled(tmp_path, source, kind):
         b["body"]["source"] = source
     samples = run(tmp_path, [b], 300)
     assert {s["kind"] for s in samples if s["keys"]} == {kind}
+
+
+@pytest.mark.parametrize("source,want", [
+    ("replay:twin-snapshot=20261224T0142Z", "雲端分身 2026-12-24 01:42 UTC"), ("replay:local-run=20261224T2359Z", "本機執行 2026-12-24 23:59 UTC"),
+    ("replay:twin-snapshot=20261224T0142Z/car=3", "雲端分身 2026-12-24 01:42 UTC · 車 3"),
+    ("replay:twin-snapshot=20261224T0142Z/car=4", "雲端分身 時間不明"),
+    ("replay:twin-snapshot=", "雲端分身 時間不明"), ("replay:local-run=20261324T0142Z", "本機執行 時間不明"),
+    ("replay:twin-snapshot=20261224T0142Z1", "雲端分身 時間不明"), ("replay:twin-snapshot=20261224T2442Z", "雲端分身 時間不明"),
+    ("replay:twin-snapshots", None), ("replay:seed=1", None), ("orin:databroker", None), ("twin-snapshot=20261224T0142Z", None)])
+def test_a_snapshot_says_whose_it_is_and_when_and_is_never_the_vehicle_s(tmp_path, source, want):
+    b = ok(0, 100)
+    b["body"]["source"] = source
+    shown = [s for s in run(tmp_path, [b], 300) if s["keys"]]
+    assert shown and {s["snapshot"] for s in shown} == {want}
+    assert {s["kind"] == "snapshot" for s in shown} == {want is not None}
 
 
 def test_an_absent_or_unknown_estop_is_never_released(tmp_path):

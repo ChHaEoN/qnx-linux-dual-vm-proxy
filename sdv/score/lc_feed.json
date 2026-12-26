@@ -1,0 +1,49 @@
+{
+  "schema_version": 3,
+  "defaults": {
+    "deployment_config": {
+      "bin_dir": "/proc/self/cwd/bin",
+      "working_dir": "/proc/self/cwd",
+      "ready_timeout_ms": 8000,
+      "shutdown_timeout_ms": 1500,
+      "activation_attempts": 3,
+      "recovery_action": { "restart": {} },
+      "sandbox": { "uid": 0, "gid": 0 }
+    },
+    "component_properties": {
+      "binary_name": "lc-super",
+      "application_profile": {
+        "application_type": "Reporting_And_Supervised",
+        "alive_supervision": {
+          "reporting_cycle_ms": 1000,
+          "failed_cycles_tolerance": 2,
+          "min_indications": 1,
+          "max_indications": 50
+        }
+      }
+    }
+  },
+  "components": {
+    "gw": {
+      "description": "cl-gw out: it takes from S-CORE and sends to the Pi",
+      "component_properties": { "process_arguments": ["run", "gw"] }
+    },
+    "feed": {
+      "description": "cl-feed: it reads the databroker and publishes; started after the gateway, stopped before it",
+      "component_properties": { "process_arguments": ["run", "feed"], "depends_on": ["gw"] }
+    },
+    "down": {
+      "description": "says that the launch manager has given up, and stops it",
+      "component_properties": {
+        "process_arguments": ["down"],
+        "application_profile": { "application_type": "Native", "is_self_terminating": true }
+      }
+    }
+  },
+  "run_targets": {
+    "Feed": { "depends_on": ["feed"], "transition_timeout_ms": 90000 },
+    "Off": { "transition_timeout_ms": 8000 }
+  },
+  "initial_run_target": "Feed",
+  "fallback_run_target": { "depends_on": ["down"], "transition_timeout_ms": 20000 }
+}

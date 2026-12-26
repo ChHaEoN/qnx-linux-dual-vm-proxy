@@ -219,7 +219,8 @@ def test_the_drain_loop_checks_the_stop_flag_and_is_bounded_and_steps_each_datag
     loops = re.findall(r"\b(?:while|for)\s*\(([^{;]*(?:;[^{;]*;[^{]*)?)\)\s*\{", body)
     assert len(loops) == 1, loops
     assert "CL_GUEST_DRAIN_MAX" in loops[0] and re.search(r"!\s*\*\s*stop\b", loops[0]), loops[0]
-    assert re.search(r"r\s*=\s*recv\(", body)
+    assert re.search(r"r\s*=\s*peer \? recvfrom\([^;]*\) : recv\(", body), "no source is looked at without a peer"
+    assert body.index("(*foreign)++") < body.index("cl_feed_step("), "a foreign datagram never reaches the step"
     assert re.search(r"cl_feed_step\(ctx,\s*now\s*-\s*start_ms,\s*buf,\s*\(size_t\)r\)", body), "its own length"
 
 
@@ -546,7 +547,7 @@ static int drain_mode(void)
 			stop = line[5] == '1';
 			printf("stop %d\n", (int)stop);
 		} else if (strcmp(line, "drain\n") == 0) {
-			int n = cl_guest_drain(rx, &ctx, buf, sizeof buf, 0, &stop);
+			int n = cl_guest_drain(rx, &ctx, buf, sizeof buf, 0, &stop, 0, NULL);
 
 			printf("%d %llu\n", n, (unsigned long long)ctx.accepted);
 		} else {
@@ -1244,7 +1245,8 @@ FLOOD_GAP_MS = 250      # the longest gap between records the flood test lets pa
 def test_a_flood_starves_neither_the_publishes_nor_the_stop(guest_wrap):
     """A sender outruns the drain (each datagram taken costs FLOOD_NAP_US, so every pass is full): the records keep
     coming, no two further apart than FLOOD_GAP_MS on the guest's clock and the last one within it of the stop, and
-    SIGTERM in the middle of the flood ends it with exit 0 and the counts line."""
+    SIGTERM in the middle of the flood ends it with exit 0 and the counts line. No feeder counts seq up this fast: what the
+    socket lost in between makes the next datagram none of this run's, dropped by the order rule, and it cost a take too."""
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rx.bind(("127.0.0.1", 0))
     name = shm_name()
@@ -1293,7 +1295,8 @@ def test_a_flood_starves_neither_the_publishes_nor_the_stop(guest_wrap):
     assert g.lines[-1].startswith("qnx-cluster-guest: published "), g.lines[-2:]
     recs = udp_records(got, (t0, t1))
     monos = [r.mono_ms for r in recs]
-    assert sent[0] > 2 * accepted > 0 and drops["order"] == 0, ("the flood outran the drain", sent[0], accepted, drops)
+    assert accepted > 0 and sent[0] > 2 * (accepted + drops["order"]), ("the flood outran the drain", sent[0], accepted, drops)
+    assert not [k for k, n in drops.items() if n and k != "order"], drops
     assert max(b - a for a, b in zip(monos, monos[1:])) <= FLOOD_GAP_MS, "records all through the flood"
     assert t_stop - monos[-1] <= FLOOD_GAP_MS, ("records up to the stop", t_stop - monos[-1])
     assert published == len(recs)

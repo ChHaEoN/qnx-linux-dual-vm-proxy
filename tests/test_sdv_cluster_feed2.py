@@ -27,12 +27,12 @@ What is tested, and how:
 - The feeder: v1 stays the default, its requests and datagrams as they were (the bytes of a pack and the sha256 of
   day2-play.jsonl's stream, held here); with v2 the eleven paths, each in every generated catalogue in the unit and the
   datatype the feeder takes it in; the fast and the slow age bounds; an engaged state with no takeover level sent as level
-  2 and counted; the play keys; day3-play.jsonl, parsed, refused under v1, and driven through the step.
+  2 and counted; with --drive-state two paths more; the play keys; day3-play.jsonl, parsed, refused under v1, and driven through the step.
 
 Nothing here is a result: every value is a design value of sdv/cluster, a hand case or a simulated vehicle value.
 
-What this does NOT show: a producer of the new signals (sdv/cpp/carstate writes five of them; nothing in the stack
-writes the engagement or the takeover's two), the feeder on the Orin or against the stack's own databroker, a renderer
+What this does NOT show: a producer of the new signals (sdv/cpp/carstate writes five of them, sdv/cpp/drivestate the
+engagement and the takeover level, nothing the time left), the feeder on the Orin or against the stack's own databroker, a renderer
 that draws the new slots, the QNX build, any timing, and any safety property: the cluster judges nothing.
 
 The Python half needs only the standard library. The C half needs gcc on Linux (WSL Ubuntu-24.04 or CI's tooling job);
@@ -40,6 +40,7 @@ without it those tests skip, and under SDV_REQUIRE_GEN=1 they fail instead.
 """
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -48,6 +49,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,6 +70,7 @@ sys.dont_write_bytecode = True
 if str(CLUSTER) not in sys.path:
     sys.path.insert(0, str(CLUSTER))
 import clfeed as cf  # noqa: E402
+from cluster_runs import Runs  # noqa: E402
 import feed as fd  # noqa: E402
 
 sys.dont_write_bytecode = _saved
@@ -148,6 +151,13 @@ def ref_f32(x):
     return r if x > 0 else -r
 
 
+def ref_speed(x):
+    """|x| x 36 rounded up from the binary32 below it, toward zero, in exact arithmetic (UN R39, 5.4)."""
+    b = struct.unpack("<I", struct.pack("<f", min(abs(x), 1000.0)))[0]
+    low = struct.unpack("<f", struct.pack("<I", b - 1))[0] if b else 0.0
+    return min(math.ceil(Fraction(low) * 36), 3000)
+
+
 def ref_float(x, factor, bound, absolute=False):
     c = min(max(Fraction(x), Fraction(-1000)), Fraction(1000))
     r = round(ref_f32((abs(c) if absolute else c) * factor))
@@ -155,7 +165,7 @@ def ref_float(x, factor, bound, absolute=False):
 
 
 REF = {
-    "v": ("speed_kmh10", lambda x: ref_float(x, 36, 3000, True)),
+    "v": ("speed_kmh10", ref_speed),
     "ctl_v": ("ctl_kmh10", lambda x: ref_float(x, 36, 3000, True)),
     "a_x": ("ax_cms2", lambda x: ref_float(x, 100, 2000)),
     "steer": ("steer_d10", lambda x: ref_float(x, 10, 900)),
@@ -671,9 +681,9 @@ def rand_slots(rng):
     return out
 
 
-def rand_datagram2(rng, seq=None):
-    b = bytearray(dg2(rng.getrandbits(64) if seq is None else seq, rng.getrandbits(64), rng.choice((0, 1, 40, 499, 500, 501, 0xFFFF)),
-                      **rand_slots(rng)))
+def rand_datagram2(rng, place=None):
+    seq, mono = (rng.getrandbits(64), rng.getrandbits(64)) if place is None else place
+    b = bytearray(dg2(seq, mono, rng.choice((0, 1, 40, 499, 500, 501, 0xFFFF)), **rand_slots(rng)))
     r = rng.random()
     if r < 0.12:                          # one byte anywhere; often a rule broken, sometimes another honest value
         b[rng.randrange(96)] = rng.choice((0, 1, 2, 3, 0x80, 0xFF, rng.randrange(256)))
@@ -803,7 +813,7 @@ def test_every_v1_vector_is_taken_as_before_with_the_extension_family_absent(dri
 
 
 def v1(seq, **slots):
-    return cf.encode(seq, 0, **slots)
+    return cf.encode(seq, 123456, **slots)          # dg2's clock: the two versions are one feeder's
 
 
 def test_one_seq_and_one_order_rule_hold_for_both_versions(driver):
@@ -890,7 +900,7 @@ class Model:
     """The step for both versions, written here from cl_step.h's rules, apart from cl_step.c (the needle left out)."""
 
     def __init__(self):
-        self.now, self.last, self.rejected, self.seq = 0, None, None, 0
+        self.now, self.last, self.rejected, self.seq, self.mono = 0, None, None, 0, 0
         self.held = {}                    # slot: (its display value, the ms it was last present)
         self.on = set()                   # the slots present in the last accepted datagram
         self.accepted, self.restarts, self.drops, self.drops2 = 0, 0, [0] * V1_DROPS, [0] * V2_DROPS
@@ -910,12 +920,13 @@ class Model:
         if rs:
             (self.drops2 if v2 else self.drops)[(CODES if v2 else cf.DROP_CODES)[rs[0]]] += 1
             return DROP2 if v2 else cf.DROP_CODES[rs[0]]
-        seq = struct.unpack_from("<Q", buf, 8)[0]
-        if self.last is not None and seq <= self.seq:
-            if now - self.last < RESTART_MS:
+        seq, mono = struct.unpack_from("<QQ", buf, 8)
+        if self.last is not None:
+            what = cf.order(self.seq, self.mono, now - self.last, seq, mono)     # held to cl_order by test_sdv_cluster_step.py
+            if what == cf.ORDER_DROP:
                 self.drops[ORDER] += 1
                 return ORDER
-            self.restarts += 1
+            self.restarts += what == cf.ORDER_RESTART
         if v2:
             st = ref_state(buf)
             on = [s for s, p in zip(SLOTS, st["present"] + st["xpresent"]) if p]
@@ -926,7 +937,7 @@ class Model:
         self.on = set(on)
         for s in on:
             self.held[s] = (st[REF[s][0]], now)
-        self.last, self.seq = now, seq
+        self.last, self.seq, self.mono = now, seq, mono
         self.accepted += 1
         return 0
 
@@ -945,7 +956,7 @@ def test_the_step_agrees_with_the_model_on_a_seeded_corpus_of_mixed_streams(driv
     rng = random.Random(717)
     events, want, seen = [], [], set()
     for _ in range(60):
-        m, now, seq = Model(), rng.randrange(1000), rng.randrange(1, 50)
+        m, now, runs = Model(), rng.randrange(1000), Runs(rng)
         events.append("init")
         want.append((0, m.state(), 0, 0, list(m.drops), list(m.drops2), NEVER, NEVER))
         for _ in range(80):
@@ -953,12 +964,12 @@ def test_the_step_agrees_with_the_model_on_a_seeded_corpus_of_mixed_streams(driv
             now = max(now, 0)
             buf = None
             if rng.random() < 0.85:
-                seq = max(1, seq + rng.choice((1, 1, 1, 1, 0, -1, 5)) if rng.random() < 0.97 else 1)
+                place = runs.place(now)
                 if rng.random() < 0.7:
-                    buf = rand_datagram2(rng, seq)
+                    buf = rand_datagram2(rng, place)
                 else:
                     kw = {s: x for s, x in rand_slots(rng).items() if s in SLOTS1}
-                    buf = cf.encode(seq, 0, age_ms=rng.choice((0, 500, 501)) if set(kw) - {"hazard"} else 0, **kw)
+                    buf = cf.encode(*place, age_ms=rng.choice((0, 500, 501)) if set(kw) - {"hazard"} else 0, **kw)
             code = m.step(now, buf)
             events.append(tick(now) if buf is None else feed(now, buf))
             since = [NEVER if t is None else m.now - t for t in (m.last, m.rejected)]
@@ -1084,8 +1095,6 @@ def test_a_point_with_no_value_no_stamp_or_another_type_makes_its_slot_alone_abs
     rest = {s: x for s, x in HELD.items() if s != slot}
     for point, counter in ((fd.Point(None, None, S), "valueless"), (fd.Point("string", "1", S), "wrong_type"),
                            (fd.Point(KIND[slot], HELD[slot], None), "untimed")):
-        if slot == "hazard" and counter == "untimed":
-            continue                      # the hazard is sent with whatever stamp it has
         p = pts()
         p[i] = point
         n = counters()
@@ -1106,7 +1115,7 @@ def test_the_fast_values_make_the_age_and_go_over_it_at_500_ms_and_the_slow_ones
         n = counters()
         assert pack2(pts(ages={slot: 501}), n) == dg2(5, 9, 35, **{s: x for s, x in HELD.items() if s != slot}), slot
         assert n["over_age"] == 1
-    for slot in SLOW:
+    for slot in SLOW + ("hazard",):
         assert pack2(pts(ages={slot: 5000})) == dg2(5, 9, 35, **HELD), "a slow value never enters the age"
         n = counters()
         assert pack2(pts(ages={slot: 5001}), n) == dg2(5, 9, 35, **{s: x for s, x in HELD.items() if s != slot}), slot
@@ -1115,12 +1124,45 @@ def test_the_fast_values_make_the_age_and_go_over_it_at_500_ms_and_the_slow_ones
     assert pack2(pts(ages=old)) == dg2(5, 9, 0, **{s: HELD[s] for s in SLOW + ("hazard",)}), "a frozen fast half: age 0, no speed"
 
 
-def test_under_v2_a_uint32_top_a_slow_negative_age_and_a_gear_outside_int8_are_taken_as_served():
+def test_under_v2_a_uint32_top_and_a_gear_outside_int8_are_taken_as_served():
     assert pack2(pts(odo_m=U32_MAX)) == dg2(5, 9, 35, **dict(HELD, odo_m=U32_MAX))
     n = counters()
-    assert pack2(pts(ages={"odo_m": -50}), n) == dg2(5, 9, 35, **HELD) and n["age_negative"] == 1
-    n = counters()
     assert pack2(pts(gear=300), n) == dg2(5, 9, 35, **{s: x for s, x in HELD.items() if s != "gear"}) and n["wrong_type"] == 1
+
+
+def test_under_v2_a_stamp_ahead_of_the_clock_takes_its_slot_fast_or_slow():
+    for slot in READ:
+        n = counters()
+        left = {s: x for s, x in HELD.items() if s != slot}
+        assert pack2(pts(ages={slot: -50}), n) == dg2(5, 9, 35, **left), slot
+        assert n["age_negative"] == 1 and sum(n.values()) == 1
+
+
+def drive(engage, takeover, ages=(35, 35), kinds=("uint32", "uint32")):
+    """The thirteen points of --drive-state: pts()'s and the two drive states; None is no value."""
+    return pts() + [fd.Point(None, None, S) if v is None else fd.Point(k, v, S - a * MS) for v, a, k in zip((engage, takeover), ages, kinds)]
+
+
+def test_with_the_drive_state_the_reader_asks_two_paths_more_and_pack2_fills_their_slots():
+    assert fd.PATHS_DRIVE == fd.PATHS2 + ("Vehicle.DualVm.DriveState.Engagement", "Vehicle.DualVm.DriveState.TakeoverLevel")
+    assert fd.FEED_PATHS[fd.DRIVE] == fd.PATHS_DRIVE and fd.DRIVE not in fd.FEEDS
+    for engage in range(3):
+        for takeover in range(3):
+            n = counters()
+            assert pack2(drive(engage, takeover), n) == dg2(5, 9, 35, engage=engage, takeover=takeover, **HELD) and not sum(n.values())
+    assert pack2(drive(None, None)) == pack2(pts()), "no producer: no value"
+    assert pack2(drive(0, 0, ages=(35, 300))) == dg2(5, 9, 300, engage=0, takeover=0, **HELD), "both enter the age"
+
+
+@pytest.mark.parametrize("points, slots, counted", [
+    (drive(3, 0), dict(takeover=0), "wrong_type"), (drive(0, 3), dict(engage=0), "wrong_type"),
+    (drive(1, 0, kinds=("int32", "uint32")), dict(takeover=0), "wrong_type"), (drive(True, 0), dict(takeover=0), "wrong_type"),
+    (drive(1, 0, ages=(301, 35)), dict(takeover=0), "over_age"),
+    (drive(1, 0, ages=(35, 301)), dict(engage=1, takeover=2), "over_age"), (drive(1, None), dict(engage=1, takeover=2), "valueless")])
+def test_a_drive_state_no_slot_takes_is_absent_and_an_engaged_state_without_its_level_asks_for_the_driver(points, slots, counted):
+    n = counters()
+    assert pack2(points, n) == dg2(5, 9, 35, **slots, **HELD)
+    assert n[counted] == 1 and n["level_rule"] == (slots.get("takeover") == 2) and sum(n.values()) == 1 + n["level_rule"]
 
 
 def test_the_producer_s_rule_an_engaged_state_with_no_takeover_level_goes_out_as_level_2_and_is_counted():
@@ -1238,7 +1280,8 @@ def test_the_broker_command_hands_its_feed_to_the_reader_and_the_feeder(monkeypa
             made.append((target, feed))
 
         def read(self):
-            return pts()[:11 if made[-1][1] == "v2" else 6]
+            now = time.clock_gettime_ns(time.CLOCK_REALTIME)
+            return [p._replace(stamp_ns=now) for p in drive(1, 0)][:len(fd.FEED_PATHS[made[-1][1]])]
 
         def close(self):
             pass
@@ -1250,10 +1293,14 @@ def test_the_broker_command_hands_its_feed_to_the_reader_and_the_feeder(monkeypa
     monkeypatch.setattr(fd.signal, "signal", lambda *_a: None)
     monkeypatch.setattr(fd.time, "time_ns", lambda: S)
     args = ["broker", "--bind", "127.0.0.1", "--to", "127.0.0.1", "--seconds", "0.05"]
-    for extra, version, size in (([], "v1", 48), (["--feed", "v1"], "v1", 48), (["--feed", "v2"], "v2", 96)):
+    for extra, version, size in (([], "v1", 48), (["--feed", "v1"], "v1", 48), (["--feed", "v2"], "v2", 96),
+                                 (["--feed", "v2", "--drive-state"], fd.DRIVE, 96)):
         del sent[:]
         assert fd.main(args + extra) == 0
         assert made[-1][1] == version and sent and {len(b) for b in sent} == {size}
+        assert size == 48 or {cf.decode2(b).value("engage") for b in sent} == {1 if version == fd.DRIVE else None}
+    del sent[:]
+    assert fd.main(args + ["--drive-state"]) == 2 and fd.main(args + ["--feed", "v1", "--drive-state"]) == 2 and not sent
 
 
 def test_run_broker_makes_its_reader_with_the_feed_it_was_given(monkeypatch):

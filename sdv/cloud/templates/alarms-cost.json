@@ -1,0 +1,130 @@
+[
+  {
+    "Key": "publish-rest",
+    "AlarmName": "@@ALARM_PUBLISH_REST@@",
+    "Metrics": [
+      {
+        "Id": "m1",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/IoT",
+            "MetricName": "PublishIn.Success",
+            "Dimensions": [
+              {
+                "Name": "Protocol",
+                "Value": "MQTT"
+              }
+            ]
+          },
+          "Period": 3600,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "m2",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/IoT",
+            "MetricName": "TopicMatch",
+            "Dimensions": [
+              {
+                "Name": "RuleName",
+                "Value": "@@RULE@@"
+              }
+            ]
+          },
+          "Period": 3600,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "m3",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/IoT",
+            "MetricName": "UpdateThingShadow.Accepted",
+            "Dimensions": [
+              {
+                "Name": "Protocol",
+                "Value": "MQTT"
+              }
+            ]
+          },
+          "Period": 3600,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "e1",
+        "Expression": "m1 - FILL(m2, 0) - FILL(m3, 0)",
+        "Label": "publish-rest",
+        "ReturnData": true
+      }
+    ],
+    "EvaluationPeriods": 1,
+    "DatapointsToAlarm": 1,
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Threshold": 106,
+    "TreatMissingData": "notBreaching",
+    "ActionsEnabled": true,
+    "AlarmActions": "@@BREAKER_ACTIONS@@"
+  },
+  {
+    "Key": "connects",
+    "AlarmName": "@@ALARM_CONNECTS@@",
+    "Metrics": [
+      {
+        "Id": "m1",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/IoT",
+            "MetricName": "Connect.Success",
+            "Dimensions": [
+              {
+                "Name": "Protocol",
+                "Value": "MQTT"
+              }
+            ]
+          },
+          "Period": 3600,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "m2",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/IoT",
+            "MetricName": "Subscribe.Success",
+            "Dimensions": [
+              {
+                "Name": "Protocol",
+                "Value": "MQTT"
+              }
+            ]
+          },
+          "Period": 3600,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "e1",
+        "Expression": "FILL(m1, 0) + FILL(m2, 0)",
+        "Label": "connects",
+        "ReturnData": true
+      }
+    ],
+    "EvaluationPeriods": 1,
+    "DatapointsToAlarm": 1,
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Threshold": 3450,
+    "TreatMissingData": "notBreaching",
+    "ActionsEnabled": true,
+    "AlarmActions": "@@BREAKER_ACTIONS@@"
+  }
+]

@@ -288,12 +288,12 @@ the document adds no key and changes no value of the twin's. Both are first seen
 python3 sdv/connector/build_image.py build --burst [--smoke] [--out FILE]
 ```
 
-Tag `sdv-local/twin-burst:test-only`: six files in `/app` (the tool's two and the four modules of the
-connector they import by name: `limits.py`, `topics.py`, `uplink.py`, `uplink_aws.py`), the same base by the
-same index digest and the same x86_64 lock as the connector's image, hash-checked, in a context of its own
-outside the repo. `--burst` refuses `--write-pins`, `--arch arm64|all`, `--gen` and `--frozen` (exit status
-2), and a Dockerfile on another base than the connector's. The connector's image holds no file of this
-directory.
+Tag `sdv-local/twin-burst:test-only`: seven files in `/app` (the tool's two, the four modules of the connector
+they import by name: `limits.py`, `topics.py`, `uplink.py`, `uplink_aws.py`, and `ca.json`, the root
+certificate's pin), the same base by the same index digest and the same x86_64 lock as the connector's image,
+hash-checked, in a context of its own outside the repo. `--burst` refuses `--write-pins`, `--arch arm64|all`,
+`--gen` and `--frozen` (exit status 2), and a Dockerfile on another base than the connector's. The connector's
+image holds no file of this directory.
 
 ### How a run is started in a container
 

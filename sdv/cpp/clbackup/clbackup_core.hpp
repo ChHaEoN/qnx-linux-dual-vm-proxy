@@ -51,11 +51,20 @@ Datagram encode(std::uint64_t seq, std::uint64_t mono_ns, std::int64_t age_ms, s
 
 class Core {
 public:
+    // The two clocks when the CAN socket held no frame: just before it was opened.
+    Core(std::int64_t wall_ns, std::int64_t mono_ns) : empty_wall_ns_(wall_ns), empty_mono_ns_(mono_ns) {}
+
+    // The CAN socket was read empty at mono_ns and wall_ns, both read before that read: a later frame came after it.
+    void empty(std::int64_t wall_ns, std::int64_t mono_ns);
+
     // Take a frame read at mono_ns and wall_ns (the monotonic clock read first: a wait between the two reads then makes the
-    // value older, never younger). What became of it, counted; only Speed and Gear change a value.
+    // value older, never younger). What became of it, counted; only Speed and Gear change a value. Its wait is the wall
+    // clock less its stamp. When that clock was set back since the socket was last empty, or the stamp is ahead of it, the
+    // stamp tells nothing, and the wait is the longest it can be: all the time since then.
     Taken frame(const Frame& f, std::int64_t wall_ns, std::int64_t mono_ns);
 
-    // The datagram of the tick at mono_ns: the values at most AGE_MAX_MS old, the older one's age in ms rounded up.
+    // The datagram of the tick at mono_ns: the values at most AGE_MAX_MS old, the older one's age in ms rounded up. None when more speed frames
+    // came at once than the car sends in AGE_MAX_MS: a source that was held sends what it missed, and that is old though its frame is new.
     Datagram datagram(std::int64_t mono_ns);
 
     const Counts& counts() const { return counts_; }
@@ -68,6 +77,10 @@ private:
     };
     std::optional<Held<std::int32_t>> speed_;
     std::optional<Held<std::int8_t>> gear_;
+    std::int64_t ahead_ns_ = 0;                            // how far the speed frames are ahead of twice their own pace
+    std::int64_t speed_stamp_ns_ = 0;                      // the last speed frame's stamp, on the wall clock
+    std::int64_t speed_empty_ns_ = 0;                      // it came after this, on the monotonic clock
+    std::int64_t empty_wall_ns_, empty_mono_ns_;
     std::uint64_t seq_ = 0;
     Counts counts_;
 };

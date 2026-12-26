@@ -78,10 +78,11 @@ TAGS: Dict[str, str] = {"amd64": TAG, "arm64": TAG + "-arm64"}
 LOCKS: Dict[str, Path] = {"amd64": HERE / "requirements.lock", "arm64": HERE / "requirements.aarch64.lock"}
 PLATFORMS = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
 # What the image runs, and nothing else of this directory: the entry point and every module it imports by name.
-MODULES = ("appstate.py", "cockpit.py", "config.py", "connector.py", "envelope.py", "limiter.py", "limits.py", "pathset.py",
-           "shadowdoc.py", "source.py", "spool.py", "startstamp.py", "status.py", "topics.py", "uplink.py", "uplink_aws.py")
+MODULES = ("appstate.py", "cockpit.py", "config.py", "connector.py", "consent.py", "envelope.py", "limiter.py", "limits.py", "pathset.py",
+           "shadowdoc.py", "source.py", "spool.py", "startstamp.py", "status.py", "topics.py", "uplink.py", "uplink_aws.py", "wish.py")
 FROZEN_NAME = "twin_allowlist.py"
 SCHEMA = REPO / "sdv" / "apps" / "hard-brake-hazard" / "appstate.schema.json"
+CA_PIN = HERE / "ca.json"          # the root certificate's sha256, which uplink_aws.py compares before it connects
 SOURCE_LIST = HERE / "twin_allowlist.json"
 GEN_ALLOWLIST = HERE / "gen_allowlist.py"
 DEFAULT_GEN = REPO / "sdv-out" / "gen"
@@ -90,9 +91,9 @@ IMAGES_FILE = REPO / "sdv" / "stack" / "images.json"
 ARM64_TOOL = REPO / "sdv" / "arm64" / "arm64.py"
 CACHE = Path(os.environ.get("SDV_CACHE", "~/sdv-cache")).expanduser()
 LABELS = {"allowlist_version": "sdv.twin.allowlist_version", "allowlist_digest": "sdv.twin.allowlist_digest",
-          "catalogue_sha256": "sdv.twin.catalogue_sha256"}
+          "catalogue_sha256": "sdv.twin.catalogue_sha256", "staged_sha256": "sdv.twin.staged_sha256"}
 BUILD_ARGS = {"allowlist_version": "SDV_ALLOWLIST_VERSION", "allowlist_digest": "SDV_ALLOWLIST_DIGEST",
-              "catalogue_sha256": "SDV_CATALOGUE_SHA256"}
+              "catalogue_sha256": "SDV_CATALOGUE_SHA256", "staged_sha256": "SDV_STAGED_SHA256"}
 PIN_KEYS = ("id", "config_digest", "tag", "lock")
 ENTRY_ABOUT = ("The twin connector's images (sdv/connector/build_image.py build --arch all --write-pins; SDV Phase 4 WP3), in the "
                "bridge entry's shape, one member per architecture. Each bakes in the frozen allowlist: the labels are the allowlist "
@@ -107,7 +108,7 @@ BURST_DIR = REPO / "sdv" / "cloud" / "burst"
 BURST_DOCKERFILE = BURST_DIR / "Dockerfile"
 BURST_TAG = "sdv-local/twin-burst:test-only"
 BURST_MODULES = ("burst.py", "burst_link.py")                                  # the tool's own two files
-BURST_FROM_CONNECTOR = ("limits.py", "topics.py", "uplink.py", "uplink_aws.py")    # ... and what they import by name
+BURST_FROM_CONNECTOR = ("limits.py", "topics.py", "uplink.py", "uplink_aws.py", "ca.json")    # ... and what they import by name
 BURST_SMOKE = ("import importlib.metadata as md, json, os, sys; import awscrt, awsiot; import burst, burst_link, limits, topics, uplink, "
                "uplink_aws; uplink_aws.load_sdk(); "
                "print(json.dumps({'python': sys.version.split()[0], 'uid': os.getuid(), 'awsiotsdk': md.version('awsiotsdk'), "
@@ -131,11 +132,18 @@ def sha256_file(path: Path) -> str:
 
 
 def staged(frozen: Path) -> Dict[str, Path]:
-    """name in /app -> source: the modules, the AppState schema, the frozen allowlist. Flat, and nothing else."""
+    """name in /app -> source: the modules, the AppState schema, the root certificate's pin, the frozen allowlist. Flat, and nothing else."""
     out = {name: HERE / name for name in MODULES}
     out[SCHEMA.name] = SCHEMA
+    out[CA_PIN.name] = CA_PIN
     out[FROZEN_NAME] = frozen
     return out
+
+
+def staged_sha256(files: Dict[str, Path]) -> str:
+    """One sha256 over the files of /app, by name and content: what the image is labelled with, and what a test compares
+    the pinned label with. The Dockerfile and the lock are not in it."""
+    return hashlib.sha256("".join("%s  %s\n" % (sha256_file(files[name]), name) for name in sorted(files)).encode("utf-8")).hexdigest()
 
 
 def load_frozen(frozen: Path) -> Any:
@@ -200,7 +208,7 @@ def image_id(ref: str) -> Optional[str]:
 def build_args(ids: Dict[str, str], ctx: Path, arch: str) -> List[str]:
     """docker's arguments: buildx for exactly one platform, no attestation, loaded into the local store. Never pushed."""
     args = ["buildx", "build", "-q", "--platform", PLATFORMS[arch], "--provenance=false", "--sbom=false", "--load"]
-    for key in ("allowlist_version", "allowlist_digest", "catalogue_sha256"):
+    for key in BUILD_ARGS:
         args += ["--build-arg", "%s=%s" % (BUILD_ARGS[key], ids[key])]
     return args + ["-f", str(ctx / "Dockerfile"), "-t", TAGS[arch], str(ctx)]
 
@@ -223,6 +231,7 @@ def build(gen: Path, frozen: Path, arch: str = "amd64", smoke: bool = False) -> 
         (ctx / "app").mkdir()
         for name, src in files.items():
             shutil.copyfile(src, ctx / "app" / name)
+        ids["staged_sha256"] = staged_sha256({name: ctx / "app" / name for name in files})          # of the copies: what goes in
         shutil.copyfile(DOCKERFILE, ctx / "Dockerfile")
         shutil.copyfile(lock, ctx / "requirements.lock")
         before = image_id(tag)
@@ -262,7 +271,7 @@ def _from_line(dockerfile: Path) -> str:
 
 
 def burst_staged() -> Dict[str, Path]:
-    """name in /app -> source, for the burst tool's image and for no other: its two files and the connector's four."""
+    """name in /app -> source, for the burst tool's image and for no other: its two files the connector's four and the root certificate's pin."""
     out = {name: BURST_DIR / name for name in BURST_MODULES}
     out.update({name: HERE / name for name in BURST_FROM_CONNECTOR})
     return out

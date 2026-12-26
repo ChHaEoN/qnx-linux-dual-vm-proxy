@@ -12,10 +12,11 @@ give the same bytes (and `verify`, which compares a log with a regeneration, wou
 | file | what it is |
 |---|---|
 | `sigsim.py` | The model, the trip script, the envelope clamp and check, the candump writer, and the read-back verification (python-can's reader, cantools' decoder, the kind 4 reference rules). |
-| `carla_iso.py` | The conversion of one CARLA step to the five kind 4 values in the ISO 8855 signs `slice.dbc` carries (Phase 7 spec 2.7), the one place it is written; the feeder in `sdv/carla` uses it. Each CARLA convention is stated as Phase 7's WP0 read it (READ or LIB, with its source); the delta source (the front wheels' physics angle) and the sign of the wheel steer angle are the values WP0's probes settled, one constant each (PROBED), and the wheel source would be refused again were its sign put back as pending. |
+| `carla_iso.py` | The conversion of one CARLA step to the five kind 4 values in the ISO 8855 signs `slice.dbc` carries, the one place it is written; the feeder in `sdv/carla` uses it. Each CARLA convention is stated as the probes read it (READ or LIB, with its source); the delta source (the front wheels' physics angle) and the sign of the wheel steer angle are the values WP0's probes settled, one constant each (PROBED), and the wheel source would be refused again were its sign put back as pending. |
+| `onedrive.py` | From one recording: a made-up road and its pack, the scene recording and the drive-state recording, all on the CAN log's time line (its section below). |
 | `requirements.lock` | cantools and python-can and everything pip resolves for them, pinned exactly, with hashes. |
-| `requirements.aarch64.lock` | Its arm64 twin (SDV Phase 3 WP0): the same names and versions, the none-any wheels' hashes unchanged, bitstruct and wrapt as their manylinux aarch64 wheels; for the stack's host side on an aarch64 host. |
-| `python-aarch64.json` | The host Python for that lock on an aarch64 instance (SDV Phase 3 WP1): a python-build-standalone CPython 3.12 `install_only` build for `aarch64-unknown-linux-gnu`, by release, asset name, sha256 and size, checked against the release's published `SHA256SUMS` (its URL and sha256 are pinned too), and the name it travels under in the upload bundle (`sdv/stack/bundle.py`). |
+| `requirements.aarch64.lock` | Its arm64 twin: the same names and versions, the none-any wheels' hashes unchanged, bitstruct and wrapt as their manylinux aarch64 wheels; for the stack's host side on an aarch64 host. |
+| `python-aarch64.json` | The host Python for that lock on an aarch64 instance: a python-build-standalone CPython 3.12 `install_only` build for `aarch64-unknown-linux-gnu`, by release, asset name, sha256 and size, checked against the release's published `SHA256SUMS` (its URL and sha256 are pinned too), and the name it travels under in the upload bundle (`sdv/stack/bundle.py`). |
 
 ## Where its numbers come from
 
@@ -121,12 +122,46 @@ real vehicle. vcan has no arbitration, no error frames, no bus timing and no IRQ
 makes no timing claim. That every sample passes the reference rules shows the signals agree with
 the rules' own kinematic model, not that the rules are right.
 
-## CARLA 0.10.0 (Phase 8 WP9b)
+## One drive for every screen: `onedrive.py`
+
+The CAN log moves the cluster's needle. The street behind it and the takeover come from two other senders, each with a
+recording of its own (`sdv/cpp/scene`, `sdv/cpp/drivestate`). `onedrive.py` writes both from the CAN log, on its time line,
+so that the three belong to one drive:
+
+    python3 sdv/sim/onedrive.py make --log <recording>/sigsim.log --out <a new directory outside the repo>
+
+| File | What it is |
+|---|---|
+| `map.osm` | a road laid under the car's track: two lanes, one junction, the yard the car backs into |
+| `<map id>.qcm` | its pack, by `sdv/mappack/lanelet_pack.py`; the cluster's scene reads it |
+| `scene.jsonl` | `sdv-scene-send`'s recording: pose, route, path, other cars, remaining distance and time, arrival |
+| `drive.jsonl` | `sdv-drive-state`'s recording: manual, engaged, the takeover, manual |
+| `drive.json` | the sha256 of the log and of each file, and the drive's moments in ms from the log's first frame |
+
+Only the CAN log is given. The road, its names, the other cars, the route and Autoware's states are made up, and the files say
+so; the scene's simulated mark stays on. The same log gives the same files, byte for byte, on one platform.
+
+- **Place.** The integral of the log's speed and yaw rate, one pose for each `SliceDynamics` frame, with that frame's speed. A
+  pose is within 0.02 m of that integral worked out apart (`tests/test_sdv_onedrive.py`), and the remaining distance is its rest.
+- **Moments.** Autoware engages at the first cruise and asks for the takeover in the first frame of the hard brake. The driver
+  has the car, and the route has arrived, when the gear leaves D at the standstill: the vehicle then reports MANUAL, which ends
+  the takeover request. The car in front has stopped there too.
+- **What log.** `sigsim.py`'s trip: one turn before the hard brake, straight before and after it, a standstill, then perhaps a
+  way backward. Any other log is refused. Use the very log that is played: `drive.json` holds its sha256.
+
+`wait-can` returns at the first frame on a CAN interface, so the two senders start with the replay:
+
+    python3 sdv/sim/onedrive.py wait-can --can vcan0 && { sdv-scene-send ... & sdv-drive-state replay ... & wait; }
+
+This does not demonstrate a drive of Autoware's, a perception, a map of a real place or any timing. After the common start each
+sender runs on its own clock, and nothing holds them together.
+
+## CARLA 0.10.0
 
 `carla010_iso.py` is the one place the conversion is written for CARLA 0.10.0 (UE 5.5), the simulator of
-Phase 8's closed loop; `carla_iso.py` stays Phase 7's, for 0.9.16, and the new module imports nothing of
+the closed loop with Autoware; `carla_iso.py` stays for 0.9.16, and the new module imports nothing of
 it (standard library only). `sdv/carla/encode010.py` runs every step of a 0.10.0 take through it
-(`sdv/carla/README.md`, its 0.10.0 section). Each convention is named with the Phase 8 WP9a fact it
+(`sdv/carla/README.md`, its 0.10.0 section). Each convention is named with the probed fact it
 rests on (READ, LIB or INFERRED): left-handed axes with steer and yaw
 positive right (E17, E18), the angular velocity in degrees/s for the actor and the snapshot alike
 (E19, E20), the velocity world-frame (E21), commanded steer as the delta source, and the steering
@@ -134,14 +169,14 @@ curve read as the client class's default points before the vehicle's own (E11).
 
 - v and a_x are the world vectors' components along the forward vector; psi_dot is -w[2], unscaled.
 - delta is -(C x s x |s|), s the applied steer: never s x max_steer_angle and never a wheel angle (E7,
-  E10). C is PROBED (E9: from WP9a's wheelbase reading and its curvature over steer x |steer| on the
+  E10). C is PROBED (E9: from the probe's wheelbase reading and its curvature over steer x |steer| on the
   flattened curve), one constant in the module and once more in the test's `PROBED`. The law itself is
-  INFERRED (tan(delta) = L x kappa); its error against the measured arcs lands in profile 5's
-  understeer row when WP3c freezes the envelope. It is read on the interface's flattened steering curve
+  INFERRED (tan(delta) = L x kappa); its error against the measured arcs is in profile 5's
+  understeer row. It is read on the interface's flattened steering curve
   only, whose points the module also holds (the take is refused on any other).
-- The gear is `get_control()`'s by Phase 7's rule: reverse set exactly when it is -1; a forward gear
+- The gear is `get_control()`'s by `carla_iso.py`'s rule: reverse set exactly when it is -1; a forward gear
   number passes as `slice.dbc`'s CurrentGear carries it.
 
-This does not demonstrate that the law holds beyond the drives WP9a read it on (the taxi, Town 10, the
+This does not demonstrate that the law holds beyond the drives the probes read it on (the taxi, Town 10, the
 flattened curve), its mechanism, or any Ackermann geometry: 0.10.0 reports no wheel angle. Its tests are
 in `tests/test_sdv_carla010.py`.

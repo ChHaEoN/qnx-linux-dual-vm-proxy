@@ -26,17 +26,6 @@
 # the uplink. The burst tool of the breaker's test is another program in another image and is not staged here.
 FROM docker.io/library/python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f
 
-ARG SDV_ALLOWLIST_VERSION=unset
-ARG SDV_ALLOWLIST_DIGEST=unset
-ARG SDV_CATALOGUE_SHA256=unset
-
-LABEL sdv.stack="1" \
-      org.opencontainers.image.title="twin-connector" \
-      org.opencontainers.image.version="0.1.0" \
-      sdv.twin.allowlist_version="${SDV_ALLOWLIST_VERSION}" \
-      sdv.twin.allowlist_digest="${SDV_ALLOWLIST_DIGEST}" \
-      sdv.twin.catalogue_sha256="${SDV_CATALOGUE_SHA256}"
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -49,6 +38,22 @@ RUN pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/requireme
 
 COPY app/ /app/
 RUN python -c "import importlib.util, os, sys; sys.path = [p for p in sys.path if p not in ('', '/app')]; names = sorted(f[:-3] for f in os.listdir('/app') if f.endswith('.py')); bad = [n for n in names if importlib.util.find_spec(n) is not None]; sys.exit('a module of /app shadows an installed module: %s' % bad if bad or len(names) < 15 else 0)"
+
+# The program honours the vehicle's consent record (consent.py). stack.py mounts the record only into an image that says so.
+LABEL sdv.twin.consent="1"
+# Below the install: a changed module changes staged_sha256, and that must not install the packages again.
+ARG SDV_ALLOWLIST_VERSION=unset
+ARG SDV_ALLOWLIST_DIGEST=unset
+ARG SDV_CATALOGUE_SHA256=unset
+ARG SDV_STAGED_SHA256=unset
+
+LABEL sdv.stack="1" \
+      org.opencontainers.image.title="twin-connector" \
+      org.opencontainers.image.version="0.1.0" \
+      sdv.twin.allowlist_version="${SDV_ALLOWLIST_VERSION}" \
+      sdv.twin.allowlist_digest="${SDV_ALLOWLIST_DIGEST}" \
+      sdv.twin.catalogue_sha256="${SDV_CATALOGUE_SHA256}" \
+      sdv.twin.staged_sha256="${SDV_STAGED_SHA256}"
 
 WORKDIR /app
 USER 10001:10001

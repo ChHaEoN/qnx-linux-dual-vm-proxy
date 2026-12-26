@@ -1,4 +1,4 @@
-// bridge.hpp -- the C++ claim bridge's core (sdv/cpp/bridge; the cpp-rewrite plan's CPP-B).
+// bridge.hpp -- the C++ claim bridge's core (sdv/cpp/bridge).
 //
 // A port of sdv/bridge/vss_claim_bridge.py's core and of bridge_sources.py's broker adapter and write-back, as RM drives
 // them (broker mode only, CPP.O5 (a)). The Python stays the reference: every name here is the Python's, every log record,
@@ -315,7 +315,7 @@ public:
     bool has_sink() const { return static_cast<bool>(sink_); }
     void start();
     void offer(Obj rec);
-    bool stop(std::int64_t timeout_ns);
+    bool stop(std::int64_t timeout_ns);                      // the newest queued record is still written, the older ones dropped
     void drain_inline();                                     // the drive's write-back: every queued record, here
     Value record();
     std::int64_t offered = 0, written = 0, dropped = 0, failed = 0;

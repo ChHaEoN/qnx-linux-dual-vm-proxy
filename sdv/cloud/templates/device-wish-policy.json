@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublishWishGet",
+      "Effect": "Allow",
+      "Action": "iot:Publish",
+      "Resource": [
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/wish/get"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iot:Connection.Thing.ThingName": "@@THING@@"
+        }
+      }
+    },
+    {
+      "Sid": "SubscribeWish",
+      "Effect": "Allow",
+      "Action": "iot:Subscribe",
+      "Resource": [
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topicfilter/$aws/things/@@THING@@/shadow/name/wish/get/accepted",
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topicfilter/$aws/things/@@THING@@/shadow/name/wish/get/rejected",
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topicfilter/$aws/things/@@THING@@/shadow/name/wish/update/delta"
+      ]
+    },
+    {
+      "Sid": "ReceiveWish",
+      "Effect": "Allow",
+      "Action": "iot:Receive",
+      "Resource": [
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/wish/get/accepted",
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/wish/get/rejected",
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/wish/update/delta"
+      ]
+    }
+  ]
+}

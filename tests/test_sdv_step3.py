@@ -152,6 +152,7 @@ def _no_host_twin_control(monkeypatch, tmp_path_factory):
     it sets the variable itself. And no test reaches the daemon through the stack's stream seam (docker_stream, build
     mode's `docker save`) without a fake of its own: the stand-in fails loudly, as tests/test_sdv_stack.py's does."""
     monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(tmp_path_factory.getbasetemp() / "no-twin-control-marker-here"))
+    monkeypatch.setattr(st, "SCENARIO_LOCK", tmp_path_factory.mktemp("lock") / "sdv-scenario.lock")          # never this host's own
     monkeypatch.setattr(st, "docker_stream", lambda *a: (_ for _ in ()).throw(
         AssertionError("a step-3 test reached stack.docker_stream without a fake")), raising=False)
 
@@ -1558,7 +1559,7 @@ def test_the_stack_runs_the_bridge_in_can_and_replay_modes_with_its_inputs_and_s
     ctx = types.SimpleNamespace(image_ids=lambda: {attr.BRIDGE: img}, in_dir=tmp_path / "in", bridge=mode)
     rd = tmp_path / "r"
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    st.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     if script:
         (rd / st.BRIDGE_SCRIPT).write_text("{}", encoding="utf-8")
@@ -2263,7 +2264,7 @@ def test_the_bridge_reaches_the_guest_at_its_host_in_guest_mode_and_the_loopback
     img = "sha256:" + "ef" * 32
     rd = tmp_path / "r"
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    st.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     for monitor_mode, host in (("guest", GUEST), ("native", "127.0.0.1")):
         ctx = types.SimpleNamespace(image_ids=lambda: {attr.BRIDGE: img}, in_dir=tmp_path / "in", bridge=mode, monitor_mode=monitor_mode,

@@ -2,7 +2,7 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "NoResourceType",
+      "Sid": "Any",
       "Effect": "Allow",
       "Resource": "*",
       "Action": [
@@ -52,7 +52,7 @@
       ]
     },
     {
-      "Sid": "Certificates",
+      "Sid": "Certs",
       "Effect": "Allow",
       "Resource": "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:cert/*",
       "Action": [
@@ -71,6 +71,7 @@
       "Resource": "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:rule/@@PREFIX@@*",
       "Action": [
         "iot:CreateTopicRule",
+        "iot:ReplaceTopicRule",
         "iot:GetTopicRule",
         "iot:DeleteTopicRule",
         "iot:EnableTopicRule",
@@ -86,6 +87,9 @@
         "iot:CreatePolicy",
         "iot:GetPolicy",
         "iot:DeletePolicy",
+        "iot:CreatePolicyVersion",
+        "iot:SetDefaultPolicyVersion",
+        "iot:DeletePolicyVersion",
         "iot:ListTargetsForPolicy",
         "iot:AttachPolicy",
         "iot:DetachPolicy",
@@ -128,7 +132,7 @@
       ]
     },
     {
-      "Sid": "AthenaResults",
+      "Sid": "Results",
       "Effect": "Allow",
       "Resource": "@@BUCKET_ARN@@/athena-results/*",
       "Action": [
@@ -136,7 +140,7 @@
       ]
     },
     {
-      "Sid": "LogGroups",
+      "Sid": "Logs",
       "Effect": "Allow",
       "Resource": [
         "arn:aws:logs:@@REGION@@:@@ACCOUNT@@:log-group:@@PREFIX@@*",
@@ -217,7 +221,7 @@
       ]
     },
     {
-      "Sid": "FunctionInvokedByAlarmsOnly",
+      "Sid": "AlarmGrant",
       "Effect": "Allow",
       "Resource": "arn:aws:lambda:@@REGION@@:@@ACCOUNT@@:function:@@PREFIX@@*",
       "Action": [
@@ -245,7 +249,7 @@
       ]
     },
     {
-      "Sid": "TopicSubscribedByEmailOnly",
+      "Sid": "EmailSub",
       "Effect": "Allow",
       "Resource": "arn:aws:sns:@@REGION@@:@@ACCOUNT@@:@@PREFIX@@*",
       "Action": [
@@ -269,10 +273,13 @@
       ]
     },
     {
-      "Sid": "PassTheRuleRole",
+      "Sid": "PassIot",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "@@RULE_ROLE_ARN@@",
+      "Resource": [
+        "@@RULE_ROLE_ARN@@",
+        "@@IOT_LOGGING_ROLE_ARN@@"
+      ],
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "iot.amazonaws.com"
@@ -280,7 +287,7 @@
       }
     },
     {
-      "Sid": "PassTheFirehoseRole",
+      "Sid": "PassFh",
       "Effect": "Allow",
       "Action": "iam:PassRole",
       "Resource": "@@FIREHOSE_ROLE_ARN@@",
@@ -291,18 +298,7 @@
       }
     },
     {
-      "Sid": "PassTheIotLoggingRole",
-      "Effect": "Allow",
-      "Action": "iam:PassRole",
-      "Resource": "@@IOT_LOGGING_ROLE_ARN@@",
-      "Condition": {
-        "StringEquals": {
-          "iam:PassedToService": "iot.amazonaws.com"
-        }
-      }
-    },
-    {
-      "Sid": "PassTheBreakerRole",
+      "Sid": "PassFn",
       "Effect": "Allow",
       "Action": "iam:PassRole",
       "Resource": "@@BREAKER_ROLE_ARN@@",
@@ -313,7 +309,7 @@
       }
     },
     {
-      "Sid": "ReadTheRoles",
+      "Sid": "Roles",
       "Effect": "Allow",
       "Resource": [
         "@@RULE_ROLE_ARN@@",
@@ -328,7 +324,7 @@
       ]
     },
     {
-      "Sid": "ApiListings",
+      "Sid": "Api",
       "Effect": "Allow",
       "Resource": [
         "arn:aws:apigateway:@@REGION@@::/restapis",
@@ -339,7 +335,7 @@
       ]
     },
     {
-      "Sid": "DenyPublicPaths",
+      "Sid": "Deny",
       "Effect": "Deny",
       "Resource": "*",
       "Action": [
@@ -369,7 +365,7 @@
       ]
     },
     {
-      "Sid": "DenySubscriptionsThatAreNotEmail",
+      "Sid": "DenySub",
       "Effect": "Deny",
       "Resource": "*",
       "Action": [
@@ -382,7 +378,7 @@
       }
     },
     {
-      "Sid": "DenyInvokeGrantsToAnyoneButTheAlarms",
+      "Sid": "DenyGrant",
       "Effect": "Deny",
       "Resource": "*",
       "Action": [

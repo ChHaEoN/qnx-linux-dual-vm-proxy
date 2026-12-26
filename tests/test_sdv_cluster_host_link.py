@@ -98,7 +98,7 @@ POSIX_HEADERS = {"<arpa/inet.h>", "<errno.h>", "<fcntl.h>", "<netinet/in.h>", "<
                  "<stdint.h>", "<stdio.h>", "<stdlib.h>", "<string.h>", "<sys/socket.h>", "<sys/stat.h>", "<sys/types.h>",
                  "<time.h>", "<unistd.h>"}
 OWN_HEADERS = {'"cl_app.h"', '"cl_feed.h"', '"cl_render.h"', '"cl_state.h"', '"cl_step.h"', '"cl_link.h"', '"cl_super.h"',
-               '"cl_backup.h"', '"../score/cl_load.h"'}
+               '"cl_backup.h"', '"cl_layer.h"', '"cl_sign.h"', '"cl_show.h"', '"../score/cl_load.h"', '"../score/cl_ends.h"'}
 HYP_CALLS = {"hyp_shm_create", "hyp_shm_attach_ext", "hyp_shm_data", "hyp_shm_size"}
 
 
@@ -232,7 +232,7 @@ def test_the_makefile_s_qnx_cluster_line_takes_cl_link_c_and_lhyp_before_lscreen
     make = (CLUSTER / "Makefile").read_text(encoding="ascii")
     assert re.search(r"^QNX_SOURCES := \$\(addprefix \$\(HERE\)/,qnx_cluster\.c cl_app\.c \$\(PORTABLE\) \$\(PORTABLE_LINK\) "
                      r"\$\(PORTABLE_R2\) \$\(SCORE_LOADER\)\)$", make, re.M)
-    assert re.search(r"^PORTABLE_R2 := cl_r2\.c cl_r2_static\.c cl_budget\.c cl_show\.c cl_mode\.c cl_backup\.c$", make, re.M)
+    assert re.search(r"^PORTABLE_R2 := cl_r2\.c cl_r2_static\.c cl_budget\.c cl_show\.c cl_net\.c cl_layer\.c cl_mode\.c cl_backup\.c$", make, re.M)
     assert re.search(r"^SIM_SOURCES := \$\(addprefix \$\(HERE\)/,cluster_sim\.c \$\(PORTABLE\)\)$", make, re.M)
     out = tmp_path / "out"
     r = subprocess.run([_make(), "--no-print-directory", "-C", str(CLUSTER), "-n", "qnx-cluster", "OUT=%s" % out],
@@ -247,7 +247,7 @@ def test_the_makefile_s_qnx_cluster_line_takes_cl_link_c_and_lhyp_before_lscreen
     assert words[-4:] == ["-lhyp", "-lscreen", "-lsocket", "-lm"], words
     assert [Path(w).name for w in words if w.endswith(".c")] == ["qnx_cluster.c", "cl_app.c", "cl_step.c", "cl_feed.c",
                                                                  "cl_render.c", "cl_link.c", "cl_r2.c", "cl_r2_static.c",
-                                                                 "cl_budget.c", "cl_show.c", "cl_mode.c", "cl_backup.c",
+                                                                 "cl_budget.c", "cl_show.c", "cl_net.c", "cl_layer.c", "cl_mode.c", "cl_backup.c",
                                                                  "cl_load.c"]
 
 
@@ -760,7 +760,7 @@ def build_host(gcc, d, *opts):
     src.write_text(HOST_C, encoding="ascii")
     out = d / "qnx-cluster-host"
     r = _compile([gcc, *CFLAGS, *STRICT, *opts, "-I", str(CLUSTER), "-o", str(out), str(src),
-                  *[str(CLUSTER / n) for n in ("cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c")],
+                  *[str(CLUSTER / n) for n in ("cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c", "cl_layer.c")],
                   "-lm", "-lrt"])
     assert r.returncode == 0 and not r.stderr, r.stderr
     return str(out)

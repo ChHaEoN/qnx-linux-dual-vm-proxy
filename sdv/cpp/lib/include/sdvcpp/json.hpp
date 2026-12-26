@@ -28,6 +28,7 @@ struct Value {
     Kind kind = Kind::Null;
     bool b = false;
     std::int64_t i = 0;
+    bool u64 = false;                                      // an Int whose i is the bits of a uint64: the writers alone read it
     double f = 0.0;
     std::string s;                                         // UTF-8
     std::vector<Value> a;
@@ -36,6 +37,7 @@ struct Value {
     static Value null() { return Value(); }
     static Value boolean(bool v) { Value x; x.kind = Kind::Bool; x.b = v; return x; }
     static Value integer(std::int64_t v) { Value x; x.kind = Kind::Int; x.i = v; return x; }
+    static Value unsigned_integer(std::uint64_t v) { Value x = integer(static_cast<std::int64_t>(v)); x.u64 = true; return x; }
     static Value number(double v) { Value x; x.kind = Kind::Float; x.f = v; return x; }
     static Value string(const std::string& v) { Value x; x.kind = Kind::String; x.s = v; return x; }
     static Value array() { Value x; x.kind = Kind::Array; return x; }

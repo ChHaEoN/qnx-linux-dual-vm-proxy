@@ -1,39 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The settings screen: its title, the last request's status, and one row per settable entry of the cockpit table,
+<!-- The settings screen: its title, whether the saved settings are not yet restored, the last request's status, and one row per settable entry of the cockpit table,
      which SettingsActivity adds from WriteModel.SETTABLE. Labels only: every value comes from the model. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
-    android:fitsSystemWindows="true"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:filterTouchesWhenObscured="true"
+    android:fitsSystemWindows="true">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/settings"
-        android:textColor="@color/label"
-        android:textSize="24sp" />
-
-    <TextView
-        android:id="@+id/write_status"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingBottom="8dp"
-        android:text="@string/write_none"
-        android:textColor="@color/marking"
-        android:textSize="18sp" />
-
-    <ScrollView
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="24dp">
 
-        <LinearLayout
-            android:id="@+id/settings_rows"
-            android:layout_width="match_parent"
+        <TextView
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
-</LinearLayout>
+            android:text="@string/settings"
+            android:textColor="@color/label"
+            android:textSize="24sp" />
+
+        <TextView
+            android:id="@+id/not_restored"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/not_restored"
+            android:textColor="@color/marking"
+            android:textSize="24sp" />
+
+        <TextView
+            android:id="@+id/write_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingBottom="8dp"
+            android:text="@string/write_none"
+            android:textColor="@color/marking"
+            android:textSize="24sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/settings_rows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+</FrameLayout>

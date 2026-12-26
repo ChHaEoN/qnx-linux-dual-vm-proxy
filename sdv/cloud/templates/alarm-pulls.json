@@ -1,0 +1,57 @@
+[
+  {
+    "Key": "pulls",
+    "AlarmName": "@@ALARM_PULLS@@",
+    "Metrics": [
+      {
+        "Id": "m1",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/ECR",
+            "MetricName": "RepositoryPullCount",
+            "Dimensions": [
+              {
+                "Name": "RepositoryName",
+                "Value": "sdv-twin/hard-brake-hazard"
+              }
+            ]
+          },
+          "Period": 86400,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "m2",
+        "MetricStat": {
+          "Metric": {
+            "Namespace": "AWS/ECR",
+            "MetricName": "RepositoryPullCount",
+            "Dimensions": [
+              {
+                "Name": "RepositoryName",
+                "Value": "sdv-twin/pi5-payload"
+              }
+            ]
+          },
+          "Period": 86400,
+          "Stat": "Sum"
+        },
+        "ReturnData": false
+      },
+      {
+        "Id": "e1",
+        "Expression": "FILL(m1, 0) + FILL(m2, 0)",
+        "Label": "pulls",
+        "ReturnData": true
+      }
+    ],
+    "EvaluationPeriods": 1,
+    "DatapointsToAlarm": 1,
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Threshold": 40,
+    "TreatMissingData": "notBreaching",
+    "ActionsEnabled": true,
+    "AlarmActions": "@@BREAKER_ACTIONS@@"
+  }
+]

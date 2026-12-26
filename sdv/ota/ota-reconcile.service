@@ -5,7 +5,7 @@
 # when that one fails its health check, never pulling. It runs reconcile only: no spool is read and no record is
 # processed (the transient unit ota-lite does that, started by hand, and reconciles again at its start).
 # It never starts the stack: the databroker is started by hand after boot, so reconcile first waits for it
-# (--wait-databroker, the installer's bound) and, when it does not answer in time, ends deferred, touching nothing.
+# and for a first Vehicle.Speed (--wait-databroker, the installer's bound); without them in time it ends deferred, touching nothing.
 # Past --valid-until (the day's end) it ends expired, touching nothing; it takes ota-lite's reconcile lock, so it
 # never runs beside another reconcile.
 #

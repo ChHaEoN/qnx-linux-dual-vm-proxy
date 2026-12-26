@@ -6,6 +6,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -22,9 +23,20 @@ const char* const COMPONENT = "sdv.cockpit/.StatusReceiver";
 const char* const ACTION = "sdv.cockpit.action.STATUS";
 const char* const LINK_KEY = "cockpit_link";
 const std::vector<std::string> OTA_KEYS = {"image_id", "scenario", "result"};
-const std::vector<std::string> KEYS = {"image_id", "scenario", "result", "cockpit_link"};
+const std::vector<std::string> APP_KEYS = {"app_name", "app_state"};
+const std::vector<std::string> WISH_KEYS = {"wish_key", "wish_reason"};
+const char* const WISH_FILE = "refused.json";
+const std::vector<std::string> WISH_SETTINGS = {"0x1140050e", "0x11400600", "0x11400601", "0x11400602", "0x11400603",
+                                                "0x11200604", "0x15600503:0x1", "0x15600503:0x4"};
+const std::vector<std::string> WISH_REASONS = {"superseded_local", "not_allowed", "out_of_range", "expired", "apply_failed",
+                                               "busy_scenario", "not_standing"};
+const std::vector<std::string> KEYS = {"image_id", "scenario", "result", "cockpit_link", "app_name", "app_state",
+                                       "wish_key", "wish_reason"};
 const std::vector<std::string> RESULTS = {"applied", "rolled-back", "refused"};
 const std::vector<std::string> LINKS = {"up", "down"};
+const std::vector<std::string> APP_STATES = {"running", "missing", "missing-until-parked"};
+const char* const APP_NOT_KNOWN = "not-known";
+const char* const APP_NAME_PATTERN = "(?=.{1,32}\\Z)[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*";
 const char* const IMAGE_ID_PATTERN = "sha256:[0-9a-f]{64}";
 const char* const SCENARIO_PATTERN = "[a-z0-9][a-z0-9-]{0,47}";
 const char* const WORD_PATTERN = "[A-Za-z0-9._:/-]+\\Z";
@@ -140,6 +152,16 @@ bool scenario_ok(const std::string& v) {
     return std::all_of(v.begin() + 1, v.end(), [](char c) { return lower_alnum(c) || c == '-'; });
 }
 
+bool app_name_ok(const std::string& v) {
+    if (v.empty() || v.size() > 32) return false;
+    bool first = true;                                   // of a part between two hyphens: a letter
+    for (char c : v) {
+        if (first ? !(c >= 'a' && c <= 'z') : !(lower_alnum(c) || c == '-')) return false;
+        first = c == '-';
+    }
+    return !first;
+}
+
 bool word_ok(const std::string& w) {
     if (w.empty()) return false;
     return std::all_of(w.begin(), w.end(), [](char c) {
@@ -153,6 +175,10 @@ bool value_ok(const std::string& key, const Text& value) {
     if (key == "scenario") return !value || scenario_ok(*value);
     if (key == "result") return value && among(*value, RESULTS);
     if (key == LINK_KEY) return value && among(*value, LINKS);
+    if (key == "app_name") return !value || app_name_ok(*value);
+    if (key == "app_state") return value && (among(*value, APP_STATES) || *value == APP_NOT_KNOWN);
+    if (key == "wish_key") return value && among(*value, WISH_SETTINGS);
+    if (key == "wish_reason") return value && among(*value, WISH_REASONS);
     return false;                                        // the allowlist: no key outside KEYS
 }
 
@@ -193,13 +219,60 @@ std::optional<Pairs> read_status(const std::string& path) {
     return out;
 }
 
+namespace {
+
+double age_of(const std::string& path, const std::string& what) {
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) throw Refused(cannot(what, errno));
+    struct timespec now {};
+    ::clock_gettime(CLOCK_REALTIME, &now);
+    return static_cast<double>(now.tv_sec - st.st_mtim.tv_sec) + static_cast<double>(now.tv_nsec - st.st_mtim.tv_nsec) / 1e9;
+}
+
+}  // namespace
+
+Pairs read_app(const std::string& path) {
+    std::optional<json::Value> doc = load(path, "app-state", APP_STATE_MAX_BYTES);
+    if (!doc) return Pairs{{APP_KEYS[0], Text()}, {APP_KEYS[1], Text(APP_NOT_KNOWN)}};
+    const json::Value* name = doc->get("name");
+    const json::Value* state = doc->get("state");
+    if (doc->o.size() != 2 || name == nullptr || state == nullptr)
+        throw Refused("the app-state file does not hold exactly name, state");
+    if (name->is_null() || !value_ok("app_name", *name)) throw Refused("the app-state file's name is off its rule");
+    if (!state->is_string() || !among(state->s, APP_STATES)) throw Refused("the app-state file's state is off its rule");
+    const bool old = state->s != "missing" && age_of(path, "app-state") > APP_STATE_MAX_AGE_S;
+    return Pairs{{APP_KEYS[0], Text(name->s)}, {APP_KEYS[1], Text(old ? std::string(APP_NOT_KNOWN) : state->s)}};
+}
+
 std::optional<std::string> read_link(const std::string& path) {
     std::optional<json::Value> doc = load(path, "report", REPORT_MAX_BYTES);
     if (!doc) return std::nullopt;
     const json::Value* v = doc->get(LINK_KEY);
     if (v == nullptr || !value_ok(LINK_KEY, *v))
         throw Refused(std::string("the report file's ") + LINK_KEY + " is missing or not one of " + join(LINKS, ", "));
+    const double age = age_of(path, "report");
+    if (v->s == "up" && age > REPORT_MAX_AGE_S) return std::nullopt;
     return v->s;
+}
+
+std::optional<Pairs> read_wish(const std::string& report_path) {
+    const std::string report = py_path(report_path);
+    const std::string path = report.substr(0, report.rfind('/') + 1) + WISH_FILE;     // no slash: npos + 1 is 0
+    try {
+        const std::optional<json::Value> doc = load(path, "refused wish", WISH_MAX_BYTES);
+        if (!doc || doc->o.size() != 3) return std::nullopt;
+        const json::Value* version = doc->get("version");
+        const json::Value* key = doc->get("key");
+        const json::Value* reason = doc->get("reason");
+        if (version == nullptr || key == nullptr || reason == nullptr || !version->is_int() || version->i != 1 ||
+            !value_ok(WISH_KEYS[0], *key) || !value_ok(WISH_KEYS[1], *reason))
+            return std::nullopt;
+        const double age = age_of(path, "refused wish");
+        if (age > WISH_MAX_AGE_S || age < -WISH_AHEAD_S) return std::nullopt;
+        return Pairs{{WISH_KEYS[0], Text(key->s)}, {WISH_KEYS[1], Text(reason->s)}};
+    } catch (const Refused&) {
+        return std::nullopt;
+    }
 }
 
 const std::string& device_word(const std::string& word) {
@@ -231,15 +304,28 @@ std::vector<std::string> broadcast_argv(const std::string& adb, const std::strin
         all = all && among(k, seen);
     }
     if (any && !all) throw Refused("the OTA part is not whole (" + join(OTA_KEYS, ", ") + ", each once)");
+    if (among(APP_KEYS[0], seen) != among(APP_KEYS[1], seen))
+        throw Refused("the app part is not whole (" + join(APP_KEYS, ", ") + ", each once)");
+    if (among(WISH_KEYS[0], seen) != among(WISH_KEYS[1], seen))
+        throw Refused("the wish part is not whole (" + join(WISH_KEYS, ", ") + ", each once)");
+    bool unnamed = false, not_known = false;
+    for (const auto& kv : pairs) {
+        unnamed = unnamed || (kv.first == APP_KEYS[0] && !kv.second);
+        not_known = not_known || (kv.first == APP_KEYS[1] && *kv.second == APP_NOT_KNOWN);
+    }
+    if (unnamed && !not_known) throw Refused("the app part has no name");
     std::vector<std::string> argv = {adb, "-s", device_word(serial), "shell"};
     for (const auto& w : words) argv.push_back(device_word(w));
     return argv;
 }
 
-Pairs pairs_of(const std::optional<Pairs>& status, const std::optional<std::string>& link) {
+Pairs pairs_of(const std::optional<Pairs>& status, const std::optional<std::string>& link, const std::optional<Pairs>& app,
+               const std::optional<Pairs>& wish) {
     Pairs out;
     if (status) out = *status;
     if (link) out.emplace_back(LINK_KEY, *link);
+    if (app) out.insert(out.end(), app->begin(), app->end());
+    if (wish) out.insert(out.end(), wish->begin(), wish->end());
     return out;
 }
 
@@ -287,12 +373,15 @@ AdbResult run_adb(const std::vector<std::string>& argv, double timeout_s) {
 }
 
 int send(const std::string& adb, const std::string& serial, const std::string& status_path,
-         const std::optional<std::string>& report_path, const Runner& runner, std::string& err) {
+         const std::optional<std::string>& report_path, const std::optional<std::string>& app_path, const Runner& runner,
+         std::string& err) {
     std::vector<std::string> argv;
     try {
         const std::optional<Pairs> status = read_status(status_path);
         const std::optional<std::string> link = report_path ? read_link(*report_path) : std::nullopt;
-        argv = broadcast_argv(adb, serial, pairs_of(status, link));
+        const std::optional<Pairs> app = app_path ? std::optional<Pairs>(read_app(*app_path)) : std::nullopt;
+        const std::optional<Pairs> wish = report_path ? read_wish(*report_path) : std::nullopt;
+        argv = broadcast_argv(adb, serial, pairs_of(status, link, app, wish));
     } catch (const Refused& e) {
         err += std::string("app_status: refused, nothing sent: ") + e.what() + "\n";
         return 2;

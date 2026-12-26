@@ -107,7 +107,7 @@ void check_state_dir(const Host& h, const std::string& path) {
     auto place = [&](const std::string& p) {
         for (const char* dir : {"/run", "/tmp", "/var/lib"})
             if (under(p, dir)) refuse(what + "is under " + dir + ": it is kept on disk across boots and days");
-        if (under(p, h.deploy)) refuse(what + "is in the deploy tree");
+        if (under(p, h.deploy) || under(p, h.installed)) refuse(what + "is in the deploy tree");
     };
     place(path);
     struct stat st {};

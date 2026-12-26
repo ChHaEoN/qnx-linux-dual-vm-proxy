@@ -1,7 +1,7 @@
 """CARLA 0.10.0's ROS 2 interface at the pinned commit (sdv/carlaif): its image, the two launches, the sensor mapping, the
 publisher checks, the empty cloud and the clock sampler. SDV Phase 8 WP9 P2 (the WP9 specification's
-2.2, 2.3, 2.4, 2.6, section 1's items 1, 2, 3, 7, 11 and 13 and section 9 item 1; the project's local design notes, not in
-this tree).
+2.2, 2.3, 2.4, 2.6, section 1's items 1, 2, 3, 7, 11 and 13 and section 9 item 1; the project's design
+notes).
 
 What is tested, and how. Docker, ROS, rclpy, CARLA and the network are stand-ins in every test: nothing here builds an
 image, starts a container, parses a launch file with ROS's launch, or reads CARLA's package, the wheel or the image.
@@ -41,7 +41,7 @@ only).
   refusal, the settings at attach); its main on a stand-in rclpy, a failing rclpy or record a refusal. The two small
   nodes' pure parts and their mains on a stand-in rclpy; the sampler's three columns across a stalled clock.
 
-What this does NOT show: that the image builds or runs (the build is a run on the PC and its proof stays local), that ROS's
+What this does NOT show: that the image builds or runs (the build is a run of its own), that ROS's
 launch reads the files as these tests do, that the aggregator of the 2.1.0 image loads the new graph or that its checks
 are only the ones mirrored here, that the interface drives the taxi, that the grid node makes a grid from an
 empty cloud, or that the publisher checks see every endpoint (only those discovery has shown); any timing.
@@ -84,7 +84,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 PIN_COMMIT = "94b8fbd3a8e4df661568270494369b06eb913d66"
 PIN_TREE = "472ed962c44bdd6da71d32a5b8253a7fee6a5fc4"
 LEFT_OUT = "docs/images/rviz_multi_camera_view.png"
-# READ (WP9a, WM L5): the Linux cp312 client wheel and its sha256.
+# READ: the Linux cp312 client wheel and its sha256.
 WHEEL_FILE = "carla-0.10.0-cp312-cp312-linux_x86_64.whl"
 WHEEL_SHA256 = "b9a215f49f4e6c57160b53d95aa6507338d486a0171e744a31834cc5edc95d24"
 
@@ -1254,7 +1254,7 @@ def test_the_launch_keeps_the_preflight_rviz_and_include_checks():
 SDV_GRAPH = CARLAIF / "config" / "autoware-main-sdv.yaml"
 # sha256 of upstream's config/system/diagnostics/autoware-main.yaml, autoware_launch 0.52.0, as the Autoware image
 # (images.json's autoware entry, by its index digest) holds it: copied out of that image by digest (the
-# project's local notes; not in this tree). This test reads neither the image nor those notes.
+# project's design notes). This test reads neither the image nor those notes.
 UPSTREAM_GRAPH_SHA256 = "4adc2e8cb6a2e11962345b233b07d2f406b768820101161ae1b2a5f451cb04a5"
 GRAPH_IMAGE_DIR = "/opt/autoware/autoware_launch/share/autoware_launch/config/system/diagnostics/"
 # The component files upstream's files: names, in its order (each is in the image's diagnostics directory)
@@ -1464,7 +1464,7 @@ PERC_INCLUDE = "$(find-pkg-share autoware_launch)/launch/planning_simulator/perc
 # tree has that entry. This test reads neither the image nor the store.
 AW2_INDEX = "sha256:56b7bb2cc3e7259857ba8ed07430598b7d599e6cd79ad6c29612abce08e0a3ba"
 # sha256 of upstream's config/system/diagnostics/autoware-main.yaml, autoware_launch 0.53.0, as the 2.1.0 image holds it
-# (equal to the tag's raw file; the project's local notes, not in this tree).
+# (equal to the tag's raw file; the project's design notes).
 UPSTREAM_GRAPH2_SHA256 = "1675ca5573db5958701c80ff577e144195511de52c8ae9c69e34db0997361778"
 # 0.53.0's units: 0.52.0's less /autoware/debug/tools, whose one link, the service log checker's unit, 0.53.0's
 # system.yaml no longer defines.
@@ -1815,7 +1815,7 @@ def test_the_2_1_0_launchs_lets_arguments_groups_and_four_includes():
 
 # map_based_prediction's lane_change_path_suppression block, at the node's own defaults in the 2.1.0 image: 0.53.0's
 # autoware_perception_config yaml for the node lacks the block the node declares, so the node aborts at start without it
-# (the project's local notes, not in this tree).
+# (the project's design notes).
 PREDICTION2_PARAMS = [("lane_change_path_suppression.enable", "true"), ("lane_change_path_suppression.keep_when_lane_ends", "true"),
                       ("lane_change_path_suppression.lane_end_rescue_time_horizon", "5.0")]
 
@@ -2759,7 +2759,7 @@ def test_licences_names_the_vendored_graph_its_source_and_apache_2_0_in_one_row(
     opening = " ".join(text.split("\n\n")[1].split())
     assert ("one third-party file is vendored, modified, in two versions, each with its own row below "
             "(Autoware's diagnostic graph, autoware_launch 0.52.0 and 0.53.0)") in opening, opening
-    assert "Except for the two vendored diagnostic graph rows below, every licence cell" in " ".join(text.split())
+    assert "A licence cell that names a licence was read from what the cell or its row names. Every other cell is" in " ".join(text.split())
 
 
 def test_licences_names_the_vendored_0_53_0_graph_under_the_same_licence_file_in_one_row_after_the_2_1_0_image():
@@ -2818,7 +2818,7 @@ def test_licences_has_a_2_1_0_autoware_row_naming_carla10_and_the_1_9_0_row_no_l
     cells = [c.strip() for c in new.strip().strip("|").split("|")]
     assert len(cells) == 4 and cells[2] == "to be confirmed, per package" and "no image vendored" in cells[3], cells
     assert "carla10's client image base" in cells[3], cells[3]
-    assert "as ctlcpp's image base (the C++ claim node links its rclcpp, std_msgs, nav_msgs and autoware_control_msgs)" \
+    assert "as scenenode's image base (its nodes link rclcpp, nav_msgs and four of the Autoware message packages)" \
         in cells[3], cells[3]
     for word in ("rosvss", "carlaif", "arm64 pulled"):
         assert word not in cells[3], word
@@ -2843,7 +2843,7 @@ def test_the_readmes_file_table_says_what_the_two_2_1_0_files_are():
         assert words in launches, words
     image = " ".join(text[text.index("\n## The image\n"):text.index("\n## The launches")].split())
     assert "`pin.json` lists each path with its mode and blob id" in image, "the rows' moved facts"
-    shown =" ".join(text[text.index("\n## What this does NOT show\n"):].split())
+    shown = " ".join(text[text.index("\n## What this does NOT show\n"):].split())
     assert ("that the second launch or graph meets any of Autoware 2.1.0's load rules but those the tests mirror "
             "(the tests read the files and run no launch or loader)") in shown
     assert "the two modified diagnostic graphs" in text

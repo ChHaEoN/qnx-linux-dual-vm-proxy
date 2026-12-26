@@ -13,8 +13,8 @@ What is tested, and how:
   THE LOCKSTEP. cl-feed-test, whose clock this file steps, and feed.py's own Feeder and run_loop get the same points and the
   same clocks; every datagram, every count and every sleep must be equal. Each age one ms below, at and above its bound and
   one ns around it, a stamp ahead, absent or beyond an int64 of ns, a value absent, in another field, not finite or out of
-  range, late ticks, a library with no free slot, and a seeded corpus. A read that a loaded host fails is asked again, and
-  feed.py's side is given the same failure.
+  range, late ticks, a library with no free slot, and a seeded corpus; the same with --drive-state and its two
+  slots. A read that a loaded host fails is asked again, and feed.py's side is given the same failure.
   THE READ. No databroker, gone, back, a path the catalogue lacks, a reply of another length, a late answer: nothing is
   sent, seq does not move, each kind is logged once a stretch, and the next read comes over a new connection.
   Then the stop during a read that hangs, the blocked signals of every thread, the refused arguments, a library that is not
@@ -50,6 +50,7 @@ from pathlib import Path
 import pytest
 
 import test_sdv_score as tss
+from slow_port import SlowPort
 from test_sdv_score import binaries, box, probe  # noqa: F401 -- fixtures
 
 HERE = Path(__file__).resolve().parent
@@ -91,10 +92,12 @@ def test_the_package_declares_its_one_target_and_both_arches_are_pinned_for_thes
 
 def test_the_slot_table_is_feed_py_s_paths_kinds_bits_and_places():
     rows = re.findall(r'\{"([\w.]+)", Kind::(\w+), Age::(\w+), (\d+), (\d+)\}', (CLFEED / "feed.cpp").read_text(encoding="ascii"))
-    assert len(rows) == len(fd.PATHS2) == 11
-    for (path, kind, age, bit, place), want, want_kind, slot in zip(rows, fd.PATHS2, fd.KINDS2, fd.READ2):
+    assert len(rows) == len(fd.PATHS_DRIVE) == 13 and fd.PATHS_DRIVE[:11] == fd.PATHS2
+    hpp = (CLFEED / "feed.hpp").read_text(encoding="ascii")
+    assert re.findall(r"\b(SLOTS\w*) = (\d+);", hpp) == [("SLOTS", "11"), ("SLOTS_DRIVE", "13")]
+    for (path, kind, age, bit, place), want, want_kind, slot in zip(rows, fd.PATHS_DRIVE, fd.KINDS_DRIVE, fd.READ_DRIVE):
         assert (path, kind.lower(), 1 << int(bit), int(place)) == (want, want_kind, cf.F2[slot], cf.SLOT2_SPANS[slot][0])
-        assert age == ("Untimed" if slot == "hazard" else "Slow" if slot in cf.SLOW_SLOTS else "Fast")
+        assert age == ("Slow" if slot in cf.SLOW_SLOTS + ("hazard",) else "Fast")
 
 
 def test_the_tick_the_deadline_the_age_bounds_and_the_default_databroker_are_feed_py_s():
@@ -178,6 +181,8 @@ class Scripts:
         script(self.bin / "taskset", "printf '%s\\n' \"$@\" > \"$ARGV\"\nshift 2\nexec \"$@\"\n")
         for p in (self.set / "cl-super", self.set / "cl-gw", self.set / "cl-feed", tmp_path / "venv" / "bin" / "python"):
             script(p, "echo up >> \"$ARGV.up\"\nexec sleep 300\n")
+        for name in ("libcl_score.so", "orin.json"):
+            (self.set / name).write_text("a stand-in\n", encoding="ascii")
         self.env = {"PATH": "%s:%s" % (self.bin, os.environ["PATH"]), "HOME": str(self.home), "ARGV": str(self.argv),
                     "FEED_VENV": str(tmp_path / "venv"), "FEED_BIND": "192.0.2.1", "FEED_TO": "192.0.2.2",
                     "SDV_CONTAINER_CPUSET": "3,5"}
@@ -241,6 +246,17 @@ def test_score_start_runs_cl_super_on_the_cpuset_with_the_gateway_and_the_feeder
         "--child", "feed", "--", "%s/cl-feed" % d, "--config", "%s/orin.json" % d, "--instance", "sdv/cluster/orin", ";"]
 
 
+def test_both_scripts_take_a_second_receiver_and_an_empty_one_is_none(scripts):
+    for which in ("score", "feeder"):
+        for second, more in (("", []), ("192.0.2.3", ["--to", "192.0.2.3"])):
+            scripts.env["FEED_TO2"] = second
+            scripts.stop(scripts.start(which))
+            argv = scripts.argv.read_text().splitlines()
+            at = argv.index("--to")
+            assert argv[at + 2:at + 2 + len(more)] == more and argv.count("--to") == 1 + len(more) // 2
+            assert which == "feeder" or argv[at + 2 + len(more)] == ";"
+
+
 @pytest.mark.parametrize("which", ["score", "feeder"])
 @pytest.mark.parametrize("cpuset", ["", "0", "1", "2", "4", "3,4", "0,5", "3,3", "03", "3-5", "3 5", " 3", "3,", ",3", "a", "3,,5",
                                     "+3", "3.0", "3;5", "-3", "3,5,3"])
@@ -253,6 +269,21 @@ def test_both_scripts_refuse_the_same_cpusets(scripts, which, cpuset):
                          + [("feeder", "HOME")])
 def test_a_missing_variable_is_refused_by_the_script_itself(scripts, which, var):
     assert "%s-start: %s is unset" % (which, var) in scripts.refused(which, **{var: None})
+
+
+def test_score_start_gives_cl_feed_the_drive_state_when_told_and_refuses_another_word(scripts):
+    scripts.env["SCORE_DRIVE_STATE"] = "1"
+    scripts.start("score")
+    assert scripts.argv.read_text().splitlines()[-3:] == ["sdv/cluster/orin", "--drive-state", ";"]
+    assert "SCORE_DRIVE_STATE" in scripts.refused("score", SCORE_DRIVE_STATE="yes")
+
+
+@pytest.mark.parametrize("name", ["cl-super", "cl-gw", "cl-feed", "libcl_score.so", "orin.json"])
+def test_score_start_refuses_a_deploy_set_with_a_file_missing(scripts, name):
+    """Without it cl-super would start the missing child again and again."""
+    (scripts.set / name).unlink()
+    assert "%s is not beside this script" % name in scripts.refused("score")
+    assert not scripts.lock.exists()
 
 
 def test_score_start_takes_no_argument(scripts):
@@ -413,6 +444,7 @@ import json, os, signal, socket, subprocess, sys, threading, time
 from concurrent import futures
 sys.dont_write_bytecode = True
 MODE, CLUSTER, RIG, DIR = sys.argv[1:5]
+DRIVE = sys.argv[5:]                                      # ["--drive-state"] or nothing
 sys.path.insert(0, CLUSTER)
 import grpc
 from google.protobuf.timestamp_pb2 import Timestamp
@@ -488,7 +520,7 @@ class Stepped:
         env = {"PATH": "/usr/bin:/bin", "SDVCPP_CLOCK_FD": str(its.fileno()), "CLFEED_STUB": self.log}
         with open(self.err, "wb") as err:
             self.p = subprocess.Popen([os.path.join(RIG, "cl-feed-test"), "--config", "the-config", "--instance", "the-instance",
-                                       "--databroker", "127.0.0.1:%d" % port], env=env, pass_fds=[its.fileno()], stderr=err)
+                                       "--databroker", "127.0.0.1:%d" % port, *DRIVE], env=env, pass_fds=[its.fileno()], stderr=err)
         its.close()
         mine.settimeout(60)
         self.sock, self.buf, self.sleeps, self.seen = mine, b"", [], 0
@@ -555,7 +587,8 @@ def replay(steps, start):
         at["k"] += 1
         begin()
 
-    feeder = fd.Feeder(Reader(), send, realtime_ns=lambda: sim.now()[1], monotonic_ns=lambda: sim.now()[0], log=lambda m: None, feed="v2")
+    feeder = fd.Feeder(Reader(), send, realtime_ns=lambda: sim.now()[1], monotonic_ns=lambda: sim.now()[0], log=lambda m: None,
+                       feed=fd.DRIVE if DRIVE else "v2")
     begin()
     loop = fd.run_loop(feeder.tick, should_stop=lambda: at["k"] == len(steps), clock=lambda: sim.now()[0], sleep=sleep)
     return sent, dict(feeder.n, late=loop["late"]), sleeps
@@ -636,9 +669,9 @@ def driver(grpc_py, rig):
     return [grpc_py, "-I", "-B", str(rig / "driver.py")]
 
 
-def stepped(driver, rig, directory, cases):
+def stepped(driver, rig, directory, cases, *drive):
     directory.mkdir()
-    r = subprocess.run([*driver, "steps", str(CLUSTER), str(rig), str(directory)], input=json.dumps(cases),
+    r = subprocess.run([*driver, "steps", str(CLUSTER), str(rig), str(directory), *drive], input=json.dumps(cases),
                        capture_output=True, text=True, timeout=900)
     assert r.returncode == 0, r.stderr[-3000:]
     return json.loads(r.stdout)
@@ -649,7 +682,7 @@ def stepped(driver, rig, directory, cases):
 WALL = 1_800_000_000 * NS + 123_456_789
 VALUES = {"v": 13.5, "a_x": 0.5, "steer": -2.0, "gear": 3, "hazard": True, "ctl_v": 12.0, "a_y": -0.25, "odo_m": 123456, "trip_m": 789,
           "range_m": 321000, "temp": -3.5}
-SLOW = cf.SLOW_SLOTS
+SLOW = cf.SLOW_SLOTS + ("hazard",)
 KIND = dict(zip(fd.READ2, fd.KINDS2))
 NO_VALUE = [None, None, None]
 
@@ -735,7 +768,7 @@ def counts_of(err):
     return {k: int(v) for k, v in (kv.split("=") for kv in line.split()[2:])}
 
 
-def same(run, cases):
+def same(run, cases, level_rule=False):
     """cl-feed's datagrams, counts and sleeps are feed.py's on the same ticks: each datagram with its case's number."""
     got = sent(run)
     made = [n for n, ok, _log, _calls in run["ticks"] if ok and not cases[n]["full"]]
@@ -748,7 +781,7 @@ def same(run, cases):
         assert not cf.drop_reasons2(raw), n
         out.append((n, raw))
     want_counts = dict(run["want_counts"])
-    assert want_counts.pop("level_rule") == want_counts.pop("refused") == 0
+    assert want_counts.pop("refused") == 0 and bool(want_counts["level_rule"]) == level_rule
     assert counts_of(run["err"]) == want_counts
     assert run["sleeps"] == run["want_sleeps"] and run["rc"] == 0
     return out
@@ -763,8 +796,10 @@ def test_each_slot_age_and_grid_rule_gives_feed_py_s_bytes_counts_and_sleeps(dri
     assert all(run["want_counts"][k] for k in ("send_failed", "valueless", "wrong_type", "untimed", "over_age", "not_finite",
                                                "age_negative", "late"))
     for s in fd.READ2:
-        present = {n: bool(int.from_bytes(by_name["%s %s" % (s, n)][6:8], "little") & cf.F2[s]) for n in ("at", "last ns at", "above")}
-        assert present == {"at": True, "last ns at": True, "above": s == "hazard"}, s
+        present = {n: bool(int.from_bytes(by_name["%s %s" % (s, n)][6:8], "little") & cf.F2[s])
+                   for n in ("now", "at", "last ns at", "above", "ahead by a ns", "ahead by an hour")}
+        assert present == {"now": True, "at": True, "last ns at": True, "above": False, "ahead by a ns": False,
+                           "ahead by an hour": False}, s
     assert run["calls"][:2] == ["init the-config", "open the-instance"] and run["calls"][-1] == "close 1"
     assert all(paths == list(fd.PATHS2) for _n, _ok, _log, calls in run["ticks"] for _peer, paths in calls)
 
@@ -772,6 +807,61 @@ def test_each_slot_age_and_grid_rule_gives_feed_py_s_bytes_counts_and_sleeps(dri
 def test_a_seeded_corpus_gives_feed_py_s_bytes_counts_and_sleeps(driver, rig, tmp_path):
     cases = corpus(20261219, 400)
     same(stepped(driver, rig, tmp_path / "run", cases), cases)
+
+
+DRIVE_STATES = ("engage", "takeover")
+
+
+def drive_case(engage, takeover, **more):
+    return dict(case(**more), points=case(**more)["points"] + [engage, takeover])
+
+
+def apart(cases):
+    """Each case ten seconds after the one before, its stamps too: a stamp that is read again ages with the feeder's own clock."""
+    for n, c in enumerate(cases.values()):
+        c["wall"] += 10 * n * NS
+        c["points"] = [[k, v, s and [s[0] + 10 * n, s[1]]] for k, v, s in c["points"]]
+    return cases
+
+
+def drive_cases():
+    """The two drive states: every value of both at once, each at its age bound, and what no slot takes."""
+    def u32(value, age_ns=0):
+        return ["uint32", value, stamp(age_ns)]
+    out = {"%s %s" % (e, t): drive_case(NO_VALUE if e is None else u32(e), NO_VALUE if t is None else u32(t))
+           for e in (None, 0, 1, 2, 3, 2 ** 32 - 1) for t in (None, 0, 1, 2, 3)}
+    for age_ms in (fd.DRIVE_AGE_MAX_MS - 1, fd.DRIVE_AGE_MAX_MS, fd.DRIVE_AGE_MAX_MS + 1, 600):
+        out["engaged, its level %d ms old" % age_ms] = drive_case(u32(1), u32(0, age_ms * MS))
+        out["engaged %d ms ago" % age_ms] = drive_case(u32(1, age_ms * MS), u32(0))
+        out["both %d ms old and nothing else" % age_ms] = drive_case(u32(1, age_ms * MS), u32(2, age_ms * MS), age_ns=6000 * MS)
+    for bad in (["int32", 1, stamp(0)], ["bool", True, stamp(0)], ["uint32", 1, None], ["float", 1.0, stamp(0)], ["unset", None, stamp(0)]):
+        out["engaged as %s" % bad] = drive_case(bad, u32(0))
+        out["level as %s" % bad] = drive_case(u32(1), bad)
+    return out
+
+
+def test_with_the_drive_state_both_slots_and_the_producer_s_rule_give_feed_py_s_bytes_and_counts(driver, rig, tmp_path):
+    named = apart(drive_cases())
+    run = stepped(driver, rig, tmp_path / "run", list(named.values()), "--drive-state")
+    by_name = {list(named)[n]: cf.decode2(raw) for n, raw in same(run, list(named.values()), level_rule=True)}
+    assert all(paths == list(fd.PATHS_DRIVE) for _n, _ok, _log, calls in run["ticks"] for _peer, paths in calls)
+    # that the cases reach what they name
+    def sent_as(name):
+        return tuple(by_name[name].value(s) for s in DRIVE_STATES)
+    assert [sent_as(n) for n in ("None None", "0 0", "1 0", "2 2", "1 None", "1 3", "3 1", "2 None")] == [
+        (None, None), (0, 0), (1, 0), (2, 2), (1, 2), (1, 2), (None, 1), (2, None)]
+    assert fd.DRIVE_AGE_MAX_MS == 300
+    assert sent_as("engaged, its level 300 ms old") == (1, 0) and sent_as("engaged, its level 301 ms old") == (1, 2)
+    assert sent_as("engaged 300 ms ago") == (1, 0) and sent_as("engaged 301 ms ago") == (None, 0)
+
+
+def test_a_seeded_corpus_with_the_drive_state_gives_feed_py_s_bytes_and_counts(driver, rig, tmp_path):
+    rng = random.Random(20261224)
+    cases = corpus(20261225, 200)
+    for c in cases:
+        c["points"] = c["points"] + [[rng.choice(["uint32"] * 9 + [None]), rng.randrange(4), stamp(rng.choice([0, 299, 300, 301, 900]) * MS)]
+                                     for _ in DRIVE_STATES]
+    same(stepped(driver, rig, tmp_path / "run", cases, "--drive-state"), cases, level_rule=True)
 
 
 # ============================================================ the read
@@ -878,13 +968,31 @@ def test_a_stop_during_a_read_that_hangs_exits_0_without_the_answer_and_every_th
     assert counts_of(text)["sent"] == log.read_text().count("send ") and log.read_text().endswith("close 1\n")
 
 
+def test_a_connection_that_takes_longer_to_open_than_a_read_comes_up(rig, broker, tmp_path):
+    """A TLS handshake need not fit into one read; reads that end meanwhile leave the channel as it is."""
+    log, slow = tmp_path / "calls", SlowPort(int(broker.target.rpartition(":")[2]), 0.3)
+    p = subprocess.Popen([str(rig / "cl-feed"), "--config", "c", "--instance", "i", "--databroker", "127.0.0.1:%d" % slow.port],
+                         env={"CLFEED_STUB": str(log)}, stderr=subprocess.DEVNULL)
+    try:
+        end = time.monotonic() + 5.0
+        while not log.exists() or "send " not in log.read_text():
+            assert p.poll() is None and time.monotonic() < end
+            time.sleep(0.01)
+        assert slow.connections == 1
+    finally:
+        p.kill()
+        p.wait(WAIT_S)
+        slow.close()
+
+
 SECRET = "sekrit"
 GOOD = ["--config", SECRET, "--instance", SECRET]
 
 
 @pytest.mark.parametrize("argv", [
     [], ["--config", SECRET], ["--instance", SECRET], ["--config", SECRET, "--instance"], ["--config", "", "--instance", SECRET],
-    [*GOOD, "--config", SECRET], [SECRET], [*GOOD, SECRET], [*GOOD, "--feed", "v1"], ["--conf", SECRET, "--instance", SECRET],
+    [*GOOD, "--config", SECRET], [*GOOD, "--drive-state", "--drive-state"], [*GOOD, "--drive-state", SECRET],
+    [SECRET], [*GOOD, SECRET], [*GOOD, "--feed", "v1"], ["--conf", SECRET, "--instance", SECRET],
     ["--config=" + SECRET], ["--sources", SECRET],
     *([*GOOD, "--databroker", t] for t in (
         SECRET, "", "127.0.0.1", "127.0.0.1:", ":55555", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:5x", "localhost:55555",
@@ -909,8 +1017,10 @@ def test_no_library_one_that_lacks_a_function_and_one_that_refuses_exit_1_with_o
     assert "cl_score_send" in run()
     (tmp_path / "libcl_score.so").unlink()
     shutil.copy(rig / "libcl_score.so", tmp_path)
-    assert "--config" in run(CLFEED_NO_INIT="1")
-    assert "--instance" in run(CLFEED_NO_OFFER="1")
+    line = run(CLFEED_NO_INIT="1")
+    assert "--config" in line and "numbers of the service" in line
+    line = run(CLFEED_NO_OFFER="1")
+    assert all(word in line for word in ("--instance", "already offered", "another user", "guard file", "no room", "README"))
 
 
 # ============================================================ with S-CORE: the Orin's whole chain
@@ -918,10 +1028,10 @@ def test_no_library_one_that_lacks_a_function_and_one_that_refuses_exit_1_with_o
 class Wire:
     """The receiver in the Pi's place."""
 
-    def __init__(self):
+    def __init__(self, port=0):
         self.addr = tss.loopback()
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.s.bind((self.addr, 0))
+        self.s.bind((self.addr, port))
         self.s.settimeout(0.2)
         self.port = self.s.getsockname()[1]
 
@@ -954,8 +1064,9 @@ def whole(data, _port):
 def test_the_chain_under_cl_super_sends_feed_py_s_bytes_survives_each_child_and_leaves_nothing(  # noqa: F811
         box, binaries, cl_feed, cl_super, driver, broker, scripts):  # noqa: F811
     d, wire, ref, bind = scripts.set, Wire(), Wire(), tss.loopback()
+    guest = Wire(wire.port)                     # a second receiver, on the same port
     # score-start.sh's own arguments, with this test's ports put in and its directory as the box sees it
-    scripts.env.update(FEED_BIND=bind, FEED_TO=wire.addr)
+    scripts.env.update(FEED_BIND=bind, FEED_TO=wire.addr, FEED_TO2=guest.addr)
     scripts.stop(scripts.start("score"))
     argv = scripts.argv.read_text().splitlines()[2:]
     gw_end = argv.index(";")
@@ -971,6 +1082,9 @@ def test_the_chain_under_cl_super_sends_feed_py_s_bytes_survives_each_child_and_
         return {name: pid for pid, name in kids(chain.p.pid).items()}
 
     got, port = wire.next(whole, chain.text)
+    there, other = guest.next(lambda data, _p: data[8:16] == got[8:16], chain.text)
+    assert there == got and other != port, "the same bytes, from a socket of its own"
+    guest.s.close()                             # and from here on it refuses
     first = pids()
     assert set(first) == {"cl-gw", "cl-feed"}
     masks = blocked(first["cl-feed"])
@@ -996,6 +1110,6 @@ def test_the_chain_under_cl_super_sends_feed_py_s_bytes_survives_each_child_and_
     assert chain.end(signal.SIGTERM) == 0
     assert not any(alive(k) for k in last.values())
     text = chain.text()
-    assert text.count("cl-feed: stopped: ") == 1 and bind not in text and wire.addr not in text
+    assert text.count("cl-feed: stopped: ") == 1 and not any(a in text for a in (bind, wire.addr, guest.addr))
     wire.s.close()
     ref.s.close()

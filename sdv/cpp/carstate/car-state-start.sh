@@ -1,5 +1,5 @@
 #!/bin/sh
-# car-state-start.sh -- sdv-car-state's start line on the Orin (sdv/cpp/carstate; CL-P1): the binary under taskset on the
+# car-state-start.sh -- sdv-car-state's start line on the Orin (sdv/cpp/carstate): the binary under taskset on the
 # cpuset assigned to the stack. It starts after the stack and before the feeder; a missing value is only absent, so the
 # order is not critical.
 #
@@ -57,6 +57,10 @@ case "$databroker" in
 127.*:[0-9]*) ;;
 *) fail "CARSTATE_DATABROKER is not a loopback HOST:PORT" ;;
 esac
+if [ -n "${SDV_VSS_AUTH+x}" ]; then	# the databroker checks tokens (sdv/vssauth): this client's own
+	[ -s "$SDV_VSS_AUTH/car-state/token" ] || fail "SDV_VSS_AUTH is set and its deployment has no token for car-state"
+	export SDV_VSS_TOKEN_FILE="$SDV_VSS_AUTH/car-state/token"
+fi
 if [ -n "${CARSTATE_SIMULATE:-}" ]; then
 	exec taskset -c "$SDV_CONTAINER_CPUSET" "$CARSTATE_BIN" run --state-dir "$CARSTATE_STATE_DIR" --databroker "$databroker" \
 		--simulate "$CARSTATE_SIMULATE" "$@"

@@ -1124,10 +1124,12 @@ def sdk_link(B: Any, tmp_path: Path) -> Any:
         sdk = TC.FakeSdk(clock)
         device = tmp_path / "device"
         device.mkdir()
+        setattr(aws, "CA_PIN_FILE", tmp_path / "ca.json")          # noqa: B010 -- the placeholder below is the root here
         env = {"SDV_TWIN_ENDPOINT": ENDPOINT}
         for key, name in (("SDV_TWIN_CERT", "device.crt"), ("SDV_TWIN_KEY", "device.key"), ("SDV_TWIN_CA", "ca.pem")):
             (device / name).write_text("a placeholder: no key and no certificate\n", encoding="utf-8")
             env[key] = str(device / name)
+        aws.CA_PIN_FILE.write_text(json.dumps({"sha256": hashlib.sha256((device / "ca.pem").read_bytes()).hexdigest()}), encoding="ascii")
         link = mod.BurstLink(aws.settings_from(env), topics_of(B).client_id, sdk.modules(), monotonic=clock.monotonic)
         yield types.SimpleNamespace(mod=mod, aws=aws, sdk=sdk, link=link, clock=clock, env=env, TC=TC)
     finally:

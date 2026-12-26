@@ -1,0 +1,5 @@
+#!/bin/sh
+# NetworkManager runs this after a change on an interface ($1 its name, $2 the action). When the Wi-Fi joins a network whose
+# addresses overlap the switch's, the switch's address gives way: the Wi-Fi keeps its hosts and its gateway.
+case ${2:-} in up | dhcp4-change | reapply) ;; *) exit 0 ;; esac
+exec /usr/local/sbin/sdv-link.sh yield

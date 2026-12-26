@@ -327,11 +327,11 @@ class WriteModelTest {
         val f = PropKey(0x1140050e, 0) to Reading.Int32(0x31)
         val from = Reading.Float32(22.0f)
         assertEquals("71.6 \u00B0F",
-            CockpitModel.screen(mapOf(PropKey(0x15600503, 0x1) to from, f), null, Aosp.impl3).temperatureRow1Left)
+            CockpitModel.screen(mapOf(PropKey(0x15600503, 0x1) to from, f), Aosp.impl3).temperatureRow1Left)
         val w = step(left, from, 1) as WriteResult.Set
         assertEquals(Reading.Float32(22.5f), w.value)
         assertEquals("72.5 \u00B0F",
-            CockpitModel.screen(mapOf(PropKey(0x15600503, 0x1) to w.value, f), null, Aosp.impl3).temperatureRow1Left)
+            CockpitModel.screen(mapOf(PropKey(0x15600503, 0x1) to w.value, f), Aosp.impl3).temperatureRow1Left)
     }
 
     // --- the settings screen's choices --------------------------------------------------------------------------

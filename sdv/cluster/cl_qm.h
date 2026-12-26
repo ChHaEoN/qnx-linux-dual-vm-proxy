@@ -1,6 +1,6 @@
 /*
- * cl_qm.h -- the QM scene and navigation feed QCQ1, portable: cl_qm_decode, and the reader's step cl_qm_step and
- * cl_qm_tick (sdv/cluster; the layout is also in QM-FEED.md).
+ * cl_qm.h -- the QM scene and navigation feed QCQ1, portable: cl_qm_decode, and the reader's step cl_qm_step_live,
+ * cl_qm_step and cl_qm_tick (sdv/cluster; the layout is also in QM-FEED.md).
  *
  * THE DATAGRAM. UDP over IPv4, little-endian, integers only. A fixed head of 128 bytes, then sections: at least
  * CL_QM_HEAD_BYTES and at most CL_QM_MAX_BYTES, one per 50 ms. Map frame: x east, y north, centimetres, heading
@@ -12,7 +12,7 @@
  *   6..7       u16 flags: b0 pose, b1 map, b2 route, b3 turn, b4 remaining, b5 arrival, b6 street, b7 limit,
  *              b8 simulated, b9 a list was cut; b10..b15 zero
  *   8..15      u64 seq, from 1 at each sender start
- *   16..23     u64 the sender's monotonic clock [ns], for logs only
+ *   16..23     u64 the sender's monotonic clock [ns], for the order rule of a socket's reader
  *   24..27     u32 map id, not 0                                                  b1
  *   28..31     u32 route id, not 0                                                b2
  *   32..35,36..39  i32 x, i32 y in the map frame [cm], within +-10,000,000        b0
@@ -37,7 +37,10 @@
  *   2 objects  per object 12 bytes: u8 class (0 other, 1 car, 2 truck, 3 bus, 4 motorbike, 5 bicycle), u8 zero, i16 x,
  *              i16 y (box centre, car frame, cm), u16 heading relative to the car [0.01 degree, 0..35999], u8 length,
  *              u8 width, u8 height [dm, 1..255], u8 zero; 0..32 objects, nearest first
- *   3..255     skipped by their length
+ *   3 speed    the car's speed where the head's is 0 because the sender's time does not run with the wall clock: i16
+ *              [cm/s], u16 zero; count 1. For the comparison with the vehicle feed alone, never to move the scene.
+ *              With another count, length or a non-zero u16 it is skipped as an unknown type is
+ *   4..255     skipped by their length
  * A present objects section with count 0 means "the source is alive and sees nothing"; no section means "no source". A
  * class above 5 is taken as 0.
  *
@@ -50,6 +53,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "cl_step.h"
 
 #define CL_QM_MAGIC "QCQ1"
 #define CL_QM_VERSION 1
@@ -82,6 +87,7 @@
 
 #define CL_QM_SEC_PATH 1
 #define CL_QM_SEC_OBJECTS 2
+#define CL_QM_SEC_SPEED 3
 
 #define CL_QM_TURN_LEFT 1
 #define CL_QM_TURN_RIGHT 2
@@ -146,6 +152,7 @@ typedef struct cl_qm {
 	int32_t y_cm;
 	uint16_t heading_cdeg;		/* 0..35999 */
 	int16_t speed_cms;
+	int16_t car_cms;		/* the car's own speed: section 3's, else speed_cms */
 	int16_t yaw_mrads;
 	uint16_t pose_age_ms;
 	uint32_t turn_dist_dm;
@@ -180,7 +187,14 @@ int cl_qm_decode(const unsigned char *buf, size_t len, cl_qm *out);
  *   - A drop is counted in drops[rule] and changes nothing else. A seq not above the last accepted one is dropped and
  *     counted in drops[CL_QM_DROP_SEQ_ORDER], unless CL_QM_RESTART_MS or more passed since the last accepted datagram:
  *     that is taken as a sender restart, accepted and counted in restarts. There is no run id: a datagram
- *     of an earlier run that arrives after a restart is taken as new.
+ *     of an earlier run that arrives after a restart is taken as new. So whoever counts higher is followed: cl_qm_step is
+ *     for datagrams that are one sender's (a file, a test), never for a socket.
+ *   - A SOCKET'S DATAGRAMS go through cl_qm_step_live, by the vehicle feed's rule (cl_step.h, cl_run_take) at this feed's
+ *     tick. One sender is followed for as long as it sends, whatever the seq of another: that one is dropped, counted in
+ *     drops[CL_QM_DROP_SEQ_ORDER], and in others once the one followed is heard again. A sender that started again on the
+ *     same host is taken CL_TAKEOVER_MS after its last datagram; one whose clock began anew (the host started again)
+ *     CL_QM_RESTART_MS after it, once it lasted CL_PROVE_MS, as the first one of all is (CL_QM_STEP_HELD until then: no
+ *     datagram and no drop). It does not tell who is the right one: that is the filter's of the address, before it.
  *   - The view is the last accepted datagram, part by part. qm_fresh: it has a pose, arrived less than CL_QM_FRESH_MS
  *     ago, and its pose age plus the time since it arrived is at most CL_QM_FRESH_MS. The rest of the head (map, route,
  *     turn, distance, street, limit) lives with the pose: absent once the pose is not fresh. The remaining values
@@ -193,9 +207,11 @@ int cl_qm_decode(const unsigned char *buf, size_t len, cl_qm *out);
 #define CL_QM_FRESH_MS 500
 #define CL_QM_LIST_MS 1000
 #define CL_QM_REMAIN_MS 3000
-#define CL_QM_RESTART_MS 1000
+#define CL_QM_RESTART_MS 1000	/* cl_step.h's CL_RESTART_MS */
+#define CL_QM_SEND_MS 50	/* the senders' tick */
 #define CL_QM_DROP_SEQ_ORDER CL_QM_DROP_COUNT
 #define CL_QM_STEP_DROPS (CL_QM_DROP_COUNT + 1)
+#define CL_QM_STEP_HELD CL_QM_STEP_DROPS	/* cl_qm_step_live's: of a run that has not lasted yet; no drop's number */
 #define CL_QM_NEVER UINT64_MAX
 
 typedef struct cl_qm_ctx {
@@ -205,6 +221,7 @@ typedef struct cl_qm_ctx {
 	uint64_t accepted;		/* datagrams accepted, restarts included */
 	uint64_t restarts;
 	uint64_t drops[CL_QM_STEP_DROPS];	/* by rule; [0] stays 0 */
+	uint64_t others;		/* dropped as another sender's while the one followed went on; in drops too */
 
 	uint32_t pack_id;		/* the loaded pack's map id, 0 for none */
 	uint64_t now_ms;
@@ -214,6 +231,8 @@ typedef struct cl_qm_ctx {
 	cl_qm last;			/* the last accepted datagram */
 	uint8_t have_rejected;
 	uint64_t rejected_ms;
+	cl_run run;			/* cl_qm_step_live's */
+	uint64_t others_since;		/* another sender's since the last accepted one: a restart, or a second one */
 } cl_qm_ctx;
 
 /* Set ctx up: nothing accepted, no pack, every counter 0, the view empty. */
@@ -227,6 +246,12 @@ void cl_qm_set_pack(cl_qm_ctx *ctx, uint32_t map_id);
  * drop counted: a cl_qm_decode rule, or CL_QM_DROP_SEQ_ORDER. buf may be NULL when len is 0.
  */
 int cl_qm_step(cl_qm_ctx *ctx, uint64_t now_ms, const unsigned char *buf, size_t len);
+
+/*
+ * cl_qm_step for a socket: a datagram of the sender from, any number that tells two sockets apart (its address and port).
+ * CL_QM_STEP_HELD beside cl_qm_step's results. A context takes the one call or the other, not both.
+ */
+int cl_qm_step_live(cl_qm_ctx *ctx, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len);
 
 /* Bring the view to now_ms with no datagram. */
 void cl_qm_tick(cl_qm_ctx *ctx, uint64_t now_ms);

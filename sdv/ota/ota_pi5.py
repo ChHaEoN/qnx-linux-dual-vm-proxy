@@ -5,6 +5,7 @@ hook calls (push_verified).
     ota_pi5.py push --statement FILE --payload DIR (--serial HOST:PORT | --serial-file F) --adb PATH --state DIR
                     --manifest M [--host-role R] [--arch A] [--armed-marker P] [--measurement-marker P]
                     [--kuksa HOST:PORT] [--docker CMD] [--proc DIR] [--ip EXE] [--sys-net DIR] [--openssl EXE] [--home D]
+                    [--time-state F] [--after-reset]
 
 Run on the Orin with the bridge's orin-adb as --adb (adb is never installed on L4T). FILE is a statement's
 <name>.json, its signature <name>.sig beside it (the `dir` source's form), each read without following a link; DIR a
@@ -23,11 +24,15 @@ THE ORDER (the first refusal wins, each logged by step and reason)
      (no group or other bit; the owner is not checked), not through a link, one IPv4 HOST:PORT line; else refused, the
      value in no text.
   1  statement, payload: the Orin's own checks, before anything else is asked. The manifest (ota_manifest.load) must
-     pin a test key; a statement without `test: true` is refused (the Pi 5 payload joins no release); then
-     release.openssl_problem() and release.verify under the test key's pin with allow_test=True, a timezone-aware now
+     pin the key of the statement's kind, test or release; then
+     release.openssl_problem(); then, in the push by hand, the clock's gate, ota-lite's own (refused at may-run unless
+     --time-state, the time gate's file, reads `network`: not_after is judged on no other clock; the hook's statement
+     passed that gate in ota-lite before it was handed over); then release.verify under that key's pin, a timezone-aware now
      and the state directory as openssl's workdir; then the payload directory's check (pi5_payload.load, which keeps
      the bytes it checked), and its digest must be one of the statement's companions. The hook's push runs these on
-     the bytes it is handed: verified twice, one code path for both callers.
+     the bytes it is handed: verified twice, one code path for both callers. Last `anti-rollback`, against this Orin's
+     record (below): a sequence below the highest one the Pi 5 accepted from here is refused, so is another statement of
+     that sequence.
   2  may-run: the ota-armed marker and the vehicle parked, by ota-lite's own gate (ota_lite.gate_armed_and_parked, run
      on this tool's marker, speed source and log); no measurement session marked (ota-lite's measurement marker, as its
      switch path reads it); then the bridge's sink idle: no running container labelled sdv.aaos.tap (`docker ps -q
@@ -38,10 +43,16 @@ THE ORDER (the first refusal wins, each logged by step and reason)
      it) from the adb image's pinned ID (adb_image.image_pin, the check vhal_orin makes of a server it reuses; a pin
      unset or another image refuses), the route to the serial's address must be one on-link unicast route through a
      wired interface (vhal_orin's route_device: never over the Wi-Fi, never through a gateway) and nothing may listen
-     on 5037 beyond loopback; a refusal of these is refused at `device` with the serial and its address taken out (a
+     on 5037 at any address; a refusal of these is refused at `device` with the serial and its address taken out (a
      docker query that fails is named by its exit status only). Then `adb connect` must answer the serial connected,
      `get-state` device, then `root`, connect again, and `shell id -u` 0 (unreachable when the device does not answer,
-     refused when the shell is not root). slot: vendor.sdv.ota_slot is polled (as below) until the launcher names the
+     refused when the shell is not root). anti-rollback: `sdv-ota-verify accepted` answers the Pi 5's own record; a
+     verifier that does not know the word, or an answer out of its form, ends the push here. The Pi 5's record missing,
+     or lower than this Orin's, or naming another statement at the same sequence, is refused: /data was wiped (a factory
+     reset, a new card) or somebody removed or changed the file, and the Orin cannot tell which. The push by hand with
+     --after-reset goes on over it, still held to this Orin's record, and the confirm writes the Pi 5's anew. A statement
+     the Pi 5's record forbids is refused too, before any slot is touched. With no record on either side, a first run,
+     there is nothing to hold it to but the signature and the expiry. slot: vendor.sdv.ota_slot is polled (as below) until the launcher names the
      slot it exec'd, on every push, so a start still to come after the boot or after an earlier push's closing restart
      is past its pending check before the push reads `pending`; then a `pending` left by an earlier push (one
      that ended unreachable, or a stop) is rolled back first (`sdv-ota-verify rollback`, vendor.sdv.ota_slot set to
@@ -53,11 +64,14 @@ THE ORDER (the first refusal wins, each logged by step and reason)
      slot; the launcher then falls back to the vendor copy), then the slot is emptied, then statement.json,
      statement.sig, payload.lst and each listed file written into /data/vendor/sdv-ota/<slot>/ as `adb shell -T 'cat >
      PATH'` with the bytes on stdin: the bytes this tool checked (orin-adb runs adb in a container that sees no path of
-     the Orin's, so no host path is ever an adb argument). A write that fails is unreachable when `get-state` then no
-     longer answers device, else refused. verify: `sdv-ota-verify verify <slot> "$(getprop ro.build.fingerprint)"` runs
-     on the device, so the fingerprint never reaches the Orin; the rows it prints must be the list's; vhal: each answers
+     the Orin's, so no host path is ever an adb argument), then `sync`, so a power cut after the confirm finds the files
+     whole. A write or a sync that fails is unreachable when `get-state` then no longer answers device, else refused.
+     verify: `sdv-ota-verify verify <slot> "$(getprop ro.build.fingerprint)"` runs on the device, so the fingerprint
+     never reaches the Orin; the rows it prints must be the list's; vhal: each answers
      `cmd car_service get-property-value`.
-  4  activate: `sdv-ota-verify activate <slot> ...` (which verifies again itself); a refused activate is followed by
+  4  activate: `sdv-ota-verify activate <slot> ... <now>` (which verifies again itself, and checks the order against its
+     own record and not_after against <now>). <now> is this Orin's clock, which the time gate checked; the Pi 5's own
+     clock is set once per start or not at all, so it is never asked. A refused activate is followed by
      `sdv-ota-verify rollback` (a stop inside activate leaves nothing pending). Then the marker
      vendor.sdv.units_restored set to 0 by this tool too, so a 1 left by the payload that ran before is never read as
      this start's, then `setprop ctl.restart vendor.sdv_ota_launch` (the launcher writes `trial` and runs the slot).
@@ -65,10 +79,14 @@ THE ORDER (the first refusal wins, each logged by step and reason)
      CONFIRM_POLL_S, one device line (TRIAL_QUERY) answers that `trial` exists, the marker reads 1 and
      vendor.sdv.ota_slot (which the launcher sets to the slot it execs, after resetting both at its top, before
      `trial` is written) names the pushed slot, and car_service answers a get of the first listed row (none
-     needed when none is listed); then `sdv-ota-verify confirm`: applied. Otherwise, or when anything after activate
-     fails (any error on the Orin included, its kind logged), `sdv-ota-verify rollback`, vendor.sdv.ota_slot set to
-     `none` and a restart: rolled-back. A rollback that cannot be made is unreachable: the launcher rolls the
-     unconfirmed trial back at its next start.
+     needed when none is listed); then `trying` is written into this Orin's record and `sdv-ota-verify confirm` run,
+     which raises the Pi 5's record before it ends the trial: applied. Otherwise, or when anything after activate
+     fails (any error on the Orin included, its kind logged), the device's `pending` and `current` are read: nothing
+     pending and `current` on the pushed slot is a confirm whose answer was lost, so applied. Else `sdv-ota-verify
+     rollback`, and the state is read again whatever it exits with, since a confirm still running may have ended just
+     before it: applied then too. Else vendor.sdv.ota_slot set to `none` and a restart: rolled-back, only when that second
+     read says so; else unreachable: the launcher rolls an unconfirmed trial back at its next start. Each read asks
+     `id -u` first: not root, or no answer, is a state that is not known, so unreachable, never rolled-back.
 
 WHAT IT WRITES (the state directory: it must exist, outside the repo)
   pi5-status.json  {"image_id", "payload", "result"}, compact ASCII, through a temp file and a rename: the
@@ -76,6 +94,11 @@ WHAT IT WRITES (the state directory: it must exist, outside the repo)
                    rolled-back, refused or unreachable. An earlier push's file is removed once the lock is taken, so a
                    push that cannot write its own leaves none, never the last one. ota-lite's status file keeps its
                    three keys and is never written here.
+  pi5-accepted     and pi5-accepted-release: this Orin's record of the test statements and of the releases, each counted by itself.
+                   A line each: `accepted SEQUENCE SHA256`, the highest statement of the kind the Pi 5 confirmed
+                   to a push from here (its sequence and the sha256 of its bytes), and `trying ...`, one whose confirm was
+                   asked for and not answered. The next push takes `trying` for accepted when the Pi 5's record names it.
+                   Absent is none; another form is refused, never read as none.
   ota-pi5.lock     the lock (above).
   ota-pi5.jsonl    a line per step: its event, and for a refusal its step and reason. An error on the Orin ends the
                    push at its step with the error's kind only: before activate an OSError (a --proc, a log or a write
@@ -93,13 +116,15 @@ and /sys/class/net stand-ins), adb through the tool image (not checked: that `ad
 exec -i` carries statement.sig's bytes unchanged on that adb version; the device's verify checks every byte), that
 ctl.restart works from adb on that build or that setprop and ctl.restart behave as the confirmation rule infers, that
 the slot the launcher names ran correctly (vendor.sdv.ota_slot says which slot was exec'd, the marker that a restore
-pass ended), any anti-rollback on the Pi 5 (the device's verifier reads no sequence and no not_after), or any timing:
-60 s is a design bound.
+pass ended), that the order or the expiry holds against somebody with a root shell on the Pi 5 (that shell can write the slots
+and the links without the verifier; only a record removed or lowered is seen, at the next push), or any timing: 60 s is
+a design bound.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import ipaddress
 import json
 import os
@@ -139,12 +164,19 @@ ROOT_CONNECT_GAP_S = 2.0
 QUERY_S = 30.0                 # one docker query
 REASON_MAX = 200
 CONNECTED = ("connected to ", "already connected to ")
+CURRENT_QUERY = "readlink %s/current || echo none" % DEVICE_ROOT
 PENDING_QUERY = "if [ -e %s/pending ]; then echo pending; else echo none; fi" % DEVICE_ROOT
 SLOT_PROP = "vendor.sdv.ota_slot"                      # the slot the launcher exec'd, `vendor` for the vendor copy
 TRIAL_QUERY = "[ -e %s/trial ] && getprop %s && getprop %s" % (DEVICE_ROOT, MARKER, SLOT_PROP)   # no trial: no output
 LOCK_FILE = "ota-pi5.lock"
+RECORD_FILE = "pi5-accepted"                          # of the test statements
+RECORD_FILE_RELEASE = "pi5-accepted-release"          # of the releases, which count their own sequences
+RECORD_FILES = {"test": RECORD_FILE, "release": RECORD_FILE_RELEASE}
+OLD_VERIFIER = ": its verifier is probably an older one that keeps no record; install the new vendor image first"
+RECORD_MAX = 256               # bytes: two lines, here and on the Pi 5
 SERIAL_FILE_MAX = 64           # bytes: one IPv4 HOST:PORT line
 _DOCKER = "\0docker"           # stands for the docker prefix in vhal_orin's argv; the adapter expands it
+_RECORD_LINE = re.compile(r"([a-z]+) ([1-9][0-9]{0,15}) ([0-9a-f]{64})")
 _VHAL = re.compile(r"0x[0-9a-f]{8}")
 _DEVICE_LINE = re.compile(r"sdv-ota-verify: [a-z0-9 ,'()._-]{1,%d}" % REASON_MAX)
 
@@ -206,7 +238,8 @@ class Log:
         rec: Dict[str, Any] = {"t_wall": round(self.wall(), 3), "event": event}
         rec.update(fields)
         data = (json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-        fd = os.open(str(self.path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        fd = os.open(str(self.path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0), 0o600)          # a FIFO here fails or is refused below, never waited on
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError("the log %s is not a regular file" % LOG_FILE)
@@ -231,7 +264,7 @@ def write_status(state: Path, image_id: Optional[str], payload: Optional[str], r
     tmp = state / STATUS_TMP
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
     try:
-        os.write(fd, data)
+        ota_lite._write_all(fd, data)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -240,7 +273,8 @@ def write_status(state: Path, image_id: Optional[str], payload: Optional[str], r
 
 def _read_small(path: Path, limit: int, what: str) -> bytes:
     try:
-        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
         raise Stop("statement", "the %s cannot be opened as a regular file (%s)" % (what, exc.strerror or type(exc).__name__)) from None
     try:
@@ -319,6 +353,71 @@ def refuse_here(state: Any, wall: Callable[[], float], image_id: Optional[str], 
     return "refused"
 
 
+Claim = Tuple[int, str]        # a statement's sequence and the sha256 of its bytes
+
+
+def parse_record(text: str, names: Tuple[str, str]) -> Optional[Dict[str, Claim]]:
+    """The lines `NAME SEQUENCE SHA256` of a record (the Pi 5's `accepted`, this Orin's pi5-accepted): each of `names` at
+    most once and in their order, "" for none; None when it has another form."""
+    out: Dict[str, Claim] = {}
+    lines = text.split("\n")
+    if lines.pop() != "" or len(lines) > len(names):
+        return None
+    for ln in lines:
+        m = _RECORD_LINE.fullmatch(ln)
+        if m is None or m[1] not in names or m[1] in out:
+            return None
+        out[m[1]] = (int(m[2]), m[3])
+    return out if list(out) == [n for n in names if n in out] else None
+
+
+def read_record(state: Path, kind: str = "test") -> Dict[str, Claim]:
+    """This Orin's record of that kind; Stop at `anti-rollback` when it is there and cannot be taken."""
+    name = RECORD_FILES[kind]
+    try:
+        fd = os.open(str(state / name), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise Stop("anti-rollback", "%s cannot be opened as a regular file (%s)" % (name, exc.strerror)) from None
+    try:
+        data = os.read(fd, RECORD_MAX + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    finally:
+        os.close(fd)
+    rec = parse_record(data.decode("latin-1"), ("accepted", "trying")) if 0 < len(data) <= RECORD_MAX else None
+    if rec is None:
+        raise Stop("anti-rollback", "%s is not in its form" % name)
+    return rec
+
+
+def write_record(state: Path, rec: Dict[str, Claim], kind: str = "test") -> None:
+    """The record of that kind written whole and durable: a new file synced, renamed over the old one, the directory synced."""
+    data = "".join("%s %d %s\n" % ((n,) + rec[n]) for n in ("accepted", "trying") if n in rec).encode("ascii")
+    name = RECORD_FILES[kind]
+    tmp = state / ("." + name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        ota_lite._write_all(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(str(tmp), str(state / name))
+    fd = os.open(str(state), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def check_order(claim: Claim, have: Optional[Claim], whose: str) -> None:
+    """Stop at `anti-rollback` when the statement is below `have`, or another one at its sequence."""
+    if have is not None and claim[0] < have[0]:
+        raise Stop("anti-rollback", "the statement's sequence %d is below %d, the highest accepted one in %s record"
+                   % (claim[0], have[0], whose))
+    if have is not None and claim[0] == have[0] and claim[1] != have[1]:
+        raise Stop("anti-rollback", "the statement's sequence %d was accepted for another statement, by %s record" % (have[0], whose))
+
+
 def vhal_orin() -> Any:
     """sdv/aaos/vhal_orin, read only: its directory put on sys.path once, so it finds vhal_form, vhal_launch and
     adb_image beside it."""
@@ -366,6 +465,9 @@ class Push:
         self.bodies: Dict[str, bytes] = {}
         self.step = "statement"
         self.activated = False
+        self.slot: Optional[str] = None                  # the slot activated
+        self.claim: Claim = (0, "")                      # the statement's sequence and sha256
+        self.record: Dict[str, Claim] = {}               # this Orin's pi5-accepted
 
     # -- the runner, the scrub --
 
@@ -468,9 +570,8 @@ class Push:
                 m = ota_manifest.load(a.manifest, a.host_role, a.arch)
             except ota_manifest.ManifestRefused as exc:
                 raise Stop("statement", "the manifest is refused: %s" % exc) from None
-        key = (m.get("ota") or {}).get("test_key")
-        if key is None:
-            raise Stop("statement", "the manifest pins no test key: the Pi 5 payload comes with a test statement only")
+        self.parked_rule = (m.get("ota") or {}).get("parked", "speed")
+        self.bench = ota_manifest.is_bench(m)
         if self.given is not None:
             data, sig = self.given                       # the bytes ota-lite verified: no path read again
         else:
@@ -482,14 +583,21 @@ class Push:
             raise Stop("statement", str(exc)) from None
         if isinstance(claimed.get("image_id"), str) and ota_lite.image_id_ok(claimed["image_id"]):
             self.image_id = claimed["image_id"]
-        if claimed.get("test") is not True:
-            raise Stop("statement", "a release statement: the Pi 5 payload joins no release (OT.O6)")
+        self.kind = "test" if claimed.get("test") is True else "release"
+        key = (m.get("ota") or {}).get(self.kind + "_key")
+        if key is None:
+            raise Stop("statement", "a %s statement, and no %s key is pinned" % (self.kind, self.kind))
         problem = release.openssl_problem(a.openssl)
         if problem is not None:
             raise Stop("statement", problem)
+        if self.given is None:                               # the hook's statement passed ota-lite's gate on the same clock
+            try:
+                ota_lite.gate_clock(a.time_state)
+            except ota_lite.Refused as exc:
+                raise Stop(exc.step, exc.reason) from None
         now = datetime.datetime.fromtimestamp(self.wall(), tz=datetime.timezone.utc)
         try:
-            st = release.verify(data, sig, ota_lite.expand(key["pub"], a.home), now, pin=key["pin"], allow_test=True,
+            st = release.verify(data, sig, ota_lite.expand(key["pub"], a.home), now, pin=key["pin"], allow_test=self.kind == "test",
                                 openssl=a.openssl, workdir=str(self.state))
         except release.ReleaseRefused as exc:
             raise Stop("statement", str(exc)) from None
@@ -504,11 +612,16 @@ class Push:
         self.bodies = {"statement.json": data, "statement.sig": sig}
         self.bodies.update(files)
         self.log("payload", ok=True, payload=self.payload, files=len(self.parts["files"]), rows=len(self.parts["vhal"]))
+        self.step = "anti-rollback"
+        self.claim = (st["sequence"], hashlib.sha256(data).hexdigest())
+        self.record = read_record(self.state, self.kind)
+        check_order(self.claim, self.record.get("accepted"), "this Orin's")
 
     def may_run(self) -> None:
         self.step = "may-run"
         try:
-            ota_lite.gate_armed_and_parked(self.a.armed_marker, self.source_now, self.log)
+            ota_lite.gate_armed_and_parked(self.a.armed_marker, self.source_now, self.log, self.parked_rule, self.sleep,
+                                           bench=self.bench)
         except ota_lite.Refused as exc:
             raise Stop(exc.step, exc.reason) from None
         if os.path.lexists(str(self.a.measurement_marker)):
@@ -525,7 +638,7 @@ class Push:
 
     def server_and_route(self) -> None:
         """Before any adb call: the bridge's adb server container running from the adb image's pinned ID, a wired on-link
-        route to the serial's address, nothing on 5037 beyond loopback (vhal_orin's checks, read only)."""
+        route to the serial's address, nothing on 5037 at any address (vhal_orin's checks, read only)."""
         vo = vhal_orin()
         assert self.serial is not None
         try:
@@ -541,7 +654,7 @@ class Push:
             if found[2] != pinned:
                 raise Stop("device", "the adb server found running is not the pinned adb image (%s)" % vo.ADB_NAME)
             vo.route_device(self.vrun, self.a.ip, self.serial.rpartition(":")[0], self.a.sys_net)
-            vo.check_loopback_only(self.a.proc)
+            vo.check_no_listener(self.a.proc)
         except vo.LaunchRefused as exc:
             raise Stop("device", self.hide(str(exc))) from None
         self.log("server", ok=True)
@@ -567,6 +680,8 @@ class Push:
         if out.strip() != "0":
             raise Stop("device", "the device's adb shell is not root")
         self.log("device", ok=True)
+        self.step = "anti-rollback"
+        self.device_order()
         self.step = "slot"
         self.wait_exec("the launcher named no slot it ran within %d s: its start since the boot or its last restart "
                        "has not reached its exec" % CONFIRM_S)                  # before the pending query
@@ -577,22 +692,56 @@ class Push:
         self.step = "verify"
         self.verify_slot(slot)
         self.step = "activate"
-        rc, _out, err = self.shell("%s activate %s %s" % (VERIFIER, slot, FINGERPRINT))
+        now = datetime.datetime.fromtimestamp(int(self.wall()), tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rc, _out, err = self.shell("%s activate %s %s %s" % (VERIFIER, slot, FINGERPRINT, now))
         if rc != 0:
-            why = "the device's verifier refused to activate (exit %d): %s" % (rc, self.scrub(err))
+            why = "the device's verifier refused to activate, or did not run (exit %d): %s" % (rc, self.scrub(err))
             rb, _out, _err = self.shell(VERIFIER + " rollback")
             self.log("rollback", ok=rb == 0, after="activate")
             self.failed("activate", why)
         self.activated = True
+        self.slot = slot
         self.log("activate", slot=slot)
         self.step = "confirm"
         if self.restart(reset=True) and self.confirmed(slot):
+            write_record(self.state, dict(self.record, trying=self.claim), self.kind)
             rc, _out, _err = self.shell(VERIFIER + " confirm")
             if rc == 0:
-                self.log("confirm", ok=True)
-                return "applied"
+                self.log.quiet("confirm", ok=True)       # confirmed: no failed log write may undo it
+                return self.accepted()
             self.log("confirm", ok=False, reason="sdv-ota-verify confirm failed (exit %d)" % rc)
         return self.rollback()
+
+    def device_order(self) -> None:
+        """The Pi 5's own record against this Orin's, then the statement against both."""
+        rc, out, _err = self.shell(VERIFIER + " accepted")
+        if rc != 0:
+            self.failed("anti-rollback", "the Pi 5's record of the highest accepted statement could not be read (exit %d)%s"
+                        % (rc, OLD_VERIFIER if rc == 2 else ""))
+        found = parse_record(out, ("release", "test"))
+        if found is None:
+            raise Stop("anti-rollback", "the Pi 5's record of the highest accepted statement is not in its form")
+        theirs = found.get(self.kind)
+        if "trying" in self.record and theirs == self.record["trying"]:      # a confirm whose answer was lost
+            self.record = {"accepted": self.record["trying"]}
+            write_record(self.state, self.record, self.kind)
+        ours = self.record.get("accepted")
+        lost = ours is not None and (theirs is None or theirs[0] < ours[0] or (theirs[0] == ours[0] and theirs != ours))
+        self.log("accepted", orin=ours[0] if ours else None, device=theirs[0] if theirs else None, lost=lost)
+        if lost and not self.a.after_reset:
+            raise Stop("anti-rollback", "the Pi 5's record of the highest accepted statement is missing or not this Orin's: its data "
+                                        "was wiped or the record was changed; after a reset, push by hand with --after-reset")
+        check_order(self.claim, ours, "this Orin's")
+        check_order(self.claim, theirs, "the Pi 5's")
+
+    def accepted(self) -> str:
+        """The Pi 5 confirmed the slot: this Orin's record raised. A write that fails leaves `trying`, which the next push
+        settles; nothing may undo the confirm."""
+        try:
+            write_record(self.state, {"accepted": self.claim}, self.kind)
+        except OSError as exc:
+            self.log.quiet("accepted", ok=False, reason="%s could not be written (%s)" % (RECORD_FILES[self.kind], type(exc).__name__))
+        return "applied"
 
     def clear_pending(self) -> None:
         """A `pending` left by an earlier push is rolled back (and the launcher restarted) before any slot is chosen."""
@@ -630,7 +779,7 @@ class Push:
             self.sleep(CONFIRM_POLL_S)
 
     def inactive_slot(self) -> str:
-        rc, out, _err = self.shell("readlink %s/current || echo none" % DEVICE_ROOT)
+        rc, out, _err = self.shell(CURRENT_QUERY)
         if rc != 0:
             raise Stop("slot", "the current link could not be read (exit %d)" % rc, "unreachable")
         cur = out.strip()
@@ -661,12 +810,15 @@ class Push:
             rc, _out, _err = self.adb("shell", "-T", "cat > %s/%s" % (d, name), timeout=ADB_PUSH_S, data=self.bodies[name])
             if rc != 0:
                 self.failed("push", "the write of %s failed (exit %d)" % (name, rc))
+        rc, _out, _err = self.shell("sync", timeout=ADB_PUSH_S)     # on the flash before activate makes the slot current
+        if rc != 0:
+            self.failed("push", "the slot's files could not be synced (exit %d)" % rc)
         self.log("pushed", slot=slot, files=len(names))
 
     def verify_slot(self, slot: str) -> None:
         rc, out, err = self.shell("%s verify %s %s" % (VERIFIER, slot, FINGERPRINT))
         if rc != 0:
-            raise Stop("verify", "the device's verifier refused (exit %d): %s" % (rc, self.scrub(err)))
+            raise Stop("verify", "the device's verifier refused or did not run (exit %d): %s" % (rc, self.scrub(err)))
         rows = out.split()
         if rows != self.parts["vhal"] or any(_VHAL.fullmatch(r) is None for r in rows):
             raise Stop("verify", "the device's verifier printed other rows than the payload lists")
@@ -704,12 +856,42 @@ class Push:
                 return False
             self.sleep(CONFIRM_POLL_S)
 
+    def trial_state(self) -> str:
+        """What became of the pushed slot's trial, read on the device: `pending`, `confirmed` (nothing pending, current on
+        the slot), `gone` (nothing pending, current elsewhere) or `unknown` (no answer, or one not understood). Read as root
+        only: another user cannot see into the slot root, so after a restart of the device both reads would say none."""
+        rc, out, _err = self.shell("id -u")
+        if rc != 0 or out.strip() != "0":
+            return "unknown"
+        rc, out, _err = self.shell(PENDING_QUERY)
+        if rc == 0 and out.strip() == "pending":
+            return "pending"
+        if rc != 0 or out.strip() != "none":
+            return "unknown"
+        rc, out, _err = self.shell(CURRENT_QUERY)
+        cur = out.strip()
+        if rc != 0 or cur not in SLOTS + ("none",):
+            return "unknown"
+        return "confirmed" if cur == self.slot else "gone"
+
     def rollback(self, log: Optional[Callable[..., None]] = None) -> str:
+        """Roll the trial back and restart the launcher; `applied` when the device says the slot is confirmed."""
         note = log or self.log
-        rc, _out, _err = self.shell(VERIFIER + " rollback")
-        if rc != 0:
+        state = self.trial_state()
+        rc = 0
+        if state != "confirmed":
+            rc, _out, _err = self.shell(VERIFIER + " rollback")
+            state = self.trial_state()                   # its exit 0 says nothing: a confirm may have ended just before it
+        if state == "confirmed":
+            self.log.quiet("confirm", ok=True, read="nothing pending and the pushed slot current")
+            return self.accepted()
+        if rc != 0 and state == "pending":
             raise Stop("rollback", "the rollback could not be made (exit %d): the launcher rolls the unconfirmed trial back "
                                    "at its next start" % rc, "unreachable")
+        if rc != 0 and state != "gone":
+            raise Stop("rollback", "the rollback failed (exit %d) and the device's state could not be read: whether the "
+                                   "pushed slot is confirmed is not known; the launcher rolls an unconfirmed trial back at "
+                                   "its next start" % rc, "unreachable")
         note("rollback", ok=True)
         rc, _out, _err = self.shell("setprop %s none" % SLOT_PROP)        # the next push waits for this start
         if rc != 0:
@@ -717,6 +899,9 @@ class Push:
         if not self.restart(reset=False, log=note):
             raise Stop("rollback", "the launcher could not be restarted after the rollback: it runs the rolled-back slot at "
                                    "its next start", "unreachable")
+        if state != "gone":
+            raise Stop("rollback", "the device did not say after the rollback that it was made: whether the pushed slot "
+                                   "is confirmed is not known", "unreachable")
         return "rolled-back"
 
     def rollback_after_error(self) -> str:
@@ -760,7 +945,7 @@ def push_verified(statement: bytes, signature: bytes, payload_dir: str, section:
     directory, the manifest's `pi5` section (its serial file and adb) and the loaded manifest; the result written to
     pi5-status.json. The same checks as the CLI's push, run on the bytes handed in; `lock_fd` is the hook's lock."""
     h = home if home is not None else os.path.expanduser("~")
-    a = argparse.Namespace(statement=None, payload=payload_dir, serial=None,
+    a = argparse.Namespace(statement=None, payload=payload_dir, serial=None, after_reset=False,
                            serial_file=ota_lite.expand(section["serial_file"], h), adb=ota_lite.expand(section["adb"], h),
                            state=str(state), manifest=None, host_role=manifest["host_role"], arch=manifest["arch"],
                            armed_marker=str(armed_marker), measurement_marker=str(measurement_marker), docker=list(docker),
@@ -781,12 +966,16 @@ def build_parser() -> argparse.ArgumentParser:
                      help="a file of its owner's only (0600), outside the repo, of one IPv4 HOST:PORT line (the `pi5` section's)")
     s.add_argument("--adb", required=True, help="the adb to run: the bridge's orin-adb on the Orin")
     s.add_argument("--state", required=True, help="the directory of pi5-status.json and the log: exists, outside the repo")
-    s.add_argument("--manifest", required=True, help="the host's manifest, whose `ota` section pins the test key")
+    s.add_argument("--manifest", required=True, help="the host's manifest, whose `ota` section pins the key of the statement's kind")
     s.add_argument("--host-role", default="orin", help="the manifest's host_role (default orin)")
     s.add_argument("--arch", default="arm64", help="the manifest's arch (default arm64)")
     s.add_argument("--armed-marker", default=ota_lite.OTA_ARMED_MARKER, help="the ota-armed marker")
     s.add_argument("--measurement-marker", default=ota_lite.MEASUREMENT_MARKER,
                    help="present while a measurement session runs: the push refuses (ota-lite's)")
+    s.add_argument("--time-state", default=ota_lite.TIME_STATE_FILE,
+                   help="the time gate's state file: the statement is judged only while it reads network")
+    s.add_argument("--after-reset", action="store_true",
+                   help="go on although the Pi 5's record of the highest accepted statement is gone or lower than this Orin's")
     s.add_argument("--kuksa", default=ota_lite.KUKSA_ADDRESS, help="the databroker the speed leaf is read from")
     s.add_argument("--docker", default="docker", help="the docker command (shlex-split) for the tap's and the adb server's container")
     s.add_argument("--proc", default="/proc", help="where processes and the TCP listeners are read")

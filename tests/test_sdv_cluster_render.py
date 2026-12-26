@@ -13,8 +13,8 @@ What is tested, and how:
   tests/fixtures/cluster/render/states.txt lists them with their datagrams and is what this file writes.
 - The display rules (cl_state.h): a periodic value is drawn only while its slot is fresh and the mode is live, and
   as "--" in grey otherwise; the needle is drawn at needle_kmh10 only while the speed is fresh and the mode live; the set
-  speed only while ctl_v is fresh and the mode live; the hazard telltale lit or dark while present and live, by the blink
-  phase t_ms selects, and grey otherwise; NO DATA in NO DATA mode only; SIM always; a present, fresh or hazard byte
+  speed only while ctl_v is fresh and the mode live; the hazard telltale lit or not drawn while present and live, by the blink
+  phase t_ms selects, and "--" otherwise; NO DATA in NO DATA mode only; SIM always; a present, fresh or hazard byte
   that is not 0 counts as 1, and any mode but live is NO DATA; the set-speed readout is (ctl_kmh10 + 5) / 10 held to
   its range. Each as an equality or a difference of renders (of a region only, where the rest moves too), and where a
   place matters (the needle's and the marker's angle, the bars' sides), as the colour of a pixel at 1920 x 1080
@@ -103,9 +103,8 @@ WHITE = 0xFFFAFAFA
 NEEDLE = 0xFFFF8C00
 CYAN = 0xFF00B4FA
 HAZ_LIT = 0xFFFF1818
-HAZ_DARK = 0xFF7F1010
 AMBER = 0xFFFFB000
-PALETTE = {BG, DIM, GREY, WHITE, NEEDLE, CYAN, HAZ_LIT, HAZ_DARK, AMBER}
+PALETTE = {BG, DIM, GREY, WHITE, NEEDLE, CYAN, HAZ_LIT, AMBER}
 FORBIDDEN_BYTES = set(range(32, 127)) | set(range(194, 245))
 
 
@@ -376,7 +375,7 @@ def _comment_words(name):
 def test_the_header_states_the_canvas_range_the_readout_s_rounding_the_bytes_rule_and_the_flush():
     words = _comment_words("cl_render.h")
     for rule in ("the width is outside CL_DESIGN_W..CL_CANVAS_MAX or the height outside CL_DESIGN_H..CL_CANVAS_MAX",
-                 "a canvas is at least the design canvas", "(ctl_kmh10 + 5) / 10 in whole km/h, as the speed's",
+                 "a canvas is at least the design canvas", "(ctl_kmh10 + 5) / 10 in whole km/h: a set value, not the speed, so to the nearest",
                  "is read as 1 when it is not 0", "any mode but CL_MODE_LIVE is NO DATA", "Then f is flushed",
                  "a failed header write stops it", "The caller still checks fclose"):
         assert rule in words, rule
@@ -1122,6 +1121,26 @@ def test_the_needle_points_at_its_value_on_a_240_degree_dial(driver, kmh10):
     assert off != [NEEDLE]
 
 
+def test_the_needle_is_never_drawn_below_its_value(driver):
+    """UN R39, 5.4: the dial has a tenth of a degree for 1.25 tenths of km/h, and a value between two is drawn at the higher."""
+    def at(v):
+        return crc(driver, replace(MOVING_ST, needle_kmh10=v), 0, (1920, 1080))
+    for v in (400, 1395, 2600):                    # v / 1.25 is a whole angle
+        assert at(v + 1) != at(v), "a hair above a place is not drawn at it"
+
+
+def test_the_dial_has_a_tick_every_10_kmh_and_a_figure_every_30(driver):
+    """UN R39, 5.2.1: a dial that ends above 200 km/h has 1, 2, 5 or 10 km/h graduations and figures at most 30 apart."""
+    st = replace(MOVING_ST, fresh=(0,) * 6)
+    ticks = probe(driver, st, [_dial_point(v, 46) for v in range(0, 3001, 100)])
+    assert ticks == [WHITE if v % 300 == 0 else DIM for v in range(0, 3001, 100)]
+    assert set(probe(driver, st, [_dial_point(v, 46) for v in range(50, 3000, 100)])) == {BG}
+    for v in range(0, 3001, 300):                  # a figure stands on the ray, inside the ticks
+        x, y = _dial_point(v, 33)
+        rows = [[(x + dx, y + dy) for dx in range(-36, 37, 3)] for dy in range(-16, 17, 4)]
+        assert any(WHITE in probe(driver, st, row) for row in rows), v
+
+
 def test_a_needle_outside_the_display_range_is_drawn_at_its_edge(driver):
     assert crc(driver, replace(MOVING_ST, needle_kmh10=3600)) == crc(driver, replace(MOVING_ST, needle_kmh10=3000))
     assert crc(driver, replace(MOVING_ST, needle_kmh10=-50)) == crc(driver, replace(MOVING_ST, needle_kmh10=0))
@@ -1154,18 +1173,30 @@ def test_no_data_draws_no_value_and_shows_no_data_and_a_live_state_never_does(dr
     assert crc(driver, replace(state(), mode=1)) != crc(driver, state())
 
 
-def test_the_hazard_telltale_is_lit_or_dark_while_present_and_live_and_grey_otherwise(driver):
-    assert HAZ_LIT in colours(driver, LIT_ST, 0) and HAZ_DARK not in colours(driver, LIT_ST, 0)
-    assert HAZ_DARK in colours(driver, LIT_ST, 500) and HAZ_LIT not in colours(driver, LIT_ST, 500)
+HAZ_BOX = (147, 1, 174, 23)          # the hazard telltale's place in the design canvas
+
+
+def _haz_box(driver, st, t=0):
+    x0, y0, x1, y1 = HAZ_BOX
+    rows = [[(6 * x + 3, 180 + 6 * y + 3) for x in range(x0, x1)] for y in range(y0, y1)]
+    return {c for i in range(0, len(rows), 4) for c in probe(driver, st, sum(rows[i:i + 4], []), t)}
+
+
+def test_the_hazard_telltale_gives_light_only_while_it_is_lit_and_dashes_while_it_is_not_known(driver):
+    """UN R121, 5.3.5: no light from a telltale but for its condition; Table 1, item 6: red."""
+    r, g, b = (HAZ_LIT >> 16 & 255, HAZ_LIT >> 8 & 255, HAZ_LIT & 255)
+    assert HAZ_LIT in colours(driver, LIT_ST, 0) and r > 200 and g < 80 and b < 80
     off = replace(LIT_ST, hazard=0)
-    for t in (0, 500):
-        assert HAZ_DARK in colours(driver, off, t) and HAZ_LIT not in colours(driver, off, t)
+    for st, t in ((LIT_ST, 500), (off, 0), (off, 500)):
+        assert HAZ_LIT not in colours(driver, st, t)
+        assert _haz_box(driver, st, t) == {BG}, "nothing in its place"
     absent = with_slot(LIT_ST, HAZARD, 0, 0)
     for st in (absent, replace(LIT_ST, mode=0), with_slot(LIT_ST, HAZARD, 0, 1)):
         c = colours(driver, st, 0)
-        assert not ({HAZ_LIT, HAZ_DARK} & c) and GREY in c
+        assert HAZ_LIT not in c and GREY in c
+        assert GREY in _haz_box(driver, st), "not known is not off"
     assert crc(driver, with_slot(LIT_ST, HAZARD, 1, 0)) == crc(driver, LIT_ST), "presence, not freshness"
-    assert crc(driver, absent, 0) == crc(driver, absent, 500), "grey is neither phase"
+    assert crc(driver, absent, 0) == crc(driver, absent, 500), "the dashes are neither phase"
 
 
 def test_t_ms_selects_only_the_blink_phase_at_1_5_hz_lit_at_zero(driver):
@@ -1194,16 +1225,16 @@ def test_the_gear_is_n_for_zero_d_for_any_forward_gear_and_r_for_any_reverse_gea
     assert stale not in (g[0], g[1], g[-1])
 
 
-def test_the_speed_digits_are_tenths_rounded_half_up_and_the_range_is_held(driver):
+def test_the_speed_digits_are_tenths_rounded_up_and_the_range_is_held(driver):
     def sp(v):
         return crc(driver, replace(MOVING_ST, speed_kmh10=v, needle_kmh10=0))
-    assert sp(485) == sp(494) != sp(484) == sp(475)
-    assert sp(4) == sp(0) != sp(5)
+    assert sp(481) == sp(490) != sp(480) == sp(471)
+    assert sp(0) != sp(1) == sp(10), "never below the speed (UN R39, 5.4)"
     assert sp(3000) == sp(3600) and sp(0) == sp(-20)
     assert len({sp(0), sp(95), sp(995), sp(3000)}) == 4, "one, two and three digits"
 
 
-@pytest.mark.parametrize("kmh10", [0, 4, 5, 14, 15, 94, 95, 99, 104, 105, 994, 995, 999, 1000, 2994, 2995, 3000])
+@pytest.mark.parametrize("kmh10", [0, 1, 10, 11, 90, 91, 99, 100, 101, 990, 991, 999, 1000, 2990, 2991, 3000])
 def test_the_speed_digits_are_clfeed_s_speed_digits(driver, kmh10):
     assert crc(driver, replace(MOVING_ST, speed_kmh10=kmh10, needle_kmh10=0)) == crc(
         driver, replace(MOVING_ST, speed_kmh10=10 * cf.speed_digits(kmh10), needle_kmh10=0))
@@ -1448,7 +1479,7 @@ def test_every_pixel_is_a_palette_word_0xffrrggbb(driver):
         seen |= colours(driver, st, t)
         seen |= colours(driver, st, t, size=(1280, 1024))
     assert seen <= PALETTE, sorted(hex(x) for x in seen - PALETTE)
-    assert {BG, DIM, GREY, WHITE, NEEDLE, CYAN, HAZ_LIT, HAZ_DARK, AMBER} == seen, "each colour is used"
+    assert {BG, DIM, GREY, WHITE, NEEDLE, CYAN, HAZ_LIT, AMBER} == seen, "each colour is used"
 
 
 @pytest.mark.parametrize("size,box", [((320, 120), (0, 0, 320, 120)), ((1920, 1080), (0, 180, 1920, 720)),

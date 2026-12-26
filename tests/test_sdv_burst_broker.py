@@ -107,7 +107,7 @@ def image() -> str:
                "for n in sorted(os.listdir('/app'))}))")
     held = json.loads(CB.docker("run", "--rm", "--network", "none", "--read-only", "--entrypoint", "python", iid, "-c", listing).stdout)
     want = {n: hashlib.sha256(((BURST_DIR if n.startswith("burst") else CONNECTOR_DIR) / n).read_bytes()).hexdigest()
-            for n in ("burst.py", "burst_link.py", "limits.py", "topics.py", "uplink.py", "uplink_aws.py")}
+            for n in ("burst.py", "burst_link.py", "limits.py", "topics.py", "uplink.py", "uplink_aws.py", "ca.json")}
     assert held == want, "the image %s is not built from the tree as it stands: build --burst again" % TAG
     labels = json.loads(CB.docker("image", "inspect", "-f", "{{json .Config.Labels}}", iid).stdout)
     assert labels.get("sdv.burst.test_only") == "1" and "sdv.stack" not in labels
@@ -132,6 +132,7 @@ class Tool:
         CB.docker("run", "-d", "--name", TOOL, "--label", CB.LABEL + "=burst", *CB.COMMON, "--read-only",
                   "--user", "%d:%d" % (os.getuid(), os.getgid()), "--network", CB.NET,
                   "--mount", "type=bind,src=%s,dst=/run/sdv-local/device,readonly" % self.device,
+                  "--mount", "type=bind,src=%s,dst=/app/ca.json,readonly" % CB.ca_pin(self.device),
                   "--mount", "type=bind,src=%s,dst=/run/sdv-local/thresholds,readonly" % (top / "thresholds"),
                   "--mount", "type=bind,src=%s,dst=/run/sdv-local/burst" % (top / "run"),
                   "--env-file", str(self.device / "connector.env"), image_id,

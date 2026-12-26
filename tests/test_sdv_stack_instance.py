@@ -53,6 +53,7 @@ WITNESS_PATHS = ["Vehicle.DualVm.Motion.LongitudinalVelocity", "Vehicle.Speed"]
 POSIX = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
 
 _MODULES: Dict[Tuple[Optional[str], Optional[str]], Any] = {}
+LOCK: List[Path] = []          # the host's scenario lock of the test that runs: a file of its own, never this host's
 
 
 def load_stack(instance: Optional[str] = None, gate: Optional[str] = None) -> Any:
@@ -60,6 +61,7 @@ def load_stack(instance: Optional[str] = None, gate: Optional[str] = None) -> An
     tests' own; the environment is restored after, and no bytecode is written."""
     key = (instance, gate)
     if key in _MODULES:
+        _MODULES[key].SCENARIO_LOCK = LOCK[-1]
         return _MODULES[key]
     saved = {n: os.environ.get(n) for n in (INSTANCE_ENV, GATE_ENV)}
     saved_bytecode = sys.dont_write_bytecode
@@ -72,7 +74,7 @@ def load_stack(instance: Optional[str] = None, gate: Optional[str] = None) -> An
                 os.environ[name] = value
         spec = importlib.util.spec_from_file_location("_stack_under_instance_test_%d" % len(_MODULES), str(STACK_DIR / "stack.py"))
         assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
+        mod: Any = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
     finally:
         for name, value in saved.items():
@@ -81,6 +83,7 @@ def load_stack(instance: Optional[str] = None, gate: Optional[str] = None) -> An
             else:
                 os.environ[name] = value
         sys.dont_write_bytecode = saved_bytecode
+    mod.SCENARIO_LOCK = LOCK[-1]
     _MODULES[key] = mod
     return mod
 
@@ -89,6 +92,7 @@ def load_stack(instance: Optional[str] = None, gate: Optional[str] = None) -> An
 def _no_host_settings(monkeypatch, tmp_path_factory):
     """No test reads this host's twin-control marker, spool or status setting, or its host role."""
     monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(tmp_path_factory.getbasetemp() / "no-twin-control-marker-here"))
+    LOCK[:] = [tmp_path_factory.mktemp("lock") / "sdv-scenario.lock"]
     for name in ("SDV_SPOOL_DIR", "SDV_STATUS_DIR", "SDV_HOST_ROLE", "SDV_CONTAINER_CPUSET", "SDV_AFTER_START", INSTANCE_ENV, GATE_ENV):
         monkeypatch.delenv(name, raising=False)
 
@@ -110,7 +114,7 @@ def todays_argv(feed: str, rd: Path, ind: Path, dev: Path, uid: str) -> Dict[str
     """start()'s argument vector of every container as it is today (written out, not computed from the module), with the
     run label test/run, the replay directory rd, the staged inputs ind and the device directory dev."""
     common = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m", "--memory", "512m",
-              "--memory-swap", "512m"]
+              "--memory-swap", "512m", "--pids-limit", "512"]
 
     def base(name: str, net: List[str]) -> List[str]:
         return ["run", "-d", "--name", name, "--label", "sdv.stack.run=test/run"] + common + net
@@ -121,7 +125,7 @@ def todays_argv(feed: str, rd: Path, ind: Path, dev: Path, uid: str) -> Dict[str
     out = {
         "sdv-stack-databroker": base("sdv-stack-databroker", host if feed == "vcan" else ["--network", "none"]) + [
             "--read-only", "-e", "KUKSA_DATABROKER_ADDR=127.0.0.1", "-v", "%s:/in:ro" % ind, upstream("kuksa-databroker"),
-            "--vss", "/in/vss-databroker.json", "--address", "127.0.0.1", "--port", "55555", "--insecure"],
+            "--vss", "/in/vss-databroker.json,/in/drive-state.json", "--address", "127.0.0.1", "--port", "55555", "--insecure"],
         "sdv-stack-mock-provider": base("sdv-stack-mock-provider", other) + [
             "-e", "VDB_ADDRESS=127.0.0.1:55555", "-e", "MOCK_ADDR=127.0.0.1:50053", "-v", "%s:/mock/mock.py:ro" % (STACK_DIR / "mock" / "mock.py"),
             upstream("kuksa-mock-provider")],
@@ -133,7 +137,7 @@ def todays_argv(feed: str, rd: Path, ind: Path, dev: Path, uid: str) -> Dict[str
             REC_IMG, "/witness.py", "127.0.0.1:55555", "/out/vss-witness.jsonl"] + WITNESS_PATHS,
         "sdv-stack-app": base("sdv-stack-app", other) + [
             "--read-only", "--user", uid, "-v", "%s:/out" % rd, "-e", "APP_IMAGE_ID=" + APP_CFG, "-e", "KUKSA_ADDRESS=127.0.0.1:55555",
-            "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", APP_IMG],
+            "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", "-e", "HBH_LOG_INPUTS=1", "-e", "HBH_AFTER_STOP=end", APP_IMG],
         "sdv-stack-can-provider": base("sdv-stack-can-provider", other) + [
             "--read-only", "--tmpfs", "/tmp:rw,exec,size=256m", "-v", "%s:/in:ro" % ind, upstream("kuksa-can-provider"),
             "grpc://127.0.0.1:55555", "--config", "/in/can-provider.ini", "--dbcfile", "/in/slice.dbc", "--mapping", "/in/vss-can-mapping.json",
@@ -141,7 +145,7 @@ def todays_argv(feed: str, rd: Path, ind: Path, dev: Path, uid: str) -> Dict[str
     }
     if feed == "vcan":
         out["sdv-stack-bridge"] = base("sdv-stack-bridge", host) + [
-            "--read-only", "--user", uid, "--mount", "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % (rd / "scenario.lock"),
+            "--read-only", "--user", uid, "--mount", "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % LOCK[-1],
             "-v", "%s:/out" % (rd / "bridge"), "-v", "%s:/header.json:ro" % (rd / "bridge-header.json"), BRIDGE_IMG, "run", "--host", "127.0.0.1",
             "--port", "7160", "--header", "/header.json", "--broker", "127.0.0.1:55555", "--out", "/out"]
         out["sdv-stack-connector"] = base("sdv-stack-connector", host) + [
@@ -215,7 +219,7 @@ def start_all(s: Any, tmp_path: Path, monkeypatch: Any, feed: str) -> Dict[str, 
     rd = tmp_path / "r"
     for d in (rd / "bridge", rd / "spool", rd / "status"):
         d.mkdir(parents=True, exist_ok=True)
-    (rd / "scenario.lock").touch()
+    LOCK[-1].touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     dev = tmp_path / "device"
     dev.mkdir(exist_ok=True)
@@ -262,7 +266,7 @@ def test_unset_remove_stack_and_ensure_vcan_make_todays_calls(monkeypatch, raw):
                         ("c3", "someone-else", {"other": "1"})))
     monkeypatch.setattr(s, "docker", fake)
     s.remove_stack()
-    assert fake.calls == [["ps", "-aq", "--filter", "label=sdv.stack.run"], ["rm", "-f", "c1", "c2"]]
+    assert fake.calls == [["ps", "-aq", "--filter", "label=sdv.stack.run"], ["rm", "-f", "c1", "c2"], ["network", "rm", "sdv-stack-databroker-net"]]
     assert fake.names() == ["someone-else"], "the default run removes every labelled container, a fleet's included"
     calls: List[List[str]] = []
     monkeypatch.setattr(s, "run", lambda cmd, check=True, timeout=None, input_text=None: calls.append(list(cmd)) or
@@ -648,7 +652,9 @@ def test_abort_or_the_wait_running_out_ends_the_replay_through_finally_with_only
         t.join(15)
         pytest.fail("the replay went on waiting after %s" % how)
     if how == "the wait running out":
-        assert time.monotonic() - ready_seen < 5.0, "the wait ran well past GATE_WAIT_S (1 s here)"
+        waited = time.monotonic() - ready_seen
+        assert waited > 2.0, "a ready car gave up while the fleet still allowed the two cars after it their GATE_WAIT_S each"
+        assert waited < 7.0, "the wait ran well past three times GATE_WAIT_S (1 s here)"
     assert isinstance(t.error, s.StackError), t.error
     assert GATE_ENV in str(t.error) and str(gate) in str(t.error), str(t.error)
     assert not feed_started(rig, s), "the feed started"

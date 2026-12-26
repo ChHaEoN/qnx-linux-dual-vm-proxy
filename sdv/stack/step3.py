@@ -51,7 +51,7 @@ reasonsets.reason_set of its reply log on those windows, each window shifted by 
   script windows     the bridge's own script origin (its script-origin record): replay's anchor, can's first frame's
                      receive time, broker's first datapoint timestamp; the instant the scripted call was timed from.
 
-THE STOP (22; the events file's runs.stop.realisation, CHANGES.md Phase 2 design decision v). Its offset S is the
+THE STOP (22; the events file's runs.stop.realisation). Its offset S is the
 events file's at_offset_ns, never a literal here, and each mode has exactly one realisation, never undone:
   replay  Bridge.pause_intake, a script step at S - tick/2 on the replay clock: between the grid's delivery at
           S - tick and its delivery at S, where the events file says the offline replay's pause lands.
@@ -882,7 +882,7 @@ def judge(plan: Mapping[str, Any], replies: Sequence[Mapping[str, Any]], records
     else:
         n = summary["counters"]
         sc = summary.get("script") or {}
-        gates["identity"] = bool(summary["identity"]["holds"] and summary["ticks_identity"]["holds"] and summary["seq_partition"]["holds"])
+        gates["identity"] = st.books_hold(summary)
         gates["no_fatal"] = summary["fatal"] is None
         gates["no_uninjected_21"] = summary["r21_uninjected"] == 0
         # every run, a pause run included (module docstring, PER RUN)
@@ -1083,21 +1083,24 @@ def run_one(ctx: Any, plan: Dict[str, Any], run_id: str) -> Dict[str, Any]:
         if mode == "broker":
             stop_stack()
     finally:
-        if capture is not None:
-            capture.close()
-        if ops is not None:
-            ops.close()
-        if ctx.monitor is not None:
-            result["monitor_exit"] = ctx.monitor.stop()
-            ctx.monitor = None
-        result["containers"] = st.collect(replay_dir)
-        st.remove_stack()
+        try:
+            if capture is not None:
+                capture.close()
+            if ops is not None:
+                ops.close()
+            if ctx.monitor is not None:
+                result["monitor_exit"] = ctx.monitor.stop()
+                ctx.monitor = None
+            result["containers"] = st.collect(replay_dir)
+        finally:
+            st.remove_stack()          # whatever the clean-up before it raised: no container is left running
         st.write_json(replay_dir / "listeners.json", info)
         result["drive"] = drive
         hooks = st.hook_records(ctx)
         if hooks is not None:
             result[st.AFTER_START_KEY] = hooks          # a failed hook's record too: the run stops after this write
         st.write_json(replay_dir / "result.json", result)
+    st.refuse_logs_not_kept(result["containers"])
     bdir = replay_dir / "bridge"
     replies = [r for r in st.jsonl_records(bdir / "replies.jsonl") if r.get("event") == "reply"]
     records = st.jsonl_records(bdir / "bridge.jsonl")

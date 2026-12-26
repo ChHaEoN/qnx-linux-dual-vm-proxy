@@ -30,12 +30,11 @@
  */
 #define C_BG CL_RGB(0x00, 0x08, 0x14)
 #define C_DIM CL_RGB(0x7F, 0x85, 0x8D)		/* ticks, the hub, the bars' tracks and zero marks, unlit letters, km/h */
-#define C_GREY CL_RGB(0xA0, 0xA0, 0xA0)		/* "--", and the telltale with no state */
+#define C_GREY CL_RGB(0xA0, 0xA0, 0xA0)		/* "--" */
 #define C_WHITE CL_RGB(0xFA, 0xFA, 0xFA)	/* values, the lit gear, the major ticks, SIM */
 #define C_NEEDLE CL_RGB(0xFF, 0x8C, 0x00)
 #define C_CYAN CL_RGB(0x00, 0xB4, 0xFA)		/* the set speed */
 #define C_HAZ_LIT CL_RGB(0xFF, 0x18, 0x18)
-#define C_HAZ_DARK CL_RGB(0x7F, 0x10, 0x10)
 #define C_AMBER CL_RGB(0xFF, 0xB0, 0x00)	/* NO DATA */
 
 typedef struct pt {
@@ -385,6 +384,12 @@ static int32_t dial_angle(int32_t kmh10)
 	return 2100 - clampi(kmh10, 0, CL_SPEED_KMH10_MAX) * 2400 / CL_SPEED_KMH10_MAX;
 }
 
+/* The needle's: rounded towards the higher speed, since it must not show less than the speed (UN R39, 5.4). */
+static int32_t needle_angle(int32_t kmh10)
+{
+	return 2100 - (clampi(kmh10, 0, CL_SPEED_KMH10_MAX) * 2400 + CL_SPEED_KMH10_MAX - 1) / CL_SPEED_KMH10_MAX;
+}
+
 static int fresh(const cl_state *s, int live, int slot)
 {
 	return live && s->fresh[slot];
@@ -396,7 +401,8 @@ static int blink_lit(uint64_t t_ms)
 	return (t_ms % 1000000u) * CL_HAZARD_BLINK_MHZ % 1000000u < 500000u;
 }
 
-/* The hazard telltale: two nested triangle outlines at the top centre, as four contours filled even-odd. */
+/* The hazard telltale: two nested triangle outlines at the top centre, as four contours filled even-odd, red and only
+ * while it is lit (UN R121, 5.3.5 and Table 1, item 6); "--" in its place while its state is not known. */
 static const int32_t haz_tri[4][6] = {
 	{ 2560, 48, 2384, 353, 2736, 353 },
 	{ 2560, 112, 2439, 321, 2681, 321 },
@@ -406,16 +412,20 @@ static const int32_t haz_tri[4][6] = {
 
 static void draw_hazard(const ctx *k, const cl_state *s, int live, uint64_t t_ms)
 {
+	static const digits unknown = { U(141), U(8), U(7), U(12), U(2), 8, U(9) };
 	static const int cnt[4] = { 3, 3, 3, 3 };
-	uint32_t col = C_GREY;
 	pt p[12];
 	int i;
 
-	if (live && s->present[CL_SLOT_HAZARD])
-		col = s->hazard && blink_lit(t_ms) ? C_HAZ_LIT : C_HAZ_DARK;
+	if (!live || !s->present[CL_SLOT_HAZARD]) {
+		dashes(k, &unknown);
+		return;
+	}
+	if (!s->hazard || !blink_lit(t_ms))
+		return;
 	for (i = 0; i < 12; i++)
 		p[i] = map(k, haz_tri[i / 3][(i % 3) * 2], haz_tri[i / 3][(i % 3) * 2 + 1]);
-	poly(k, p, cnt, 4, col);
+	poly(k, p, cnt, 4, C_HAZ_LIT);
 }
 
 static void draw_sim(const ctx *k)
@@ -424,21 +434,37 @@ static void draw_sim(const ctx *k)
 	text(k, U(291), U(6), U(1), "SIM", C_WHITE);
 }
 
-/* The dial at (58, 64): ticks every 20 km/h (longer and white every 60), the set-speed marker, the needle, the hub. */
+#define DIAL_FIGURE_R U(33)
+
+/* A figure of the dial, v km/h, its middle at the middle of its stretch of the dial's ray. */
+static void dial_figure(const ctx *k, int32_t v)
+{
+	digits d = { 0, 0, U(3), U(5), U(1), 0, U(4) };
+	int32_t a = dial_angle(v * 10), n = v > 99 ? 3 : v > 9 ? 2 : 1;
+
+	d.x = U(58) + DIAL_FIGURE_R * cos_d10(a) / CL_SINE_ONE - (n * d.pitch - U(1)) / 2 - (3 - n) * d.pitch;
+	d.y = U(64) - DIAL_FIGURE_R * sin_d10(a) / CL_SINE_ONE - d.h / 2;
+	number(k, &d, v, C_WHITE);
+}
+
+/* The dial at (58, 64): ticks every 10 km/h, longer, white and with their figure every 30 (UN R39, 5.2.1), the set-speed
+ * marker, the needle, the hub. */
 static void draw_dial(const ctx *k, const cl_state *s, int live)
 {
 	int32_t v;
 
-	for (v = 0; v <= CL_SPEED_KMH10_MAX; v += 200) {
-		if (v % 600 == 0)
-			ray(k, dial_angle(v), U(39), 20, U(48), 20, C_WHITE);
-		else
-			ray(k, dial_angle(v), U(43), 12, U(48), 12, C_DIM);
+	for (v = 0; v <= CL_SPEED_KMH10_MAX; v += 100) {
+		if (v % 300 == 0) {
+			ray(k, dial_angle(v), U(41), 20, U(48), 20, C_WHITE);
+			dial_figure(k, v / 10);
+		} else {
+			ray(k, dial_angle(v), U(44), 12, U(48), 12, C_DIM);
+		}
 	}
 	if (fresh(s, live, CL_SLOT_CTL_V))
 		ray(k, dial_angle(s->ctl_kmh10), U(49) + 8, 0, U(55) + 8, U(3), C_CYAN);
 	if (fresh(s, live, CL_SLOT_V))
-		ray(k, dial_angle(s->needle_kmh10), U(-7), U(2), U(45), 8, C_NEEDLE);
+		ray(k, needle_angle(s->needle_kmh10), U(-7), U(2), U(45), 8, C_NEEDLE);
 	ring(k, U(58), U(64), U(4), 0, C_DIM);
 }
 
@@ -447,7 +473,7 @@ static void draw_speed(const ctx *k, const cl_state *s, int live)
 	static const digits big = { U(121), U(24), U(22), U(42), U(5), 12, U(28) };
 
 	if (fresh(s, live, CL_SLOT_V))
-		number(k, &big, (clampi(s->speed_kmh10, 0, CL_SPEED_KMH10_MAX) + 5) / 10, C_WHITE);
+		number(k, &big, (clampi(s->speed_kmh10, 0, CL_SPEED_KMH10_MAX) + 9) / 10, C_WHITE);
 	else
 		dashes(k, &big);
 	text(k, U(149), U(70), U(1), "km/h", C_DIM);

@@ -1,10 +1,10 @@
 # The Orin's chrony.conf (template). It replaces Ubuntu's file.
-# @SWITCH_ADDR@ is the Orin's address on the switch; install-orin.sh fills it in. The address may be added by hand
-# long after chronyd started: chrony 4.5 opens its server socket only when the first `allow` arrives (the gate's last step)
+# @SWITCH_ADDR@ is the Orin's address on the switch; install-orin.sh fills it in. The address may come
+# long after chronyd started (sdv/orinboot): chrony 4.5 opens its server socket only when the first `allow` arrives (the gate's last step)
 # and sets IP_FREEBIND on it, so the address need not exist yet. There is no binddevice: it would fail while the link is absent.
 #
 # What is not here, on purpose:
-#   makestep   one place steps the clock: sdv-time-gate.sh, once, at boot. chrony counts
+#   makestep   one place steps the clock: sdv-time-gate.sh, at boot. chrony counts
 #              makestep's limit in updates, not in time since boot, so a late Wi-Fi would step it.
 #   allow, local   the gate turns them on with chronyc after its step; before that nobody is served.
 
@@ -13,6 +13,9 @@ pool ntp.ubuntu.com iburst maxsources 4
 pool 0.ubuntu.pool.ntp.org iburst maxsources 1
 pool 1.ubuntu.pool.ntp.org iburst maxsources 1
 pool 2.ubuntu.pool.ntp.org iburst maxsources 2
+# No single server sets this clock: two must agree before chronyd follows any, and the gate's step waits for the same.
+# With one server only, or two that disagree, the gate ends in `own`. Two wrong servers that agree are not caught.
+minsources 2
 
 driftfile /var/lib/chrony/chrony.drift
 # keep the kernel's synchronised flag (and so NTPSynchronized) in step; stack.py reports it

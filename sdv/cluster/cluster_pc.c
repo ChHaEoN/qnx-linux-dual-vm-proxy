@@ -26,8 +26,10 @@
 #include "cl_app.h"
 #include "cl_backup.h"
 #include "cl_feed.h"
+#include "cl_layer.h"
 #include "cl_link.h"
 #include "cl_render.h"
+#include "cl_show.h"
 
 #define PC_BUFFERS 2	/* as qnx_cluster.c's window has */
 
@@ -106,7 +108,11 @@ static long number(const char *s, long lo)
 int main(int argc, char **argv)
 {
 	cl_app_platform p;
+	int scene = cl_layer_args(&argc, argv);
 
+	if (scene < 0 || cl_show_args(&argc, argv) != 0)
+		return 2;
+	cl_show_scene(scene);
 	if (argc > 3) {
 		pc.dir = argv[1];
 		pc.every = number(argv[2], 1);

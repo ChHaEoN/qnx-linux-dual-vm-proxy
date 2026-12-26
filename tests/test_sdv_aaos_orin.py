@@ -6,12 +6,12 @@ What is tested, and how:
 - The launcher, vhal_orin.py, on a fake docker and a fake `ip` (one injected runner), a fake /proc (its processes and
   its net/tcp and net/tcp6), a fake /sys/class/net, an injected platform, user and clock, and fake child processes:
   the adb server's docker run line to the word (by the pin's ID, `--pull never`, the host's network namespace, the
-  server on loopback only, a read-only root, adb's home on a tmpfs, the stack's flags, the launch's label); the tap's
+  server on a socket of its own and no TCP port, a read-only root, adb's home on a tmpfs, the stack's flags, the launch's label); the tap's
   line equal to vhal_launch.tap_argv with the recorder's arm64 ID; the sink's line in the board form through the
   wrapper; each refusal before anything starts (no `docker run`, `stop`, `rm` or `exec`, no child process); the
   board form's unset value refused before any check; the route check on `ip -j route get` outputs; the order (the
   server, the sink, its ready byte, the tap), a sink that refuses starting no tap, a server that does not come up or
-  listens beyond loopback starting no sink, a line listed by the server's name whose first word is no container ID
+  listens on port 5037 starting no sink, a line listed by the server's name whose first word is no container ID
   never taken for the server; the end (the tap removed by its label, a server this launch started
   stopped by its label, one it found running left running); signals passed on; SDV_CONTAINER_CPUSET on both
   containers with the stack's validation.
@@ -43,10 +43,12 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -56,7 +58,7 @@ REPO = HERE.parent
 AAOS = REPO / "sdv" / "aaos"
 STACK = REPO / "sdv" / "stack"
 TOOLING = REPO / ".github" / "workflows" / "tooling.yml"
-NEW_FILES = ("vhal_orin.py", "adb_image.py", "adb_image.json", "adb.Dockerfile", "orin-adb")
+NEW_FILES = ("vhal_orin.py", "adb_image.py", "adb_image.json", "adb.Dockerfile", "orin-adb", "port_closed.py")
 
 _saved = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
@@ -65,6 +67,7 @@ if str(AAOS) not in sys.path:
 import vhal_form as vf  # noqa: E402
 import vhal_launch as vl  # noqa: E402
 import adb_image as ai  # noqa: E402
+import port_closed as pc  # noqa: E402
 import vhal_orin as vo  # noqa: E402
 import vhal_sink as vs  # noqa: E402
 
@@ -142,10 +145,11 @@ def fake_net(tmp_path, devs=None):
 class Docker:
     """docker and ip in one runner, answering from a table; every call noted. `server` is a container named sdv-aaos-adb
     already there (cid, state, image), or None; a `docker run -d` of the server makes one, labelled from its line, and
-    `listen` names what then listens on 5037 (a list of /proc/net/tcp lines), written into the fake /proc."""
+    `listen` names what then listens on 5037 (a list of /proc/net/tcp lines), written into the fake /proc, and `socket`
+    whether the server's socket is there once it runs."""
 
     def __init__(self, proc_root, route=WIRED_ANSWER, images=None, tap=(0, ""), net=(1, "Error: No such container\n"),
-                 server=None, listen=(LO4,), run_rc=0, polls_before_up=0, logs=""):
+                 server=None, listen=(), run_rc=0, polls_before_up=0, logs="", socket=True):
         self.proc_root = proc_root
         self.route = route
         self.images = images if images is not None else {REC_ARM64: "linux/arm64", ADB_ID: "linux/arm64", REC_TAG: (REC_AMD64, "linux/amd64")}
@@ -153,6 +157,7 @@ class Docker:
         self.server = dict(zip(("cid", "state", "image"), server)) if server else None
         self.server_label = None
         self.listen = list(listen)
+        self.socket = socket and polls_before_up == 0
         self.run_rc = run_rc
         self.polls_before_up = polls_before_up
         self.logs = logs
@@ -193,6 +198,9 @@ class Docker:
             return 0, SERVER_CID + "\n"
         if argv[1] == "logs":
             return 0, self.logs
+        if argv[1] == "exec":
+            assert self.server and argv[2:] == [self.server["cid"], "test", "-S", "/home/adb/server.sock"], argv
+            return (0 if self.socket else 1), ""
         if argv[1] in ("stop", "rm"):
             if self.server and argv[-1] == self.server["cid"]:
                 self.server["state"] = "exited" if argv[1] == "stop" else "gone"
@@ -222,8 +230,9 @@ class Docker:
         raise AssertionError(argv)
 
     def starts(self):
-        """The calls that start, stop or remove something, or run in a container."""
-        return [c for c in self.calls if c[0] == DOCKER and c[1] in ("run", "stop", "rm", "exec", "start", "kill")]
+        """The calls that start, stop or remove something, or run in a container, but for the look at the socket."""
+        return [c for c in self.calls if c[0] == DOCKER and c[1] in ("run", "stop", "rm", "exec", "start", "kill")
+                and c[3:5] != ["test", "-S"]]
 
 
 class Proc:
@@ -304,7 +313,7 @@ class Clock:
 
 
 def launch(tmp_path, argv=None, docker=None, procs=None, tcp=(), tcp6=(), devs=None, system="Linux", machine="aarch64", uid=1000,
-           which=None, popen=None, install_signals=False, pins=None, wrap=None, clock=None, on_sleep=None, err=None):
+           which=None, popen=None, install_signals=False, pins=None, wrap=None, clock=None, on_sleep=None, err=None, port=False):
     here = Path(tempfile.mkdtemp(dir=str(tmp_path)))           # each launch on its own /proc and /sys/class/net
     root = fake_proc(here, procs, tcp, tcp6)
     docker = docker if docker is not None else Docker(root)
@@ -325,7 +334,7 @@ def launch(tmp_path, argv=None, docker=None, procs=None, tcp=(), tcp6=(), devs=N
                  proc_root=root, sys_net=net, system=lambda: system, machine=lambda: machine, ids=lambda: (uid, uid),
                  which=lambda n: tools.get(n), err=err, install_signals=install_signals, nonce=lambda: NONCE,
                  sleep=sleep, clock=clock, pins=pins if pins is not None else pin_file(tmp_path),
-                 wrapper=wrap if wrap is not None else wrapper(tmp_path))
+                 wrapper=wrap if wrap is not None else wrapper(tmp_path), probe=lambda s: port)
     return rc, docker, err.getvalue()
 
 
@@ -345,6 +354,13 @@ def test_the_adb_server_line_to_the_word():
                     + ["--read-only", "--user", "10001:10001", "--tmpfs", tmpfs, "--entrypoint", "adb", ADB_ID,
                        "-L", "tcp:localhost:5037", "nodaemon", "server"])
     assert vo.SERVER_ARGS == ["-L", "tcp:localhost:5037", "nodaemon", "server"]
+    line = vo.private_argv(argv, "/home/adb")                    # the line that runs
+    assert line == (argv[:argv.index("--entrypoint")]
+                    + ["-e", "ADB_SERVER_SOCKET=localfilesystem:/home/adb/server.sock", "-e", "ADB_MDNS=0",
+                       "--entrypoint", "adb", ADB_ID, "nodaemon", "server"])
+    assert "tcp" not in " ".join(line) and "5037" not in " ".join(line)
+    with pytest.raises(ValueError):
+        vo.private_argv(line, "/home/adb")
     for bad in ("--rm", "-a", "-H", "-P", "--privileged", "-p", "--publish", "--cap-add", "/var/run/docker.sock", "-v", "--mount"):
         assert bad not in argv, bad
     for word in ("0123", "", NONCE.upper(), "x; rm"):
@@ -357,12 +373,13 @@ def test_the_adb_server_line_to_the_word():
         vo.server_argv(DOCKER, ADB_ID, NONCE, 0, 0, "/home/adb")
 
 
-def test_the_server_argv_is_marked_unverified_on_the_packages_adb_version():
+def test_the_docstring_states_the_socket_form_and_where_it_has_run(tmp_path):
     doc = " ".join((vo.__doc__ or "").split())
-    assert "-L tcp:localhost:5037" in doc and "the image's adb has taken it on the Orin" in doc
-    src = (AAOS / "vhal_orin.py").read_text(encoding="utf-8")
-    line = next(ln for ln in src.split("\n") if ln.startswith("SERVER_ARGS = "))
-    assert "the image's adb has taken it on the Orin" in line
+    assert "ADB_SERVER_SOCKET=localfilesystem:HOME/server.sock" in doc and "tcp:localhost:5037" not in doc
+    assert "the pinned image's adb has taken it on the PC (under emulation)" in doc
+    rc, docker, err, log, procs = run_ok(tmp_path)
+    started = docker.starts()[0]
+    assert started[1:3] == ["run", "-d"] and "ADB_MDNS=0" in started and not [a for a in started if "tcp:" in a]
 
 
 def test_the_tap_line_is_vhal_launchs_with_the_recorders_arm64_id(tmp_path):
@@ -441,7 +458,9 @@ REFUSALS = [
     ("adb-image-amd64", {"docker": lambda r: Docker(r, images={REC_ARM64: "linux/arm64", ADB_ID: "linux/amd64"})}, "adb image"),
     ("server-exited", {"docker": lambda r: Docker(r, server=(FOUND_CID, "exited", ADB_ID))}, "not running"),
     ("server-other-image", {"docker": lambda r: Docker(r, server=(FOUND_CID, "running", "sha256:" + "11" * 32))}, "not the pinned"),
-    ("port-taken", {"tcp": (LO4,)}, "5037"),
+    ("port-taken", {"tcp": (LO4,)}, "listens on port 5037 (loopback)"),
+    ("server-of-the-earlier-form", {"docker": lambda r: Docker(r, server=(FOUND_CID, "running", ADB_ID)), "tcp": (LO4,)}, "5037"),
+    ("server-without-its-socket", {"docker": lambda r: Docker(r, server=(FOUND_CID, "running", ADB_ID), socket=False)}, "no socket"),
     ("route-wireless", {"docker": lambda r: Docker(r, route=(0, json.dumps([dict(WIRED[0], dev="wlan0")])))}, "wireless"),
     ("route-gateway", {"docker": lambda r: Docker(r, route=(0, json.dumps([dict(WIRED[0], gateway="192.0.2.254")])))}, "gateway"),
     ("route-none", {"docker": lambda r: Docker(r, route=(2, "RTNETLINK answers: Network is unreachable\n"))}, "no route"),
@@ -592,7 +611,7 @@ def test_the_order_is_the_server_then_the_sink_then_its_ready_byte_then_the_tap(
     run_at = next(i for i, c in enumerate(d.calls) if c[1:3] == ["run", "-d"])
     up = [DOCKER, "ps", "-q", "--no-trunc", "--filter", "label=sdv.aaos.adb=" + NONCE, "--filter", "status=running"]
     up_at = d.calls.index(up)
-    assert d.calls[run_at] == vo.server_argv(DOCKER, ADB_ID, NONCE, 10001, 10001, "/home/adb")
+    assert d.calls[run_at] == vo.private_argv(vo.server_argv(DOCKER, ADB_ID, NONCE, 10001, 10001, "/home/adb"), "/home/adb")
     assert [e for e in log if e[0] == "popen"] == [("popen", "sink"), ("popen", "tap")]
     assert run_at < up_at < marks[0] <= marks[1], (run_at, up_at, marks)
     sink, tap = procs
@@ -607,7 +626,7 @@ def test_a_sink_that_refuses_starts_no_tap_and_the_server_is_stopped(tmp_path):
 
 
 def test_a_server_that_does_not_come_up_starts_no_sink(tmp_path):
-    for docker in (Docker(None, listen=()), Docker(None, polls_before_up=10 ** 6)):
+    for docker in (Docker(None, socket=False), Docker(None, polls_before_up=10 ** 6)):
         clock = Clock()
         rc, d, err = launch(tmp_path, docker=docker, clock=clock)
         assert rc == 1 and "did not come up" in err, err
@@ -653,7 +672,7 @@ def test_a_stop_signal_on_the_reuse_path_starts_no_sink_and_leaves_the_server(tm
     before = {s: signal.getsignal(s) for s in vl.FORWARDED}
     log, procs = [], []
     docker = Docker(None, server=(FOUND_CID, "running", ADB_ID))
-    rc, d, err = launch(tmp_path, docker=docker, tcp=(LO4,), install_signals=True, popen=popen_of(procs, log), err=TermOnReuse())
+    rc, d, err = launch(tmp_path, docker=docker, install_signals=True, popen=popen_of(procs, log), err=TermOnReuse())
     assert rc == 1 and "a stop signal came before the sink started" in err, err
     assert procs == [] and log == []
     assert d.starts() == []
@@ -693,7 +712,7 @@ def test_a_container_listed_by_the_server_name_with_a_first_word_that_is_no_id_i
 def test_a_server_that_comes_up_after_a_while_is_waited_for(tmp_path):
     def up(docker, root, clock):
         if len(clock.sleeps) == 3:
-            set_listeners(root, (LO4,))
+            docker.socket = True
     log, procs = [], []
     rc, docker, err = launch(tmp_path, docker=Docker(None, polls_before_up=3), on_sleep=up, popen=popen_of(procs, log))
     assert rc == 0, err
@@ -705,10 +724,10 @@ def test_a_docker_run_that_fails_starts_no_sink(tmp_path):
     assert rc == 1 and "the adb server did not start" in err, err
 
 
-@pytest.mark.parametrize("wide", [ANY4, LAN4, ANY6])
-def test_a_server_listening_beyond_loopback_starts_no_sink_and_is_stopped(tmp_path, wide):
-    rc, docker, err = launch(tmp_path, docker=Docker(None, listen=(LO4, wide)))
-    assert rc == 1 and "beyond loopback" in err, err
+@pytest.mark.parametrize("at", [LO4, LO6, ANY4, LAN4, ANY6])
+def test_a_server_listening_on_the_port_at_any_address_starts_no_sink_and_is_stopped(tmp_path, at):
+    rc, docker, err = launch(tmp_path, docker=Docker(None, listen=(at,)))
+    assert rc == 1 and "listens on port 5037" in err, err
     assert "192.0.2.1" not in err, err
     assert docker.starts()[-2:] == [[DOCKER, "stop", "-t", "10", SERVER_CID], [DOCKER, "rm", "-f", SERVER_CID]]
 
@@ -716,18 +735,18 @@ def test_a_server_listening_beyond_loopback_starts_no_sink_and_is_stopped(tmp_pa
 def test_a_found_server_is_reused_and_left_running(tmp_path):
     log, procs = [], []
     docker = Docker(None, server=(FOUND_CID, "running", ADB_ID))
-    rc, d, err = launch(tmp_path, docker=docker, tcp=(LO4,), popen=popen_of(procs, log))
+    rc, d, err = launch(tmp_path, docker=docker, popen=popen_of(procs, log))
     assert rc == 0, err
     assert d.starts() == []
     assert [e for e in log if e[0] == "popen"] == [("popen", "sink"), ("popen", "tap")]
     assert "reusing the adb server" in err and FOUND_CID[:12] in err
 
 
-def test_a_found_server_listening_beyond_loopback_refuses_and_is_left(tmp_path):
-    for tcp in ((LO4, ANY4), ()):
-        docker = Docker(None, server=(FOUND_CID, "running", ADB_ID))
+def test_a_found_server_listening_on_the_port_or_without_its_socket_refuses_and_is_left(tmp_path):
+    for tcp, there in (((LO4, ANY4), True), ((LO4,), True), ((), False)):
+        docker = Docker(None, server=(FOUND_CID, "running", ADB_ID), socket=there)
         rc, d, err = launch(tmp_path, docker=docker, tcp=tcp)
-        assert rc == 1 and ("beyond loopback" in err or "no listener" in err), err
+        assert rc == 1 and ("listens on port 5037" in err if there else "no socket" in err), err
         assert d.starts() == []
 
 
@@ -787,7 +806,7 @@ def test_a_stop_signal_just_before_run_pipe_takes_the_signals_starts_nothing(tmp
     monkeypatch.setattr(vl, "run_pipe", late)
     for server in (None, (FOUND_CID, "running", ADB_ID)):
         log, procs = [], []
-        rc, docker, err = launch(tmp_path, docker=Docker(None, server=server), tcp=(LO4,) if server else (),
+        rc, docker, err = launch(tmp_path, docker=Docker(None, server=server), tcp=(),
                                  install_signals=True, popen=popen_of(procs, log))
         assert rc == 1 and "a stop signal came before the sink started" in err, err
         assert procs == []
@@ -800,7 +819,7 @@ def test_a_stop_signal_just_before_run_pipe_takes_the_signals_starts_nothing(tmp
 
 def test_a_server_that_ends_at_once_leaves_its_log_before_it_is_removed(tmp_path):
     logs = "adb: usage: unknown option -L\n\x1b[31mline two\n"
-    docker = Docker(None, listen=(), logs=logs)
+    docker = Docker(None, socket=False, logs=logs)
     rc, d, err = launch(tmp_path, docker=docker)
     assert rc == 1 and "did not come up" in err, err
     at = d.calls.index([DOCKER, "logs", "--tail", "20", SERVER_CID])
@@ -942,7 +961,8 @@ def test_the_wrapper_text():
     raw = (AAOS / "orin-adb").read_bytes()
     assert b"\r" not in raw and raw.startswith(b"#!/bin/sh\n")
     code = [ln for ln in raw.decode("ascii").split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
-    assert code == ['if [ -n "${ANDROID_SERIAL:-}" ]; then exec docker exec -i -e ANDROID_SERIAL sdv-aaos-adb adb "$@"; fi',
+    assert code == ['if [ "${1:-}" = -s ] && [ $# -ge 2 ] && [ -n "$2" ]; then ANDROID_SERIAL=$2; export ANDROID_SERIAL; shift 2; fi',
+                    'if [ -n "${ANDROID_SERIAL:-}" ]; then exec docker exec -i -e ANDROID_SERIAL sdv-aaos-adb adb "$@"; fi',
                     'exec docker exec -i sdv-aaos-adb adb "$@"'], code
 
 
@@ -955,7 +975,7 @@ def test_the_wrapper_passes_its_arguments_verbatim_and_returns_dockers_status(tm
     stub = bindir / "docker"
     stub.write_text('#!/bin/sh\nfor a in "$@"; do printf "%%s\\0" "$a"; done > "%s"\nexit %d\n' % (out, status), encoding="utf-8")
     stub.chmod(0o755)
-    args = ["-s", SERIAL, "shell", "a b", "$(touch %s)" % (tmp_path / "pwned"), ";", "*", "'q'", '"d"', "", "--", "\\x"]
+    args = ["shell", "-s", SERIAL, "a b", "$(touch %s)" % (tmp_path / "pwned"), ";", "*", "'q'", '"d"', "", "--", "\\x"]
     env = dict(os.environ, PATH="%s:%s" % (bindir, os.environ.get("PATH", "")))
     env.pop("ANDROID_SERIAL", None)
     p = subprocess.run(["sh", str(AAOS / "orin-adb")] + args, env=env, cwd=str(tmp_path), capture_output=True, timeout=30)
@@ -963,6 +983,30 @@ def test_the_wrapper_passes_its_arguments_verbatim_and_returns_dockers_status(tm
     got = out.read_bytes().split(b"\0")[:-1]
     assert [g.decode() for g in got] == ["exec", "-i", "sdv-aaos-adb", "adb"] + args
     assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.skipif(not UNIX or shutil.which("sh") is None, reason="runs the wrapper under sh")
+@pytest.mark.parametrize("args, before, argv, serial", [
+    (["-s", SERIAL, "shell", "a b", "*", ""], None, ["shell", "a b", "*", ""], SERIAL),
+    (["-s", SERIAL, "shell", "x"], "other:1", ["shell", "x"], SERIAL),          # -s wins, as with adb
+    (["-s", SERIAL], None, [], SERIAL),
+    (["-s", "", "shell"], None, ["-s", "", "shell"], None),          # no serial: adb is to refuse it, not to take the one device there is
+    (["-s"], None, ["-s"], None), ([], None, [], None),
+    (["shell", "-s", SERIAL], None, ["shell", "-s", SERIAL], None),
+    (["shell", "x"], SERIAL, ["shell", "x"], SERIAL)])
+def test_the_wrapper_takes_a_leading_serial_off_dockers_line(tmp_path, args, before, argv, serial):
+    out = tmp_path / "said.json"
+    stub = tmp_path / "bin" / "docker"
+    stub.parent.mkdir()
+    stub.write_text("#!%s\nimport json, os, sys\njson.dump([sys.argv[1:], os.environ.get('ANDROID_SERIAL')], open(%r, 'w'))\n"
+                    % (sys.executable, str(out)), encoding="utf-8")
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "ANDROID_SERIAL"}
+    env.update({"PATH": "%s:%s" % (stub.parent, os.environ.get("PATH", ""))}, **({"ANDROID_SERIAL": before} if before else {}))
+    p = subprocess.run(["sh", str(AAOS / "orin-adb")] + args, env=env, capture_output=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+    head = ["exec", "-i"] + (["-e", "ANDROID_SERIAL"] if serial else []) + ["sdv-aaos-adb", "adb"]
+    assert json.loads(out.read_text()) == [head + argv, serial]
 
 
 # --- the serial file -------------------------------------------------------------------------------------------------
@@ -1136,7 +1180,7 @@ def docker_stub(tmp_path, monkeypatch, serial=SERIAL):
 
 def run_sink(who, per_tick):
     """One sink run through orin-adb to the end of its input: a speed value offered, then the tap gone."""
-    value = {"event": "value", "initial": True, "path": "Vehicle.Speed", "value": 3.6}
+    value = {"event": "value", "initial": False, "path": "Vehicle.Speed", "ts": time.time(), "value": 3.6}
     err = io.StringIO()
     rc = vs.main(who + ["--form", "board", "--adb", str(AAOS / "orin-adb")] + (["--per-tick-shell"] if per_tick else []),
                  stdin=io.BytesIO(json.dumps(value).encode() + b"\n"), out=io.StringIO(), err=err, install_signals=False)
@@ -1167,15 +1211,45 @@ def test_v4_v5_under_the_serial_file_the_sinks_line_names_the_file_and_only_conn
 
 
 @posix_only
+def test_v4_under_the_serial_file_a_refused_start_names_no_address(tmp_path, monkeypatch):
+    """The sink core's own refusal names the serial it was given: the sink's log says the serial file's device instead."""
+    docker_stub(tmp_path, monkeypatch, serial="192.0.2.99:5555")
+    rc, err = run_sink(["--serial-file", str(serial_file(tmp_path / "run"))], False)
+    assert rc == 1 and "refused: " in err, err
+    assert ADDR not in err and "the serial file's device" in err, err
+
+
+@posix_only
+@pytest.mark.parametrize("text", [SERIAL, ADDR])
+def test_v4_under_the_serial_file_a_device_text_cut_inside_the_address_shows_no_part_of_it(tmp_path, monkeypatch, text):
+    """The device prints the address across the log's cut, at each place the cut can fall in it: the line shows nothing of it."""
+    limit = vs.vc.LOG_TEXT_MAX
+    lines = ["x" * (limit - n) + text + " y" for n in range(len(text) + 1)]
+    monkeypatch.setattr(vs.vc, "FAIL_LOG_S", 0.0)               # every line is logged
+    monkeypatch.setitem(globals(), "DOCKER_STUB", DOCKER_STUB.replace(
+        "            out.append(\"Set property: \" + part)\n",
+        "            out += LINES + [\"Set property: \" + part]\n").replace(
+        "floats = {", "LINES = " + repr(lines).replace("%", "%%") + "\nfloats = {"))
+    docker_stub(tmp_path, monkeypatch)
+    rc, err = run_sink(["--serial-file", str(serial_file(tmp_path / "run"))], False)
+    shown = [re.sub(r" \[[0-9T:-]+Z\]$", "", ln.rsplit("x", 1)[1]) for ln in err.splitlines() if "unexpected output: xxx" in ln]
+    assert len(shown) == len(lines), err
+    assert [s for s in shown if s and not "the serial file's device y".startswith(s)] == [], shown
+
+
+@posix_only
 @pytest.mark.parametrize("per_tick", [False, True])
-def test_v3_with_the_serial_every_call_is_as_before_and_no_environment_names_it(tmp_path, monkeypatch, per_tick):
+def test_v3_with_the_serial_only_connect_names_it_on_dockers_line(tmp_path, monkeypatch, per_tick):
     calls = docker_stub(tmp_path, monkeypatch)
     rc, err = run_sink(["--serial", SERIAL], per_tick)
     assert rc == 0, err
     assert err.splitlines()[0] == "vhal_sink: form board on %s" % SERIAL
     for c in calls():
-        assert c["env"] is None and c["argv"][:4] == ["exec", "-i", "sdv-aaos-adb", "adb"], c
-        assert c["argv"][4:6] == (["connect", SERIAL] if c["argv"][4] == "connect" else ["-s", SERIAL]), c
+        if "connect" in c["argv"]:
+            assert c["env"] is None and c["argv"] == ["exec", "-i", "sdv-aaos-adb", "adb", "connect", SERIAL], c
+        else:          # the sink's `-s SERIAL`, which the wrapper turned into the environment
+            assert c["env"] == SERIAL and c["argv"][:5] == ["exec", "-i", "-e", "ANDROID_SERIAL", "sdv-aaos-adb"], c
+            assert SERIAL not in c["argv"] and "-s" not in c["argv"][:7], c
 
 
 @pytest.mark.parametrize("by_env", [False, True])
@@ -1467,6 +1541,60 @@ def test_check_refuses_an_unknown_key_and_a_missing_one(tmp_path):
     assert "debian.mirror" in problems and "user.home" in problems, problems
 
 
+# --- the Pi 5's adb port at the end -----------------------------------------------------------------------------------
+
+@pytest.fixture
+def listener():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    yield s
+    s.close()
+
+
+def test_the_port_is_open_when_a_connection_is_taken_and_closed_only_when_it_is_refused(listener, monkeypatch):
+    serial = "127.0.0.1:%d" % listener.getsockname()[1]
+    assert vo.port_open(serial) is True
+    listener.close()
+    assert vo.port_open(serial) is False
+    for exc in (socket.timeout("timed out"), OSError(113, "No route to host")):
+        def no(*_a, exc=exc, **_k):
+            raise exc
+        monkeypatch.setattr(vo.socket, "create_connection", no)
+        assert vo.port_open(serial) is None
+
+
+@pytest.mark.parametrize("port, words", [(True, "still open: close it"), (False, "is closed"), (None, "not known to be closed")])
+def test_the_launchers_last_line_says_whether_the_port_still_answers(tmp_path, port, words):
+    rc, docker, err, log, procs = run_ok(tmp_path, port=port)
+    assert rc == 0 and words in err and ADDR not in err, err
+
+
+@pytest.mark.skipif(not UNIX, reason="the serial file's owner and mode")
+@pytest.mark.parametrize("port, route, rc, words", [
+    (False, WIRED_ANSWER, 0, "PASS: the Pi 5's adb port is closed"),
+    (True, WIRED_ANSWER, 1, "NOT: the Pi 5's adb port still takes a connection"),
+    (None, WIRED_ANSWER, 1, "NOT: nothing answered"),
+    (False, (0, json.dumps([dict(WIRED[0], dev="wlan0")])), 1, "wireless"),
+    (False, (2, "RTNETLINK answers: Network is unreachable\n"), 1, "no route"),
+])
+def test_the_days_end_passes_only_on_a_refused_connection_over_the_switch(tmp_path, port, route, rc, words):
+    f = tmp_path / "serial"
+    f.write_text(SERIAL + "\n", encoding="utf-8")
+    f.chmod(0o600)
+    out, asked = io.StringIO(), []
+
+    def probe(serial):
+        asked.append(serial)
+        return port
+    got = pc.main(["--serial-file", str(f)], run=lambda argv, timeout: route, sys_net=fake_net(tmp_path),
+                  which=lambda n: IP, probe=probe, out=out)
+    assert got == rc and words in out.getvalue() and ADDR not in out.getvalue(), out.getvalue()
+    assert asked == ([SERIAL] if route is WIRED_ANSWER else [])
+    f.chmod(0o644)
+    assert pc.main(["--serial-file", str(f)], run=lambda argv, timeout: route, probe=probe, which=lambda n: IP, out=out) == 1
+
+
 # --- the README and the package --------------------------------------------------------------------------------------
 
 def readme():
@@ -1481,12 +1609,12 @@ def test_the_readme_holds_the_orin_form_between_the_launcher_and_the_cli():
     start, end = lines.index("### The Orin form"), lines.index("## The CLI")
     flat = " ".join(" ".join(lines[start:end]).split())
     for words in ("python3 sdv/aaos/vhal_orin.py --beside demo|lab --serial HOST:PORT", "sdv-aaos-adb", "`sdv.aaos.adb`",
-                  "`-L tcp:localhost:5037`", "not checked", "--pull never", "a tmpfs", "a read-only root",
+                  "`ADB_SERVER_SOCKET=localfilesystem:`", "No run on the Orin is shown here", "--pull never", "a tmpfs", "a read-only root",
                   "left running", "the recorder's arm64 pin", "`orin-adb`", "`docker exec -i sdv-aaos-adb adb \"$@\"`",
                   "`ip -j route get`", "wireless", "a gateway", "never over the Wi-Fi",
                   "The CARLA check does not apply", "SDV_CONTAINER_CPUSET",
                   "`adb_image.py save --out DIR`", "`adb_image.py verify --loaded`", "unset", "`sdv-aaos-adb-arm64.tar`", "test_sdv_aaos_orin.py",
-                  "beyond loopback", "The Orin form has run there, functionally"):
+                  "any listener on port 5037", "The Orin form has run there, functionally"):
         assert words in flat, words
 
 
@@ -1525,7 +1653,7 @@ def test_the_board_days_unverified_reads_are_named():
     for text in (doc, orin):
         for words in ("mDNS", "docker exec", "inside sdv-aaos-adb", "docker logs --tail 20", "lower_*", "brif/*"):
             assert words in text, (words, text[:80])
-    assert orin.count("ot checked") >= 3
+    assert orin.count("ot checked") >= 2
 
 
 def test_the_new_files_are_lf_only_and_hold_no_address_of_a_real_network():
@@ -1555,7 +1683,7 @@ def test_no_new_module_shares_a_name_with_cis_mypy_paths():
 
 def test_vhal_orin_reuses_the_pc_launchers_checks_by_import():
     src = (AAOS / "vhal_orin.py").read_text(encoding="utf-8")
-    for name in ("vl.check_beside", "vl.check_processes", "vl.tap_containers", "vl.check_broker_namespace", "vl.tap_argv",
+    for name in ("vl.check_beside", "vl.check_processes", "vl.clear_left_tap", "vl.check_broker_namespace", "vl.tap_argv",
                  "vl.sink_argv", "vl.run_pipe", "vf.form_named", "vf.check_serial"):
         assert name in src, name
     for own in ("def tap_argv", "def run_pipe", "def scan_processes", "COMMON = "):

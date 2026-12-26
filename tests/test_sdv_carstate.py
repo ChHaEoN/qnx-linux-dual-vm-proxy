@@ -357,7 +357,7 @@ class Fake(val_pb2_grpc.VALServicer):
         dp = request.data_point
         kind = dp.value.WhichOneof("typed_value")
         log({"path": request.signal_id.path, "kind": kind, "value": getattr(dp.value, kind) if kind else None,
-             "has_ts": dp.HasField("timestamp")})
+             "has_ts": dp.HasField("timestamp"), "ts": dp.timestamp.seconds * 10**9 + dp.timestamp.nanos})
         return val_pb2.PublishValueResponse()
 
 
@@ -971,6 +971,15 @@ def test_the_directory_must_exist_be_private_and_the_callers_and_a_link_is_refus
     rc, _ev, err = cli(cpp, "reset-trip", "--state-dir", str(tmp_path / "link"))
     assert rc == 1 and "not a directory" in err, (rc, err)
     assert str(tmp_path) not in err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a login that is not root")
+@pytest.mark.parametrize("cmd", ["run", "reset-trip", "init"])
+def test_a_directory_of_another_owner_is_refused(cpp, cmd):
+    """The root directory is root's. Its owner is looked at before its mode, so the refusal is the owner's."""
+    assert os.stat("/").st_uid != os.geteuid()
+    rc, _ev, err = cli(cpp, cmd, "--state-dir", "/")
+    assert rc == 1 and "not the caller's" in err, (rc, err)
 
 
 @pytest.mark.parametrize("args", [(), ("run",), ("run", "--state-dir"), ("run", "--state-dir", "relative"), ("walk", "--state-dir", "/x"),

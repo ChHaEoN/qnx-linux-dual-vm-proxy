@@ -6,6 +6,8 @@
 # as they are, each one word, through no shell and no eval; `-i` keeps stdin, so the sink's persistent `adb shell`
 # works through it. The exit status is docker's, which is adb's when the container runs.
 # ANDROID_SERIAL, when set, is passed into the container by name only, so the serial is on no command line; adb reads it
-# when no -s is given.
+# when no -s is given. A first word `-s` with a serial after it is taken the same way, so a caller that gives `-s` keeps the
+# serial off docker's command line too; it stands on this wrapper's own line until docker takes its place.
+if [ "${1:-}" = -s ] && [ $# -ge 2 ] && [ -n "$2" ]; then ANDROID_SERIAL=$2; export ANDROID_SERIAL; shift 2; fi
 if [ -n "${ANDROID_SERIAL:-}" ]; then exec docker exec -i -e ANDROID_SERIAL sdv-aaos-adb adb "$@"; fi
 exec docker exec -i sdv-aaos-adb adb "$@"

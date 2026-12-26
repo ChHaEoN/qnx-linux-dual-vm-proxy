@@ -10,9 +10,12 @@ Before=ota-reconcile.service sdv-databroker.service sdv-ota.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-TimeoutStartSec=120
+# longer than the follower's wait (300 s)
+TimeoutStartSec=330
 EnvironmentFile=-/etc/default/sdv-time-gate
 ExecStart=/usr/local/sbin/sdv-time-gate.sh $SDV_TIME_GATE_ARGS
 
 [Install]
-WantedBy=multi-user.target
+# chrony.service pulls the gate in: PartOf= stops it with chronyd, and only a Wants= from chronyd starts it again
+# (`systemctl stop chrony`, then `start`); without it nobody would be served until the next restart.
+WantedBy=multi-user.target chrony.service

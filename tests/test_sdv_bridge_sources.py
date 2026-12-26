@@ -48,6 +48,8 @@ What is tested, and how:
 
 What this does NOT show: any timing (the allowances only bound when a line may come on a loaded host); a real databroker
 or a real SocketCAN interface (a fake client and a fake bus; Phase 2 WP8 runs the real ones); anything about the guest.
+
+"kind4-spec" and "spec 14.2" name the wire specification, "Phase 2" and "WP7" a phase and a package, of the project's design notes.
 """
 import ast
 import collections
@@ -462,6 +464,14 @@ def run_cli(argv, opens, capsys):
     rc = bs.main(argv, env=opens.env())
     out, err = capsys.readouterr()
     return rc, out, err
+
+
+def test_an_empty_demo_window_is_refused_before_any_source_opens(tmp_path, capsys):
+    """--demo-odd "$WIN" with WIN unset is a malformed window, not a run without one."""
+    opens = Opens()
+    rc, _out, err = run_cli(argv_for("broker", 1, tmp_path / "run", tmp_path / "s.lock", "--seconds", "0.1", "--demo-odd", ""), opens, capsys)
+    assert rc == 2 and "could not convert string to float" in err, (rc, err)
+    assert opens.calls == [] and not (tmp_path / "run").exists()
 
 
 def jsonl(path):
@@ -958,6 +968,10 @@ def test_broker_pause_keeps_draining_the_stream_and_only_stops_updating_the_held
     def produce():
         fake.subscribed.wait(10)
         while not stop.is_set():
+            # a loaded host may hold the reader up: a full queue is given time, and overflows only when nobody drains it
+            full = time.monotonic() + 1.0
+            while fake.pending() >= fake.capacity and time.monotonic() < full and not stop.is_set():
+                time.sleep(0.001)
             counter["v"] += 1
             t = time.time_ns()
             fake.notify({C.SLOT_PATHS[0]: (float(counter["v"]), t), C.SLOT_PATHS[4]: (1, t)})
@@ -1128,7 +1142,7 @@ def imports_run_at_import(tree):
 
 
 def test_the_import_walk_sees_a_guarded_module_level_import():
-    """The previous round's survivor: an import inside a module-level try/except (or if, or class body) runs at import
+    """An import inside a module-level try/except (or if, or class body) runs at import
     time too, so the walk below must see it; one inside a function must not be seen."""
     tree = ast.parse("import json\ntry:\n    import grpc\nexcept ImportError:\n    grpc = None\nif True:\n    import can\n"
                      "class K:\n    import cantools\ndef f():\n    import kuksa_client\n")
@@ -1391,7 +1405,7 @@ def test_the_image_takes_no_lock_but_the_hosts_mounted_file(tmp_path, case):
     Each of these would be a private lock the host's updater never sees, and each is refused at start (exit 2) before
     any connection, with no run directory: --lock or SDV_SCENARIO_LOCK naming /dev/null or an existing ordinary file on
     another mount (the host's file mounted as documented beside it), /dev/null mounted at the designated path, and a
-    file made there by root in a container started without the mount. Unfixed (the previous round's image), each ran,
+    file made there by root in a container started without the mount. Unfixed, each ran,
     connected and was answered while the host's updater saw its own file free."""
     w = _image_workdir(tmp_path)
     (w / "private.lock").write_bytes(b"")

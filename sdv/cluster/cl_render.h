@@ -19,17 +19,18 @@
  * pixels, so cl_render refuses it.
  *
  * What is drawn, by the display rules of cl_state.h:
- *   - the speed, (speed_kmh10 + 5) / 10 in whole km/h, in seven-segment digits drawn as filled polygons, with km/h;
- *   - the needle on a dial of 0..300 km/h over 240 degrees, at needle_kmh10, only while fresh[CL_SLOT_V] is 1 and the
+ *   - the speed, (speed_kmh10 + 9) / 10 in whole km/h, so never below it, in seven-segment digits drawn as filled polygons, with km/h;
+ *   - the needle on a dial of 0..300 km/h over 240 degrees, a tick every 10 km/h and a figure every 30, at needle_kmh10, only while fresh[CL_SLOT_V] is 1 and the
  *     mode is CL_MODE_LIVE, and hidden otherwise;
  *   - the gear as P R N D with one lit: N for 0, D for a forward gear, R for a reverse gear (P is never lit: the gear
  *     has no park value);
  *   - the steering bar (positive left fills to the left) and the acceleration bar (positive forward fills upward), each
  *     from its zero mark;
  *   - the set speed (Autoware's command) as a marker on the dial at ctl_kmh10 and a small readout beside its icon,
- *     (ctl_kmh10 + 5) / 10 in whole km/h, as the speed's;
- *   - the hazard telltale, lit or dark while present[CL_SLOT_HAZARD] is 1 and the mode is live (lit for the first half
- *     of each cycle of CL_HAZARD_BLINK_MHZ, from t_ms 0, while hazard is 1; dark while hazard is 0), and grey otherwise;
+ *     (ctl_kmh10 + 5) / 10 in whole km/h: a set value, not the speed, so to the nearest;
+ *   - the hazard telltale, red, while present[CL_SLOT_HAZARD] is 1, the mode is live and hazard is 1, for the first half of
+ *     each cycle of CL_HAZARD_BLINK_MHZ, from t_ms 0; in the other half and while hazard is 0 it is not drawn at all
+ *     (UN R121, 5.3.5), and while its state is not known "--" stands in its place;
  *   - NO DATA while the mode is CL_MODE_NO_DATA;
  *   - SIM, always: every value the cluster shows is simulated.
  * A periodic value (the speed, the gear, the steering, the acceleration, the set speed) is drawn only while its slot is

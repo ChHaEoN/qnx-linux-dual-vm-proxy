@@ -144,6 +144,31 @@ def test_csp_forbids_inline_code_and_other_origins():
     assert "unsafe" not in srv.CSP
 
 
+def test_the_frame_origins_replace_none_and_nothing_else():
+    assert srv.csp_for([]) == srv.CSP
+    two = srv.csp_for(["http://127.0.0.1:8200", "http://localhost:8201"])
+    assert two == srv.CSP[:-len("'none'")] + "http://127.0.0.1:8200 http://localhost:8201"
+
+
+FRAME_BAD = ["*", "", "'self'", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:65536", "http://127.0.0.1:080", "http://127.0.0.1:*",
+             "http://127.0.0.1:8200/", "http://127.0.0.1:8200 *", "http://127.0.0.1:8200;", "http://127.0.0.1:8200\r\nX: y", "http://127.0.0.1:8200\n",
+             "http://192.0.2.10:8200", "http://localhost.example:8200", "https://127.0.0.1:8200", "HTTP://127.0.0.1:8200", "http://u@localhost:8200"]
+
+
+@pytest.mark.parametrize("text", FRAME_BAD)
+def test_a_frame_origin_is_a_page_of_the_same_host_by_its_port(text, capsys):
+    assert srv.check_frame_origin("http://127.0.0.1:8200") and srv.check_frame_origin("http://localhost:65535")
+    with pytest.raises(SystemExit) as e:
+        srv.main(["--frame-origin", text])
+    assert e.value.code == 2 and "--frame-origin" in capsys.readouterr().err
+
+
+def test_the_service_answers_with_the_frame_origins_it_was_given(svc):
+    svc.servers[0].app.csp = srv.csp_for(["http://127.0.0.1:8200"])
+    for method, path in (("GET", "/"), ("GET", "/telemetry"), ("GET", "/none"), ("POST", "/")):
+        assert svc.request(method, path)[1]["content-security-policy"].endswith("; frame-ancestors http://127.0.0.1:8200")
+
+
 @pytest.mark.parametrize("path", ["/cluster?demo", "/?demo&seed=7", "/telemetry?x=1"])
 def test_a_query_string_does_not_change_the_route(svc, path):
     status, _, _ = svc.request("GET", path)

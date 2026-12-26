@@ -1,1 +1,1 @@
-{"targets": ["sdv-ota-pi5", "otapi5_vectors"]}
+{"targets": ["sdv-ota-pi5", "otapi5_vectors", "sdv-platform-switch"]}

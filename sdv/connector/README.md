@@ -15,15 +15,15 @@ beside the slice's stack. Unit tests use fakes; the opt-in tests exercise it bes
 |---|---|
 | `limits.py` | Every design value of the connector in one place: the two rates, the batch and shadow intervals, the limiter's caps, the retry spacing after a shadow publish the uplink failed, the size bounds, the waits, the uplink's settings (port, keep-alive, time-outs, the uplink's own reconnect back-off, the hold on the SDK's reconnect timer), the start spacing and who holds it. No other module holds a design value of its own (what else is a number there is the loop's poll and shortest sleep, the limiter's rounding guard and the time a closing source waits for its thread); the stack's start rule and the threshold derivation read it too. |
 | `pathset.py` | The effective path set: what the cloud's `config` may make of the frozen allowlist. Exact, case-sensitive membership in the frozen tuple and nothing else; it can narrow, never widen. |
-| `source.py` | The signal source: the latest value of each subscribed path. `KuksaSource` on the local databroker (one kuksa.val.v2 Subscribe on exact leaves, retried when the stream ends), `FakeSource` for the tests. |
+| `source.py` | The signal source: the latest value of each subscribed path, and none for a value of the vehicle's motion that is too old. `KuksaSource` on the local databroker (one kuksa.val.v2 Subscribe on exact leaves, retried when the stream ends), `FakeSource` for the tests. |
 | `envelope.py` | The telemetry batch, version 1: one JSON object with the paths named once and positional rows of numbers. |
 | `shadowdoc.py` | The `vss` reported document (every allowlisted key, null where absent), its change rule (seq alone drives nothing), the `config` report, and the guards for the service's 8 KB and 8-level limits. |
-| `limiter.py` | The hard caps, the last thing before the wire: only the connector's own topics, telemetry at most once a second and 60 times in any 300 s at 16 KiB each, shadow publishes at most 10 times in any 300 s at 4 KB each. The window is closed (a publish exactly 300 s old still counts), and float rounding is taken to the side that keeps the cap. |
+| `limiter.py` | The hard caps, the last thing before the wire: only the connector's own topics, telemetry at most once a second and 60 times in any 300 s at 16 KiB each, shadow publishes at most 10 times in any 300 s at 4 KB each, gets at most 20 times in any hour and 8 at once, and no update after 5 rejected ones in an hour. The shadow windows outlive the process, in `window.json`. The window is closed (a publish exactly 300 s old still counts), and float rounding is taken to the side that keeps the cap. |
 | `config.py` | What a desired state of the `config` shadow means here: a rate, a narrowing, and two requests for the spool. A refused value has no effect at all. |
-| `spool.py` | The two-field spool record and its write-then-rename: one of the two files the connector writes. |
-| `startstamp.py` | The start spacing, held on the device: the time of the last start in `started.json` beside the spool record, and the refusal of a start within 120 s of it. The other file the connector writes, and the only one it reads back. |
+| `spool.py` | The two-field spool record and its write-then-rename: one of the three files the connector writes into its spool directory. |
+| `startstamp.py` | The start spacing, held on the device: the time of the last start in `started.json` beside the spool record, and the refusal of a start within 120 s of it. The second file. It is read back at the next start, as the limiter's `window.json` is. |
 | `status.py` | The updater's status record: reads `status.json` in the status directory by the record's rules (exactly its three keys, 256 bytes at the most, no duplicate key, each value of its form) and gives the record or why not, a reason that holds no value. The one file the connector reads that it did not write. |
-| `topics.py` | The exact topic strings for a thing and a rule: four to publish to, five to subscribe to, no wildcard. |
+| `topics.py` | The exact topic strings for a thing and a rule: four to publish to and five to subscribe to (five and seven with the orders in `wish`), no wildcard. |
 | `uplink.py` | The seam to whatever carries the messages (`connect`, `publish`, `subscribe`, `close`) and `FakeUplink`. No SDK import: the one importer is `uplink_aws.py`. |
 | `uplink_aws.py` | The seam on the device SDK, and the only module that imports it: one MQTT 3.1.1 connection built with `mtls_from_path`, every setting given and none left to the SDK's default, no re-send and nothing left in the SDK's offline queue to be sent later (below, with what that rests on). |
 | `Dockerfile` | The connector image: the pinned base by index digest, the lock installed hash-checked with no resolver and then `pip check`, the modules and the frozen allowlist baked in, a user of its own, one entry point. Nothing of a device is in it. |
@@ -33,7 +33,7 @@ beside the slice's stack. Unit tests use fakes; the opt-in tests exercise it bes
 | `requirements.aarch64.lock` | Its arm64 twin: the same 19 names and versions, the `py3-none-any` files with their hashes, the six native wheels (`awscrt`, `grpcio`, `grpcio-tools`, `protobuf`, `wcwidth`, `websockets`) as their manylinux aarch64 files. |
 | `sdk-requires.json` | What the pinned `awsiotsdk` wheel declares (its METADATA's `Requires-Dist` and `Requires-Python`), bound to that file by its sha256. The SDK names one exact `awscrt` version; the locks are installed with `--no-deps`, which would not notice another. |
 | `lockcheck.py` | Compares a directory of downloaded wheels with a lock (exactly its files, each at its sha256) and the SDK wheel's metadata with `sdk-requires.json`; `pair` checks a lock against the record alone. Standard library, no network. |
-| `ca.json` | The real endpoint's root CA, pinned by the URL its file was fetched from over HTTPS (the vendor's `AmazonRootCA1.pem`, Amazon Root CA 1) and that file's sha256, and nothing else. The file itself goes into the device directory as `ca.pem` (the uplink's `ca_filepath`); it is in no image and not in the repo. |
+| `ca.json` | The real endpoint's root CA, pinned by the URL its file was fetched from over HTTPS (the vendor's `AmazonRootCA1.pem`, Amazon Root CA 1) and that file's sha256, and nothing else. The file itself goes into the device directory as `ca.pem` (the uplink's `ca_filepath`); it is in no image and not in the repo. `ca.json` itself is in the image beside `uplink_aws.py`, which compares the file with it at every start: another file, or no pin, and the connector ends with status 2 and a sentence that names the file, before it opens anything. A stand with a root of its own gives the stack its own pin file (`SDV_CA_PIN`, [sdv/stack](../stack/README.md)). |
 | `twin_allowlist.json` | The allowlist's source list, version 1: the 16 exact VSS leaves that may reach the twin (8 VSS paths and the app's 8 AppState leaves), each with the type, datatype and unit it must have in the generated catalogue and its channels (S: the `vss` named shadow; T: batched telemetry). Its set is `attribution.ALLOWLIST_V1` (`sdv/stack/attribution.py`); a test holds the two equal. |
 | `gen_allowlist.py` | Checks the source list against the generated catalogue (`sdv-out/gen/vss-ids.vspec`) and writes the frozen module `sdv-out/twin/twin_allowlist.py`, or refuses and names the entry (below). Run in the vss-tools venv, which has the YAML reader. |
 | `appstate.py` | AppState's field whitelist: assembles the leaves of one app's sub-branch into one record, validates it with the keywords the flat schema uses (`sdv/apps/hard-brake-hazard/appstate.schema.json`; the validator `tests/test_sdv_stack.py` held the app's records to, moved here), and checks that the record's `app` derives the sub-branch it came from. Standard library. |
@@ -113,6 +113,14 @@ happens. Neither publishes a port or runs a privileged container.
   (`pathset.py`). It subscribes to exactly that set, each an exact leaf and never a branch, and keeps nothing
   else the source hands over. On its own tick (1 Hz, or 10 Hz when `config` asks) it takes the latest value of
   each path.
+- **A value whose writer is gone.** The databroker keeps it, and a row's time is the connector's own, so it would go up each
+  second as a new one. So the source holds each value with the databroker's stamp. Of the six paths a feed writes at every frame
+  (`limits.VALUE_MAX_AGE_PATHS`: the two speeds, the acceleration, the steering angle, the yaw rate and the gear) a value older than
+  `limits.VALUE_MAX_AGE_S`, ahead of the clock or without a stamp is no value: null in the row and in the next `vss` document. It is
+  back at the first tick after the writer is. The hazard light and an app's leaves have a limit of their own, `limits.SLOW_MAX_AGE_S`:
+  the light's provider writes its value again each second, and an app's heartbeat comes each second. When one leaf of an app is old,
+  its whole record is gone. The wheelbase is a default of the catalogue that nobody writes, so it is given while one of the six has a
+  value; with a set narrowed to none of the six it is missing. The values left out are counted (`values_old`), and the paths are logged when they change (`age`).
 - **Telemetry.** One batch every 60 s at 1 Hz and every 10 s at 10 Hz to the Basic Ingest topic
   (`envelope.py`): `v`, a counter, the paths named once, positional rows (the sample time in Linux-host
   milliseconds, then one number per path; a boolean is 0 or 1; no value is null), and at most one AppState
@@ -130,10 +138,16 @@ happens. Neither publishes a port or runs a privileged container.
   repeats every desired attribute that still differs from reported, so a report per delta would loop. A refused
   value changes nothing, causes no publish and is echoed nowhere. A message older than one already applied is
   not applied; when it is the get's answer (a delta overtook it), the get still counts as answered, and what
-  that answer said of keys the delta did not name is not taken on this connection. "Once" means once it went
+  that answer said of keys the delta did not name is not taken on this connection. A message with a version
+  above 2^31 - 1 is a bad message: taken, it would make every later one look older. "Once" means once it went
   out: a get or a report that the limiter refused or the uplink failed stays due. It goes when the limiter's
   window allows, or one retry spacing after the failure (below); the get is then answered and applied as at the
-  start, and the report is made from the settings then in force.
+  start, and the report is made from the settings then in force. A get nobody answered is asked again
+  `limits.CONFIG_REASK_S` after the last one, on the same connection, until an answer is taken: accepted, or
+  rejected as no shadow. An unreadable answer or a throttled get is none. The spacing leaves the limiter's
+  shadow window room for the documents and the report; `limits.py` has the sum. A subscription the far end
+  refuses or does not answer needs no such rule: at the start and later, that connection is given up and
+  opened again after the back-off.
 - **A publish the uplink failed.** Not one the limiter refused: one the uplink raised on, which may have gone
   out or not. It is counted, logged by the error's class, and never sent again as it was; a telemetry batch is
   dropped. After a failed publish to a shadow topic (the get, a `vss` document, a `config` report) nothing is
@@ -145,6 +159,18 @@ happens. Neither publishes a port or runs a privileged container.
   fails every time keeps the document and the report from being tried at all (but the stop's document), a
   document that alone fails every time the report. A report that alone fails every time keeps nothing back;
   its attempts and the documents then share the window's ten.
+- **The Pi 5's outcome.** After the updater handed a release's payload to the Pi 5 it writes `pi5-status.json`
+  beside the status record: the release's `image_id` and how the push ended (`applied`, `rolled-back`, `refused`
+  or `unreachable`). The connector reads it at the same tick (`status.read_pi5`) and reports a valid one as
+  `pi5_image_id` and `pi5_result`, after the status keys, under the status record's rules: a report when it
+  changed, two nulls once the shadow shows one and the file is gone or refused, a refusal counted and logged by
+  its reason. No such file is the usual case, and then every report and log line is what it was without it. It
+  is the updater's own report; nothing is read from the Pi 5.
+- **The last security events.** `sdv-fault-watch` ([sdv/cpp/faultlog](../cpp/faultlog/README.md)) keeps `security.json` in the spool
+  directory: when a release statement, an access token or a datagram of an unknown sender was last refused, to the minute, and how
+  often. The connector reads it at the same tick (`status.read_security`) and reports it as `security`, when it changed; the same
+  cause again is a new record after ten minutes at the earliest. `release` goes with the update's own data. `token` and `sender` need
+  the consent `security`, which no text asks for yet: with a consent record they stay in the car. No address and no text goes up.
 - **The status record.** The updater writes `status.json` (`image_id`, the config digest of the
   app that runs, or null; `scenario`, the last one accepted, or null; `result`: `applied`, `rolled-back` or
   `refused`, never a cause) into the status directory, which the stack mounts read-only. The connector reads it
@@ -160,13 +186,36 @@ happens. Neither publishes a port or runs a privileged container.
 - **The spool.** A requested image ID or scenario name is written to `desired.json` in the spool directory by
   write-then-rename (`spool.py`), and nowhere else: not into a report, not into the log. The connector checks
   the record's form only; whether the image or the scenario may be used is the updater's check. The
-  connector writes two files and no third: this one and the start stamp beside it. A write that failed is
-  counted and is not remembered as written: the same request, which the service repeats in every delta, is
-  written when it comes again, a second after the failed try at the earliest.
+  connector writes three files there and no other: this one, the start stamp and the limiter's `window.json`. A write that failed is
+  counted and made again every 10 s (`limits.SPOOL_RETRY_S`) until it succeeds or a newer request takes its place.
+  A delta does not say that a request was taken back, so a minute (`limits.SPOOL_SURE_S`) after the cloud last showed it the connector asks for
+  the shadow and writes it only when the answer still has it; when that answer is lost it asks again a minute later. After five such questions (`limits.SPOOL_ASKS`) it gives the request up, with a
+  line in the log; a later answer that shows it begins anew.
+  A request for the image that the shadow already reports gives no delta, since the service sends a difference only: it reaches no vehicle,
+  and the status stays that of the last request.
 - **The limiter.** Every publish goes through it (`limiter.py`); the entry point builds the uplink inside it
   and the connector refuses to be built on anything else. What it refuses is dropped and counted, never queued.
-  One process's worst case in 300 s is 60 telemetry publishes and 983,040 bytes, and 10 shadow publishes.
-- **The start spacing.** The limiter's windows are new in every process, and every start and stop costs four
+  The worst case in 300 s is 60 telemetry publishes and 983,040 bytes of one process, and 10 shadow publishes.
+- **The hour's caps.** The service bills a get as any message, and what it does not take as an update no stored row shows. So of
+  the shadow publishes at most 20 in any hour are gets, of either shadow (`limits.GET_MAX_PER_WINDOW`), and after 5 rejected
+  updates in an hour no further update goes (`limits.REJECTED_MAX_PER_WINDOW`). The 20 are spread: 8 places at the most
+  (`limits.GET_AT_ONCE`), and one comes back every 300 s (`limits.GET_PLACE_S`), so a car that connects anew often gets an
+  answer every ten minutes and is not without one for the rest of an hour. A clock set forward between two processes gives 8 at
+  once and no second hour's worth. A get that is not a connection's first leaves 2 places free, and a pair is begun only when
+  both of its gets have one. What this costs: such a car waits up to 600 s for its next answer, and runs meanwhile on the
+  settings it has, a new process on the defaults. When a cap begins to hold something back the log says so in one line, and in
+  one more when it ends (`"event":"cap"` with `what`, `gets` or `rejected`, and `held`); `vehicle.py status` shows it. After the
+  fifth rejection the documents and reports wait. The batches go on in both cases.
+- **The shadow windows across starts.** The times of the shadow publishes and rejections, and the one at which all places for gets
+  are back, stand in `window.json` beside the start stamp, and the next process goes on with them. A time ahead of the clock
+  counts as now. A file that is no record counts as full windows: no shadow publish for 300 s, and no get and no update for an
+  hour. A file that is not there is an empty window. When it cannot be written, that is counted (`window_unwritten`) and the
+  publish goes. The telemetry window is new in every process.
+- **Kept places.** The last 2 places of the limiter's shadow window (`limits.SHADOW_KEPT`) go only to a `config` report
+  (a decided wish cleared, a changed image, scenario or result, the answer to a delta, cockpit keys), a connection's first
+  get, the get a delta, a report or a standing mark asks for and the stop's document. A `vss` document and a repeated get wait for room, and the document then carries the
+  newest values; after `limits.SHADOW_WAIT_MAX_S` of waiting they may take any place, so no storm of deltas starves them.
+- **The start spacing.** The telemetry window is new in every process, and every start and stop costs a connection and four
   shadow publishes however short the process lived. So the first thing a start does is read the time of the
   previous start from `started.json` in the spool directory (`startstamp.py`): within 120 s of it the start is
   refused, nothing is opened, the log says `start-refused` with how long is left, and the exit status is 4. A
@@ -174,7 +223,7 @@ happens. Neither publishes a port or runs a privileged container.
   no stamp is refused too and written anew, so the refusals end 120 s later; a spool directory that cannot be
   written means no start at all. At most three starts fall into any closed 300 s. This holds for starts on one
   spool directory; starts on different ones (each replay of the stack has its own) are the stack's to refuse.
-  Which of the two should carry the bound alone, if either, is the owner's call (`limits.py`).
+  Which of the two should carry the bound alone, if either, is not decided (`limits.py`).
 - **Stop.** SIGTERM or SIGINT: one last read, the open batch, one last `vss` document, then everything closed.
   When the limiter refuses that batch for its one-second gap, the stop waits the gap out (once, a second and
   a millisecond at the most) and sends it; refused for the window's cap, the batch is dropped and counted.
@@ -186,19 +235,24 @@ happens. Neither publishes a port or runs a privileged container.
   and a container's log is stdout and stderr together. What the connector cannot be put together from (a name,
   the frozen module, the schema, the uplink module or its settings, the databroker client) ends as status 2 and
   one sentence on stderr that was written beforehand (`connector.REFUSALS`). An `UplinkError` at connect or at
-  a subscription is `connect-failed` (status 1); at the first get it is a failed publish like any other, and
+  a subscription is `connect-failed`, and both are tried again after a wait that doubles between the reconnect back-off's
+  two ends (`limits.py`), until they succeed or the connector is stopped; at the first get it is a failed publish like any other, and
   the run goes on. An error of any other class, before the loop, while the connection is opened or inside the
   loop, is the log's `error` line: its class and the file and line of each frame, status 3. That includes a
   class that is no `Exception` (a library's `SystemExit`, a `KeyboardInterrupt` raised with a text). One thing
   is passed on: a `KeyboardInterrupt` with no argument, which the interpreter raises for a SIGINT that comes
   before the connector's handlers are installed. It holds no text; Python prints its traceback.
-- **Exit status.** 0 after a stop; 1 when the uplink could not be opened; 2 when the connector could not be
+- **Exit status.** 0 after a stop; 1 when it was stopped before the uplink was ever opened; 2 when the connector could not be
   put together; 3 after an error nobody expected; 4 when the start was refused (too soon after the previous
   one, or no start stamp could be kept).
 - **Settings** come from the environment (`SDV_TWIN_THING`, `SDV_TWIN_RULE`, `SDV_TWIN_DATABROKER`,
   `SDV_TWIN_SPOOL`, `SDV_TWIN_STATUS` (by default `/run/sdv-local/status/v1`, where the stack mounts the status
   directory), `SDV_TWIN_SCHEMA`; the cockpit part's `SDV_TWIN_COCKPIT_REPORT`, `SDV_TWIN_COCKPIT_DESIRED` and
-  `SDV_TWIN_COCKPIT_DOWNLINK` (below); the uplink's `SDV_TWIN_ENDPOINT`, `SDV_TWIN_CERT`, `SDV_TWIN_KEY`,
+  `SDV_TWIN_COCKPIT_DOWNLINK`, and `SDV_TWIN_ORDERS` (both below); `SDV_TWIN_CONSENT`, the directory of the user's consent record (`consent.py`, read at every
+  step: a purpose that is not given is neither read, kept nor sent, and one nobody was asked about is not given; `config` reports
+  the word of each as `consent`; unset or empty, the program ends with status 2 before it opens anything; a bench with no user says
+  so in words, `SDV_TWIN_CONSENT=bench-without-consent-record`. The clearing after a withdrawal is sent again while the service
+  rejects it or still shows the values, `CLEAR_TRIES` times a connection; then `consent.uncleared` says of which purpose); the uplink's `SDV_TWIN_ENDPOINT`, `SDV_TWIN_CERT`, `SDV_TWIN_KEY`,
   `SDV_TWIN_CA`), never the argv.
 
 `tests/test_sdv_connector.py` holds it on fakes (a fake source, a fake uplink, a fake shadow written from our
@@ -245,7 +299,7 @@ number is `limits.py`'s and a design value.
   short-lived); its subscriptions are made again, then `on_resumed` is called. So one `publish` is at most
   one PUBLISH packet, and a publish the uplink reported as failed is not sent later (the next point says what
   that rests on). What the limiter
-  does not count, because it is no publish: a new connection's CONNECT and its five SUBSCRIBE, at most once
+  does not count, because it is no publish: a new connection's CONNECT and its SUBSCRIBE packets (five; seven with the orders in `wish`), at most once
   per back-off wait. The price: while the connection is down it stays down until the connector next has
   something to send, and that publish blocks the loop while the connection is opened.
 - **The SDK's own reconnect timer is held, and nothing is handed to a connection that showed no life.** Giving a lost connection up from the SDK's
@@ -305,12 +359,22 @@ number is `limits.py`'s and a design value.
   probe, no generator, no source list, no burst tool, no key, no certificate, no endpoint.
 - **What the build checks:** `pip check` after the hash-checked install (`--no-deps` would hide a wrong pair),
   and that no module of `/app` shadows an installed one (the modules' names are plain).
-- **Labels and pins.** The image carries the allowlist's version and digest and the catalogue's sha256;
+- **Labels and pins.** The image carries the allowlist's version and digest, the catalogue's sha256 and one
+  sha256 over the files in `/app` (`sdv.twin.staged_sha256`: a test compares the pinned one with the tree, so a pin
+  older than the modules fails without Docker);
   `sdv/stack/images.json`'s top-level `connector` entry holds both architectures' `{id, config_digest, tag,
   lock}` in the bridge entry's shape and those labels. Built locally with buildx (arm64 under the host's
   qemu registration, no privileged container), `--provenance=false --sbom=false`, never pushed. The Orin's
   deploy set carries the arm64 image (`sdv/stack/bundle.py build --connector`: a member of its own, saved by
   the pinned ID, with its sha256 in `bundle.json`); no other bundle or deploy set holds either image.
+- **Before a deploy: the cockpit agent first.** This connector needs a cockpit agent that sets the time of `report.json`
+  at every poll. An older agent writes the file only on a change. This connector would take
+  it for stopped and report `cockpit_link` as `down`, and no setting, while it runs (the cockpit part, below). So put the
+  newer `sdv/aaos/cockpit_agent.py` on the Orin first and start the agent again, and do not go back to an older one while
+  this connector stays. To check on the Orin while the agent runs: read the time of `report.json` twice, more than one
+  poll (the agent's `POLL_S`) apart. It must have moved. An agent that writes `value_sha256` in `outcome.json` needs a
+  connector that knows it: an older connector refuses the file whole and clears no wish until it is replaced, so deploy
+  both in one step. Without `SDV_TWIN_COCKPIT_REPORT` the connector needs no agent.
 - **arm64.** Built and scanned with `sdv/arm64`'s scanner and its gate for a local image. The stack starts it
   by its pinned ID on `SDV_HOST_ROLE=orin` with `--images loaded` and `--bridge none`; it has run there, functionally.
 - **The burst tool** of the breaker's test is another program in another image:
@@ -321,10 +385,11 @@ number is `limits.py`'s and a design value.
 
 **In the stack.** `sdv/stack/stack.py replay|up --feed vcan --connector`, with `SDV_CONNECTOR_IMAGE` (the
 image ID) and `SDV_DEVICE_DIR` (a directory outside the repo holding `device.key`, `device.crt`, `ca.pem` and
-`connector.env` with `SDV_TWIN_ENDPOINT`, `SDV_TWIN_THING` and `SDV_TWIN_RULE`). The container gets a read-only
+`connector.env` with `SDV_TWIN_ENDPOINT`, `SDV_TWIN_THING` and `SDV_TWIN_RULE`). The stack refuses a `device.key` that is
+a link, another user's or open to group or others (mode 0600; in WSL a Windows drive mounted without the `metadata` option shows 0777). The container gets a read-only
 root, the host user (never root), every capability dropped, restart policy `no`, the host's network namespace
-and three mounts and no other: the spool (read-write), the status (read-only) and the device directory
-(read-only). The spool and the status are the replay's own `spool/` and `status/`, or, with `SDV_SPOOL_DIR`
+and three mounts: the spool (read-write), the status (read-only) and the device directory (read-only); and the consent
+record (read-only), without which the stack starts no connector, in a replay too. The spool and the status are the replay's own `spool/` and `status/`, or, with `SDV_SPOOL_DIR`
 and `SDV_STATUS_DIR` (both or neither; existing directories outside the repo, never made by the stack; taken by
 `up --app external --connector` only), the host's, at the same container paths. The endpoint and the names come in by `--env-file`, never on the argv,
 and the stack writes none of them into a run directory. Refused: any feed but vcan, the guest monitor mode,
@@ -360,7 +425,7 @@ teardown holds that none of those volumes is left (as `probes/probe.py` removes 
   refused before the SDK is asked, the connection given up, no connection of the SDK's own, and the publish
   never arrives (on the image that had the hold alone, the same test saw it arrive). Left alone, never told
   and nothing handed over, the test checks the configured reconnect timer, the absence of a queued
-  publish, and the uplink's disconnect when the SDK reconnects. No measured interval is published here.
+  publish, and the uplink's disconnect when the SDK reconnects.
   What the uplink's module says of the SDK's three cases for a QoS 1 publish that was not acknowledged, each
   with the uplink never told of the loss: a publish the SDK queued on the lost connection (handed over within
   the life) and the uplink's own wait gave up is not written when the SDK's timer, 30 s, runs out with the
@@ -410,27 +475,63 @@ change to the device policy's grants (`cockpit.py`).
   kind and allowed by the connector's copy of `sdv/aaos/cockpit_table.py` (a test holds the copy equal to it), the link
   `up` or `down`. Anything else refuses the whole file for that tick: counted once per reason (`cockpit_refused`),
   logged by its reason, and nothing of it is published. No file publishes nothing.
+- **A stopped agent.** The agent sets the file's time at every poll. Once that time has stood still for
+  `REPORT_MAX_AGE_S` (three polls, the Display's bound), the connector reports `cockpit_link` as `down` and no setting,
+  counted and logged as `stale`; it takes the file again when the time moves. The wait runs on the monotonic clock, so a
+  step of the wall clock changes nothing. At its first read the connector compares the file's time with the wall clock:
+  an old one, or one ahead of the clock, is no sign of life until it moves. A file that is not there, cannot be read or
+  is refused takes down only an `up` that the shadow shows, after the same time without a sign of life: a host that lost
+  its power and started again without the agent, for example.
 - **What goes up.** Only a key whose file value differs from the shadow's reported value as the connector last knew it
   (a get's answer on this connection, then each report it sent), or that is touched (below). Never the file whole. A
   link flip sends `cockpit_link` alone. Nothing is re-sent on a new connection, and nothing goes on one before a get's
   answer was taken (accepted, or rejected as no shadow). A temperature is compared by number, so a whole number the
   service hands back (17 for 17.0) is not sent again. A get rejected otherwise (throttled, failed) keeps the known view
-  and is asked again 60 s later; a get with no answer is asked once more on that connection. A report the service
-  rejects (`update/rejected`) is not taken as known: its cockpit keys go again with a later report.
+  and is asked again 60 s later; a get with no answer is asked once more after `CONFIG_GET_WAIT_S`, then every
+  `CONFIG_REASK_S` until an answer is taken. A report the service
+  rejects (`update/rejected`) is not taken as known: its cockpit keys go again with a later report, and its settings
+  after `SHADOW_RETRY_S`. A rejected `vss` document goes again at the next document's time, though nothing changed.
+  Neither a cockpit key nor a clear goes with a publish that would open a new connection, nor in the step of one that
+  did: the operator may have written the key while the link was down. The get goes first, and its answer decides.
 - **Pacing.** A report that carries cockpit keys goes no closer than 60 s to the previous one (a design value), through
   the limiter's one shadow window, shared with `vss`. The worst-case `config` update stays under the 4 KB shadow cap.
 - **desired.json** in `SDV_TWIN_COCKPIT_DESIRED`, only with `SDV_TWIN_COCKPIT_DOWNLINK=1`, which needs both directories
   (any other value is refused at the start). It holds the cockpit part of `config` desired: replaced whole by a get's
   answer, merged key by key by a delta, an older message dropped. Only the eight settable keys, each with a value of its
-  kind (an enum code at most 32 bits) and the service's stamp of it. The file is version 2: beside each key the
-  stamp of its reported value from the last get's answer on this connection (`reported_ts`) and that value itself
-  (`reported`, a whole temperature as a float); both are null when that answer held no reported value of the key's kind,
-  or no answer was taken. Written temp-then-rename, at most once a second, only when its bytes change. A key withdrawn in
-  the cloud since stays in the file until the next get's answer: a delta does not name a key that is gone, so only a
-  get's answer removes one, and its reader must not take a key as still wanted on the file alone. The connector removes
-  the file at its start, so a file that stands is this process's (`connection` counts its connections from 1); with the
-  switch off the directory is not touched. A failed write or removal is counted each time and logged when the error's
-  class changes.
+  kind (an enum code at most 32 bits) and the service's stamp of it (0 to 2^63 - 1 and at most `STAMP_LEAD_S` after its
+  message's own; another stamp drops that wish, and an earlier one of the key stays). The file is version 3: beside each
+  key the stamp of its reported value from the last get's answer on this connection (`reported_ts`) and that value
+  itself (`reported`, a whole temperature as a float); both are null when that answer held no reported value of the
+  key's kind, or no answer was taken. `made` says when the wish was made (below).
+  Written temp-then-rename, at most once a second, only when its bytes change. A key
+  withdrawn in the cloud since stays in the file until the next get's answer: a delta does not name a key that is gone,
+  so only a get's answer removes one, and its reader must not take a key as still wanted on the file alone. So while the
+  file holds a wish the agent has not finally decided (none, or `would_apply`, in outcome.json at its stamp) the get
+  goes again `WISH_REASK_S` after the cloud last showed it (with no answer, `CONFIG_REASK_S` after the last get), and with no answer for `DESIRED_MAX_AGE_S` the file is
+  removed until one comes; in between the agent can still apply a wish that was taken back. The connector removes the
+  file at its start and at its stop (before its last publishes, which may wait for a dead link; one that is killed
+  leaves it), so a file that stands is this process's (`connection` counts its connections from 1); with the switch off
+  the directory is not touched. A failed write or removal is counted each time and logged when the error's class
+  changes.
+- **When a wish was made.** The agent takes a wish for ten minutes from when it was made in the cloud. The service's stamp says
+  when, by the service's clock, and this host's wall clock may be wrong or step. So the connector reads the host's time since its boot,
+  which counts a suspend and never steps, and keeps the difference of the two clocks. A get's answer gives it: the answer counts as sent when
+  its get was asked, as nobody knows how long it was under way or lay unread. The stamp plus the difference, in milliseconds and one second
+  early as stamps are whole seconds, is the key's `made`; the earliest time a wish was ever given stands, over connections too.
+  - **The price:** a good wish may look older than it is, by as long as its get's answer took, and so run out early. But for the last case below it does not look younger.
+  - **A delta** may make the difference smaller. One that came more than `CLOCK_SLACK_MS` later than the difference allows was under way for
+    long, or the service's clock went back: its wish is left out of the file and a get is asked at once, whose answer gives the time
+    (`MIN_INTERVAL_S` after it went the get goes again when that answer is lost).
+    So is a delta that comes before the connection's first answer. A step of the service's clock ends no wish made after it.
+  - **An answer names no get.** While more than one get is unanswered, an answer is taken for the oldest one, and so for older than it is, but
+    for no older than the difference kept.
+  - **What is left:** if the service's own clock steps back between a wish and the first message that shows it, the wish looks younger by that
+    step; if it steps ahead while a delta lies unread, by the shorter of the two.
+  `made` is below 0 for a wish older than this boot, so a car that was off or offline takes nothing older than ten minutes when it comes back.
+  The file also names the boot (`boot`): the agent takes no file of another one. A wish with no stamp, or with a stamp more than
+  `STAMP_LEAD_S` after its message, is not handed over at all, and a message with no `timestamp` is not taken.
+- **An error of this part ends nothing else.** One nobody expected costs the cockpit part its view and `desired.json`: the log says so once
+  (`given-up`), the agent then takes no wish, and the link stays. The next connection begins a new view.
 - **The stale rule.** While the connector knows the shadow's reported value of a key is behind the car, it writes that
   key's `reported` and `reported_ts` as null, until the answer of a get sent after the last report with cockpit content
   is taken into the view: the key is due (the report file differs from what the shadow is known to hold) or touched, or
@@ -445,7 +546,7 @@ change to the device policy's grants (`cockpit.py`).
   later. A lost get that went before the report is forgotten at that age; an answer later still would be taken for a
   newer get's, which is not guarded against. The get also goes again `MIN_INTERVAL_S` later when an answer is unusable
   (no JSON object, too large, no version or timestamp) or a get is lost while the view still needs an answer, a key
-  waiting or not. Before a connection's first readable answer only the one more get above is asked. A get answer still
+  waiting or not. Before a connection's first readable answer only the gets above are asked. A get answer still
   in the inbox when a new connection is handled is the old one's: it is dropped and counted (`stale`). A report that
   carried a key `outcome.json` holds no decision of asks the get once; a delta that names a cockpit key after a report
   with cockpit keys asks it once too, and the two share one flag, so one report asks one get. desired.json is also
@@ -460,25 +561,63 @@ change to the device policy's grants (`cockpit.py`).
   change what is known of the keys a report carried, so one change is reported once. A change made and undone while no
   connector ran is not seen.
 - **The clear.** With the downlink switch, the agent's `outcome.json` (in the report directory) is read once a tick by
-  the same opener as `report.json`: at most 1 KiB of ASCII JSON, `{"version": 1, "keys": {KEY: {"desired_ts",
-  "outcome"}}}`, each key settable, each outcome one of the agent's words. Anything else refuses the whole file for that
+  the same opener as `report.json`: at most 2 KiB of ASCII JSON, `{"version": 1, "keys": {KEY: {"desired_ts",
+  "outcome", "value_sha256"}}}`, the last (the mark of the value decided) only from an agent that writes it, each key settable, each outcome one of the agent's words. Anything else refuses the whole file for that
   tick, counted once per reason (`outcome_refused`) and logged by its reason; no file is not counted. Once a get's answer
-  was taken on the connection, each key whose decision names the view's desired stamp is cleared in the next `config`
+  was taken on the connection, each key whose decision names the view's desired stamp and value is cleared in the next `config`
   report: `{"state": {"reported": {..., "cockpit_last": {KEY: REASON or null}}, "desired": {KEY: null}}}`. A reason
-  (`superseded_local`, `not_allowed`, `out_of_range`, `expired`, `apply_failed`, `busy_scenario`) is written as it is;
+  (`superseded_local`, `not_allowed`, `out_of_range`, `expired`, `apply_failed`, `busy_scenario`, `not_standing`) is written as it is;
   `applied` and `same` write null, which deletes an earlier reason; `would_apply` (the agent's `dry`) is never cleared.
-  A clear is paced as a report with cockpit keys, goes once per key and stamp until the next get's answer (which clears
+  A clear is paced as a report with cockpit keys, goes once per key, stamp and value until the next get's answer (which clears
   again a key it still shows), and is not taken as sent when the limiter refused it, the uplink failed it or the service
   rejected it. Counted (`cockpit_cleared`) and logged as a count; no key, value or reason in a log line. The clear guards
   by the view's desired stamp only: an operator's write still in flight when the clear goes may be deleted (a cloud
   value lost, never a wrong value in the car).
+- **A wish for the value the car already has.** With the orders in `config` the service sends no delta for it, as desired and
+  reported are equal, so it stays open in the twin until the next get: a new connection's, or one that another wish or a report
+  asks for. The agent then says `same` and it is cleared. With the orders in `wish` (below) that shadow has no reported part, so each
+  wish comes as a delta and this one is answered at once.
 - **No value in the log.** No desired or reported value appears in a log line or in a counter's name.
 
-Nothing here applies a cockpit value: the agent decides (`sdv/aaos/cockpit_rule.py`), and the stack mounting the two
-directories is a later package. The shadow service's metadata stamps and its delta are our reading of its documentation
+Nothing here applies a cockpit value: the agent decides (`sdv/aaos/cockpit_rule.py`), and the stack mounts the two
+directories when they are given (`SDV_COCKPIT_REPORT_DIR`, `SDV_COCKPIT_DESIRED_DIR`; [sdv/stack](../stack/README.md)). The shadow service's metadata stamps and its delta are our reading of its documentation
 (the tests' fake shadow); the account has not shown them. So is what the clear leans on, unverified on the account: a
 nested `cockpit_last` merged key by key with null removing a member, a device's update allowed to null a desired key, no
 delta for a key removed from desired.
+
+## The orders in a shadow the device only reads
+
+The device reports into `config`. `SDV_TWIN_ORDERS=wish` takes the orders from a named shadow of their own, `wish`, which the device may get and
+receive deltas of and has no topic to write (`wish.py`). What stands in `config` desired is then no order.
+
+- **What moves.** `rate_hz`, `paths`, `image_id`, `scenario` and the cockpit wishes. The reports stay in `config`.
+- **A get is a pair**, `wish` then `config`. The two answers are joined into one document, which the rest of the connector
+  handles as before. One answer alone decides nothing, and the pair is asked again as an unanswered get is.
+- **No desired part goes up.** A decided wish is acknowledged in `config` reported: `cockpit_decided` `{KEY: "STAMP-DIGEST"}` with
+  the wish's own stamp and the first 16 hex digits of its value's SHA-256, beside `cockpit_last`. A wish whose mark is reported there is
+  not handed to the agent again, also when the agent lost its own record. The service stamps in whole seconds, so a second value written
+  in the second of a decided one has its stamp and another mark: it is handed over, also after a restart. A mark of another form marks nothing. The wish stays in `wish` until the operator clears it.
+- **An older order is not carried over.** The spool record that stands at the start is removed, at a refused start too:
+  an earlier connector may have taken it from `config`, and the updater may not have acted on it yet. An order of `wish` is
+  written again with the first answer, so after a restart with no link an update that was still waiting waits for the link.
+  A record that cannot be removed ends the start.
+- **The car says that it is changed over**: `orders`: `"wish"` in `config` reported. `twinctl exit-checks` and the twin's
+  page read it. A connector set back to `config` takes the key out again; an image from before `wish.py` does not know it.
+- **What it needs.** The device's second policy (`sdv/cloud`, the wish steps). Without it the service refuses the
+  subscription: the connector logs `connect-failed` and tries again, with a wait that doubles between the reconnect
+  back-off's two ends (`limits.py`), until the policy is there. It takes no order and sends nothing meanwhile, so the
+  policy is attached first.
+- **What the reports are.** The car's own word. A withdrawn consent to the cockpit or the wishes takes the mark
+  `cockpit_decided` away with the rest. The running connector keeps what it
+  acknowledged itself, so nothing follows until it starts anew. Then the wish is offered to the agent again, whose own
+  record says it is decided. Only if that record is lost too is it decided once more, by the agent's rules: not when it is
+  older than ten minutes, not over a later local change, and never with a value the operator did not write. A cleared wish
+  cannot come back, so a decided wish is best cleared.
+- **Changing over.** The setting goes into the device directory's `connector.env`. Unset, empty or `config` is the
+  connector as it was: its topics, reports and log are the same bytes. The order of the steps on
+  both sides is in `sdv/cloud/README.md`.
+- **The shadow window.** A connection's get is two publishes. The one that keeps an open wish up to date every `WISH_REASK_S` asks
+  `wish` alone: its answer shows the orders, takes nothing for reported and ends no stale mark (`limits.py` has the sums).
 
 ## What it is not
 
@@ -508,13 +647,13 @@ delta for a key removed from desired.
   connector has no second list: a module with a leaf forced in would be sent, which is why it is generated,
   compared with a fresh generation at the image build, and never mounted.
 - **The limiter bounds one process, the start stamp one spool directory, the stack's stamp one host.** A second
-  process has a limiter of its own; on the same spool directory `startstamp.py` refuses it within 120 s of the
+  process has a telemetry window of its own; on the same spool directory `startstamp.py` refuses it within 120 s of the
   previous start, and the stack refuses a connector start within 120 s of the previous one it made, whatever the
   run directory. A connector started by hand, by another host or with another state directory is seen by
   neither. Two starts at the same instant may both pass, and a wall clock stepped forward lets one start
-  through early. Three starts can fall into one closed 300 s, each with its own limiter: the worst case across
+  through early. Three starts can fall into one closed 300 s, each with its own telemetry window: the worst case across
   starts is the thresholds file's to derive, and the caps sit under thresholds derived there, on metrics first read in the
-  account. Whether the device's stamp, the stack's, or both should carry the spacing is the owner's call.
+  account. Whether the device's stamp, the stack's, or both should carry the spacing is not decided.
 - **A publish is counted once, and a connection is not counted at all.** The limiter sees publishes. A new
   connection's CONNECT and SUBSCRIBE packets are bounded by the uplink's back-off, not by a window.
 - **Nothing at run time checks the frozen module against a catalogue.** The module's own import check holds
@@ -531,10 +670,10 @@ delta for a key removed from desired.
 - **Not shown to run on an A72.** The arm64 image is built under emulation, pinned and
   scanned; it has run on the Orin, functionally, and on no other arm64 core. `awscrt`'s run-time dispatch of its
   ARMv8.2 crypto code is untraced.
-- **The root CA's pin is read by nothing.** `ca.json` records where the root CA file came from and its sha256;
-  neither the connector nor the stack compares a device directory's `ca.pem` with it, so `ca.pem` is whatever
-  its owner puts there, and in the tests it is the test's own CA. The pin rests on one download: its
-  certificate's fingerprint was compared with no second published source.
+- **The root CA's pin rests on one download.** Its certificate's fingerprint was compared with no second
+  published source. The file is read and compared once, at the start, and every connection
+  trusts those bytes: another file put there later is not read. In the tests the CA is the
+  test's own, with a pin file of its own.
 - **The local broker is not the cloud service.** Mosquitto carries bytes on topics. It has no shadow service,
   no rules, no policy language of that service, no quotas and no metrics, and a subscriber can read a topic
   that the real service lets nobody subscribe to.

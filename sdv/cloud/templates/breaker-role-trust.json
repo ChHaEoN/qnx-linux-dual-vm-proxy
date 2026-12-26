@@ -11,6 +11,9 @@
       "Condition": {
         "StringEquals": {
           "aws:SourceAccount": "@@ACCOUNT@@"
+        },
+        "ArnLikeIfExists": {
+          "aws:SourceArn": "@@FUNCTION_ARN@@*"
         }
       }
     }

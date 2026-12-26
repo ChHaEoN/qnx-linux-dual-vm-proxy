@@ -11,8 +11,9 @@ it. No test runs adb. Three sources:
   ...(0x..), VendorStatus: N, ` where API 35 prints `Status: ...(0x..), `; the `value17-` files hold that shape. The
   `config17-` file is HVAC_TEMPERATURE_SET's config there, AOSP's impl/current reference config (configArray and area
   limits), unchanged.
-- **HAND-WRITTEN**: written in the recorded form from `sdv/aaos/vhal_map.py`'s `ROWS` (id, name, value type, access,
-  change mode), never read from a device. The value lines' values are made up.
+- **HAND-WRITTEN**: written from `sdv/aaos/vhal_map.py`'s `ROWS` (id, name, value type, access, change mode) in the form
+  the emulator image prints (a unit word after a float, an enum as `NAME(0x..)`, the gear rows' configArray), not a
+  copy of a reply. The value lines' values are made up.
 
 | file | command | source |
 |---|---|---|

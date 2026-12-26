@@ -9,16 +9,27 @@ own: the app's version, speed, gear, steering and whether a target speed is arri
 to the databroker on loopback, the eight leaves ota-lite's health check reads.
 
 WHAT THE PAGE SHOWS, from the feed (the Display's mapping, sdv/display/mapping.yaml)
-  speed     abs(v) x 3.6 km/h, at most 300; the sign is in the gear
+  speed     abs(v) x 3.6 km/h rounded up, so never below the speed received (UN R39, 5.4), at most 300; the sign is in the gear
   gear      D for a gear above 0, R for one below 0, nothing for 0 (the feed cannot tell neutral from park)
   steering  the measured angle in degrees, positive left, within +-90
   target    abs(ctl_v) x 3.6 km/h while a fresh datagram carries ctl_v; otherwise "missing". It is on GET /view.json, which
             the Display's telemetry record has no field for.
+  times     one clock for the records and for the reader that judges them: the wall clock read once at the start, then the
+            time since boot. A wall clock set while the app runs changes no age and refuses no record; the record times
+            keep the offset the clock had at the start.
   extra     feed v2 only, on GET /view.json: a_y, odometer, trip, range, outside temperature, engagement, takeover level and
             time left, each by the cluster's own reader (clfeed.decode2, state_from_feed2: its drop rules, the age backstop on
             the fast slots, its display clamps). A slot that is absent, dropped with its datagram or stale reads null, never 0.
   A datagram whose age field exceeds clfeed.FEED_AGE_MAX_MS counts as having no periodic slot (the receiver's backstop). A
-  datagram that breaks a drop rule is counted and nothing is written. A value is shown only while telemetry.py holds it
+  datagram that breaks a drop rule is counted and nothing is written. So is one that the cluster's order rule drops
+  ("order"; clfeed.Run): a late one, one of the feeder's earlier run, one of a second feeder or of another clock while the
+  run shown goes on. A run is shown from its second datagram on, so that old ones that come together are not.
+  One rule is this app's own, so that a forged high seq cannot hold the feeder off for good: a second run, of another
+  clock, that has lasted RESTART_S beside the one shown takes its place. Whoever forges whole runs can still take the page:
+  VV_FEED_PEER is for that.
+  With VV_FEED_PEER set, one from any other address is dropped unread ("foreign"):
+  the first one is logged, and while they arrive /view.json's feed_refused is true and the page says so.
+  A value is shown only while telemetry.py holds it
   fresh (its MAX_AGE_S), so a feed that stops reads as missing on the page, never as the last values.
 
 THE APPSTATE HEARTBEAT, one per HEARTBEAT_S, schema version 1 of sdv/apps/hard-brake-hazard/appstate.schema.json
@@ -34,6 +45,9 @@ CONFIGURATION (environment; nothing else is read)
   VV_IFACE       the interface whose address is used when VV_BIND is not set, default eth0.
   VV_PORT        the page's TCP port, default 8080 (0 takes a free one, for a test).
   VV_FEED_PORT   the feed's UDP port, default clfeed.PORT (0 likewise).
+  VV_FEED_PEER   the one address the feed is taken from, an IPv4 literal in loopback or RFC 1918 (the cluster's
+                 --feed-peer has the same rule); ota-lite sets it when it was given --feed-peer. Not set, any sender's is
+                 taken. It is a filter, not authentication: a sender on the same link can write this address as its own.
   VV_DIR         where telemetry.json is written, default /out (the updater's tmpfs).
   The image holds build.json beside this file: {"version": "MAJOR.MINOR.PATCH", "mode": "run" | "broken"}. Mode broken is
   for the updater's rollback test: the app prints one line and exits 3 at once.
@@ -47,6 +61,7 @@ import asyncio
 import importlib.util
 import ipaddress
 import json
+import math
 import os
 import re
 import signal
@@ -95,6 +110,8 @@ HEARTBEAT_S = 1.0               # the AppState schema's period
 RETRY_S = 1.0                   # between two tries to reach the databroker
 STOP_PUBLISH_S = 2.0            # the final "stopping" heartbeat is tried this long
 FEED_POLL_S = 0.5
+RESTART_S = clfeed.RESTART_MS / 1000.0
+OTHER_RUNS = 8                  # design: the runs watched beside the one shown
 KMH_PER_MS = 3.6
 FEED_LABEL = "cluster feed v%d"    # the origin shown for each field
 BUILD_FILE = HERE / "build.json"
@@ -123,6 +140,11 @@ _VERSION = re.compile(r"(0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})[.](0|[1-9][0-9
 MODES = ("run", "broken")
 
 
+def speed_up(v: float) -> float:
+    """|v| in hundredths of km/h, rounded up from the binary32 below it, as the cluster's speed is (clfeed.speed_kmh10)."""
+    return math.ceil(clfeed.f32_next_down(abs(v)) * 360.0) / 100 if v else 0.0
+
+
 class Refused(Exception):
     """The app cannot start: the message says why and holds no environment value."""
 
@@ -131,9 +153,9 @@ class Refused(Exception):
 
 class Config:
     def __init__(self, image_id: str, kuksa: Tuple[str, int], bind: ipaddress.IPv4Address, port: int, feed_port: int,
-                 out_dir: Path, version: str, mode: str) -> None:
+                 out_dir: Path, version: str, mode: str, feed_peer: Optional[str] = None) -> None:
         self.image_id, self.kuksa, self.bind, self.port, self.feed_port = image_id, kuksa, bind, port, feed_port
-        self.out_dir, self.version, self.mode = out_dir, version, mode
+        self.out_dir, self.version, self.mode, self.feed_peer = out_dir, version, mode, feed_peer
 
 
 def iface_address(name: str) -> Optional[str]:
@@ -193,8 +215,22 @@ def config_from_env(env: Mapping[str, str], build_file: Path = BUILD_FILE,
         bind = display_server.check_bind(bind_text)
     except Exception as exc:  # noqa: BLE001 -- argparse.ArgumentTypeError: its text names the rule, never the value's role
         raise Refused("the address to listen on is refused: %s" % exc) from None
+    peer = env.get("VV_FEED_PEER")
+    if peer is not None:
+        try:
+            address = ipaddress.IPv4Address(peer)
+        except ValueError:
+            address = None
+        if address is None or not _peer_ok(address.packed):
+            raise Refused("VV_FEED_PEER is not an IPv4 literal in loopback or RFC 1918")
+        peer = str(address)
     return Config(image_id, (host, int(port)), bind, _port(env, "VV_PORT", DEFAULT_PORT), _port(env, "VV_FEED_PORT", clfeed.PORT),
-                  Path(env.get("VV_DIR", OUT_DIR)), version, mode)
+                  Path(env.get("VV_DIR", OUT_DIR)), version, mode, peer)
+
+
+def _peer_ok(o: bytes) -> bool:
+    """Loopback or RFC 1918, by the address's four bytes."""
+    return o[0] in (127, 10) or (o[0] == 172 and 16 <= o[1] <= 31) or (o[0] == 192 and o[1] == 168)
 
 
 # --- the feed -> telemetry core ---------------------------------------------------------------------------------------------
@@ -224,22 +260,68 @@ class View:
         self.seq = 0
         self.accepted = 0
         self.drops: Dict[str, int] = {}
+        self._refused_at: Optional[float] = None                      # monotonic time of the last datagram refused as foreign
         self._last_ts = 0.0
+        self._last_sample: Dict[str, float] = {}                      # per field, the sample time last written
+        self._run = clfeed.Run()                                      # the run shown
+        self._others: List[Tuple[int, int, float, float]] = []        # the runs beside it: the same, and the run's start
         self._target: Optional[Tuple[float, float, float]] = None     # (km/h, monotonic time of arrival, age at arrival [s])
         self._extra: Optional[Tuple[Dict[str, Any], float, float]] = None    # (v2's added values, arrival, age at arrival [s])
 
     def source(self) -> str:
         return "%s %s" % (APP_NAME, self.version)
 
-    def on_datagram(self, buf: bytes, wall: float, mono: float) -> Optional[bytes]:
-        """The telemetry record's bytes for one datagram, or None when it is dropped or carries nothing to show. The feed's own
-        sequence number is not checked here: a datagram that arrives late is shown as it arrives (clfeed judges its age)."""
+    def drop(self, reason: str) -> None:
+        self.drops[reason] = self.drops.get(reason, 0) + 1
+
+    def refuse_foreign(self, mono: float) -> bool:
+        """Count a datagram from another address than VV_FEED_PEER; True for the first one."""
+        self.drop("foreign")
+        self._refused_at = mono
+        return self.drops["foreign"] == 1
+
+    def _place(self, seq: int, mono_ns: int, mono: float, sender: Any) -> int:
+        """clfeed.ORDER_DROP; ORDER_HELD, of a run that has not lasted yet; else it is shown: the shown run's next, or of the
+        run that takes its place."""
+        def order(run_seq: int, run_ns: int, at: float) -> int:
+            return clfeed.order(run_seq, run_ns, max(0, round((mono - at) * 1000)), seq, mono_ns)
+
+        now_ms = round(mono * 1000)
+        got = self._run.take(now_ms, sender, seq, mono_ns)
+        if got != clfeed.ORDER_DROP:
+            return got
+        assert self._run.now is not None                              # a run is followed, or nothing is dropped
+        last_ms, _seq, last_ns = self._run.now[2]
+        if -clfeed.RESTART_MS <= (mono_ns - last_ns) / 1e6 <= now_ms - last_ms + clfeed.RESTART_MS:
+            return clfeed.ORDER_DROP                                  # of the shown run's own clock: a repeat, a late one, another run
+        self._others = [r for r in self._others if mono - r[2] < RESTART_S]
+        for i, (run_seq, run_ns, at, start) in enumerate(self._others):
+            if order(run_seq, run_ns, at) == clfeed.ORDER_NEXT:
+                if mono - start >= RESTART_S:
+                    self._others = []
+                    first = (now_ms, seq, mono_ns)
+                    self._run.now, self._run.before = (sender, first, first), None
+                    return clfeed.ORDER_RESTART
+                self._others[i] = (seq, mono_ns, mono, start)
+                return clfeed.ORDER_DROP
+        # a stray one opens a run of its own, once: it never ends one that goes on, nor keeps one from opening
+        if len(self._others) < OTHER_RUNS and all((seq, mono_ns) != r[:2] for r in self._others):
+            self._others.append((seq, mono_ns, mono, mono))
+        return clfeed.ORDER_DROP
+
+    def on_datagram(self, buf: bytes, wall: float, mono: float, sender: Any = None) -> Optional[bytes]:
+        """The telemetry record's bytes for one datagram, or None when it is dropped, held back or carries nothing to show.
+        `sender` tells one sender's socket from another's."""
         v2 = len(buf) == clfeed.FEED2_BYTES and bytes(buf[:4]) == clfeed.MAGIC2      # the cluster's own dispatch (cl_step.c)
         try:
             feed = clfeed.decode2(buf) if v2 else clfeed.decode(buf)
         except clfeed.FeedDrop as exc:
-            first = exc.reasons[0]
-            self.drops[first] = self.drops.get(first, 0) + 1
+            self.drop(exc.reasons[0])
+            return None
+        place = self._place(feed.seq, feed.mono_ns, mono, sender)
+        if place == clfeed.ORDER_DROP:
+            self.drop("order")
+        if place in (clfeed.ORDER_DROP, clfeed.ORDER_HELD):
             return None
         self.accepted += 1
         age_s = feed.age_ms / 1000.0
@@ -251,7 +333,7 @@ class View:
             else:
                 v, steer, gear, ctl = feed.v, feed.steer, feed.gear, feed.ctl_v
             if v is not None:
-                fields["speed_kmh"] = round(min(abs(v) * KMH_PER_MS, tm.NUMBERS["speed_kmh"][1]), 2)
+                fields["speed_kmh"] = min(speed_up(v), tm.NUMBERS["speed_kmh"][1])
             if steer is not None:
                 lo, hi = tm.NUMBERS["steering_deg"]
                 fields["steering_deg"] = round(max(lo, min(hi, steer)), 2)
@@ -269,7 +351,10 @@ class View:
         sample = min(wall - age_s, ts)
         rec: Dict[str, Any] = {"schema_version": tm.SCHEMA_VERSION, "timestamp": ts, "seq": self.seq, "source": self.source()}
         rec.update(fields)
-        rec["sampled_at"] = {k: sample for k in fields}
+        # the datagram's one age is its oldest slot's: a field sent again is a new sample even while that slot stands still,
+        # and rises by no more than the reader needs to tell the two apart
+        rec["sampled_at"] = {k: min(max(sample, self._last_sample.get(k, 0.0) + 1e-6), ts) for k in fields}
+        self._last_sample.update(rec["sampled_at"])
         rec["origin"] = {k: FEED_LABEL % (2 if v2 else 1) for k in fields}
         return json.dumps(rec, separators=(",", ":"), allow_nan=False).encode("ascii")
 
@@ -286,7 +371,8 @@ class View:
             values, t, age0 = self._extra
             if age0 + max(0.0, mono - t) < tm.MAX_AGE_S:
                 extra.update(values)
-        return {"app": APP_NAME, "version": self.version, "target_speed": target, "extra": extra}
+        refused = self._refused_at is not None and mono - self._refused_at < tm.MAX_AGE_S
+        return {"app": APP_NAME, "version": self.version, "target_speed": target, "extra": extra, "feed_refused": refused}
 
 
 class Assets(dict):  # type: ignore[type-arg]
@@ -378,13 +464,27 @@ async def kuksa_publisher(address: Tuple[str, int], hb: Heartbeat, stop: "asynci
 
 # --- the process -----------------------------------------------------------------------------------------------------------
 
+def anchored_wall(wall: Callable[[], float] = time.time, since_boot: Optional[Callable[[], float]] = None) -> Callable[[], float]:
+    """A wall clock read once and then carried by the time since boot (it counts a suspend; the monotonic clock where a
+    host has none), so that a step of the host's clock never reaches it."""
+    boot = getattr(time, "CLOCK_BOOTTIME", None)
+    run: Callable[[], float] = since_boot or (time.monotonic if boot is None else lambda: time.clock_gettime(boot))
+    offset = wall() - run()
+    return lambda: offset + run()
+
+
 class _Feed(asyncio.DatagramProtocol):
-    def __init__(self, view: View, out: Path, lock: threading.Lock) -> None:
-        self.view, self.out, self.lock = view, out, lock
+    def __init__(self, view: View, out: Path, lock: threading.Lock, peer: Optional[str] = None,
+                 wall: Callable[[], float] = time.time, log: Callable[[Dict[str, Any]], None] = lambda rec: None) -> None:
+        self.view, self.out, self.lock, self.peer, self.wall, self.log = view, out, lock, peer, wall, log
 
     def datagram_received(self, data: bytes, addr: Any) -> None:
         with self.lock:
-            rec = self.view.on_datagram(data, time.time(), time.monotonic())
+            if self.peer is not None and addr[0] != self.peer:
+                if self.view.refuse_foreign(time.monotonic()):
+                    self.log({"event": "feed-refused", "why": "from another address than VV_FEED_PEER"})     # once; no address
+                return
+            rec = self.view.on_datagram(data, self.wall(), time.monotonic(), addr)
         if rec is not None:
             try:
                 write_telemetry(self.out, rec)
@@ -403,7 +503,8 @@ async def serve(cfg: Config, publisher: Publisher = kuksa_publisher, stop: Optio
     view, hb, lock = View(cfg.version), Heartbeat(cfg.version, cfg.image_id), threading.Lock()
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     telemetry_path = cfg.out_dir / TELEMETRY_FILE
-    state = display_server.State(telemetry_path)
+    wall = anchored_wall()
+    state = display_server.State(telemetry_path, wall)
 
     def view_bytes() -> bytes:
         with lock:
@@ -419,7 +520,8 @@ async def serve(cfg: Config, publisher: Publisher = kuksa_publisher, stop: Optio
         return 2
     loop = asyncio.get_running_loop()
     try:
-        transport, _proto = await loop.create_datagram_endpoint(lambda: _Feed(view, telemetry_path, lock), local_addr=(str(cfg.bind), cfg.feed_port))
+        transport, _proto = await loop.create_datagram_endpoint(lambda: _Feed(view, telemetry_path, lock, cfg.feed_peer, wall, log),
+                                                                local_addr=(str(cfg.bind), cfg.feed_port))
     except OSError:
         for s in servers:
             s.server_close()

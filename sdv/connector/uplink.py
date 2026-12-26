@@ -4,14 +4,19 @@ Phase 4 WP2).
 Standard library only. This module imports no SDK, and neither does any module of
 the connector's logic: the one importer is uplink_aws.py (WP3), which implements this seam and nothing else.
 
-THE SEAM, four calls
-    connect(on_resumed=None)        open the connection. `on_resumed`, when given, is called (from any thread, with
+THE SEAM, five calls
+    connect(on_resumed=None)        open the connection. After a connect or a subscription that failed it is called
+                                    again and begins anew: no connection and no subscription of the first try is
+                                    left. `on_resumed`, when given, is called (from any thread, with
                                     no argument) each time the connection comes back after it was lost: a session
                                     starts clean, so that is a new connection as far as the shadows are concerned.
     publish(topic, payload, qos)    send `payload` (bytes) to exactly `topic`; return when the uplink has taken it
                                     (QoS 1: acknowledged), raise UplinkError when it failed or timed out.
     subscribe(topic, callback)      deliver every message on exactly `topic` as callback(topic, payload), from any
                                     thread.
+    linked()                        whether there is a connection now, and a publish right after this goes on it or fails.
+                                    False: a publish may open a new connection and go on that one, with no word of what
+                                    changed in the cloud meanwhile. It opens nothing.
     close()                         end the connection.
 
 An UplinkError's text may name the endpoint, a topic or a file: the connector logs the error's class and never its
@@ -36,12 +41,18 @@ class UplinkError(Exception):
     """The uplink could not do what it was asked."""
 
 
+class TrustError(UplinkError):
+    """The root certificate the uplink is given is not the pinned one, or there is no pin to compare it with."""
+
+
 class Uplink(Protocol):
     def connect(self, on_resumed: Optional[Callable[[], None]] = None) -> None: ...
 
     def publish(self, topic: str, payload: bytes, qos: int = 1) -> None: ...
 
     def subscribe(self, topic: str, callback: Callback) -> None: ...
+
+    def linked(self) -> bool: ...
 
     def close(self) -> None: ...
 
@@ -90,6 +101,9 @@ class FakeUplink:
         if not self.connected:
             raise UplinkError("not connected")
         self.subscriptions[topic] = callback
+
+    def linked(self) -> bool:
+        return self.connected
 
     def close(self) -> None:
         self.connected = False

@@ -1,15 +1,18 @@
 // main.cpp -- cl-feed: the instrument cluster's feeder on the Orin, from the databroker to S-CORE (sdv/cpp/clfeed; the
 // project's local design notes, not in this tree).
 //
-//     cl-feed --config FILE --instance SPEC [--databroker 127.0.0.1:PORT]
+//     cl-feed --config FILE --instance SPEC [--databroker 127.0.0.1:PORT] [--drive-state] [--token-file FILE]
 //     cl-feed --sources
 //
 // The broker mode of sdv/cluster/feed.py with the feed v2, and only that: each 100 ms one GetValues of the eleven paths
-// (feed.hpp), then one datagram published through libcl_score.so (sdv/score). cl-gw out sends it on. It opens no UDP
+// (feed.hpp), or with --drive-state of thirteen, then one datagram published through libcl_score.so (sdv/score). cl-gw out sends it on. It opens no UDP
 // socket, sends no feed v1 and plays no file. feed.py's docstring has the rules, kept here: the read rule (a tick whose
 // read fails sends nothing and leaves seq alone), the reconnect rule (a failed read gives its channel up, and the next
 // tick opens a new one with a subchannel pool of its own), the age bounds, and the grid (a late tick skips to the next
 // point, and the points skipped are `late`). The stamp of a sample is the datagram's own mono_ns.
+//
+// THE TOKEN (sdv/vssauth) is the one of --token-file, else of SDV_VSS_TOKEN_FILE, else none. The argument is for the start
+// under a supervisor: the program beside this one inherits the same environment and has no use for a token.
 //
 // THE LIBRARY is libcl_score.so in this program's own directory, and no option names another. Every call to it is made
 // from the main thread. S-CORE ends the process (SIGABRT) on a configuration it can open and not use.
@@ -25,6 +28,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <memory>
@@ -37,6 +41,7 @@
 #include "kuksa/val/v2/types.pb.h"
 #include "kuksa/val/v2/val.grpc.pb.h"
 #include "score_api.hpp"
+#include "sdvcpp/channel.hpp"
 #include "sdvcpp/clock.hpp"
 #include "sdvcpp/kuksa.hpp"
 
@@ -64,7 +69,8 @@ int cannot(const std::string& line) {
 // --- the arguments -------------------------------------------------------------------------------------------------------
 
 struct Options {
-    std::string config, instance, databroker = "127.0.0.1:55555";
+    std::string config, instance, token_file, databroker = "127.0.0.1:55555";
+    std::size_t slots = SLOTS;
 };
 
 // HOST:PORT with a loopback IPv4 literal.
@@ -79,19 +85,27 @@ int parse(int argc, char** argv, Options* o) {
     const struct {
         const char* name;
         std::string* value;
-    } options[] = {{"--config", &o->config}, {"--instance", &o->instance}, {"--databroker", &o->databroker}};
+    } options[] = {{"--config", &o->config}, {"--instance", &o->instance}, {"--databroker", &o->databroker},
+                   {"--token-file", &o->token_file}};
     std::set<std::string> given;
     for (int k = 1; k < argc; k += 2) {
+        if (std::strcmp(argv[k], "--drive-state") == 0) {
+            if (!given.insert(argv[k]).second) return refuse("--drive-state is given twice");
+            o->slots = SLOTS_DRIVE;
+            --k;                                         // it takes no value
+            continue;
+        }
         std::string* value = nullptr;
         for (const auto& option : options)
             if (std::strcmp(argv[k], option.name) == 0) value = option.value;
-        if (value == nullptr) return refuse("usage: cl-feed --config FILE --instance SPEC [--databroker 127.0.0.1:PORT]");
+        if (value == nullptr) return refuse("usage: cl-feed --config FILE --instance SPEC [--databroker 127.0.0.1:PORT] [--drive-state] [--token-file FILE]");
         if (k + 1 == argc) return refuse(std::string(argv[k]) + " needs a value");
         if (!given.insert(argv[k]).second) return refuse(std::string(argv[k]) + " is given twice");
         *value = argv[k + 1];
     }
     if (o->config.empty() || o->instance.empty()) return refuse("--config and --instance are required");
     if (!loopback_target(o->databroker)) return refuse("--databroker is not a loopback IPv4 literal and a port");
+    if (given.count("--token-file") != 0 && o->token_file.compare(0, 1, "/") != 0) return refuse("--token-file is no absolute path");
     return 0;
 }
 
@@ -138,46 +152,54 @@ Point point_of(const pb::Datapoint& dp) {
 
 class Reader {
 public:
-    explicit Reader(const std::string& databroker) : target_(kuksa::channel_target(databroker)) {
-        for (const Slot& slot : TABLE) request_.add_signal_ids()->set_path(slot.path);
+    Reader(const std::string& databroker, std::size_t slots) : address_(databroker), target_(kuksa::channel_target(databroker)), slots_(slots) {
+        for (std::size_t k = 0; k < slots_; ++k) request_.add_signal_ids()->set_path(TABLE[k].path);
     }
 
-    // One GetValues of the eleven paths: "" and *out filled, or why it failed, a status code's name or "count".
+    // One GetValues of the paths: "" and *out filled, or why it failed, a status code's name or "count".
     std::string read(Points* out) {
         if (!stub_) {
             grpc::ChannelArguments args;
             args.SetInt(GRPC_ARG_ENABLE_HTTP_PROXY, 0);
             args.SetInt(GRPC_ARG_USE_LOCAL_SUBCHANNEL_POOL, 1);
-            stub_ = pb::VAL::NewStub(grpc::CreateCustomChannel(target_, grpc::InsecureChannelCredentials(), args));
+            stub_ = pb::VAL::NewStub(grpc::CreateCustomChannel(target_, kuksa::channel_credentials(), args));
+            opening_.opened();
         }
         grpc::ClientContext context;
+        const std::string token = kuksa::bearer(address_);       // kuksa.hpp's THE TOKEN
+        if (!token.empty()) context.AddMetadata("authorization", token);
         pb::GetValuesResponse reply;
         context.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(READ_DEADLINE_MS));
         const grpc::Status status = stub_->GetValues(&context, request_, &reply);
         std::string why;
         if (!status.ok())
             why = kuksa::code_name(static_cast<int>(status.error_code()));
-        else if (reply.data_points_size() != static_cast<int>(SLOTS))
+        else if (reply.data_points_size() != static_cast<int>(slots_))
             why = "count";
         if (!why.empty()) {
-            stub_.reset();                               // the stub holds the channel's last reference
+            if (!opening_.keep(status.error_code() == grpc::DEADLINE_EXCEEDED))
+                stub_.reset();                           // the stub holds the channel's last reference
             return why;
         }
-        for (std::size_t k = 0; k < SLOTS; ++k) (*out)[k] = point_of(reply.data_points(static_cast<int>(k)));
+        opening_.answered();
+        for (std::size_t k = 0; k < slots_; ++k) (*out)[k] = point_of(reply.data_points(static_cast<int>(k)));
         return why;
     }
 
 private:
-    const std::string target_;
+    const std::string address_, target_;
+    const std::size_t slots_;
     pb::GetValuesRequest request_;
     std::unique_ptr<pb::VAL::Stub> stub_;
+    kuksa::Opening opening_;
 };
 
 // --- the ticks -----------------------------------------------------------------------------------------------------------
 
 class Feeder {
 public:
-    Feeder(const std::string& databroker, const Score& score, cl_score_tx* tx) : reader_(databroker), score_(score), tx_(tx) {}
+    Feeder(const Options& o, const Score& score, cl_score_tx* tx)
+        : slots_(o.slots), reader_(o.databroker, o.slots), score_(score), tx_(tx) {}
 
     void tick() {
         ++n.ticks;
@@ -192,19 +214,21 @@ public:
             say("read ok again");
             failing_.clear();
         }
+        const auto mono_ns = static_cast<std::uint64_t>(clock::mono_ns());       // before the wall clock: a wait makes a value older
         const std::int64_t now_ns = clock::wall_ns();
-        const auto mono_ns = static_cast<std::uint64_t>(clock::mono_ns());
-        const auto datagram = pack(points, ++seq_, now_ns, mono_ns, n);
+        const auto datagram = pack(points, slots_, ++seq_, now_ns, mono_ns, ages_, n);
         ++(score_.send(tx_, datagram.data(), datagram.size(), mono_ns) == 0 ? n.sent : n.send_failed);
     }
 
     Counts n;
 
 private:
+    const std::size_t slots_;
     Reader reader_;
     const Score& score_;
     cl_score_tx* const tx_;
     std::uint64_t seq_ = 0;
+    Ages ages_;
     std::set<std::string> failing_;                      // the kinds of failure logged since the last read that succeeded
 };
 
@@ -236,6 +260,9 @@ int feed_main(int argc, char** argv) {
     Options o;
     const int refused = parse(argc, argv, &o);
     if (refused != 0) return refused;
+    if (!o.token_file.empty() && setenv("SDV_VSS_TOKEN_FILE", o.token_file.c_str(), 1) != 0) return cannot("no memory");
+    const std::string no_token = kuksa::token_problem(o.databroker);
+    if (!no_token.empty()) return refuse(no_token);
     sigset_t stops;
     sigemptyset(&stops);
     sigaddset(&stops, SIGTERM);
@@ -247,10 +274,11 @@ int feed_main(int argc, char** argv) {
         const char* why = dlerror();
         return cannot(std::string("libcl_score.so cannot be used: ") + (why != nullptr ? why : "no reason given"));
     }
-    if (score.init(o.config.c_str()) != 0) return cannot("--config: S-CORE cannot start on it");
+    if (score.init(o.config.c_str()) != 0) return cannot("--config: S-CORE cannot start on it, or its numbers of the service are not the library's (sdv/score/README.md)");
     cl_score_tx* tx = score.tx_open(o.instance.c_str());
-    if (tx == nullptr) return cannot("--instance: not in the configuration, or already offered");
-    Feeder feeder(o.databroker, score, tx);
+    if (tx == nullptr) return cannot("--instance: not in the configuration, already offered, files of another user or a guard file in the way, or no room in "
+                                       "shared memory (sdv/score/README.md)");
+    Feeder feeder(o, score, tx);
     say("ready");
     run(&feeder);
     score.tx_close(tx);

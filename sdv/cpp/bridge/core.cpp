@@ -1,4 +1,4 @@
-// core.cpp -- the C++ claim bridge's core (sdv/cpp/bridge; the cpp-rewrite plan's CPP-B): bridge.hpp's header comment.
+// core.cpp -- the C++ claim bridge's core (sdv/cpp/bridge): bridge.hpp's header comment.
 #include "bridge.hpp"
 
 #include <algorithm>
@@ -648,8 +648,9 @@ Bound bind(const Config& cfg, const Contract& c) {
             const Value& st = *w.get("start_s");
             const Value& du = *w.get("duration_s");
             if (!(is_num(st) && num(st) >= 0)) problems.push_back("demo_odd_window start_s " + pyrepr(st) + " must be >= 0");
+            else if (!(num(st) < 9223372036.854775808)) problems.push_back("demo_odd_window start_s " + pyrepr(st) + " must be finite, and under 2^63 ns");
             if (!(is_num(du) && num(du) > 0)) problems.push_back("demo_odd_window duration_s " + pyrepr(du) + " must be > 0");
-            else if (limit && (du.is_int() ? du.i * 1000 > limit->i : du.f * 1000 > static_cast<double>(limit->i)))
+            else if (limit && (du.is_int() ? du.i > limit->i / 1000 : du.f * 1000 > static_cast<double>(limit->i)))
                 problems.push_back("demo_odd_window of " + pyrepr(du) + " s exceeds profile " + d(dp ? dp->id : 0) +
                                    "'s generated run window of " + d(limit->i) + " ms (spec 5.7)");
             if (dp && sv && wb->i != dp->l_mm)
@@ -816,7 +817,7 @@ std::pair<std::int64_t, bool> ClaimCore::profile_at(std::int64_t mono) {
     if (!window_ || !first_mono_) return {cfg_.profile_id.i, false};
     std::int64_t pid = std::get<0>(*window_), start = std::get<1>(*window_), dur = std::get<2>(*window_);
     std::int64_t el = mono - *first_mono_;
-    if (start <= el && el < start + dur) return {pid, true};
+    if (start <= el && el - start < dur) return {pid, true};
     return {cfg_.profile_id.i, false};
 }
 
@@ -1000,8 +1001,8 @@ std::pair<bool, Value> ClaimCore::reply(const PackedP& p, const std::vector<std:
             tin = (tin << 8) | data[h + P_T_IN + static_cast<std::size_t>(i)];
             tout = (tout << 8) | data[h + P_T_OUT + static_cast<std::size_t>(i)];
         }
-        rec.push_back({"t_in_ns", V(static_cast<std::int64_t>(tin))});
-        rec.push_back({"t_out_ns", V(static_cast<std::int64_t>(tout))});
+        rec.push_back({"t_in_ns", Value::unsigned_integer(tin)});
+        rec.push_back({"t_out_ns", Value::unsigned_integer(tout)});
     }
     return {true, O(rec)};
 }
@@ -1237,8 +1238,16 @@ void WriteBack::offer(Obj rec) {
 
 void WriteBack::run() {
     std::unique_lock<std::mutex> g(mu_);
-    while (!stop_) {
-        if (q_.empty()) { cv_.wait_for(g, std::chrono::milliseconds(50)); continue; }
+    for (;;) {
+        if (q_.empty()) {
+            if (stop_) break;
+            cv_.wait_for(g, std::chrono::milliseconds(50));
+            continue;
+        }
+        if (stop_) {                                         // the newest only: each record holds the totals, so it says it all
+            dropped += static_cast<std::int64_t>(q_.size()) - 1;
+            q_.erase(q_.begin(), q_.end() - 1);
+        }
         Obj rec = std::move(q_.front());
         q_.pop_front();
         g.unlock();
@@ -1257,6 +1266,10 @@ bool WriteBack::stop(std::int64_t timeout_ns) {
     cv_.notify_all();
     if (!th_.joinable()) return true;
     bool ok = cv_.wait_for(g, std::chrono::nanoseconds(timeout_ns), [this] { return done_; });
+    if (!ok) {                                               // the sink still holds a record: what is queued is not written
+        dropped += static_cast<std::int64_t>(q_.size());
+        q_.clear();
+    }
     g.unlock();
     if (ok) th_.join();
     return ok;

@@ -1,39 +1,39 @@
 {
  "format": 1,
- "about": "The drill's arm64 images (sdv/drill/build_drill.py build --arch arm64 --write-pins; SDV Phase 6 WP3): v1 is a copy of sdv/stack/images.json's local.hard-brake-hazard.arm64 pin (tests/test_sdv_drill.py holds them equal), v2 is v1 plus one layer (hazard.py with APP_VERSION 1.1.0 and DECEL_OFF_MPS2 2.5), v3 is v2 with only its entrypoint changed to one that exits non-zero at once. Each id is the containerd store's ID of the built or loaded image (its manifest digest) and config_digest the identity every Phase 6 record carries; base is the pair it was made on.",
+ "about": "The drill's arm64 images (sdv/drill/build_drill.py build --arch arm64 --write-pins): v1 is a copy of sdv/stack/images.json's local.hard-brake-hazard.arm64 pin (tests/test_sdv_drill.py holds them equal), v2 is v1 plus one layer (hazard.py with APP_VERSION 1.1.0 and DECEL_OFF_MPS2 2.5), v3 is v2 with only its entrypoint changed to one that exits non-zero at once. Each id is the containerd store's ID of the built or loaded image (its manifest digest) and config_digest the identity every drill record carries; base is the pair it was made on.",
  "app": "hard-brake-hazard",
  "arm64": {
   "1.0.0": {
-   "id": "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
-   "config_digest": "sha256:90f06851a5230e031635f811d1a4bf0abf3e9976ceadcfd16705ce1328235c9c",
+   "id": "sha256:bbf6946ef7d61d836462155de2c5245b0f2dd7db2ad7b733711cd34337742a12",
+   "config_digest": "sha256:2427c0ad6c4b2bb9de8e29bad943264cb2afd48b51aaf2c70da04e545e5b6245",
    "tag": "sdv-local/hard-brake-hazard:1.0.0-arm64",
    "base": "images.json local.hard-brake-hazard.arm64"
   },
   "1.1.0": {
-   "id": "sha256:be614e094ca320735e9ec9bdf91dadcab9e42bb2d985c63d2adaaed93b223088",
-   "config_digest": "sha256:f74dc06fa0030d543bcc77a5d09285571290bec96227e89dd16d87df21d7b4ba",
+   "id": "sha256:e4927bb0627a56d2b27e25528e3b90c646b5fa2437de5415f3731ee733260ab1",
+   "config_digest": "sha256:91241e66dc6000bf7a97d1513cbc8abd7a2cc84604885ec3e6f11693b7340e9c",
    "tag": "sdv-drill/hard-brake-hazard:1.1.0-arm64",
    "base": {
-    "id": "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
-    "config_digest": "sha256:90f06851a5230e031635f811d1a4bf0abf3e9976ceadcfd16705ce1328235c9c"
+    "id": "sha256:bbf6946ef7d61d836462155de2c5245b0f2dd7db2ad7b733711cd34337742a12",
+    "config_digest": "sha256:2427c0ad6c4b2bb9de8e29bad943264cb2afd48b51aaf2c70da04e545e5b6245"
    }
   },
   "1.2.0": {
-   "id": "sha256:559b034b01f140415f2218f00cebfc6053d8524eed14270035ae2aa51ae9dc69",
-   "config_digest": "sha256:f5424da4185cd603488fc83e84081e1a7ae969ef43f5a0b1e02446f69767df4e",
+   "id": "sha256:bfedc64386cd046524fb5832840f0cc61455dcc7da98ea814a1a79220342ecdb",
+   "config_digest": "sha256:f59214c461d015312cb5f6384296a98cac42308da9da4da7163591c8660531b3",
    "tag": "sdv-drill/hard-brake-hazard:1.2.0-arm64",
    "base": {
-    "id": "sha256:be614e094ca320735e9ec9bdf91dadcab9e42bb2d985c63d2adaaed93b223088",
-    "config_digest": "sha256:f74dc06fa0030d543bcc77a5d09285571290bec96227e89dd16d87df21d7b4ba"
+    "id": "sha256:e4927bb0627a56d2b27e25528e3b90c646b5fa2437de5415f3731ee733260ab1",
+    "config_digest": "sha256:91241e66dc6000bf7a97d1513cbc8abd7a2cc84604885ec3e6f11693b7340e9c"
    }
   },
   "2.0.0": {
-   "id": "sha256:81a9fd6db9eb25aadf3294d178e04790be6c647282889bee17207f12e1ba675f",
-   "config_digest": "sha256:a3e7a79e7a894366c83335bdd9aa65e3794e4a3336c56d4a8e8d72e75fe80272",
+   "id": "sha256:f64ad53ba5f72ba31b8d511dae50d3a6c74bab3dbc84c6737820da99290426bd",
+   "config_digest": "sha256:6c28fec0816390f1f7e191c9840d2cda7bb2ccedef8161c8a240a5b7bb59cddb",
    "tag": "sdv-drill/hard-brake-hazard:2.0.0-arm64",
    "base": {
-    "id": "sha256:1c8bc577d71b59de71b32e24f6a5c627e8357d9a3edcb95b988e178b50cf79d0",
-    "config_digest": "sha256:90f06851a5230e031635f811d1a4bf0abf3e9976ceadcfd16705ce1328235c9c"
+    "id": "sha256:bbf6946ef7d61d836462155de2c5245b0f2dd7db2ad7b733711cd34337742a12",
+    "config_digest": "sha256:2427c0ad6c4b2bb9de8e29bad943264cb2afd48b51aaf2c70da04e545e5b6245"
    }
   }
  },

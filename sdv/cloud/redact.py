@@ -334,7 +334,7 @@ def _ip(m: Match[str]) -> str:
 
 
 def _mac(m: Match[str]) -> str:
-    return m.group(0) if m.group(0).lower() in SCANNER.KEEP_MAC else "<mac>"
+    return m.group(0) if m.group(0).lower().replace("-", ":") in SCANNER.KEEP_MAC else "<mac>"
 
 
 def _ipv6(m: Match[str]) -> str:
@@ -354,7 +354,9 @@ def _once(text: str, literals: Literals) -> str:
     out = SCANNER.IPV4.sub(_ip, out)
     out = SCANNER.MAC.sub(_mac, out)
     out = SCANNER.IPV6.sub(_ipv6, out)
-    return SCANNER.ACCOUNT.sub("<account>", out)
+    for rx in (SCANNER.ACCOUNT_FORM, SCANNER.ACCOUNT_GLUED, SCANNER.ACCOUNT):
+        out = rx.sub("<account>", out)
+    return out
 
 
 _ENCODED = ("the text holds encoded data (%s): refused and not masked, because no rule here sees what it holds; nothing is "
@@ -452,6 +454,9 @@ def redact_named(name: str, data: bytes, literals: Literals) -> bytes:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise RedactError("not UTF-8: what the redactor cannot read, it does not copy") from None
+    if "\0" in text:
+        raise RedactError("holds a NUL character (UTF-16 without its mark, or a binary file): what the redactor cannot read, "
+                          "it does not copy")
     if name.endswith(".json"):
         out = redact_json(text, literals)
     elif name.endswith(".jsonl"):

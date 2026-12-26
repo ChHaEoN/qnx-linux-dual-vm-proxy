@@ -10,7 +10,7 @@ provider's mapping JSON (its dbc2vss entries), the mock provider's behaviour fil
 table cannot drift from what the components will do. Checks C1-C12 are the design's; each returns
 (id, ok, detail). A failed check refuses the start of a run.
 
-THE PLANNING-SIM TABLE (SDV Phase 8 WP3d; spec-2 2.5) A planning-sim run (stack.py up --feed ros) has a table of
+THE PLANNING-SIM TABLE  A planning-sim run (stack.py up --feed ros) has a table of
 its own, by rule over the generated planning-sim catalogue: the ROS->VSS feeder (FEEDER, sdv/rosvss) writes the five
 kind 4 slots, Vehicle.Speed and every ControlCommand and Monitor.CtlClaim leaf; the claim bridge its write-back
 leaves under Monitor.VssClaim in broker mode, and every VssClaim leaf is unowned otherwise; the Wheelbase is the
@@ -21,8 +21,8 @@ write the Wheelbase, the feeder none of VssClaim, no component but the feeder an
 watches exactly the owned paths. The feeder's configured write set is sdv/rosvss/mapping.py's, read by the stack, so
 the table and the feeder are checked against each other.
 
-Does not demonstrate that a run kept to its table: databroker 0.7.1 runs without authorization
-(--insecure), so nothing stops a second client writing a sensor it does not own while the run goes.
+Does not demonstrate that a run kept to its table: unless SDV_VSS_AUTH is set (stack.py, VSS AUTH) the databroker runs without
+authorization, so nothing stops a second client writing a sensor it does not own while the run goes.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ WHEELBASE = "Vehicle.Chassis.Wheelbase"
 MONITOR_PREFIX = "Vehicle.DualVm.Monitor."
 APPSTATE_PREFIX = "Vehicle.DualVm.AppState."
 
-# The twin allowlist, version 1 (design twin-allowlist.md section 2): the paths that may reach the
+# The twin allowlist, version 1: the paths that may reach the
 # cloud. The `cloud` column is copied from this allowlist table;
 # every Monitor path is `no` by branch.
 ALLOWLIST_VERSION = 1
@@ -333,7 +333,7 @@ def check_rows(rows: List[Dict[str, Any]], catalogue: Dict[str, Dict[str, Any]],
 
     bad = [r["path"] for r in rows if r["path"].startswith(MONITOR_PREFIX + "VssClaim.") and r["writer"] not in (BRIDGE, "none")]
     bad += [r["path"] for r in rows if r["path"].startswith(MONITOR_PREFIX + "CtlClaim.") and r["writer"] not in ("ros-vss-feeder", "none")]
-    # the bridge's configured write set lies entirely under Monitor.VssClaim (twin-allowlist test A9)
+    # the bridge's configured write set lies entirely under Monitor.VssClaim
     bad += ["%s (configured for the bridge)" % p for p in write_sets.get(BRIDGE, ()) if not p.startswith(MONITOR_PREFIX + "VssClaim.")]
     out.append(("C5", not bad, "Monitor rows name the bridge or none; the bridge writes under Monitor.VssClaim only" if not bad
                 else "Monitor rows with another writer, or bridge writes outside Monitor.VssClaim: %s" % bad))
@@ -354,9 +354,12 @@ def check_rows(rows: List[Dict[str, Any]], catalogue: Dict[str, Dict[str, Any]],
         node = catalogue.get(r["path"], {})
         if node.get("type") == "actuator":
             servers = [x for x in rows if x["path"] == r["path"] and x["role"] == "actuation-provider"]
-            if len(servers) != 1:
+            if len(servers) != (r["path"] not in REPORTED_ONLY):
                 problems.append("%s has %d actuation providers" % (r["path"], len(servers)))
-    out.append(("C7", not problems, "each actuator has exactly one actuation provider" if not problems else "; ".join(problems)))
+    said = "each actuator has exactly one actuation provider"
+    if any(r["path"] in REPORTED_ONLY for r in rows):
+        said += ", one that is only reported none"
+    out.append(("C7", not problems, said if not problems else "; ".join(problems)))
 
     can_rows = {r["path"]: r["ingress"] for r in rows if r["ingress"].startswith("can:")}
     expected = {}
@@ -412,7 +415,7 @@ def check_header(header: Dict[str, Any], profiles: Dict[int, Dict[str, Any]], ag
                  compiled: Optional[Sequence[int]] = None, age_clock: Optional[str] = None,
                  scenario_source_rtf: Optional[Dict[str, Any]] = None) -> Check:
     """C12a at start (and C3's precondition): the run-level items describe the run, every sub-check of
-    attribution-table section 5's C12a row.
+    C12a.
 
     profiles: the generated table {id: row}; compiled: the ids in the guest's table (None: not checked);
     scenario_profile_id: the scenario entry's profile_id, which profile_source `scenario` must carry;
@@ -493,7 +496,7 @@ _VSS_RULES = re.compile(r"^monitor: vss rules: kind 4, catalog (0x[0-9A-F]{8}) \
 
 
 def vss_rules_lines(console: str) -> List[Dict[str, Any]]:
-    """Every `monitor: vss rules:` announcement of a console capture (monitor.c's format, wire spec 12)."""
+    """Every `monitor: vss rules:` announcement of a console capture (monitor.c's format)."""
     out = []
     for line in console.splitlines():
         m = _VSS_RULES.match(line.strip())
@@ -506,7 +509,7 @@ def check_close(header: Dict[str, Any], console: Optional[str], bridge_records: 
     """C12b at record close. Its operands: for a CARLA-sourced run the header's source_rtf; when a bridge ran, the
     monitor's console capture (the guest console, or the native monitor's stdout on the PC), whose `monitor: vss
     rules:` line must carry the header's kind4_digest and age_max_ms and list its profile_id, and the bridge's log,
-    whose connect records (spec 14.3 item 6) must carry the same digest, AGE_MAX, profile and mode. With neither,
+    whose connect records must carry the same digest, AGE_MAX, profile and mode. With neither,
     there is nothing to check and the detail says so. A missing operand fails the check: a record without them
     cannot show the run's bridge and guest agreed."""
     problems: List[str] = []
@@ -620,7 +623,7 @@ def check_close_remote(header: Dict[str, Any], bridge_records: Optional[List[Dic
 
 
 def header_check(check: Check) -> str:
-    """The run header's header_check value from C12b (attribution-table 3.1): ok, or failed C12b: <items>."""
+    """The run header's header_check value from C12b: ok, or failed C12b: <items>."""
     return "ok" if check[1] else "failed C12b: %s" % check[2]
 
 
@@ -641,11 +644,13 @@ def render_markdown(header: Dict[str, Any], rows: List[Dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-# --- the planning-sim table (SDV Phase 8 WP3d; spec-2 2.5) --------------------------------------------------------------
+# --- the planning-sim table --------------------------------------------------------------
 
 FEEDER = "ros-vss-feeder"          # sdv/rosvss/mapping.py's WRITER (a test holds them equal); C5's CtlClaim writer
 PLANNING_SIM = "planning-sim"
 SPEED = "Vehicle.Speed"
+PARK_LOCK = "Vehicle.Powertrain.Transmission.IsParkLockEngaged"
+REPORTED_ONLY = (PARK_LOCK,)       # an actuator in the catalogue whose state is read here and that nobody may ask to move
 CONTROL_COMMAND_PREFIX = "Vehicle.DualVm.ControlCommand."
 CTLCLAIM_PREFIX = MONITOR_PREFIX + "CtlClaim."
 VSSCLAIM_PREFIX = MONITOR_PREFIX + "VssClaim."
@@ -659,17 +664,18 @@ PLANNING_SIM_TOPICS = {
     SLOT_PATHS[3]: "/vehicle/status/velocity_status",
     SLOT_PATHS[4]: "/vehicle/status/gear_status",
     SPEED: "/vehicle/status/velocity_status",
+    PARK_LOCK: "/vehicle/status/gear_status",
 }
 PLANNING_SIM_CHECK = "C2-planning-sim"     # the check that the rows are the planning-sim table (check_planning_sim)
 PLANNING_SIM_WITNESS = "vss-witness"       # the recorded_in of an owned path: the stack's witness watches it
 
 
 def planning_sim_table(catalogue: Dict[str, Dict[str, Any]], bridge_writes: Iterable[str] = ()) -> Dict[str, str]:
-    """{path: writer} by spec-2 2.5's rule over a generated catalogue: FEEDER for the slots, Vehicle.Speed and every
+    """{path: writer} by the module docstring's rule over a generated catalogue: FEEDER for the slots, Vehicle.Speed, the park lock and every
     ControlCommand and Monitor.CtlClaim leaf; BRIDGE for each VssClaim leaf of its configured write set (broker mode: pass
     it; otherwise nothing) and "none" for every other VssClaim leaf; "catalogue" for the Wheelbase. Nothing else."""
     writes = set(bridge_writes)
-    table = {p: FEEDER for p in SLOT_PATHS + (SPEED,)}
+    table = {p: FEEDER for p in SLOT_PATHS + (SPEED, PARK_LOCK)}
     for p in sorted(catalogue):
         if p.startswith((CONTROL_COMMAND_PREFIX, CTLCLAIM_PREFIX)):
             table[p] = FEEDER
@@ -681,12 +687,12 @@ def planning_sim_table(catalogue: Dict[str, Dict[str, Any]], bridge_writes: Iter
 
 def planning_sim_rows(catalogue: Dict[str, Dict[str, Any]], vehicle_layer: str, bridge_writes: Sequence[str] = (),
                       witnessed: Iterable[str] = ()) -> List[Dict[str, Any]]:
-    """The planning-sim table's rows (planning_sim_table) in the scenario table's form: the slots, Vehicle.Speed, the
+    """The planning-sim table's rows (planning_sim_table) in the scenario table's form: the slots, Vehicle.Speed, the park lock, the
     ControlCommand, CtlClaim and VssClaim leaves (each sorted), then the Wheelbase, its ingress catalogue:<vehicle_layer>.
     witnessed: the paths the stack's witness watches, whose recorded_in is PLANNING_SIM_WITNESS."""
     table = planning_sim_table(catalogue, bridge_writes)
     seen = set(witnessed)
-    order = (list(SLOT_PATHS) + [SPEED] + sorted(p for p in table if p.startswith(CONTROL_COMMAND_PREFIX))
+    order = (list(SLOT_PATHS) + [SPEED, PARK_LOCK] + sorted(p for p in table if p.startswith(CONTROL_COMMAND_PREFIX))
              + sorted(p for p in table if p.startswith(CTLCLAIM_PREFIX)) + sorted(p for p in table if p.startswith(VSSCLAIM_PREFIX))
              + [WHEELBASE])
     rows: List[Dict[str, Any]] = []
@@ -748,6 +754,6 @@ def check_planning_sim(rows: List[Dict[str, Any]], catalogue: Dict[str, Dict[str
         owned = sorted({r["path"] for r in rows if r["writer"] not in ("none", "catalogue")})
         if sorted(set(witnessed)) != owned:
             problems.append("the witness's paths and the table's owned paths differ in %s" % sorted(set(witnessed) ^ set(owned)))
-    out.append((PLANNING_SIM_CHECK, not problems, "the rows are the planning-sim table (spec-2 2.5), one writer per signal, nothing "
+    out.append((PLANNING_SIM_CHECK, not problems, "the rows are the planning-sim table, one writer per signal, nothing "
                                                   "else written" if not problems else "; ".join(problems)))
     return out

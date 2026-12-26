@@ -28,6 +28,10 @@ EACH MESSAGE
   writer's bounded queue (vsswriter.LatestQueue), and returns: it never waits for the databroker. A message the builder
   refuses is counted by its code and never queued. The writer thread maps, writes inside the run type's write set and
   logs counts as JSON lines on stdout (vsswriter.py).
+THE CLAIM NODE'S END
+  A claim node that is killed sends no last message, and one stopped by a signal cannot (its context is already shut
+  down), so the databroker would keep IsConnected true. A timer counts the verdict topic's publishers; once a message
+  has come and two looks in a row find none, one update writes IsConnected false and nothing else (PublisherWatch).
 START (exit 2 on a refusal, before any subscription)
   --databroker must be a loopback address literal with its port (127.0.0.0/8 or [::1]; no name is resolved): the
   databroker binds loopback only (plan 3.7). The databroker must serve every path of the run type's write set with its
@@ -43,6 +47,7 @@ THE WRITER'S END (exit 1)
 
 DESIGN VALUES
   DEFAULT_DATABROKER = 127.0.0.1:55555: the claim bridge's default, the databroker's port on loopback.
+  WATCH_PERIOD_S = 1 s: the time between two looks at the verdict topic's publishers.
   STOP_JOIN_S = 10 s: the longest wait for the writer at a stop (a write's own wait is 2 s).
 
 DOES NOT DEMONSTRATE: that the feeder runs with the real rclpy, message packages and kuksa-client (the tests use
@@ -72,6 +77,8 @@ import vsswriter as vw  # noqa: E402
 DEFAULT_DATABROKER = "127.0.0.1:55555"
 NODE_NAME = "ros_vss_feeder"
 STOP_JOIN_S = 10.0
+WATCH_PERIOD_S = 1.0
+WATCH_LOOKS = 2          # one empty look can come before discovery has shown the publisher of a message already here
 
 # (topic, message module, message class, QoS kind, the run types that subscribe to it)
 SUBSCRIPTIONS = (
@@ -146,6 +153,38 @@ def make_callback(build: Callable[[Any, int], Dict[str, Any]], queue: Any, refus
     return callback
 
 
+class PublisherWatch:
+    """Queues one verdict_gone update when the verdict topic has lost its last publisher after a message. message() and look() run in
+    the node's one executor thread. A message after that arms it again, one still unread when its publisher went included."""
+
+    def __init__(self, count: Callable[[], int], queue: Any, clock: Callable[[], int] = time.time_ns) -> None:
+        self.count = count
+        self.queue = queue
+        self.clock = clock
+        self.armed = False
+        self.empty = 0
+
+    def message(self) -> None:
+        self.armed = True
+        self.empty = 0
+
+    def look(self) -> None:
+        if not self.armed:
+            return
+        self.empty = 0 if self.count() else self.empty + 1
+        if self.empty >= WATCH_LOOKS:
+            self.armed = False
+            self.queue.put(upd.verdict_gone(self.clock()))
+
+
+def watched(callback: Callable[[Any], None], watch: PublisherWatch) -> Callable[[Any], None]:
+    def seen(msg: Any) -> None:
+        watch.message()
+        callback(msg)
+
+    return seen
+
+
 def target(host: str, port: int) -> str:
     """HOST:PORT, with an IPv6 host in brackets."""
     return "[%s]:%d" % (host, port) if ":" in host else "%s:%d" % (host, port)
@@ -202,11 +241,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         rclpy.init()
         node = Node(NODE_NAME)
+        watch = PublisherWatch(functools.partial(node.count_publishers, upd.VERDICT), queue)
         for topic, _module, _name, kind, _rts in subs:
             reliability, depth = QOS[kind]
             profile = QoSProfile(depth=depth, history=HistoryPolicy.KEEP_LAST, reliability=getattr(ReliabilityPolicy, reliability),
                                  durability=DurabilityPolicy.VOLATILE)
-            node.create_subscription(classes[topic], topic, make_callback(builders[topic], queue, writer.refuse), profile)
+            callback = make_callback(builders[topic], queue, writer.refuse)
+            if topic == upd.VERDICT:
+                callback = watched(callback, watch)
+            node.create_subscription(classes[topic], topic, callback, profile)
+        node.create_timer(WATCH_PERIOD_S, watch.look)
         thread.start()                  # once rclpy is initialised, so the writer's end always has a context to shut down
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

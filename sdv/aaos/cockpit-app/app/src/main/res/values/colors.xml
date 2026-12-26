@@ -4,6 +4,6 @@
     <color name="text">#FFECEFF1</color>
     <color name="label">#FF90A4AE</color>
     <color name="telltale_on">#FFFFA000</color>
-    <color name="telltale_off">#FF263238</color>
+    <color name="hazard">#FFFF3B30</color>
     <color name="marking">#FFFFD54F</color>
 </resources>

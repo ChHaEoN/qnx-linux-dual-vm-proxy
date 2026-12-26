@@ -57,6 +57,7 @@ CID, OTHER_CID = "c1" * 32, "d2" * 32
 UNIT = "sdv-cockpit-agent"
 RUN_DIR = "/run/sdv-local/cockpit"
 WORD_FILE = RUN_DIR + "/adb-server.word"
+LOCK_FILE = RUN_DIR + "/adb-server.lock"
 DEPLOY = "/opt/deploy"
 SERIAL_FILE, STATE_DIR = "/home/login/private/pi5-serial", "/home/login/cockpit-state"
 SETTLE_S = 5                                              # SETTLE_NS: how long agent start reads the new unit active
@@ -106,11 +107,17 @@ def privileged(a):
         assert a[1] == "-d", a
         (root / a[-1].lstrip("/")).mkdir(parents=True, exist_ok=True)
         (root / a[-1].lstrip("/")).chmod(int(a[a.index("-m") + 1], 8))
+        if st.pop("appears", None):                      # another starter's server, up just after this start looked for one
+            st["containers"].append({"id": "d2" * 32, "name": "sdv-aaos-adb", "word": "0" * 16, "image": st["pin"], "state": "running"})
+            listen(st["listens"])
         end()
     if a[0] == "systemd-run":
         if st.get("run_rc"):
             end(st["run_rc"], "systemd-run: refused for " + st["addr"])
         st["unit"] = st.get("after_run", "active")
+        if st.get("run_hangs"):                          # the start job is with systemd and its client waits
+            save()
+            time.sleep(60)
         end(0, "Running as unit: sdv-cockpit-agent.service")
     if a[0] == "systemctl":
         systemctl(a[1:])
@@ -150,12 +157,18 @@ elif name == "docker":
         word_file = root / "run/sdv-local/cockpit/adb-server.word"
         st["word_at_run"] = [word_file.read_text(), oct(word_file.stat().st_mode & 0o7777)] if word_file.exists() else None
         word = [a for a in args if a.startswith("sdv.aaos.adb=")][0].split("=", 1)[1]
+        if st.get("docker_run_hangs"):
+            save()
+            time.sleep(60)
         rc = st.get("docker_run_rc", 0)
         st["containers"].append({"id": "c1" * 32, "name": "sdv-aaos-adb", "word": word, "image": st["pin"],
                                  "state": "created" if rc or st.get("up_after") else "running"})
         if not rc and not st.get("up_after"):
             listen(st["listens"])
         end(rc, "docker: no adb for " + st["addr"] if rc else "c1" * 32)
+    if args[0] == "exec":
+        assert args[2:] == ["test", "-S", "/home/adb/server.sock"], args
+        end(0 if st["socket"] and [c for c in st["containers"] if c["id"] == args[1] and c["state"] == "running"] else 1)
     if args[0] in ("stop", "rm"):
         if args[0] == "stop" and st.get("stop_takes"):     # a docker stop that takes its time, and says so only if it ends
             time.sleep(st["stop_takes"])
@@ -234,6 +247,7 @@ class Rig:
     def __init__(self, root, binary):
         self.root = root
         self.env = {}
+        self.before = []
         self.slept = 0.0
         aaos = self.at(DEPLOY + "/sdv/aaos")
         aaos.mkdir(parents=True)
@@ -256,7 +270,7 @@ class Rig:
         self.at(STATE_DIR).mkdir(parents=True)
         self.serial((SERIAL + "\n").encode("ascii"))
         self.state = {"head": TCP_HEAD, "addr": SERIAL, "route": json.dumps(ROUTE), "image_platform": "linux/arm64",
-                      "containers": [], "unit": "inactive", "pin": ADB_ID, "listens": [LO4]}
+                      "containers": [], "unit": "inactive", "pin": ADB_ID, "listens": [], "socket": True}
 
     def at(self, path):
         return self.root / path.lstrip("/")
@@ -271,8 +285,9 @@ class Rig:
         p.chmod(mode)
         return p
 
-    def server(self, state="running", image=ADB_ID, cid=CID, listens=(LO4,)):
+    def server(self, state="running", image=ADB_ID, cid=CID, listens=(), socket=True):
         """A server someone else started."""
+        self.state["socket"] = socket
         self.state["containers"] = [{"id": cid, "name": "sdv-aaos-adb", "word": None, "image": image, "state": state}]
         self.listen(list(listens))
         return self
@@ -306,7 +321,7 @@ class Rig:
         env = {"SDV_COCKPIT_TEST_ROOT": str(self.root), "SDV_COCKPIT_TEST_MACHINE": "aarch64",
                "SDVCPP_CLOCK_FD": str(there.fileno()), "PATH": "/nowhere", **self.env}
         try:
-            p = subprocess.run([str(binary or self.bin)] + list(args), capture_output=True, timeout=60, env=env,
+            p = subprocess.run(self.before + [str(binary or self.bin)] + list(args), capture_output=True, timeout=60, env=env,
                                pass_fds=[there.fileno()], cwd=str(self.root))
         finally:
             there.close()
@@ -392,8 +407,8 @@ def test_the_sources_are_lf_only_ascii_and_hold_no_address():
 def test_the_readme_and_the_usage_text_hold_the_same_commands():
     readme = (AAOS / "README.md").read_text(encoding="utf-8")
     main = (PKG / "sdv_cockpit_orin.cpp").read_text(encoding="utf-8")
-    for line in ("server start --serial-file F | server stop | server status",
-                 "agent start --serial-file F --state-dir D [--downlink off|dry|apply] --cpus LIST", "agent stop | agent status"):
+    for line in ("server start --serial-file F [--tree T] | server stop | server status [--tree T]",
+                 "agent start --serial-file F --state-dir D [--downlink off|dry|apply] --cpus LIST [--tree T]", "agent stop | agent status"):
         assert readme.count("<deploy>/bin/sdv-cockpit-orin " + line) == 1, line
         assert main.count(line) == 2, (line, "the header comment and the usage text")
 
@@ -457,7 +472,7 @@ def test_l1_l3_agent_start_makes_the_directories_and_starts_the_unit_with_this_l
     rc, out, err = rig.agent_start(*(["--downlink", mode] if mode else []))
     assert (rc, out, err) == (0, "sdv-cockpit-orin: unit %s is active\n" % UNIT, "")
     user, group = login()
-    made = [["install", "-d", "-m", "0755", "-o", user, "-g", group, d] for d in (RUN_DIR, RUN_DIR + "/report", RUN_DIR + "/desired")]
+    made = [["install", "-d", "-m", "0700", "-o", user, "-g", group, d] for d in (RUN_DIR, RUN_DIR + "/report", RUN_DIR + "/desired")]
     more = ["--downlink", mode, "--desired-dir", RUN_DIR + "/desired", "--docker", "docker"] if mode else []
     assert rig.sudo() == made + [unit_line(more)]
     after = rig.calls()[[c[:3] for c in rig.calls()].index(["sudo", "-n", "systemd-run"]) + 1:]
@@ -466,6 +481,33 @@ def test_l1_l3_agent_start_makes_the_directories_and_starts_the_unit_with_this_l
     for c in rig.calls():
         assert c[0] == "ip" or not any(ADDR in a for a in c), c
     assert not [c for c in rig.calls() if c[0] == "install"], "never without sudo"
+
+
+@pytest.mark.parametrize("mode", [None, "off", "dry", "apply"])
+def test_l1_the_agents_own_container_gets_the_cpu_list_and_the_tokens_directory(rig, mode):
+    """The unit has an environment of its own: without these the agent's subscriber runs on any CPU and has no token."""
+    rig.server()
+    rig.env.update(SDV_CONTAINER_CPUSET="3,5", SDV_VSS_AUTH="/data/sdv/vss-auth.d")
+    assert rig.agent_start(*(["--downlink", mode] if mode else []))[0] == 0
+    line = rig.sudo()[-1]
+    want = ["--setenv=SDV_CONTAINER_CPUSET=3,5", "--setenv=SDV_VSS_AUTH=/data/sdv/vss-auth.d"] if mode in ("dry", "apply") else []
+    assert [a for a in line if a.startswith("--setenv")] == want
+    assert line[:line.index("/usr/bin/python3")] == unit_line()[:unit_line().index("/usr/bin/python3")] + want
+
+
+@pytest.mark.parametrize("path", ["", "/", "auth", "/a b", "/a%n", "/a$HOME", "/a\n", "/\u00e9"])
+def test_l1_a_tokens_directory_that_is_no_plain_absolute_path_is_refused(rig, path):
+    rig.server()
+    rig.env["SDV_VSS_AUTH"] = path
+    refused(rig.agent_start("--downlink", "apply"), "SDV_VSS_AUTH is not a plain absolute path")
+    assert rig.calls() == []
+
+
+def test_l1_a_start_with_sigchld_ignored_is_the_same_start(rig):
+    """exec hands an ignored SIGCHLD on; the runner would refuse every program, so the launcher takes the default back."""
+    rig.server()
+    rig.before = ["/usr/bin/env", "--ignore-signal=CHLD"]
+    assert rig.agent_start() == (0, "sdv-cockpit-orin: unit %s is active\n" % UNIT, "")
 
 
 def test_l1_the_agent_takes_the_units_line(rig):
@@ -496,6 +538,16 @@ def test_l1_an_agent_that_ends_at_its_own_start_is_no_started_unit(rig, lives):
     rig.server().state["lives"] = lives
     assert rig.agent_start() == (1, "", "sdv-cockpit-orin: unit %s is inactive after its start: its journal says why\n" % UNIT)
     assert rig.slept < SETTLE_S and rig.calls()[-1] == ["systemctl", "is-active", UNIT], "it ends at the first such answer"
+
+
+@pytest.mark.parametrize("stop_rc, said", [
+    (0, "the unit %s was stopped and is inactive" % UNIT),
+    (1, "stopping the unit %s is not confirmed (exit 1), it is activating and may still start: read agent status, then agent stop" % UNIT)])
+def test_l1_a_systemd_run_with_no_answer_in_its_bound_has_its_unit_stopped_and_the_state_told(rig, stop_rc, said):
+    """The bound is SUDO_S of real time: each case takes that long."""
+    rig.server().state.update(run_hangs=1, after_run="activating", stop_rc=stop_rc)
+    assert rig.agent_start() == (1, "", "sdv-cockpit-orin: systemd-run gave no answer (TimeoutExpired); %s\n" % said)
+    assert rig.sudo()[-1] == ["systemctl", "stop", UNIT] and rig.state["unit"] == ("activating" if stop_rc else "inactive")
 
 
 # ------------------------------------------------------------ L2: the refusals
@@ -632,15 +684,16 @@ SERVERS = [
     ("none", lambda r: None, "no sdv-aaos-adb runs: start the day's server first (server start)"),
     ("exited", lambda r: r.server(state="exited", listens=()), "is there but not running (exited)"),
     ("not-pinned", lambda r: r.server(image="sha256:" + "ee" * 32), "is not the pinned adb image"),
-    ("no-listener", lambda r: r.server(listens=()), "has no listener on 127.0.0.1:5037"),
-    ("any-address", lambda r: r.server(listens=(LO4, ANY4)), "beyond loopback (0.0.0.0)"),
-    ("lan-address", lambda r: r.server(listens=(LAN4,)), "beyond loopback (an address of this host)"),
+    ("no-socket", lambda r: r.server(socket=False), "has no socket of its own"),
+    ("loopback", lambda r: r.server(listens=(LO4,)), "listens on port 5037 (loopback)"),
+    ("any-address", lambda r: r.server(listens=(LO4, ANY4)), "listens on port 5037 (0.0.0.0, loopback)"),
+    ("lan-address", lambda r: r.server(listens=(LAN4,)), "listens on port 5037 (an address of this host)"),
     ("docker-fails", lambda r: r.server().state.update(ps_rc=1), "docker ps failed"),
 ]
 
 
 @pytest.mark.parametrize("make, why", [c[1:] for c in SERVERS], ids=[c[0] for c in SERVERS])
-def test_l2_agent_start_needs_the_pinned_server_running_on_loopback_only(rig, make, why):
+def test_l2_agent_start_needs_the_pinned_server_running_with_its_socket_and_no_tcp_port(rig, make, why):
     make(rig)
     refused(rig.agent_start(), why)
     assert rig.sudo() == []
@@ -728,6 +781,7 @@ def test_l1_the_cpu_lists_rule_is_the_stacks_for_the_agent_and_for_the_server(ri
     assert "--cpus " + why in rig.agent_start(cpus=cpus)[2]
     rig.env["SDV_CONTAINER_CPUSET"] = cpus
     refused(rig.server_start(), "SDV_CONTAINER_CPUSET " + why)
+    refused(rig.agent_start(), "SDV_CONTAINER_CPUSET " + why)
     assert rig.calls() == []
 
 
@@ -739,11 +793,59 @@ def test_l1_the_cpu_lists_rule_is_the_stacks_for_the_agent_and_for_the_server(ri
     ["agent", "start", "--serial-file", SERIAL_FILE, "--serial-file", SERIAL_FILE, "--state-dir", STATE_DIR, "--cpus", "3"],
     ["agent", "start", "--serial-file", SERIAL_FILE, "--state-dir", STATE_DIR, "--cpus", "3", "--downlink", "on"],
     ["agent", "start", "--serial-file", SERIAL_FILE, "--state-dir", STATE_DIR, "--cpus"], ["server", "start"],
-    ["server", "start", SERIAL],
+    ["server", "start", SERIAL], ["server", "stop", "--tree", DEPLOY], ["agent", "stop", "--tree", DEPLOY],
+    ["server", "status", "--tree"], ["server", "status", "--tree", ""],
 ])
 def test_l2_l6_a_wrong_command_line_exits_two_and_echoes_none_of_it(rig, args):
     rc, out, err = rig.cli(*args)
     assert (rc, out) == (2, "") and "sdv-cockpit-orin: error: " in err and "usage:" in err, err
+    assert rig.calls() == []
+
+
+def test_l2_a_binary_installed_apart_from_the_tree_reads_the_tree_it_is_given(rig):
+    apart = rig.at("/home/login/tools/bin/" + TARGET)
+    apart.parent.mkdir(parents=True)
+    shutil.copyfile(str(rig.bin), str(apart))
+    apart.chmod(0o755)
+    server, tree = ("server", "start", "--serial-file", SERIAL_FILE), ("--tree", DEPLOY)
+    agent = ("agent", "start", "--serial-file", SERIAL_FILE, "--state-dir", STATE_DIR, "--cpus", "3")
+    for args in (server, ("server", "status")):
+        refused(rig.cli(*args, binary=apart), "adb_image.json cannot be read as a JSON object in the deploy tree")
+        assert rig.calls() == []
+    refused(rig.cli(*agent, binary=apart), "the deploy tree holds no sdv/aaos/cockpit_agent.py")
+    assert rig.cli(*server, *tree, binary=apart)[0] == 0
+    assert "running from the pinned image" in rig.cli("server", "status", *tree, binary=apart)[1]
+    assert rig.cli(*agent, *tree, binary=apart)[0] == 0
+    unit = [c for c in rig.sudo() if c[0] == "systemd-run"][0]
+    assert DEPLOY + "/sdv/aaos/cockpit_agent.py" in unit and unit[unit.index("--adb") + 1] == DEPLOY + "/sdv/aaos/orin-adb"
+
+
+def test_l2_the_tree_that_is_given_holds_the_pin_and_a_server_of_another_image_is_refused(rig):
+    other = rig.at("/home/login/other/sdv/aaos")
+    shutil.copytree(str(rig.at(DEPLOY + "/sdv/aaos")), str(other))
+    pins = json.loads((other / "adb_image.json").read_text(encoding="utf-8"))
+    pins["image"]["id"] = "sha256:" + "0" * 64
+    (other / "adb_image.json").write_text(json.dumps(pins), encoding="utf-8")
+    rig.server()
+    refused(rig.cli("server", "start", "--serial-file", SERIAL_FILE, "--tree", "/home/login/other"), "not the pinned adb image")
+    assert rig.sudo() == []
+
+
+@pytest.mark.parametrize("tree", ["opt/x", "/opt/../opt", "/home/login/gone", "/home/login/$X", "/home/login/to-odd"])
+def test_l2_a_tree_that_is_no_plain_absolute_path_to_a_directory_is_refused(rig, tree):
+    rig.at("/home/login/odd one").mkdir(parents=True)
+    rig.at("/home/login/to-odd").symlink_to(rig.at("/home/login/odd one"))
+    refused(rig.cli("server", "start", "--serial-file", SERIAL_FILE, "--tree", tree), "--tree is not a directory's plain absolute path")
+    assert rig.calls() == []
+
+
+def test_l2_the_state_directory_lies_in_neither_tree(rig):
+    rig.at("/home/login/tree").mkdir(parents=True)
+    shutil.copytree(str(rig.at(DEPLOY + "/sdv")), str(rig.at("/home/login/tree/sdv")))
+    rig.at("/home/login/to-tree").symlink_to(rig.at("/home/login/tree"))
+    for state, tree in (("/home/login/tree/sdv", "/home/login/to-tree"), (DEPLOY + "/sdv", "/home/login/tree")):
+        refused(rig.cli("agent", "start", "--serial-file", SERIAL_FILE, "--state-dir", state, "--cpus", "3", "--tree", tree),
+                "the state directory is in the deploy tree")
     assert rig.calls() == []
 
 
@@ -766,19 +868,45 @@ def test_l4_server_start_runs_vhal_orins_line_with_its_word_noted_before_and_wai
         rig.env["SDV_CONTAINER_CPUSET"] = cpuset
     rig.state["up_after"] = 3
     rc, out, err = rig.server_start()
-    assert (rc, out, err) == (0, "sdv-cockpit-orin: the adb server sdv-aaos-adb runs, on loopback only\n", "")
+    assert (rc, out, err) == (0, "sdv-cockpit-orin: the adb server sdv-aaos-adb runs, on a socket of its own\n", "")
     word = word_of(rig)
     assert word is not None and re.fullmatch(r"[0-9a-f]{16}\n", word)
     assert rig.at(WORD_FILE).stat().st_mode & 0o7777 == 0o600
     assert rig.state["word_at_run"] == [word, "0o600"], "noted before the server starts"
     (line,) = [c for c in rig.calls() if c[:2] == ["docker", "run"]]
     u = ADB_PIN["user"]
-    assert line[1:] == vo.server_argv("docker", ADB_ID, word.strip(), u["uid"], u["gid"], u["home"], cpuset)[1:]
+    base = vo.server_argv("docker", ADB_ID, word.strip(), u["uid"], u["gid"], u["home"], cpuset)
+    assert line[1:] == vo.private_argv(base, u["home"])[1:]
     user, group = login()
-    assert rig.sudo() == [["install", "-d", "-m", "0755", "-o", user, "-g", group, RUN_DIR]]
-    assert rig.slept > 0 and sorted(os.listdir(rig.at(RUN_DIR))) == ["adb-server.word"]
+    assert rig.sudo() == [["install", "-d", "-m", "0700", "-o", user, "-g", group, RUN_DIR]]
+    assert rig.slept > 0 and sorted(os.listdir(rig.at(RUN_DIR))) == ["adb-server.lock", "adb-server.word"]
     for c in rig.calls():
         assert c[0] == "ip" or not any(ADDR in a for a in c), c
+
+
+def test_l4_a_start_or_a_stop_beside_another_one_is_refused_and_touches_nothing(rig):
+    import fcntl
+    rig.at(RUN_DIR).mkdir(parents=True)
+    rig.at(WORD_FILE).write_text("a" * 16 + "\n", encoding="ascii")
+    rig.at(WORD_FILE).chmod(0o600)
+    with open(rig.at(LOCK_FILE), "w", encoding="ascii") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        for got in (rig.server_start(), rig.cli("server", "stop")):
+            refused(got, "another server start or server stop is running")
+            assert word_of(rig) == "a" * 16 + "\n" and not [c for c in rig.calls() if c[1] in ("run", "stop", "rm")]
+    assert rig.server_start()[0] == 0
+
+
+def test_l4_a_server_that_came_up_after_the_look_keeps_its_word_and_no_second_one_starts(rig):
+    """The other start wrote its word, brought its server up and ended while this one made the directory."""
+    rig.at(RUN_DIR).mkdir(parents=True)
+    rig.at(WORD_FILE).write_text("0" * 16 + "\n", encoding="ascii")
+    rig.at(WORD_FILE).chmod(0o600)
+    rig.state["appears"] = True
+    refused(rig.server_start(), "an adb server came up meanwhile")
+    assert word_of(rig) == "0" * 16 + "\n" and [c["id"] for c in rig.state["containers"]] == [OTHER_CID]
+    assert not [c for c in rig.calls() if c[:2] == ["docker", "run"]]
+    assert rig.cli("server", "stop")[0] == 0 and rig.state["containers"] == [] and word_of(rig) is None
 
 
 def test_l4_two_starts_draw_two_words(rig):
@@ -874,7 +1002,7 @@ def test_l4_a_word_file_that_is_not_this_launchers_stops_nothing(rig, make):
 
 def test_l4_a_server_that_does_not_come_up_is_removed_with_its_word_and_the_wait_is_bounded(rig):
     rig.state["up_after"] = 10 ** 6
-    refused(rig.server_start(), "the adb server did not come up within 10 s (its container running, a listener on 127.0.0.1:5037)")
+    refused(rig.server_start(), "the adb server did not come up within 10 s (its container running, its socket there)")
     assert word_of(rig) is None and rig.state["containers"] == [] and 10 <= rig.slept <= 10.5
 
 
@@ -884,9 +1012,20 @@ def test_l4_a_docker_run_that_fails_leaves_no_container_and_no_word(rig):
     assert word_of(rig) is None and rig.state["containers"] == []
 
 
-def test_l4_a_server_that_listens_beyond_loopback_is_removed(rig):
-    rig.state["listens"] = [ANY4]
-    refused(rig.server_start(), "beyond loopback (0.0.0.0)")
+def test_l4_a_docker_run_with_no_answer_keeps_the_word_for_a_container_still_to_come(rig):
+    """The daemon may have the request already: a container made after the clean-up is still found by its word."""
+    rig.state["docker_run_hangs"] = 1
+    refused(rig.server_start(), "docker may still make the container: its word file is kept, and server stop tries again")
+    word = (word_of(rig) or "").strip()
+    assert re.fullmatch(r"[0-9a-f]{16}", word)
+    rig.state["containers"] = [{"id": CID, "name": "sdv-aaos-adb", "word": word, "image": ADB_ID, "state": "running"}]
+    assert rig.cli("server", "stop")[0] == 0 and rig.state["containers"] == [] and word_of(rig) is None
+
+
+@pytest.mark.parametrize("at, word", [(ANY4, "0.0.0.0"), (LO4, "loopback")])
+def test_l4_a_server_that_listens_on_the_port_is_removed(rig, at, word):
+    rig.state["listens"] = [at]
+    refused(rig.server_start(), "listens on port 5037 (%s)" % word)
     assert word_of(rig) is None and rig.state["containers"] == []
 
 
@@ -907,10 +1046,10 @@ def test_l4_a_word_file_that_cannot_be_written_starts_no_server(rig):
 @pytest.mark.parametrize("make, why", [
     (lambda r: r.state.update(image_platform=""), "the adb image is not here by its pinned ID as linux/arm64"),
     (lambda r: r.state.update(image_platform="linux/amd64"), "the adb image is not here by its pinned ID as linux/arm64"),
-    (lambda r: r.listen([LO4]), "port 5037 already has a listener and no sdv-aaos-adb runs"),
+    (lambda r: r.listen([LO4]), "something listens on port 5037 (loopback)"),
     (lambda r: r.server(state="exited", listens=()), "is there but not running (exited)"),
     (lambda r: r.server(image="sha256:" + "ee" * 32), "is not the pinned adb image"),
-    (lambda r: r.server(listens=(ANY4,)), "beyond loopback"), (lambda r: r.server(listens=()), "has no listener"),
+    (lambda r: r.server(listens=(ANY4,)), "listens on port 5037"), (lambda r: r.server(socket=False), "has no socket"),
 ])
 def test_l4_server_start_refuses_before_anything_starts(rig, make, why):
     make(rig)
@@ -926,16 +1065,16 @@ def test_l4_server_status_reads_and_changes_nothing(rig):
     head = "sdv-cockpit-orin: sdv-aaos-adb "
     assert status() == (0, head + "is not there\n")
     rig.server()
-    assert status() == (0, head + "is running from the pinned image, on loopback only\n")
+    assert status() == (0, head + "is running from the pinned image, on a socket of its own\n")
     rig.server(image="sha256:" + "ee" * 32)
     assert status() == (0, head + "is running, not from the pinned image\n")
     rig.server(state="exited", listens=())
     assert status() == (0, head + "is exited\n")
     rig.server(listens=(LAN4,))
     rc, text = status()
-    assert rc == 1 and "beyond loopback" in text
-    rig.server(listens=())
-    assert status() == (0, head + "is running from the pinned image, with no listener on its port\n")
+    assert rc == 1 and "listens on port 5037" in text
+    rig.server(socket=False)
+    assert status() == (0, head + "is running from the pinned image, with no socket of its own\n")
     rig.state["ps_rc"] = 1
     assert status()[0] == 1
 

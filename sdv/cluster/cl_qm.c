@@ -305,6 +305,7 @@ int cl_qm_decode(const unsigned char *buf, size_t len, cl_qm *out)
 	q.y_cm = rdi32(buf + 36);
 	q.heading_cdeg = rd16(buf + 40);
 	q.speed_cms = rdi16(buf + 42);
+	q.car_cms = q.speed_cms;
 	q.yaw_mrads = rdi16(buf + 44);
 	q.pose_age_ms = rd16(buf + 46);
 	q.turn_dist_dm = rd32(buf + 48);
@@ -321,6 +322,9 @@ int cl_qm_decode(const unsigned char *buf, size_t len, cl_qm *out)
 			take_path(&q, &secs[i], buf);
 		else if (secs[i].type == CL_QM_SEC_OBJECTS)
 			take_objects(&q, &secs[i], buf);
+		else if (secs[i].type == CL_QM_SEC_SPEED && secs[i].count == 1 && secs[i].blen == 4 &&
+			 rd16(buf + secs[i].body + 2) == 0)
+			q.car_cms = rdi16(buf + secs[i].body);
 	}
 	*out = q;
 	return CL_QM_OK;
@@ -331,6 +335,7 @@ int cl_qm_decode(const unsigned char *buf, size_t len, cl_qm *out)
 void cl_qm_init(cl_qm_ctx *ctx)
 {
 	memset(ctx, 0, sizeof *ctx);
+	ctx->run.send_ms = CL_QM_SEND_MS;
 }
 
 /* The pose group of the head: everything with the pose's own freshness. */
@@ -344,6 +349,7 @@ static void clear_pose_group(cl_qm *v)
 	v->y_cm = 0;
 	v->heading_cdeg = 0;
 	v->speed_cms = 0;
+	v->car_cms = 0;
 	v->yaw_mrads = 0;
 	v->pose_age_ms = 0;
 	v->turn_dist_dm = 0;
@@ -424,6 +430,18 @@ static int reject(cl_qm_ctx *ctx, uint64_t now, int result)
 	return result;
 }
 
+/* Take q, accepted at now. */
+static int accept(cl_qm_ctx *ctx, uint64_t now, const cl_qm *q)
+{
+	ctx->last = *q;
+	ctx->have_last = 1;
+	ctx->last_ms = now;
+	ctx->last_seq = q->seq;
+	ctx->accepted++;
+	view(ctx, now);
+	return CL_QM_OK;
+}
+
 int cl_qm_step(cl_qm_ctx *ctx, uint64_t now_ms, const unsigned char *buf, size_t len)
 {
 	cl_qm q;
@@ -438,13 +456,33 @@ int cl_qm_step(cl_qm_ctx *ctx, uint64_t now_ms, const unsigned char *buf, size_t
 			return reject(ctx, now_ms, CL_QM_DROP_SEQ_ORDER);
 		ctx->restarts++;
 	}
-	ctx->last = q;
-	ctx->have_last = 1;
-	ctx->last_ms = now_ms;
-	ctx->last_seq = q.seq;
-	ctx->accepted++;
-	view(ctx, now_ms);
-	return CL_QM_OK;
+	return accept(ctx, now_ms, &q);
+}
+
+int cl_qm_step_live(cl_qm_ctx *ctx, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len)
+{
+	const uint64_t followed = ctx->run.from;
+	cl_qm q;
+	int r;
+
+	now_ms = advance(ctx, now_ms);
+	r = cl_qm_decode(buf, len, &q);
+	if (r != CL_QM_OK)
+		return reject(ctx, now_ms, r);
+	r = cl_run_take(&ctx->run, now_ms, from, q.seq, q.mono_ns);
+	if (r == CL_ORDER_HELD)
+		return CL_QM_STEP_HELD;
+	if (r == CL_ORDER_DROP) {
+		if (from != followed)
+			ctx->others_since++;
+		return reject(ctx, now_ms, CL_QM_DROP_SEQ_ORDER);
+	}
+	if (r == CL_ORDER_RESTART)
+		ctx->restarts++;
+	if (from == followed)
+		ctx->others += ctx->others_since;	/* the one followed had not ended: those were a second one's */
+	ctx->others_since = 0;
+	return accept(ctx, now_ms, &q);
 }
 
 void cl_qm_tick(cl_qm_ctx *ctx, uint64_t now_ms)

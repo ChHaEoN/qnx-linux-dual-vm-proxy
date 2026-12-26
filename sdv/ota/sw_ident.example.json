@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "boards": [
+    {"name": "Orin", "reach": [], "kind": "ota-lite", "state": "/opt/example/ota-state", "running": ["/opt/example/deploy", "/opt/example/repo"]},
+    {"name": "Pi 4 guest", "reach": null, "kind": "ota-lite", "state": "/opt/example/ota-state"},
+    {"name": "Pi 4 host", "reach": null, "kind": "cluster"},
+    {"name": "Pi 5", "reach": ["/opt/example/repo/sdv/aaos/orin-adb", "-s", "203.0.113.13:5555", "shell"], "kind": "pi5"}
+  ]
+}

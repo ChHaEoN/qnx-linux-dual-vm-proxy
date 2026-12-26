@@ -1,6 +1,6 @@
 """Tests for scripts/ci/pytest_shards.py and the hosted tooling run that uses it (.github/workflows/tooling.yml).
 
-The hosted run's pytest is split over six jobs by a list planned from a private serial run (scripts/ci/pytest-shards.txt,
+The hosted run's pytest is split over six jobs by a list planned from a serial run (scripts/ci/pytest-shards.txt,
 no seconds in it); a last job checks that every collected test ran in exactly one shard and runs the twin gate on the
 merged report. A wrong split would drop tests from CI without a red line, so the splitter, the selection, the merge check
 and the workflow's wiring each have tests here. Every duration below is invented.
@@ -32,9 +32,10 @@ CI_FLAGS = [
     "--ignore=tests/test_sdv_connector_broker.py",
     "--ignore=tests/test_sdv_burst_broker.py",
     "--ignore=tests/test_sdv_fleet_broker.py",
+    "--ignore=tests/test_sdv_local_twin_broker.py",
     "--deselect=tests/test_sdv_cloud.py::test_docker_path_reads_a_drive_path_for_a_prefix_whose_first_word_is_wsl_and_for_no_other",
 ]
-PINS = "python -m pip install --disable-pip-version-check ruff==0.16.8 pytest==9.1.1 mypy==1.18.2"
+PINS = "python -m pip install --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r scripts/ci/requirements-tooling.lock"
 
 
 def tool(*args, stdin=None, cwd=None):
@@ -169,6 +170,14 @@ def test_plan_command_refuses_a_file_it_cannot_read(tmp_path):
     src.write_text("{not json", encoding="utf-8")
     r = tool("plan", src, tmp_path / "out.txt", "--shards", 2)
     assert r.returncode == 2
+    assert not (tmp_path / "out.txt").exists()
+
+
+def test_plan_command_refuses_an_integer_too_large_for_a_float_with_one_line(tmp_path):
+    src = tmp_path / "durations.json"
+    src.write_text('{"tests/test_a.py::t": 1%s}' % ("0" * 400), encoding="utf-8")
+    r = tool("plan", src, tmp_path / "out.txt", "--shards", 2)
+    assert r.returncode == 2 and r.stderr.startswith("pytest_shards: ") and "Traceback" not in r.stderr, r.stderr
     assert not (tmp_path / "out.txt").exists()
 
 
@@ -656,7 +665,7 @@ def test_the_merge_job_needs_all_six_and_checks_merges_and_gates():
                  "python -B scripts/ci/pytest_shards.py merge sdv-out/pytest.xml sdv-out/junit/pytest-*.xml",
                  "python -B tests/twin_gate.py sdv-out/pytest.xml"):
         assert line in cmds, line
-    assert re.search(r"uses: actions/download-artifact@v4\n\s+with:\n\s+pattern: pytest-\*\n\s+path: sdv-out/junit\n"
+    assert re.search(r"uses: actions/download-artifact@[0-9a-f]{40}  # v[0-9.]+\n\s+with:\n\s+pattern: pytest-\*\n\s+path: sdv-out/junit\n"
                      r"\s+merge-multiple: true\n", merge)
 
 
@@ -689,7 +698,7 @@ def test_each_shard_strips_its_report_before_uploading_it_for_one_day():
     assert shard.count(STRIPPED) == 2
     assert " --junitxml=%s " % RAW in shard and "echo '<testsuites />' > %s\n" % RAW in shard
     strip = shard.index("strip %s %s\n" % (RAW, STRIPPED))
-    upload = shard.index("uses: actions/upload-artifact@v4")
+    upload = shard.index("uses: actions/upload-artifact@")
     assert strip < upload
     block = shard[upload:]
     assert re.search(r"^\s+name: pytest-\$\{\{ matrix.shard \}\}$", block, re.M)
@@ -709,7 +718,7 @@ def test_no_job_or_step_can_be_switched_off_or_let_fail_green():
     assert re.search(r"\n      - name: Strip every time from the report\n(        # .*\n)+        if: \$\{\{ !cancelled\(\) \}\}\n"
                      r"        run: python -B scripts/ci/pytest_shards.py strip ", text)
     assert re.search(r"\n      - name: Hand the stripped report to the merge job\n        if: \$\{\{ !cancelled\(\) \}\}\n"
-                     r"        uses: actions/upload-artifact@v4\n", text)
+                     r"        uses: actions/upload-artifact@[0-9a-f]{40}  # v[0-9.]+\n", text)
     assert re.search(r"\n  pytest-merge:\n    # .*\n    needs: pytest\n    if: \$\{\{ !cancelled\(\) \}\}\n", text)
 
 
@@ -741,15 +750,14 @@ def test_an_empty_shard_writes_an_empty_report_and_runs_no_pytest():
 
 def test_every_job_keeps_the_runner_the_env_the_pins_and_the_pinned_actions():
     jobs = workflow_jobs()
-    allowed = {"actions/checkout@v4", "actions/setup-python@v5", "actions/cache@v4", "actions/upload-artifact@v4",
-               "actions/download-artifact@v4"}
+    allowed = {"actions/checkout", "actions/setup-python", "actions/cache", "actions/upload-artifact", "actions/download-artifact"}
     for name, text in jobs.items():
         assert re.search(r"^    runs-on: ubuntu-24.04$", text, re.M), name
         assert re.search(r"^      PYTHONDONTWRITEBYTECODE: '1'$", text, re.M), name
         assert re.search(r"^      SDV_REQUIRE_GEN: '1'$", text, re.M), name
         assert PINS in text, name
         assert "python-version: '3.12'" in text, name
-        assert set(re.findall(r"uses: (\S+)", text)) <= allowed, name
+        assert set(re.findall(r"uses: ([^\s@]+)@", text)) <= allowed, name
     gen = re.compile(r"      - name: Read the VSS archive pin\n.*?\"\$HOME/sdv-venv/bin/python\" -B sdv/connector/gen_allowlist.py --check\n",
                      re.S)
     in_shard, in_merge = gen.search(jobs["pytest"]), gen.search(jobs["pytest-merge"])
@@ -762,15 +770,16 @@ def test_every_job_keeps_the_runner_the_env_the_pins_and_the_pinned_actions():
 # The steps as tooling.yml held them in its one job before the split: the lint job keeps its own, and both pytest
 # jobs open with the same setup, so a change to one copy, or to every copy, is a change this test names.
 COMMON_STEPS = r"""    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
 
       # Pinned so a new release cannot turn a green PR red without a commit.
       - name: Install tooling
-        run: python -m pip install --disable-pip-version-check ruff==0.16.8 pytest==9.1.1 mypy==1.18.2
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r scripts/ci/requirements-tooling.lock
 
 """
 LINT_STEPS = r"""      # The rule selection and its rationale are in pyproject.toml.
@@ -781,18 +790,20 @@ LINT_STEPS = r"""      # The rule selection and its rationale are in pyproject.t
         # Non-strict: a regression guard against syntax-level and obvious call errors.
         # These standalone image builders share a module name. Check each
         # separately so mypy reaches all of them without a duplicate module.
+        # sdv/cpp joins the call above once it holds a .py file beside its build_image.py.
         run: |
           set -euo pipefail
-          mypy --no-incremental --exclude '^sdv/(connector|rosvss|carlaif|carla10|cpp)/build_image\.py$' \
+          mypy --no-incremental --exclude '^sdv/((connector|rosvss|carlaif|carla10)/build_image|cpp/build_image)\.py$' \
             scripts/ci scripts/aws scripts/twin tests \
             sdv/connector sdv/cloud sdv/ota sdv/carla sdv/feeder sdv/ctl sdv/lane sdv/aaos \
             sdv/rosvss sdv/steershim sdv/drill sdv/carlaif sdv/cluster sdv/carla10 \
-            sdv/display sdv/cpp sdv/score sdv/mappack \
-            sdv/arm64/awscan.py sdv/sim/carla010_iso.py sdv/sim/carla10_iso.py
+            sdv/display sdv/cpp sdv/score sdv/mappack sdv/scenenode/scenepeer.py sdv/fuzz sdv/sbom sdv/showall sdv/yocto sdv/vehicle \
+            sdv/vssauth sdv/arm64/awscan.py sdv/sim/carla010_iso.py sdv/sim/carla10_iso.py sdv/sim/onedrive.py
           for f in sdv/connector/build_image.py sdv/rosvss/build_image.py sdv/carlaif/build_image.py sdv/carla10/build_image.py; do
             mypy --no-incremental "$f"
           done
           mypy --no-incremental sdv/cpp/build_image.py
+          mypy --no-incremental sdv/scenenode/build_image.py
 
 """
 VSS_STEPS = r"""      - name: Read the VSS archive pin
@@ -803,7 +814,7 @@ VSS_STEPS = r"""      - name: Read the VSS archive pin
     "print(\"sha256=\" + next(ast.literal_eval(n.value) for n in t.body if isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) "
     "and x.id == \"ARCHIVE_SHA256\" for x in n.targets)))' >> \"$GITHUB_OUTPUT\"\n") + r"""
       - name: Cache the pinned VSS archive and wheels
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/sdv-cache/vss-v6.0.tar.gz

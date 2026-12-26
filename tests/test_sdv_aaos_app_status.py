@@ -33,8 +33,7 @@ keys), and sends their allowlisted keys to the app as one explicit broadcast ove
   given and replaces the status whole with its session in one synchronous edit (commit, never apply), each value goes
   to its own row, and the screen follows the
   store while it is up;
-  the screen shows each age by its own label, no figure; the null's text is no value of either token form and the link
-  is labelled last received.
+  the screen shows each age by its own label, no figure; the null's text is no value of either token form.
 - Both senders: every case of the contract, the files, the broadcast and the run above runs against the Python reference
   and the C++ binary sdv-app-status (sdv/cpp/appstatus; the reference is never deployed, the binary is). A function's
   case goes through the binary's vector driver, appstatus_vectors, and is held to the Python's value or Refused text; a
@@ -85,7 +84,7 @@ KT = APP / "app" / "src" / "main" / "kotlin" / "sdv" / "cockpit"
 KT_TEST = APP / "app" / "src" / "test" / "kotlin" / "sdv" / "cockpit"
 STATUS_MODEL = KT / "StatusModel.kt"
 RECEIVER = KT / "StatusReceiver.kt"
-ACTIVITY = KT / "MainActivity.kt"
+ACTIVITY = KT / "LinksActivity.kt"          # the status is on the links and updates page
 STATUS_TEST = KT_TEST / "StatusModelTest.kt"
 MANIFEST = APP / "app" / "src" / "main" / "AndroidManifest.xml"
 RES = APP / "app" / "src" / "main" / "res"
@@ -97,6 +96,7 @@ if str(AAOS) not in sys.path:
     sys.path.insert(0, str(AAOS))
 import app_status as aps  # noqa: E402
 import cockpit_agent as ca  # noqa: E402
+import cockpit_rule as cr  # noqa: E402
 import cockpit_table as ct  # noqa: E402
 sys.dont_write_bytecode = _saved
 
@@ -267,11 +267,17 @@ class CppSender:
     STATUS_PATH: str
     STATUS_MAX_BYTES: int
     REPORT_MAX_BYTES: int
+    REPORT_MAX_AGE_S: float
     ADB_TIMEOUT_S: float
     TAKEN: int
     REFUSED: int
     OTA_KEYS: Tuple[str, ...]
     KEYS: Tuple[str, ...]
+    APP_KEYS: Tuple[str, ...]
+    APP_STATES: Tuple[str, ...]
+    APP_STATE_MAX_BYTES: int
+    APP_STATE_MAX_AGE_S: float
+    APP_NAME_RE: Pattern
     RESULTS: Tuple[str, ...]
     LINKS: Tuple[str, ...]
     IMAGE_ID_RE: Pattern
@@ -284,11 +290,12 @@ class CppSender:
         self.cli = [str(bins["sdv-app-status"])]
         c = self._one({"op": "constants"})
         for k in ("PACKAGE", "COMPONENT", "ACTION", "LINK_KEY", "STATUS_PATH", "STATUS_MAX_BYTES", "REPORT_MAX_BYTES",
-                  "ADB_TIMEOUT_S", "TAKEN", "REFUSED"):
+                  "REPORT_MAX_AGE_S", "ADB_TIMEOUT_S", "TAKEN", "REFUSED", "APP_STATE_MAX_BYTES", "APP_STATE_MAX_AGE_S",
+                  "WISH_FILE", "WISH_MAX_BYTES", "WISH_MAX_AGE_S", "WISH_AHEAD_S"):
             setattr(self, k, c[k])
-        for k in ("OTA_KEYS", "KEYS", "RESULTS", "LINKS"):
+        for k in ("OTA_KEYS", "KEYS", "RESULTS", "LINKS", "APP_KEYS", "APP_STATES", "WISH_KEYS", "WISH_SETTINGS", "WISH_REASONS"):
             setattr(self, k, tuple(c[k]))
-        for k in ("IMAGE_ID_RE", "SCENARIO_RE", "WORD_RE", "DONE_RE"):
+        for k in ("IMAGE_ID_RE", "SCENARIO_RE", "WORD_RE", "DONE_RE", "APP_NAME_RE"):
             setattr(self, k, Pattern(c[k]))
 
     def _one(self, case: Dict[str, Any]) -> Dict[str, Any]:
@@ -322,6 +329,15 @@ class CppSender:
         r = self._one({"op": "read-link", "path": str(path)})
         return self._both(lambda: APS_PY.read_link(path), r, lambda x: None if x.get("none") else x["link"],
                           held=STRICTER % "report" if beyond_the_cpp_reader(path) else None)
+
+    def read_app(self, path: Any) -> Optional[Dict[str, Optional[str]]]:
+        r = self._one({"op": "read-app", "path": str(path)})
+        return self._both(lambda: APS_PY.read_app(path), r, lambda x: None if x.get("none") else dict(x["app"]),
+                          held=STRICTER % "app-state" if beyond_the_cpp_reader(path) else None)
+
+    def read_wish(self, report: Any) -> Optional[Dict[str, Optional[str]]]:
+        r = self._one({"op": "read-wish", "path": str(report)})
+        return self._both(lambda: APS_PY.read_wish(report), r, lambda x: None if x.get("none") else dict(x["wish"]))
 
     def value_ok(self, key: str, value: Optional[str]) -> bool:
         r = self._one({"op": "value-ok", "key": key, "value": value})
@@ -378,10 +394,14 @@ def sender(request: Any, tmp_path_factory: Any) -> Any:
 
 # --- the contract against its sources --------------------------------------------------------------------------------
 
-def test_the_keys_are_the_status_files_three_and_cockpit_link(aps):
+def test_the_keys_are_the_status_files_three_cockpit_link_the_apps_two_and_the_refused_wishs_two(aps):
     assert aps.OTA_KEYS == ("image_id", "scenario", "result")
     assert aps.LINK_KEY == ca.LINK_KEY == "cockpit_link"
-    assert aps.KEYS == aps.OTA_KEYS + (aps.LINK_KEY,)
+    assert aps.APP_KEYS == ("app_name", "app_state")
+    assert aps.APP_STATES == ("running", "missing", "missing-until-parked")
+    assert aps.WISH_KEYS == ("wish_key", "wish_reason") and aps.WISH_FILE == cr.REFUSED_FILE
+    assert aps.WISH_SETTINGS == cr.SETTABLE and aps.WISH_REASONS == cr.REFUSALS
+    assert aps.KEYS == aps.OTA_KEYS + (aps.LINK_KEY,) + aps.APP_KEYS + aps.WISH_KEYS
 
 
 def test_the_value_rules_equal_ota_lites_and_the_agents(aps):
@@ -502,6 +522,151 @@ def test_a_report_nested_past_the_parsers_depth_is_a_refusal_or_read_never_anoth
     except aps.Refused:
         return
     assert got == "up"
+
+
+def test_an_up_the_agent_no_longer_touches_is_left_out_of_the_send(aps, tmp_path):
+    """Ten seconds inside the bound it is read, ten past it the update status goes without it; a time ahead of the clock is not judged."""
+    p = report_file(tmp_path, good_report())
+    status_file(tmp_path, {"image_id": None, "scenario": SCENARIO, "result": "rolled-back"})
+    for back, link in ((aps.REPORT_MAX_AGE_S - 10, "up"), (-1000.0, "up"), (aps.REPORT_MAX_AGE_S + 10, None)):
+        t = time.time() - back
+        os.utime(p, (t, t))
+        assert aps.read_link(p) == link
+    r = FakeRunner()
+    run(aps, tmp_path, r)
+    sent = " ".join(r.calls[0][0]) if isinstance(r.calls[0], tuple) else " ".join(r.calls[0])
+    assert len(r.calls) == 1 and "rolled-back" in sent and "cockpit_link" not in sent
+
+
+def app_file(tmp: Path, raw: bytes, back: float = 0.0) -> Path:
+    p = tmp / "app-state.json"
+    p.write_bytes(raw)
+    os.utime(p, (time.time() - back,) * 2)
+    return p
+
+
+@pytest.mark.parametrize("state, back, said", [
+    ("running", 0, "running"), ("running", 50, "running"), ("running", 70, "not-known"), ("running", -1000, "running"),
+    ("missing", 0, "missing"), ("missing", 10000, "missing"), ("missing-until-parked", 50, "missing-until-parked"),
+    ("missing-until-parked", 70, "not-known")])
+def test_the_updaters_word_on_its_app_is_sent_and_an_old_one_is_not_known(aps, tmp_path, state, back, said):
+    p = app_file(tmp_path, b'{"name":"hard-brake-hazard","state":"%s"}' % state.encode(), back)
+    assert aps.read_app(p) == ({"app_name": "hard-brake-hazard", "app_state": said})
+    report_file(tmp_path, {"cockpit_link": "down"})
+    r = FakeRunner()
+    rc, err = run(aps, tmp_path, r, "--app-state", str(p))
+    app = ["--es", "app_name", "hard-brake-hazard", "--es", "app_state", said]
+    assert rc == 0 and r.calls == [HEAD + ["--es", "cockpit_link", "down"] + app] and "hard-brake" not in err
+    (tmp_path / "report.json").unlink()                # the app part alone is a send
+    r = FakeRunner()
+    assert run(aps, tmp_path, r, "--app-state", str(p))[0] == 0 and r.calls == [HEAD + app]
+
+
+@pytest.mark.parametrize("raw, words", [
+    (b'{"name":"a"}', "exactly name, state"), (b'{"name":"a","state":"missing","x":1}', "exactly name, state"),
+    (b'{"name":"A","state":"missing"}', "name is off"), (b'{"name":"a-","state":"missing"}', "name is off"),
+    (b'{"name":"' + b"a" * 33 + b'","state":"missing"}', "name is off"), (b'{"name":null,"state":"missing"}', "name is off"),
+    (b'{"name":"a\\n","state":"missing"}', "name is off"), (b'{"name":"a","state":"gone"}', "state is off"),
+    (b'{"name":"a","state":"not-known"}', "state is off"),
+    (b'{"name":"a","state":null}', "state is off"), (b'{"name":"a","name":"a","state":"missing"}', "each key once"),
+    (b'[]', "not a JSON object"), (b'{"name":"a","state":"missing"}' + b" " * 99, "over 128 bytes")])
+def test_an_app_state_file_off_its_form_refuses_the_whole_send(aps, tmp_path, raw, words):
+    p = app_file(tmp_path, raw)
+    with pytest.raises(aps.Refused, match=words):
+        aps.read_app(p)
+    status_file(tmp_path, good_status())
+    r = FakeRunner()
+    rc, err = run(aps, tmp_path, r, "--app-state", str(p))
+    assert rc == 2 and r.calls == [] and "app-state" in err
+
+
+def test_with_no_file_the_part_says_not_known_with_no_name(aps, tmp_path):
+    none = tmp_path / "none.json"
+    assert aps.read_app(none) == {"app_name": None, "app_state": "not-known"}
+    r = FakeRunner()
+    assert run(aps, tmp_path, r, "--app-state", str(none))[0] == 0
+    assert r.calls == [HEAD + ["--esn", "app_name", "--es", "app_state", "not-known"]]
+    r = FakeRunner()
+    assert run(aps, tmp_path, r)[0] == 2 and r.calls == []     # without the option nothing is said of it
+
+
+@pytest.mark.parametrize("state", ["running", "missing", "missing-until-parked"])
+def test_a_null_name_goes_with_not_known_alone(aps, state):
+    with pytest.raises(aps.Refused, match="no name"):
+        aps.broadcast_argv("adb", SERIAL, [("app_name", None), ("app_state", state)])
+
+
+def test_the_longest_app_state_fits_its_cap(aps, tmp_path):
+    p = app_file(tmp_path, json.dumps({"name": "a" * 32, "state": "missing-until-parked"}).encode())
+    assert aps.read_app(p)["app_name"] == "a" * 32 and p.stat().st_size <= aps.APP_STATE_MAX_BYTES
+
+
+def wish_file(tmp: Path, raw: bytes, back: float = 0.0) -> Path:
+    """The agent's word on its last refused wish, beside the report; the report's path."""
+    p = tmp / "refused.json"
+    p.write_bytes(raw)
+    os.utime(p, (time.time() - back,) * 2)
+    return tmp / "report.json"
+
+
+@pytest.mark.parametrize("reason", cr.REFUSALS)
+def test_the_refused_wish_the_agent_names_is_sent_after_the_other_parts(aps, tmp_path, reason):
+    for key in cr.SETTABLE:
+        raw = cr.encode_refused(key, reason)
+        assert len(raw) <= aps.WISH_MAX_BYTES
+        report = wish_file(tmp_path, raw)
+        assert aps.read_wish(report) == {"wish_key": key, "wish_reason": reason}
+        assert len(raw) < aps.WISH_MAX_BYTES and aps.read_wish(wish_file(tmp_path, raw + b"\n")) == aps.read_wish(report)   # said again
+    app = app_file(tmp_path, b'{"name":"a","state":"missing"}')
+    r = FakeRunner()
+    report_file(tmp_path, {"cockpit_link": "up"})
+    assert run(aps, tmp_path, r, "--app-state", str(app))[0] == 0
+    assert r.calls == [HEAD + ["--es", "cockpit_link", "up", "--es", "app_name", "a", "--es", "app_state", "missing",
+                               "--es", "wish_key", cr.SETTABLE[-1], "--es", "wish_reason", reason]]
+
+
+GOOD_WISH = b'{"key":"0x11400600","reason":"not_standing","version":1}'
+
+
+@pytest.mark.parametrize("raw, back", [
+    (GOOD_WISH, 70), (GOOD_WISH, -3600), (GOOD_WISH, -20), (b"", 0), (b"[]", 0), (b'{"key":"0x11400600","reason":"not_standing"}', 0),
+    (GOOD_WISH.replace(b":1}", b":2}"), 0), (GOOD_WISH.replace(b":1}", b":true}"), 0), (GOOD_WISH.replace(b":1}", b":1.0}"), 0),
+    (GOOD_WISH.replace(b":1}", b':1,"text":"x"}'), 0), (GOOD_WISH.replace(b"0x11400600", b"0x11400605"), 0),
+    (GOOD_WISH.replace(b"not_standing", b"applied"), 0), (GOOD_WISH.replace(b"not_standing", b"free text"), 0),
+    (GOOD_WISH.replace(b'"not_standing"', b"null"), 0), (GOOD_WISH.replace(b'"0x11400600"', b"7"), 0),
+    (GOOD_WISH + b" " * 128, 0)])
+def test_an_old_or_malformed_refused_wish_is_no_part_and_refuses_nothing(aps, tmp_path, raw, back):
+    assert aps.read_wish(wish_file(tmp_path, raw, back)) is None
+    report_file(tmp_path, {"cockpit_link": "up"})
+    r = FakeRunner()
+    assert run(aps, tmp_path, r)[0] == 0
+    assert r.calls == [HEAD + ["--es", "cockpit_link", "up"]]
+
+
+def test_the_refused_wish_is_read_beside_the_report_only_and_goes_whole(aps, tmp_path):
+    assert aps.read_wish(tmp_path / "report.json") is None
+    assert aps.read_wish(wish_file(tmp_path, GOOD_WISH, -3)) is not None         # a little ahead: a step of the clock
+    report = wish_file(tmp_path, GOOD_WISH, 50)
+    assert aps.read_wish(report) == {"wish_key": "0x11400600", "wish_reason": "not_standing"}
+    (tmp_path / "refused.json").unlink()
+    (tmp_path / "refused.json").mkdir()
+    assert aps.read_wish(report) is None
+    for pair in (("wish_key", "0x11400600"), ("wish_reason", "expired")):
+        with pytest.raises(aps.Refused, match="wish part"):
+            aps.broadcast_argv("adb", SERIAL, [("cockpit_link", "up"), pair])
+
+
+@pytest.mark.parametrize("pairs", [[("app_name", "a")], [("app_state", "missing"), ("cockpit_link", "up")]])
+def test_an_app_part_that_is_not_whole_is_refused(aps, pairs):
+    with pytest.raises(aps.Refused, match="app part"):
+        aps.broadcast_argv("adb", SERIAL, pairs)
+
+
+def test_a_down_the_agent_left_at_its_end_is_sent_at_any_age(aps, tmp_path):
+    p = report_file(tmp_path, {"cockpit_link": "down"})
+    t = time.time() - aps.REPORT_MAX_AGE_S * 5
+    os.utime(p, (t, t))
+    assert aps.read_link(p) == "down"
 
 
 def test_the_report_gives_cockpit_link_only(aps, tmp_path):
@@ -903,7 +1068,7 @@ def code(p: Path) -> str:
 
 
 def test_the_receiver_is_declared_once_not_exported_with_no_filter_or_permission():
-    receivers = list(manifest().iter("receiver"))
+    receivers = [r for r in manifest().iter("receiver") if r.get(ANDROID + "name") == aps.COMPONENT.split("/", 1)[1]]
     assert len(receivers) == 1
     r = receivers[0]
     assert r.get(ANDROID + "name") == aps.COMPONENT.split("/", 1)[1]
@@ -923,7 +1088,7 @@ def test_the_kotlin_channel_equals_the_sender():
     keys = re.search(r"^    val KEYS: List<String> = listOf\(([A-Z_, ]+)\)$", src, re.M)
     assert keys
     assert tuple(consts[k.strip()] for k in keys.group(1).split(",")) == aps.KEYS
-    for name, want in (("RESULTS", aps.RESULTS), ("LINKS", aps.LINKS)):
+    for name, want in (("RESULTS", aps.RESULTS), ("LINKS", aps.LINKS), ("WISH_REASONS", aps.WISH_REASONS)):
         m = re.search(r"^    val %s: List<String> = listOf\(([^)]*)\)$" % name, src, re.M)
         assert m and tuple(re.findall(r'"([^"]+)"', m.group(1))) == want, name
     for name, rx in (("IMAGE_ID_RE", aps.IMAGE_ID_RE), ("SCENARIO_RE", aps.SCENARIO_RE)):
@@ -950,7 +1115,7 @@ def test_the_receiver_checks_the_action_and_reads_only_the_allowlisted_keys():
     assert reads and all(arg == "k" for _fn, arg in reads), reads
     assert "keySet" not in src and ".keys" not in src
     lines = [ln.strip() for ln in src.splitlines()]
-    assert "if (v != null && v !is String) return" in lines       # a value of another type refuses the broadcast
+    assert "taken[k] = extras.get(k)" in lines                    # judged by StatusModel.texts, which the Kotlin tests hold
     assert "if (!extras.containsKey(k)) continue" in lines        # a key the broadcast does not hold is no null
     assert "StatusModel.accept(" in src
     # nothing is read off the intent but its action and its extras: no getXxxExtra beside the loop
@@ -1001,7 +1166,7 @@ def test_the_receiver_saves_only_what_the_model_accepted_and_answers_taken_after
     lines = [ln.strip() for ln in receive.splitlines() if ln.strip()]
     assert lines[0] == "resultCode = StatusChannel.REFUSED"          # every way out but the last answers refused
     assert lines[lines.index("} catch (e: RuntimeException) {") + 1] == "return"    # unreadable extras: nothing taken
-    assert lines[-3:] == ["val status = StatusModel.accept(taken) ?: return",
+    assert lines[-3:] == ["val status = StatusModel.accept(StatusModel.texts(taken) ?: return) ?: return",
                           "if (!StatusStore.save(context, status)) return",     # a failed write: refused
                           "resultCode = StatusChannel.TAKEN"]
     assert src.count("StatusChannel.TAKEN") == 1 and src.count("StatusStore.save(") == 1
@@ -1013,8 +1178,9 @@ def test_the_store_replaces_the_status_whole_with_its_session_in_one_edit():
     src = code(RECEIVER)
     save = [ln.strip() for ln in body(src, "fun save(context: Context, status: OrinStatus): Boolean").splitlines()]
     assert save == ["val e = prefs(context).edit().clear()",
-                    "for ((k, v) in StatusModel.encode(status)) e.putString(k, v)",
+                    "for ((k, v) in StatusModel.encode(StatusModel.after(load(context).first, status))) e.putString(k, v)",
                     "session(context)?.let { e.putInt(SESSION, it) }",
+                    "e.putLong(RECEIVED_MS, SystemClock.elapsedRealtime())",
                     "return e.commit()"]                  # written to the file before taken is answered
     assert src.count(".edit()") == 1 and ".apply()" not in src
 
@@ -1025,11 +1191,13 @@ def test_the_screen_shows_each_value_in_its_own_row_and_follows_the_store():
     assert rows == [("imageId", "status_image_value"), ("scenario", "status_scenario_value"),
                     ("result", "status_result_value"), ("link", "status_link_value")]
     shown = [ln.strip() for ln in body(act, "private fun showStatus()").splitlines()]
-    assert ('val texts = mapOf("imageId" to s.imageId, "scenario" to s.scenario, "result" to s.result, '
+    assert ('val texts = mapOf("imageId" to s.imageId, "scenario" to s.scenario, "result" to result(s.result), '
             '"link" to s.link)') in shown
     assert "val (status, received) = StatusStore.load(this)" in shown       # the age's inputs: what was stored, and
-    assert "val s = StatusModel.screen(status, received, StatusStore.session(this))" in shown   # this session's count
-    layout = ET.parse(str(RES / "layout" / "activity_main.xml")).getroot()
+    # this session's count, and whether the Orin is heard, which showLive() looks at again
+    assert "val s = StatusModel.screen(status, received, StatusStore.session(this), LiveStore.screen(null).orin)" in shown
+    assert 'statusViews.getValue("link").text = StatusModel.screen(status, null, null, s.orin).link' in body(act, "private fun showLive()")
+    layout = ET.parse(str(RES / "layout" / "activity_links.xml")).getroot()
     beside = []                                  # each status value's id with the label of the view before it
     for parent in layout.iter():
         kids = list(parent)
@@ -1038,10 +1206,10 @@ def test_the_screen_shows_each_value_in_its_own_row_and_follows_the_store():
             if vid.startswith("@+id/status_") and vid.endswith("_value"):
                 assert i > 0 and kids[i - 1].tag == "TextView", vid
                 beside.append((kids[i - 1].get(ANDROID + "text"), vid))
-    assert beside == [("@string/status_image", "@+id/status_image_value"),
-                      ("@string/status_scenario", "@+id/status_scenario_value"),
+    assert beside == [("@string/status_link", "@+id/status_link_value"),
                       ("@string/status_result", "@+id/status_result_value"),
-                      ("@string/status_link", "@+id/status_link_value"),
+                      ("@string/status_image", "@+id/status_image_value"),
+                      ("@string/status_scenario", "@+id/status_scenario_value"),
                       ("@string/status_age", "@+id/status_age_value")]
     start = [ln.strip() for ln in body(act, "override fun onStart()").splitlines()]
     stop = [ln.strip() for ln in body(act, "override fun onStop()").splitlines()]
@@ -1051,13 +1219,33 @@ def test_the_screen_shows_each_value_in_its_own_row_and_follows_the_store():
     assert "StatusStore.prefs(this).unregisterOnSharedPreferenceChangeListener(statusListener)" in stop
 
 
-def test_the_nulls_text_is_no_value_of_either_form_and_the_link_label_says_last_received():
+def test_each_result_has_its_own_word_on_the_page():
+    words = dict(re.findall(r'^        "([a-z-]+)" -> getString\(R\.string\.(\w+)\)$', code(ACTIVITY), re.M))
+    assert set(words) == set(aps.RESULTS) and len(set(words.values())) == len(words)
+
+
+def test_the_page_has_its_own_words_for_every_refused_wish_and_hides_the_line_without_one():
+    act, settings = code(ACTIVITY), code(KT / "SettingsActivity.kt")
+    text = dict(re.findall(r'<string name="(\w+)">(.*)</string>', (RES / "values" / "strings.xml").read_text(encoding="utf-8")))
+    words = dict(re.findall(r'^            "([a-z_]+)" to R\.string\.(wish_\w+),$', act, re.M))
+    assert set(words) == set(aps.WISH_REASONS)
+    rows = r'^            "(0x[0-9a-f:x]+)" to R\.string\.(\w+),$'
+    labels = {**dict(re.findall(rows, settings, re.M)), **dict(re.findall(rows, act, re.M))}
+    assert set(labels) == set(aps.WISH_SETTINGS)
+    for name in (*words.values(), *labels.values()):
+        assert text[name] and "%" not in text[name]
+    assert "refusal.visibility = if (r == null) View.GONE else View.VISIBLE" in act
+    line = [v for v in ET.parse(str(RES / "layout" / "activity_links.xml")).getroot() if v.get(ANDROID + "id") == "@+id/wish_refused"]
+    assert len(line) == 1 and line[0].tag == "TextView" and line[0].get(ANDROID + "visibility") == "gone"
+    assert line[0].get(ANDROID + "maxLines") == "1" and line[0].get(ANDROID + "onClick") is None
+    shown = re.search(r"const val WISH_SHOWN_MAX_MS = ([0-9_]+)L", code(STATUS_MODEL))
+    assert shown and int(shown.group(1)) == ca.REFUSAL_SHOWN_S * 1000        # no longer than the agent lets it stand
+
+
+def test_the_nulls_text_is_no_value_of_either_form():
     consts = dict(re.findall(r'^    const val ([A-Z_]+) = "([^"]*)"$', code(STATUS_MODEL), re.M))
     none = consts["NONE"]
     assert not aps.SCENARIO_RE.fullmatch(none) and not aps.IMAGE_ID_RE.fullmatch(none) and none != "NO DATA"
-    root = ET.parse(str(RES / "values" / "strings.xml")).getroot()
-    strings = {s.get("name"): s.text or "" for s in root.iter("string")}
-    assert "last received" in strings["status_link"]
 
 
 def test_the_jvm_test_names_the_allowlist_drop_and_each_age():
@@ -1094,9 +1282,9 @@ def test_the_readme_rows_and_the_apps_section_state_the_channel_and_its_limits()
                   "a status delivered while the Pi 5 is offline",
                   "The link state shown is the last one that arrived",
                   "`down` cannot arrive and the screen keeps `up`",
-                  "does not check that the report file is fresh",
+                  "leaves out an `up` the agent has not touched for a minute",
                   "which Android user's receiver takes the broadcast", "headless system user",
-                  "fits the Pi 5's 1024x768 display without scrolling",
+                  "nor that `sdv-cockpit-push` has sent anything from the Orin to the Pi 5",
                   "that `am` prints the receiver's result code",
                   "A send that timed out exits 1, but only the `docker exec` client is killed",
                   "the adb client it started inside `sdv-aaos-adb` may go on, so the status may still arrive",
@@ -1108,7 +1296,7 @@ def test_the_senders_docstring_states_what_exit_zero_and_the_link_state_mean():
     doc = " ".join((aps.__doc__ or "").split())
     for words in ("0 when adb exited 0 and `am` printed the completion line with TAKEN",
                   "The link state sent is the last one the agent wrote",
-                  "`down` cannot arrive", "does not check that the report file is fresh",
+                  "`down` cannot arrive", "a report older than REPORT_MAX_AGE_S is one of an agent that has stopped",
                   "a report that is not one JSON object of its size with a `cockpit_link` of `up` or `down`",
                   "The OTA part goes whole, its three keys each once, or not at all",
                   "only after it has written the status to its preferences file",

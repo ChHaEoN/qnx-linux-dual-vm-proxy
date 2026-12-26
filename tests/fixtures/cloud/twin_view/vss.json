@@ -15,7 +15,12 @@
    "Vehicle.Chassis.Wheelbase": 2875,
    "Vehicle.DualVm.AppState.HardBrakeHazard.Seq": 918273,
    "Vehicle.DualVm.AppState.HardBrakeHazard.App": "<b>planted-app</b>",
-   "Vehicle.DualVm.AppState.HardBrakeHazard.State": null
+   "Vehicle.DualVm.AppState.HardBrakeHazard.State": null,
+   "Vehicle.DualVm.AppState.HardBrakeHazard.SchemaVersion": 1,
+   "Vehicle.DualVm.AppState.HardBrakeHazard.AppVersion": "1.0.2",
+   "Vehicle.DualVm.AppState.HardBrakeHazard.ImageId": "sha256:5c4d3e2f1a0b96875c4d3e2f1a0b96875c4d3e2f1a0b96875c4d3e2f1a0b9687",
+   "Vehicle.DualVm.AppState.HardBrakeHazard.IsHazardRequested": true,
+   "Vehicle.DualVm.AppState.HardBrakeHazard.ActuateResult": "ok"
   }
  },
  "metadata": {

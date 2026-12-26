@@ -1,5 +1,5 @@
 """The re-render of a CARLA 1.0 take (sdv/carla10/rerender10.py and README.md's section on it): SDV Phase 9's CARLA 1.0
-switch (its specification is in the project's local design notes, not in this tree).
+switch (its specification is in the project's design notes).
 
 What is tested, and how. No CARLA, Docker, GPU or network is used: rerender10.py runs in this process against a stand-in
 for the `carla` 1.0 client module written here (FakeCarla), which models only what the re-render reads and calls: a fresh
@@ -565,6 +565,7 @@ def test_a_usage_error_exits_2_with_a_refused_verdict_as_its_one_stdout_line(tmp
     assert list(v) == list(rr.VERDICT_KEYS) and v["verdict"] == "refused" and v["take"] is None and v["why"].startswith("usage: "), v
     assert list(out.iterdir()) == [] and not carla.sim.calls
     assert "a usage error's too, with argparse's usage on stderr" in " ".join((rr.__doc__ or "").split())
+    assert v["why"] == "usage: " + cap.err.strip().rpartition("error: ")[2] != "usage: ", (v, cap.err)
     assert "2 when it was refused before connecting (a usage error included)" in " ".join(README.read_text(encoding="utf-8").split())
 
 
@@ -579,6 +580,7 @@ def test_h_prints_argparses_help_and_exits_0_with_no_verdict_as_the_docstring_an
     assert ex.value.code == 0 and cap.out.startswith("usage:") and '"verdict"' not in cap.out, (ex.value.code, cap.out)
     assert not carla.sim.calls
     assert "-h prints argparse's help and exits 0, with no verdict." in " ".join((rr.__doc__ or "").split())
+    assert rr.EVERY == 2 and "By default every second step of each view (`--every`)" in " ".join(README.read_text(encoding="utf-8").split())
     assert "`-h` prints argparse's help and exits 0, with no verdict." in " ".join(README.read_text(encoding="utf-8").split())
 
 

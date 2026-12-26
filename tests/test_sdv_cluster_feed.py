@@ -45,6 +45,7 @@ The Python half needs only the standard library and runs on Windows and in WSL a
 (WSL Ubuntu-24.04 or CI's tooling job); without it those tests skip, and under SDV_REQUIRE_GEN=1 they fail instead.
 """
 import ast
+import math
 import os
 import random
 import re
@@ -61,6 +62,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 CLUSTER = REPO / "sdv" / "cluster"
 VECTORS = HERE / "fixtures" / "cluster" / "feed-v1-vectors.txt"
+SHOWN = HERE / "fixtures" / "cluster" / "shown-speed.txt"
 TOOLING = REPO / ".github" / "workflows" / "tooling.yml"
 REQUIRE_ENV = "SDV_REQUIRE_GEN"
 
@@ -146,8 +148,17 @@ def ref_f32(x):
     return r if x > 0 else -r
 
 
+def ref_below(bits):
+    """The binary32 next below |x|, toward zero, by its bits; 0 for 0."""
+    mag = min(bits & 0x7FFFFFFF, f2b(IN_ABS_MAX))
+    return Fraction(b2f(mag - 1)) if mag else Fraction(0)
+
+
 def ref_unclamped(slot, bits):
-    """The conversion before the display clamp: the input clamp, one binary32 product, half to even."""
+    """The conversion before the display clamp: the input clamp, one binary32 product, half to even; the speed's is rounded
+    up from the binary32 below it, in exact arithmetic."""
+    if slot == "v":
+        return math.ceil(ref_below(bits) * FACTOR[slot])
     x = Fraction(b2f(bits))
     x = min(max(x, Fraction(-IN_ABS_MAX)), Fraction(IN_ABS_MAX))
     if ABSOLUTE[slot]:
@@ -369,13 +380,13 @@ def test_the_backstop_takes_every_periodic_slot_as_absent_above_the_bound_and_ke
 # ============================================================ the conversions
 
 HAND = [
-    # exact ties: 0.125 * 36 = 4.5 -> 4; 0.375 * 36 = 13.5 -> 14; 0.625 * 36 = 22.5 -> 22; 0.875 * 36 = 31.5 -> 32
-    ("v", 0.125, 4), ("v", 0.375, 14), ("v", 0.625, 22), ("v", 0.875, 32), ("v", -0.125, 4), ("v", -0.375, 14),
+    # exact ties: 0.125 * 36 = 4.5; 0.375 * 36 = 13.5 -> 14 both ways. The speed goes up, the set speed to the even one
+    ("v", 0.125, 5), ("v", 0.375, 14), ("v", 0.625, 23), ("v", 0.875, 32), ("v", -0.125, 5), ("v", -0.375, 14),
     ("ctl_v", 0.125, 4), ("ctl_v", -0.375, 14),
     ("a_x", 0.125, 12), ("a_x", 0.375, 38), ("a_x", -0.125, -12), ("a_x", -0.375, -38),
     ("steer", 0.25, 2), ("steer", 0.75, 8), ("steer", -0.25, -2), ("steer", -0.75, -8),
     # plain values
-    ("v", 13.9, 500), ("v", -1.5, 54), ("v", 27.78, 1000), ("a_x", -3.0, -300), ("a_x", 0.1, 10), ("steer", 12.34, 123),
+    ("v", 13.9, 501), ("v", -1.5, 54), ("v", 27.78, 1001), ("a_x", -3.0, -300), ("a_x", 0.1, 10), ("steer", 12.34, 123),
     ("ctl_v", 8.0, 288),
     # -0.0 and the subnormals
     ("v", -0.0, 0), ("a_x", -0.0, 0), ("steer", -0.0, 0), ("ctl_v", -0.0, 0),
@@ -406,8 +417,35 @@ def test_the_input_clamp_alone():
         assert cf.clamp_input(x) == want, x
 
 
-def test_the_speed_digits_are_tenths_rounded_half_up_in_integers():
-    assert [cf.speed_digits(k) for k in (0, 4, 5, 14, 15, 995, 2994, 2995, 3000)] == [0, 0, 1, 1, 2, 100, 299, 300, 300]
+def test_the_speed_digits_are_tenths_rounded_up_in_integers():
+    assert [cf.speed_digits(k) for k in (0, 1, 9, 10, 11, 990, 991, 2990, 2991, 3000)] == [0, 1, 1, 1, 2, 99, 100, 299, 300, 300]
+
+
+def shown_speeds():
+    """shown-speed.txt's km/h rows (the cockpit app's tests read the same file): the received bits and the number shown."""
+    rows = [ln.split("\t") for ln in SHOWN.read_text(encoding="ascii").splitlines() if ln and not ln.startswith("#")]
+    return [(int(bits, 16), int(shown)) for bits, _read, unit, shown in rows if unit == "km/h"]
+
+
+def test_the_shown_speed_is_the_shared_table_s_and_never_below_the_received_one():
+    """UN R39, 5.4: 0 <= shown - true <= true / 10 + 4, stepped in the feed's own unit, not in tenths of km/h."""
+    rows = shown_speeds()
+    assert len(rows) >= 20
+    for bits, shown in rows:
+        assert cf.speed_digits(cf.speed_kmh10(b2f(bits))) == shown, "%08x" % bits
+    for bits in [b for b, _s in rows] + [f2b(k / 700) for k in range(0, 58000, 7)] + [f2b(31.04 / 3.6)]:
+        shown, low = cf.speed_digits(cf.speed_kmh10(b2f(bits))), ref_below(bits) * Fraction(36, 10)
+        assert low <= shown < low + 1, "%08x" % bits
+
+
+def test_the_c_state_shows_the_shared_table_s_speeds(driver):
+    rows = shown_speeds()
+    lines = [cf.encode(k + 1, 0, v=b2f(bits)).hex() for k, (bits, _s) in enumerate(rows)]
+    r = subprocess.run([driver, "decode"], input="".join(ln + "\n" for ln in lines), capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    got = [ln.split("\t") for ln in r.stdout.splitlines()]
+    assert [(int(g[13]) + 9) // 10 for g in got] == [s for _b, s in rows]
+    assert all(g[13] == g[19] for g in got), "the needle is at the same number"
 
 
 def test_every_ok_vector_and_the_corpus_agree_with_the_fraction_reference():
@@ -630,7 +668,7 @@ def test_cl_state_h_says_when_the_needle_and_the_hazard_telltale_are_drawn():
                  "The needle is drawn only while fresh[CL_SLOT_V] is 1 and the mode is CL_MODE_LIVE, and is hidden "
                  "otherwise",
                  "the hazard telltale follows hazard while present[CL_SLOT_HAZARD] is 1 and the mode is CL_MODE_LIVE, "
-                 "and is grey otherwise"):
+                 "and is not known otherwise"):
         assert rule in words, rule
     assert "A value is drawn only while its slot is fresh" not in words, "the hazard goes by presence, not freshness"
 
@@ -640,7 +678,7 @@ def test_the_readme_says_when_the_needle_and_the_hazard_telltale_are_drawn():
     for rule in ("A periodic slot's value is drawn only while `fresh[slot]` is 1",
                  "The needle is drawn only while `fresh[CL_SLOT_V]` is 1 and the mode is live, and is hidden otherwise",
                  "The hazard telltale follows `hazard` while `present[CL_SLOT_HAZARD]` is 1 and the mode is live, "
-                 "and is grey otherwise"):
+                 'and is "--" in grey otherwise'):
         assert rule in words, rule
 
 

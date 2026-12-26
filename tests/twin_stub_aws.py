@@ -70,20 +70,23 @@ function answers when its work is already done: the fakes answer with success, w
 """
 import base64
 import contextlib
+import datetime
 import hashlib
 import io
 import json
 import os
 import sys
 import tarfile
+import time
 import types
 import urllib.parse
 import zipfile
 from pathlib import Path
 
 VALUELESS = {"--no-cli-pager", "--no-set-as-active", "--set-as-active", "--actions-enabled", "--no-actions-enabled", "--disable-all-logs",
-             "--no-disable-all-logs", "--recursive-delete-option", "--no-recursive-delete-option"}
-OUTFILE = {("lambda", "invoke"), ("iot-data", "update-thing-shadow"), ("iot-data", "delete-thing-shadow"), ("iot-data", "get-thing-shadow")}
+             "--no-disable-all-logs", "--set-as-default", "--recursive-delete-option", "--no-recursive-delete-option"}
+OUTFILE = {("lambda", "invoke"), ("iot-data", "update-thing-shadow"), ("iot-data", "delete-thing-shadow"), ("iot-data", "get-thing-shadow"),
+           ("s3api", "get-object")}
 STAMP = "2026-01-01T00:00:00+00:00"
 
 
@@ -227,7 +230,29 @@ def s3_list_objects(a, o, out):
         return {k: v for k, v in reply.items() if v} or {"RequestCharged": None}
     if not keys:
         return {"RequestCharged": None}
-    return {"Contents": [{"Key": k, "Size": 1, "LastModified": STAMP} for k in keys], "RequestCharged": None}
+    return {"Contents": [{"Key": k, "Size": len(body_of(b, k)), "LastModified": b.get("modified", {}).get(k, STAMP)} for k in keys],
+            "RequestCharged": None}
+
+
+def body_of(b, key):
+    """An object's bytes: `bodies` (key -> base64) holds those a test planted or a call wrote; any other object is one byte."""
+    return base64.b64decode(b["bodies"][key]) if key in b.get("bodies", {}) else b"x"
+
+
+def s3_get_object(a, o, out):
+    b = bucket(a, o)
+    if one(o, "--key") not in b["objects"]:
+        raise Err("NoSuchKey")
+    Path(out).write_bytes(body_of(b, one(o, "--key")))
+    return {"ContentLength": len(body_of(b, one(o, "--key")))}
+
+
+def s3_put_object(a, o, out):
+    b, key = bucket(a, o), one(o, "--key")
+    b["objects"] = sorted(set(b["objects"]) | {key})
+    b.setdefault("bodies", {})[key] = base64.b64encode(Path(one(o, "--body")).read_bytes()).decode("ascii")
+    b.setdefault("modified", {})[key] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    return {"ETag": "x"}
 
 
 def s3_delete_objects(a, o, out):
@@ -319,6 +344,15 @@ def rule_create(a, o, out):
     name = one(o, "--rule-name")
     fresh(a["rules"], name)
     a["rules"][name] = dict(js(o, "--topic-rule-payload"), tags=tagged(o))
+
+
+def rule_replace(a, o, out):
+    rule = have(a["rules"], one(o, "--rule-name"))
+    if not a.get("rule_replace_not_taken"):
+        payload = js(o, "--topic-rule-payload")
+        tags = rule["tags"]
+        rule.clear()
+        rule.update(payload, tags=tags)
 
 
 def rule_get(a, o, out):
@@ -429,14 +463,49 @@ def policy_create(a, o, out):
 
 def policy_get(a, o, out):
     name = one(o, "--policy-name")
-    return {"policyName": name, "policyArn": arn(a, "iot", "policy/" + name), "policyDocument": have(a["policies"], name)["document"],
-            "defaultVersionId": "1"}
+    p = have(a["policies"], name)
+    return {"policyName": name, "policyArn": arn(a, "iot", "policy/" + name), "policyDocument": p["document"],
+            "defaultVersionId": p.get("default", "1")}
+
+
+def _versions(p):
+    """{id: document} of a policy; `document` is always the default's, which every other call here reads."""
+    p.setdefault("default", "1")
+    return p.setdefault("versions", {p["default"]: p["document"]})
+
+
+def policy_version_create(a, o, out):
+    p = have(a["policies"], one(o, "--policy-name"))
+    text = one(o, "--policy-document")
+    json.loads(text)
+    versions = _versions(p)
+    if len(versions) >= 5:
+        raise Err("VersionsLimitExceededException")
+    new = str(p.get("made", 1) + 1)
+    p["made"], versions[new] = int(new), text
+    if "--set-as-default" in o and not a.get("policy_version_not_taken"):         # a plant: answered, and not what is read back
+        p["default"], p["document"] = new, text
+    return {"policyVersionId": new, "isDefaultVersion": "--set-as-default" in o}
+
+
+def policy_version_default(a, o, out):
+    p = have(a["policies"], one(o, "--policy-name"))
+    p["document"] = have(_versions(p), one(o, "--policy-version-id"))
+    p["default"] = one(o, "--policy-version-id")
+
+
+def policy_version_delete(a, o, out):
+    p = have(a["policies"], one(o, "--policy-name"))
+    have(_versions(p), one(o, "--policy-version-id"))
+    if p["default"] == one(o, "--policy-version-id"):
+        raise Err("DeleteConflictException")
+    del p["versions"][one(o, "--policy-version-id")]
 
 
 def policy_delete(a, o, out):
     name = one(o, "--policy-name")
-    have(a["policies"], name)
-    if any(name in c["policies"] for c in a["certs"].values()):
+    p = have(a["policies"], name)
+    if any(name in c["policies"] for c in a["certs"].values()) or len(p.get("versions", {})) > 1:
         raise Err("DeleteConflictException")
     del a["policies"][name]
 
@@ -908,14 +977,34 @@ def topic_delete(a, o, out):
 def alarm_put(a, o, out):
     name = one(o, "--alarm-name")
     old = a["alarms"].get(name, {})
+    if "--metrics" in o:                                         # an alarm on an expression: its period and statistic are each metric's
+        if {"--namespace", "--metric-name", "--dimensions", "--statistic", "--period"} & set(o):
+            raise Err("ValidationError")
+        watched = {"Metrics": js(o, "--metrics")}
+    else:
+        watched = {"Namespace": one(o, "--namespace"), "MetricName": one(o, "--metric-name"), "Dimensions": js(o, "--dimensions"),
+                   "Statistic": one(o, "--statistic"), "Period": int(one(o, "--period"))}
     a["alarms"][name] = {
-        "AlarmName": name, "AlarmArn": arn(a, "cloudwatch", "alarm:" + name), "Namespace": one(o, "--namespace"),
-        "MetricName": one(o, "--metric-name"), "Dimensions": js(o, "--dimensions"), "Statistic": one(o, "--statistic"),
-        "Period": int(one(o, "--period")), "EvaluationPeriods": int(one(o, "--evaluation-periods")),
+        "AlarmName": name, "AlarmArn": arn(a, "cloudwatch", "alarm:" + name), **watched, "EvaluationPeriods": int(one(o, "--evaluation-periods")),
         "DatapointsToAlarm": int(one(o, "--datapoints-to-alarm")), "ComparisonOperator": one(o, "--comparison-operator"),
         "Threshold": float(one(o, "--threshold")), "TreatMissingData": one(o, "--treat-missing-data"),
         "ActionsEnabled": "--no-actions-enabled" not in o, "AlarmActions": list(o.get("--alarm-actions", [])), "OKActions": [],
         "InsufficientDataActions": [], "StateValue": old.get("StateValue", "INSUFFICIENT_DATA"), "tags": tagged(o)}
+
+
+def metric_data(a, o, out):
+    """What a test planted in `metric_data`, {metric name: [[seconds before now, value], ...]}, as each query's values inside its times
+    (the start inclusive, the end not); `status` and `next_token` under `metric_data_reply` make the reply one that is not complete."""
+    start, end = (datetime.datetime.fromisoformat(one(o, k).replace("Z", "+00:00")).timestamp() for k in ("--start-time", "--end-time"))
+    if end <= start:
+        raise Err("ValidationError")
+    plant, results, now = a.get("metric_data_reply", {}), [], time.time()
+    for q in js(o, "--metric-data-queries"):
+        name = q["MetricStat"]["Metric"]["MetricName"]
+        values = [v for ago, v in a.get("metric_data", {}).get(name, []) if start <= now - ago < end]
+        results.append({"Id": q["Id"], "Label": name, "Timestamps": [STAMP] * len(values), "Values": values,
+                        "StatusCode": plant.get("status", "Complete")})
+    return dict({"MetricDataResults": results, "Messages": []}, **({"NextToken": "more"} if plant.get("next_token") else {}))
 
 
 def alarm_describe(a, o, out):
@@ -944,9 +1033,10 @@ def alarm_set_state(a, o, out):
                     event = {"source": "aws.cloudwatch", "alarmArn": x["AlarmArn"], "accountId": a["account"], "time": stamp, "region": a["region"],
                              "alarmData": {"alarmName": x["AlarmName"], "state": {"value": "ALARM", "reason": reason, "timestamp": stamp},
                                            "previousState": {"value": before, "reason": "the stub's", "timestamp": stamp},
-                                           "configuration": {"metrics": [{"id": "m1", "metricStat": {
-                                               "metric": {"namespace": x["Namespace"], "name": x["MetricName"]}, "period": x["Period"],
-                                               "stat": x["Statistic"]}, "returnData": True}]}}}
+                                           "configuration": {"metrics": [{"id": m["Id"], "returnData": m["ReturnData"]} for m in x["Metrics"]]
+                                                             if "Metrics" in x else [{"id": "m1", "metricStat": {
+                                                                 "metric": {"namespace": x["Namespace"], "name": x["MetricName"]},
+                                                                 "period": x["Period"], "stat": x["Statistic"]}, "returnData": True}]}}}
                     run_function(a, os.environ["STUB_AWS_DIR"], name, event)
                     a["alarm_invokes"] = a.get("alarm_invokes", 0) + 1
     if not a.get("alarms_stay"):
@@ -1233,6 +1323,8 @@ OPS = {
     ("s3api", "delete-bucket"): (s3_delete_bucket, True),
     ("s3api", "list-buckets"): (s3_list_buckets, False),
     ("s3api", "list-objects-v2"): (s3_list_objects, False),
+    ("s3api", "get-object"): (s3_get_object, False),
+    ("s3api", "put-object"): (s3_put_object, True),
     ("s3api", "delete-objects"): (s3_delete_objects, True),
     ("s3control", "get-public-access-block"): (s3control_block, False),
     ("logs", "create-log-group"): (logs_create_group, True),
@@ -1246,6 +1338,7 @@ OPS = {
     ("firehose", "delete-delivery-stream"): (fh_delete, True),
     ("firehose", "list-delivery-streams"): (lambda a, o, out: {"DeliveryStreamNames": sorted(a["streams"]), "HasMoreDeliveryStreams": False}, False),
     ("iot", "create-topic-rule"): (rule_create, True),
+    ("iot", "replace-topic-rule"): (rule_replace, True),
     ("iot", "get-topic-rule"): (rule_get, False),
     ("iot", "delete-topic-rule"): (rule_delete, True),
     ("iot", "enable-topic-rule"): (rule_set(False), True),
@@ -1263,6 +1356,9 @@ OPS = {
     ("iot", "create-policy"): (policy_create, True),
     ("iot", "get-policy"): (policy_get, False),
     ("iot", "delete-policy"): (policy_delete, True),
+    ("iot", "create-policy-version"): (policy_version_create, True),
+    ("iot", "set-default-policy-version"): (policy_version_default, True),
+    ("iot", "delete-policy-version"): (policy_version_delete, True),
     ("iot", "list-policies"): (names("policies", "policies", "policyName"), False),
     ("iot", "attach-policy"): (policy_attach, True),
     ("iot", "detach-policy"): (policy_detach, True),
@@ -1337,6 +1433,7 @@ OPS = {
     ("cloudwatch", "describe-alarms"): (alarm_describe, False),
     ("cloudwatch", "delete-alarms"): (alarm_delete, True),
     ("cloudwatch", "set-alarm-state"): (alarm_set_state, True),
+    ("cloudwatch", "get-metric-data"): (metric_data, False),
     ("iam", "get-role"): (role_get, False),
     ("iam", "get-role-policy"): (role_policy, False),
     ("resourcegroupstaggingapi", "get-resources"): (tag_query, False),

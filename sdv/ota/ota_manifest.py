@@ -7,7 +7,7 @@ WHAT IT CHECKS
   load(path, host_role, arch) refuses, before anything else, a manifest whose real path lies inside the repo (the
   manifest never enters the repo), then a file over MAX_BYTES, one that is not UTF-8 JSON, or that holds a duplicate
   key (the spool's rule: a parser that keeps the last duplicate would let a second value past a reader's eye). Then:
-    schema   manifest.schema.json beside this file: the design notes' manifest form with a few changes (the local-build
+    schema   manifest.schema.json beside this file (the local-build
              pull carries store_id; the ecr ref names the placeholder <registry> and sdv-twin/<name>);
     cross    the checks the schema cannot express: (name, image_id) unique; an image_id never
              in both classes; every allowed_scenarios name defined; at most one replay_source; host_role and arch the
@@ -32,14 +32,18 @@ image after every pull or load and hashes a recording before every hand-off), or
 """
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA_FILE = Path(__file__).resolve().with_name("manifest.schema.json")
 MAX_BYTES = 1 << 20                 # a design bound: 64 components and 64 scenarios fit in a small fraction of it
+VEHICLE_ROLES = ("orin", "pi4-linux")   # the boards of a vehicle: their manifest asks for VEHICLE_RULE or has to say bench
+VEHICLE_RULE = "held"               # ota_lite.PARKED's rule for a vehicle
 ECR_REPO_PREFIX = "sdv-twin/"       # a constant namespace with no names-file value in it
 
 _DIGEST = re.compile(r"@(sha256:[0-9a-f]{64})\Z")
@@ -67,8 +71,14 @@ def _no_duplicates(pairs: List[Any]) -> Dict[str, Any]:
 
 
 def inside(path: Any, root: Path = REPO) -> bool:
-    """Whether the real path of `path` is `root` or lies under it (symbolic links followed)."""
-    r, top = Path(path).expanduser().resolve(), Path(root).resolve()
+    """Whether the real path of `path` is `root` or lies under it (symbolic links followed). A loop of links has no real
+    path: it counts as inside, so every caller refuses it."""
+    r, top = Path(os.path.realpath(str(Path(path).expanduser()))), Path(root).resolve()
+    try:
+        os.stat(str(r))
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return True
     return r == top or top in r.parents
 
 
@@ -215,7 +225,7 @@ def parse(data: bytes) -> Any:
         return json.loads(text, object_pairs_hook=_no_duplicates)
     except _Duplicate:
         raise ManifestRefused(["the manifest holds a duplicate key"]) from None
-    except ValueError:
+    except (ValueError, RecursionError):                # no JSON; or JSON nested deeper than the reader goes
         raise ManifestRefused(["the manifest is not JSON"]) from None
 
 
@@ -232,8 +242,15 @@ def _paths(m: Mapping[str, Any]) -> List[str]:
     out += [ota[k]["pub"] for k in ("release_key", "test_key") if k in ota]
     if "path" in ota.get("statements", {}):
         out.append(ota["statements"]["path"])
+    if "vehicle" in ota:
+        out.append(ota["vehicle"]["file"])
     out += [v for k, v in sorted((m.get("pi5") or {}).items()) if k != "push_sha256"]   # push_sha256 is a digest, not a path
     return out
+
+
+def is_bench(m: Mapping[str, Any]) -> bool:
+    """Whether the manifest says that this board stands on a bench: by its own word, or by the one for a stand-in vehicle."""
+    return "bench" in m or "bench" in (m.get("ota") or {}).get("vehicle", {})
 
 
 def cross_problems(m: Mapping[str, Any], host_role: str, arch: str) -> List[str]:
@@ -283,9 +300,33 @@ def cross_problems(m: Mapping[str, Any], host_role: str, arch: str) -> List[str]
             out.append("/ota: the release key and the test key carry one pin (a test statement would pass under the release pin)")
         if ota["release_key"]["pub"] == ota["test_key"]["pub"]:
             out.append("/ota: the release key and the test key name one public key file")
+    if "release_key" in ota and "bench" in ota.get("vehicle", {}):
+        out.append("/ota/vehicle/bench: beside a release key, and a stand-in's word is for a bench with test statements only")
+    apps = {c["name"] for _i, c in containers if c["class"] == "app"}
+    if any(name not in apps for name in m.get("places", [])):
+        out.append("/places names an application the manifest does not list")
+    if "places" in m and m["host_role"] == "pi4-linux":
+        out.append("/places: the pi4-linux guest starts one updater, so an application with a place of its own would never run")
+    if "ota" in m and not is_bench(m) and m["host_role"] in VEHICLE_ROLES and ota.get("parked") != VEHICLE_RULE:
+        out.append("/ota/parked: not \"%s\". On %s only a bench's manifest, which says \"bench\": true, may ask for less"
+                   % (VEHICLE_RULE, m["host_role"]))
+    if "ota" in m and not is_bench(m) and m["host_role"] in VEHICLE_ROLES and "drive_inhibited" not in ota.get("vehicle", {}):
+        out.append("/ota/vehicle/drive_inhibited: missing. Nothing would keep the car from driving during an update, so on %s only a bench's "
+                   "manifest, which says \"bench\": true, may lack it" % m["host_role"])
+    if "ota" not in m and "bench" not in m and m["host_role"] in VEHICLE_ROLES:
+        out.append("/ota: missing. Without it nothing asks whether the vehicle is parked, so on %s only a bench's manifest, which says "
+                   "\"bench\": true, may lack it" % m["host_role"])
+    if "information" in ota and ota.get("listed") == "as-listed":
+        out.append("/ota: information is asked, and listed is as-listed: an image with no statement carries none")
+    if "serves_no_speed" in m and "ota" in m and "drive_inhibited" not in ota.get("vehicle", {}):
+        out.append("/serves_no_speed: beside an ota section, whose may-run gate needs the speed")
+    if "serves_no_speed" in m and "ota" in m and ota.get("parked", "speed") not in ("speed", VEHICLE_RULE):
+        out.append("/ota/parked: beside serves_no_speed, on a host that serves none of the values the rule reads")
+    if "serves_no_speed" in m and m["host_role"] != "pi4-linux":
+        out.append("/serves_no_speed: only the pi4-linux guest serves no speed, and host_role is %s" % m["host_role"])
     if "pi5" in m:
-        if "test_key" not in ota:
-            out.append("/pi5: no test key pinned (only a test statement carries the Pi 5's payload)")
+        if "test_key" not in ota and "release_key" not in ota:
+            out.append("/pi5: no key pinned (the Pi 5's payload comes with a statement only)")
         if m["host_role"] != "orin":
             out.append("/pi5: only the orin has adb to the Pi 5, and host_role is %s" % m["host_role"])
     if any(p.startswith("~") and not p.startswith("~/") for p in _paths(m)):
@@ -318,6 +359,44 @@ def load(path: Any, host_role: str, arch: str) -> Dict[str, Any]:
     if problems:
         raise ManifestRefused(problems)
     return m
+
+
+KEY_WORD = re.compile(r"(?:(release|test) (sha256:[0-9a-f]{64})|(bench))\n")
+KEY_WORD_MAX = 256
+
+
+def key_word(data: bytes) -> Tuple[str, Optional[str]]:
+    """What a guest was made with, out of its key file's one line: ("release" or "test", the key's pin), or ("bench", None)."""
+    found = KEY_WORD.fullmatch(data.decode("ascii", "replace"))
+    if found is None:
+        raise ManifestRefused(["the key file is not one line: release or test and a pin, or bench"])
+    return ("bench", None) if found.group(3) else (found.group(1), found.group(2))
+
+
+def key_word_problems(m: Mapping[str, Any], path: Any) -> List[str]:
+    """Why a manifest is not one for a guest made with the key that the file at `path` names (guest_push.py install): the manifest
+    pins that key and no other, so the first push cannot choose it. A guest with no such file takes no manifest."""
+    try:
+        with open(str(path), "rb") as f:
+            kind, pin = key_word(f.read(KEY_WORD_MAX + 1))
+    except OSError:
+        return ["no key was given to this guest when it was installed (the key file cannot be read)"]
+    except ManifestRefused as exc:
+        return exc.problems
+    ota = m.get("ota") or {}
+    pinned = {k: ota[k + "_key"]["pin"] for k in ("release", "test") if k + "_key" in ota}
+    if kind == "bench":
+        return [] if "ota" not in m else ["/ota: this guest was installed for a bench, with no key"]
+    if pinned != {kind: pin} or not listed_signed(m):
+        return ["/ota: not every image needs a statement under the %s key this guest was installed with, and that key alone" % kind]
+    return []
+
+
+def listed_signed(m: Mapping[str, Any]) -> bool:
+    """Whether a listed app image needs a release statement too: as ota.listed says; without it, when a release key is pinned
+    or information for the user is asked."""
+    ota = m.get("ota") or {}
+    return bool(ota) and ota.get("listed", "signed" if "release_key" in ota or "information" in ota else "as-listed") == "signed"
 
 
 def container_entry(m: Mapping[str, Any], image_id: str) -> Optional[Dict[str, Any]]:

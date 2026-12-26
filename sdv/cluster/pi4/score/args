@@ -1,0 +1,1 @@
+--renderer v2 --heartbeat --size 1920x1080 --source score --score-lib ./libcl_score.so --score-config pi4.json --feed-ends /tmp/sdv-net --feed-link genet0

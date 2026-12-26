@@ -30,14 +30,15 @@ static int8_t rdi8(const unsigned char *p)
 	return (int8_t)(p[0] < 128 ? (int)p[0] : (int)p[0] - 256);
 }
 
-/* Tenths of km/h from mm/s: |v| x 36 / 1000, half up, in 64 bits so that INT32_MIN has an absolute value. */
+/* Tenths of km/h from mm/s: |v| x 36 / 1000, rounded up as the feed's speed is (cl_feed.c), in 64 bits
+ * so that INT32_MIN has an absolute value. */
 static int32_t kmh10(int32_t v_mms)
 {
 	int64_t a = v_mms;
 
 	if (a < 0)
 		a = -a;
-	a = (a * 36 + 500) / 1000;
+	a = (a * 36 + 999) / 1000;
 	return a > CL_SPEED_KMH10_MAX ? CL_SPEED_KMH10_MAX : (int32_t)a;
 }
 
@@ -94,19 +95,24 @@ static void view(cl_backup_rx *rx)
 	rx->gear = (int8_t)(rx->gear_fresh ? rx->last.gear : 0);
 }
 
-int cl_backup_rx_step(cl_backup_rx *rx, uint64_t now_ms, const unsigned char *buf, size_t len)
+/* cl_backup_rx_step, or with live cl_backup_rx_live. */
+static int take(cl_backup_rx *rx, uint64_t now_ms, const uint64_t *live, const unsigned char *buf, size_t len)
 {
 	cl_backup b;
-	int r;
+	int r, order = CL_ORDER_NEXT;
 
 	cl_backup_rx_tick(rx, now_ms);
 	r = cl_backup_decode(buf, len, &b);
-	if (r == CL_BACKUP_OK && rx->have_last && b.seq <= rx->last.seq) {
-		if (rx->now_ms - rx->last_ms >= CL_RESTART_MS)
-			rx->restarts++;
-		else
-			r = CL_BACKUP_DROP_ORDER;
-	}
+	if (r == CL_BACKUP_OK && live)
+		order = cl_run_take(&rx->run, rx->now_ms, *live, b.seq, b.mono_ns);
+	else if (r == CL_BACKUP_OK && rx->have_last)
+		order = cl_order(rx->last.seq, rx->last.mono_ns, rx->now_ms - rx->last_ms, b.seq, b.mono_ns);
+	if (order == CL_ORDER_HELD)
+		return CL_BACKUP_HELD;
+	if (order == CL_ORDER_DROP)
+		r = CL_BACKUP_DROP_ORDER;
+	else if (order == CL_ORDER_RESTART)
+		rx->restarts++;
 	if (r != CL_BACKUP_OK) {
 		rx->drops[r]++;
 		return r;
@@ -117,6 +123,16 @@ int cl_backup_rx_step(cl_backup_rx *rx, uint64_t now_ms, const unsigned char *bu
 	rx->last = b;
 	view(rx);
 	return CL_BACKUP_OK;
+}
+
+int cl_backup_rx_step(cl_backup_rx *rx, uint64_t now_ms, const unsigned char *buf, size_t len)
+{
+	return take(rx, now_ms, NULL, buf, len);
+}
+
+int cl_backup_rx_live(cl_backup_rx *rx, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len)
+{
+	return take(rx, now_ms, &from, buf, len);
 }
 
 void cl_backup_rx_tick(cl_backup_rx *rx, uint64_t now_ms)

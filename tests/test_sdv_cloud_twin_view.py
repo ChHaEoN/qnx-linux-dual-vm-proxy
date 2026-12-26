@@ -66,6 +66,7 @@ def _load(name: str, path: Path) -> Any:
 
 
 TV = _load("sdv_cloud_twin_view_under_test", MODULE)
+COCKPIT = _load("sdv_connector_cockpit_beside_the_view", REPO / "sdv" / "connector" / "cockpit.py")
 
 
 def j(*parts: str) -> str:
@@ -84,13 +85,26 @@ VSS_SHOWN = {
     "Vehicle.AngularVelocity.Yaw": ["2.625"],
     "Vehicle.Powertrain.Transmission.CurrentGear": ["3"],
     "Vehicle.Body.Lights.Hazard.IsSignaling": ["true"],
+    "Vehicle.Chassis.Wheelbase": ["2875"],
 }
+APP_ID = "sha256:" + "5c4d3e2f1a0b9687" * 4
+APP = "Vehicle.DualVm.AppState.HardBrakeHazard."
+APP_SHOWN = {                                       # the fixture's App is planted text and its State null: neither is shown
+    APP + "AppVersion": ["1.0.2"],
+    APP + "ImageId": [APP_ID],
+    APP + "IsHazardRequested": ["true"],
+    APP + "ActuateResult": ["ok"],
+}
+ABSENT_SHOWN = {"cluster": ["nothing is sent"], "guest": ["nothing is sent"], "monitor": ["never sent, by rule"],
+                "control": ["never sent, by rule"]}
 DESIRED_ID = "sha256:" + "1a2b3c4d5e6f7081" * 4
 REPORTED_ID = "sha256:" + "9e8d7c6b5a4f3021" * 4
 CONFIG_SHOWN = {                                    # [desired, reported]
     "image_id": [DESIRED_ID, REPORTED_ID],
     "scenario": ["-", "urban-loop-2"],
     "result": ["-", "applied"],
+    "pi5_image_id": ["-", REPORTED_ID],
+    "pi5_result": ["-", "rolled-back"],
     "0x1140050e": ["0x30", "0x31"],
     "0x11400600": ["-", "0x23"],
     "0x11400601": ["-", "0x42"],
@@ -113,11 +127,11 @@ RELEASES_SHOWN = {
 }
 # What the fixtures plant beside the allowlisted fields: none of it may stand on the page.
 PLANTED = (
-    "Wheelbase", "2875", "HardBrakeHazard", "918273", "planted", "<b>", "<script", "rate_hz", "paths", "cockpit_last",
+    "918273", "planted", "SchemaVersion", ".Seq", ".App<", "<b>", "<script", "rate_hz", "paths", "cockpit_last",
     "not_allowed", "arn:", "<arn>", "amazonaws", "aexample", "<endpoint>", "123456789012", "<account>", "0x99", "153",
-    "21.25", "424242", "424243", "1767225", "2026-01-01", "31415926", "latest", "rel-12<", "v1.2.3", "prod-0004",
+    "21.25", "424242", "424243", "1767225", "09:08", "31415926", "latest", "rel-12<", "v1.2.3", "prod-0004",
     "rel-0005x", "d1d1d1d1", "d2d2d2d2", "d3d3d3d3", "d4d4d4d4", "d5d5d5d5", "d6d6d6d6", "D7D7D7D7", "rel-0006",
-    "timestamp", "version", "metadata", "desired-scenario", "61.75",
+    "timestamp", "version", "metadata", "desired-scenario", "61.75", "pi5_payload", "77777777",
 )
 
 ROW = re.compile(r'<tr><td class="l">[^<]*</td><td class="k">([^<]*)</td>((?:<td class="v">[^<]*</td>)+)</tr>')
@@ -176,6 +190,8 @@ def render(tmp_path: Path, capsys: Any, in_dir: Optional[Path] = None, state: Op
 def test_render_from_the_fixtures_shows_each_allowlisted_value(tmp_path: Path, capsys: Any) -> None:
     page, said = render(tmp_path, capsys)
     assert table(page, "vss") == VSS_SHOWN
+    assert table(page, "app") == APP_SHOWN
+    assert table(page, "absent") == ABSENT_SHOWN
     assert table(page, "config") == CONFIG_SHOWN
     assert table(page, "releases") == RELEASES_SHOWN
     assert list(table(page, "vss")) == [p for p, *_rest in TV.VSS_FIELDS]          # the allowlist's order
@@ -197,7 +213,7 @@ def test_render_labels_the_page_by_the_car_collect_read(tmp_path: Path, capsys: 
     (d / "car.json").write_text('{"car": %d}\n' % car, encoding="ascii")
     page, _said = render(tmp_path, capsys, d)
     assert "<title>The twin view: %s</title>" % name in page and "<h1>The twin's %s</h1>" % name in page
-    assert "holds of %s (%s):" % (name, thing) in page and "car A" not in page and "@" not in page
+    assert "holds of %s (%s):" % (name, thing) in page and "car A" not in page and not re.search("@[A-Z]+@", page)
     assert table(page, "vss") == VSS_SHOWN and table(page, "config") == CONFIG_SHOWN and table(page, "releases") == RELEASES_SHOWN
 
 
@@ -318,18 +334,80 @@ def test_the_cars_are_twinctls(rig: "Rig") -> None:
     assert tuple(k for k in TV.CARS if k) == TV.twinctl().FLEET_CARS and 0 in TV.CARS
 
 
-def test_the_vss_set_is_the_seven_simulated_values_each_on_channel_s_with_its_unit() -> None:
+def test_the_vss_set_is_the_seven_simulated_values_and_the_wheelbase_each_on_channel_s_with_its_unit() -> None:
     doc = json.loads((REPO / "sdv" / "connector" / "twin_allowlist.json").read_text(encoding="utf-8"))
     entries = {e["path"]: e for e in doc["entries"]}
     paths = [p for p, _label, _unit, _kind in TV.VSS_FIELDS]
     assert paths == ["Vehicle.DualVm.Motion.LongitudinalVelocity", "Vehicle.Speed", "Vehicle.Acceleration.Longitudinal",
                      "Vehicle.Chassis.Axle.Row1.SteeringAngle", "Vehicle.AngularVelocity.Yaw",
-                     "Vehicle.Powertrain.Transmission.CurrentGear", "Vehicle.Body.Lights.Hazard.IsSignaling"]
+                     "Vehicle.Powertrain.Transmission.CurrentGear", "Vehicle.Body.Lights.Hazard.IsSignaling",
+                     "Vehicle.Chassis.Wheelbase"]
     for path, label, unit, kind in TV.VSS_FIELDS:
         assert "S" in entries[path]["channels"], path
         assert unit == (entries[path]["unit"] or ""), path
-        assert kind == {"float": "number", "int8": "gear", "boolean": "bool"}[entries[path]["datatype"]], path
+        assert kind == {"float": "number", "int8": "gear", "boolean": "bool", "uint16": "whole"}[entries[path]["datatype"]], path
         assert (unit in label) if unit else ("(" not in label), path
+
+
+def test_the_app_fields_are_six_appstate_leaves_on_channel_s_and_the_enums_are_the_schemas() -> None:
+    doc = json.loads((REPO / "sdv" / "connector" / "twin_allowlist.json").read_text(encoding="utf-8"))
+    entries = {e["path"]: e for e in doc["entries"]}
+    schema = json.loads((REPO / "sdv" / "apps" / "hard-brake-hazard" / "appstate.schema.json").read_text(encoding="utf-8"))
+    props = schema["properties"]
+    assert [leaf for leaf, _label, _kind in TV.APP_FIELDS] == ["App", "AppVersion", "ImageId", "State", "IsHazardRequested", "ActuateResult"]
+    for leaf, _label, kind in TV.APP_FIELDS:
+        entry = entries[TV.APP_BRANCH + leaf]
+        assert "S" in entry["channels"] and kind in TV.APP_RULES, leaf
+        assert (kind == "bool") == (entry["datatype"] == "boolean"), leaf
+    assert TV.APP_STATES == tuple(props["state"]["enum"]) and TV.APP_ACTUATE == tuple(props["actuate_result"]["enum"])
+    assert "^" + TV.APP_VERSION.pattern + "$" == props["app_version"]["pattern"]
+    assert re.fullmatch(props["app"]["pattern"].strip("^$"), TV.APP_NAME)
+    assert "".join(w.capitalize() for w in TV.APP_NAME.split("-")) + "." == TV.APP_BRANCH.rsplit(".", 2)[1] + "."
+    # the heartbeat counter and the schema's version are allowlisted leaves of the branch and no field of the page
+    assert {TV.APP_BRANCH + "Seq", TV.APP_BRANCH + "SchemaVersion"} <= set(entries) and not {"Seq", "SchemaVersion"} & {f[0] for f in TV.APP_FIELDS}
+
+
+def test_a_whole_app_record_is_shown_field_by_field(tmp_path: Path, capsys: Any) -> None:
+    def change(docs: Dict[str, Any]) -> None:
+        docs["vss.json"]["state"]["reported"].update({APP + "App": "hard-brake-hazard", APP + "State": "degraded"})
+    page, _said = render(tmp_path, capsys, inputs(tmp_path, change))
+    assert table(page, "app") == dict({APP + "App": ["hard-brake-hazard"], APP + "State": ["degraded"]}, **APP_SHOWN)
+    assert list(table(page, "app")) == [APP + leaf for leaf, _label, _kind in TV.APP_FIELDS]
+
+
+@pytest.mark.parametrize("leaf,value", [
+    ("App", "other-app"), ("App", "Hard-Brake-Hazard"), ("App", 1), ("App", None),
+    ("AppVersion", "1.0"), ("AppVersion", "1.0.0-rc1"), ("AppVersion", "1.0.1234"), ("AppVersion", "01.0.0"), ("AppVersion", 1.0),
+    ("ImageId", "sha256:" + "A" * 64), ("ImageId", "sha256:" + "a" * 63), ("ImageId", "a" * 64), ("ImageId", 7),
+    ("State", "idle"), ("State", "Running"), ("State", "running "), ("State", True),
+    ("IsHazardRequested", 1), ("IsHazardRequested", "true"), ("IsHazardRequested", None),
+    ("ActuateResult", "failed"), ("ActuateResult", "OK"), ("ActuateResult", 0),
+])
+def test_an_app_value_off_its_rule_is_not_shown(tmp_path: Path, capsys: Any, leaf: str, value: Any) -> None:
+    page, _said = render(tmp_path, capsys, inputs(tmp_path, _set("vss.json", "reported", APP + leaf, value)))
+    assert APP + leaf not in table(page, "app")
+    assert {k: v for k, v in table(page, "app").items() if k != APP + leaf} == {k: v for k, v in APP_SHOWN.items() if k != APP + leaf}
+
+
+def test_the_app_is_read_from_the_reported_side_only(tmp_path: Path, capsys: Any) -> None:
+    def change(docs: Dict[str, Any]) -> None:
+        docs["vss.json"]["state"]["desired"][APP + "State"] = "running"
+        docs["vss.json"]["state"]["reported"] = {}
+    page, _said = render(tmp_path, capsys, inputs(tmp_path, change))
+    assert table(page, "app") == {} and table(page, "vss") == {}
+
+
+def test_the_absent_rows_are_fixed_and_name_no_allowlisted_leaf(tmp_path: Path, capsys: Any) -> None:
+    def change(docs: Dict[str, Any]) -> None:
+        docs["vss.json"]["state"]["reported"] = {}
+        docs["config.json"]["state"] = {}
+    page, _said = render(tmp_path, capsys, inputs(tmp_path, change))
+    assert table(page, "absent") == ABSENT_SHOWN == {key: [why] for _label, key, why in TV.ABSENT}
+    doc = json.loads((REPO / "sdv" / "connector" / "twin_allowlist.json").read_text(encoding="utf-8"))
+    paths = [e["path"] for e in doc["entries"]]
+    assert len(paths) == 16
+    for word in ("Monitor", "ControlCommand", "Cluster", "Guest"):
+        assert not [p for p in paths if word.lower() in p.lower()], word
 
 
 def test_the_link_names_are_the_cockpit_agents_and_the_table_is_its_table() -> None:
@@ -347,7 +425,9 @@ def test_the_link_names_are_the_cockpit_agents_and_the_table_is_its_table() -> N
 def test_the_config_keys_are_the_status_the_cockpit_table_and_the_link() -> None:
     cockpit = [e.key for e in TV.COCKPIT.ct.ENTRIES]
     assert len(cockpit) == 12
-    assert TV.CONFIG_REPORTED == ("image_id", "scenario", "result") + tuple(cockpit) + ("cockpit_link",)
+    assert TV.CONFIG_REPORTED == (("image_id", "scenario", "result", "pi5_image_id", "pi5_result") + tuple(cockpit)
+                                  + ("cockpit_link",))
+    assert TV.STATUS.PI5_KEYS == ("pi5_image_id", "pi5_result") and not set(TV.STATUS.PI5_KEYS) & set(TV.CONFIG_DESIRED)
     assert TV.CONFIG_DESIRED == ("image_id",) + tuple(cockpit) + ("cockpit_link",)
     assert TV.STATUS.KEYS == ("image_id", "scenario", "result")
     assert TV.COCKPIT.LINK_KEY == "cockpit_link" and (TV.COCKPIT.LINK_UP, TV.COCKPIT.LINK_DOWN) == ("up", "down")
@@ -406,6 +486,12 @@ def _set(doc_name: str, side: str, key: str, value: Any) -> Any:
     ("vss.json", "reported", "Vehicle.Powertrain.Transmission.CurrentGear", 1767225699),
     ("vss.json", "reported", "Vehicle.Powertrain.Transmission.CurrentGear", 123456789012),
     ("vss.json", "reported", "Vehicle.Speed", 123456789012.0),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", 0),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", 10000),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", 1767225699),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", 2875.0),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", True),
+    ("vss.json", "reported", "Vehicle.Chassis.Wheelbase", "2875"),
     ("vss.json", "reported", "Vehicle.Speed", 400.5),
     ("vss.json", "reported", "Vehicle.DualVm.Motion.LongitudinalVelocity", -100.5),
     ("vss.json", "reported", "Vehicle.Acceleration.Longitudinal", 1767225699),
@@ -437,11 +523,13 @@ def test_a_value_off_its_rule_is_not_shown(tmp_path: Path, capsys: Any, doc_name
         assert CONFIG_SHOWN[key][1] not in shown.get(key, [])
 
 
-def test_the_vss_ranges_cover_each_number_and_the_gear_and_the_gear_is_int8() -> None:
-    assert set(TV.VSS_RANGE) == {p for p, _label, _unit, kind in TV.VSS_FIELDS if kind in ("number", "gear")}
+def test_the_vss_ranges_cover_each_number_the_gear_and_the_wheelbase_and_the_gear_is_int8() -> None:
+    assert set(TV.VSS_RANGE) == {p for p, _label, _unit, kind in TV.VSS_FIELDS if kind in ("number", "gear", "whole")}
     assert TV.VSS_RANGE["Vehicle.Powertrain.Transmission.CurrentGear"] == (-128, 127)
+    assert TV.VSS_RANGE["Vehicle.Chassis.Wheelbase"] == (1, 9999)          # a length: never zero or below
     for path, (low, high) in TV.VSS_RANGE.items():
-        assert low < 0 < high and abs(low) < 10 ** 4 and abs(high) < 10 ** 4, path
+        assert low < high and abs(low) < 10 ** 4 and abs(high) < 10 ** 4, path
+        assert low < 0 or path == "Vehicle.Chassis.Wheelbase", path
 
 
 @pytest.mark.parametrize("key,value,cell", [
@@ -450,6 +538,8 @@ def test_the_vss_ranges_cover_each_number_and_the_gear_and_the_gear_is_int8() ->
     ("Vehicle.Speed", -400.0, "-400.0"),
     ("Vehicle.Speed", 400, "400"),
     ("Vehicle.Chassis.Axle.Row1.SteeringAngle", 1080.0, "1080.0"),
+    ("Vehicle.Chassis.Wheelbase", 1, "1"),
+    ("Vehicle.Chassis.Wheelbase", 9999, "9999"),
 ])
 def test_a_value_at_the_edge_of_its_range_is_shown(tmp_path: Path, capsys: Any, key: str, value: Any, cell: str) -> None:
     page, _said = render(tmp_path, capsys, inputs(tmp_path, _set("vss.json", "reported", key, value)))
@@ -570,8 +660,16 @@ def test_every_value_is_html_escaped() -> None:
     assert TV.esc(hostile) == "&lt;script&gt;x()&lt;/script&gt;&amp;&quot;&#x27;"
 
 
-def test_the_page_is_one_self_contained_file(tmp_path: Path, capsys: Any) -> None:
-    page, _said = render(tmp_path, capsys)
+def test_a_long_value_may_break_inside_its_cell_and_is_there_whole(tmp_path: Path, capsys: Any) -> None:
+    page, _said = render(tmp_path, capsys)              # the look itself was read in a browser at 1280 and 390 px
+    assert "td.v { overflow-wrap: anywhere; }" in page and '<meta name="viewport"' in page
+    assert "@media (max-width: 760px)" in page and '">%s</td>' % APP_ID in page
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_the_page_is_one_self_contained_file(tmp_path: Path, capsys: Any, history: bool) -> None:
+    page = history_page(tmp_path, capsys, DRIVE)[0] if history else render(tmp_path, capsys)[0]
+    assert ('<section id="history">' in page) is history
     low = page.lower()
     for never in ("<script", "<form", "<input", "<iframe", "<link", "<img", "<object", "<embed", "<base", "src=", "href=", "action=",
                   "url(", "@import", "http:", "https:", "ftp:", "file:", "//", "javascript:", "data:"):
@@ -580,6 +678,198 @@ def test_the_page_is_one_self_contained_file(tmp_path: Path, capsys: Any) -> Non
     assert low.startswith("<!doctype html>") and low.rstrip().endswith("</html>")
     assert "content-security-policy" in low and "default-src 'none'" in low
     assert page.isascii() and "\r" not in page
+
+
+# ------------------------------------------------------------------------------------------------ render: the last drive
+
+T0 = 1767225600000                                  # 2026-01-01 00:00 UTC
+S = 1000
+#: a drive of a minute: gear 1 then 2, the hazard on from 0:40 to 0:45, the car at rest from 0:50
+DRIVE: List[List[Any]] = [[T0 + k * S, 36.5 if k < 30 else 54.0 if k < 50 else 0.0, 1 if k < 30 else 2, 1 if 40 <= k < 45 else 0] for k in range(61)]
+
+
+def stored(rows: Any, **other: Any) -> Dict[str, Any]:
+    return dict({"v": 1, "local": False, "car": 0, "paths": list(TV.SERIES_PATHS), "rows": rows}, **other)
+
+
+def history_page(tmp_path: Path, capsys: Any, rows: Any, expect: int = 0, in_dir: Any = FIXTURES, **other: Any) -> Tuple[str, str]:
+    f = tmp_path / "stored-series.json"
+    f.write_text(rows if isinstance(rows, str) else json.dumps(stored(rows, **other)), encoding="ascii")
+    out = tmp_path / "history.html"
+    state = tmp_path / "state"
+    rc, said = run(["render", "--in", in_dir, "--out", out, "--state-dir", state if state.is_dir() else state_with(tmp_path),
+                    "--series", f], capsys)
+    assert rc == expect, said
+    return out.read_text(encoding="ascii") if out.exists() else "", said
+
+
+def history(page: str) -> Dict[str, List[str]]:
+    return table(page, "history")
+
+
+def test_the_last_drive_is_shown_in_words_and_as_a_chart(tmp_path: Path, capsys: Any) -> None:
+    page, _said = history_page(tmp_path, capsys, DRIVE)
+    assert history(page) == {"length": ["1:00"], "top-speed": ["54.0"], "gears": ["1, 2"], "hazard-on": ["0:40 to 0:45"]}
+    assert page.count('<polyline class="speed"') == 1 and page.count('<path class="gear"') == 2 and page.count('<rect class="on"') == 1
+    assert "0:40: 54.0 km/h, gear 2, hazard lights on" in page
+    # x runs from 96 to 984 over the minute: the bar stands at 40/60 of it and is 5/60 wide
+    assert '<rect class="on" x="688.0" y="386.0" width="74.0"' in page
+    plain, _said = render(tmp_path, capsys, state=tmp_path / "state")
+    start, end = page.index('<section id="history">'), page.index('<section id="app">')
+    assert page[:start] + page[end:] == plain, "the section changed the rest of the page"
+
+
+def test_the_page_says_how_old_the_data_is_and_that_it_is_sampled(tmp_path: Path, capsys: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(TV, "now_ms", lambda: T0 + 60 * S + 3 * 3600 * S + 59 * S)
+    page, _said = history_page(tmp_path, capsys, DRIVE)
+    assert "The last sample shown with a speed is of 2026-01-01 00:01 UTC by the sender&#x27;s clock. " \
+           "It was about 3 hours old when this page was made, at 2026-01-01 03:01 UTC" in page
+    assert "between two samples, such as a short hazard, can be missing" in page and "samples of a simulated drive" in page
+
+
+@pytest.mark.parametrize("age_s,words", [
+    (0, "less than two minutes old"), (119, "less than two minutes old"), (120, "about 2 minutes old"), (7199, "about 119 minutes old"),
+    (7200, "about 2 hours old"), (172799, "about 47 hours old"), (172800, "about 2 days old"), (-60, "less than two minutes old"),
+    (-61, "how old it is cannot be said"),
+])
+def test_the_age_in_words(age_s: int, words: str) -> None:
+    assert words in TV.age_text(T0, T0 + age_s * S)
+
+
+def test_only_the_last_drive_is_shown_with_a_minute_on_either_side(tmp_path: Path, capsys: Any) -> None:
+    first = [[T0 + k * S, 90.0, 5, 1] for k in range(30)]
+    second = [[T0 + (400 + k) * S, 20.0 if 100 <= k < 130 else 0.0, 1, 0] for k in range(400)]
+    page, _said = history_page(tmp_path, capsys, first + second)
+    assert history(page) == {"length": ["2:29"], "top-speed": ["20.0"], "gears": ["1"], "hazard-on": ["in no sample"]}
+    near = [[T0 + k * S, 90.0, 5, 0] for k in range(30)] + [[T0 + (29 + 300 + k) * S, 20.0, 1, 0] for k in range(30)]
+    assert history(history_page(tmp_path, capsys, near)[0])["length"] == ["5:58"], "a pause of just five minutes is inside one drive"
+
+
+def test_a_break_in_the_samples_breaks_the_lines(tmp_path: Path, capsys: Any) -> None:
+    rows = [r for r in DRIVE if not 10 * S <= r[0] - T0 < 20 * S]                       # nothing stored for ten seconds
+    page, _said = history_page(tmp_path, capsys, rows)
+    assert page.count('<polyline class="speed"') == 2 and page.count('<path class="gear"') == 3
+    rows = [r[:1] + [None] + r[2:] if r[0] == T0 + 10 * S else r for r in DRIVE]        # one sample without a speed
+    page, _said = history_page(tmp_path, capsys, rows)
+    assert page.count('<polyline class="speed"') == 2 and page.count('<path class="gear"') == 2
+
+
+def test_spans_hold_a_value_to_the_next_sample_and_never_over_a_break() -> None:
+    def lamp(*pairs: Any) -> List[Any]:
+        return [(t * S, 0.0, 0, v) for t, v in pairs]
+    assert TV.spans(lamp((0, True), (1, True), (2, False), (9, False), (10, None), (11, True)), 3) == [
+        (True, 0, 2 * S), (False, 2 * S, 2 * S), (False, 9 * S, 10 * S), (True, 11 * S, 11 * S)]
+
+
+def test_a_long_drive_keeps_its_peak_and_stays_small(tmp_path: Path, capsys: Any) -> None:
+    rows = [[T0 + k * 100, 131.3 if k == 40001 else 50.0 + k % 7, 5, 1 if k % 1000 < 20 else 0] for k in range(72000)]
+    page, _said = history_page(tmp_path, capsys, rows)
+    got = history(page)
+    assert got["length"] == ["2:00:00"] and got["top-speed"] == ["131.3"] and got["hazard-on"][0].endswith("; and later, see the chart")
+    assert len(page) < 200000
+    top = min(float(p.split(",")[1]) for p in re.findall(r'<polyline class="speed" points="([^"]*)"', page)[0].split())
+    assert top == pytest.approx(194 - 160 * 131.3 / 150, abs=0.06)
+
+
+@pytest.mark.parametrize("cells", [
+    lambda k: [50.0, k % 2, 0], lambda k: [50.0, 1, k % 2], lambda k: [50.0 if k % 2 else None, 1, 0],
+    lambda k: [None if k % 5 == 4 else 50.0, k % 3, k % 2],
+])
+def test_a_long_series_that_changes_at_every_sample_stays_a_small_page(cells: Any) -> None:
+    samples = TV.series_samples(stored([[T0 + k * 100] + cells(k) for k in range(72000)]), False, 0)
+    assert len(TV.history_section(samples, False, T0)) < 600000
+
+
+def test_a_peak_among_short_runs_of_a_long_drive_is_drawn() -> None:
+    drive = [(T0 + k * 100, None if k % 3 == 2 else 131.0 if k == 40000 else 50.0, 1, False) for k in range(72000)]
+    marks = [float(v) for v in re.findall(r'<circle class="dot" cx="[^"]*" cy="([^"]*)"', TV.chart(drive))]
+    assert min(marks) == pytest.approx(194 - 160 * 131.0 / 150, abs=0.06)
+
+
+def test_no_value_is_said_inside_a_break() -> None:
+    drive = [(T0 + k * S, 20.0, 1, False) for k in range(61) if not 20 < k < 40]
+    at = [float(x) for x in re.findall(r'<rect class="hover" x="([^"]*)"', TV.chart(drive))]
+    left, right = 96 + 888 * 20 / 60, 96 + 888 * 40 / 60
+    assert at and not [x for x in at if left < x and x + 7.4 < right]
+    assert len([x for x in at if x + 7.4 <= left + 0.1]) == 40 and len([x for x in at if x >= right - 0.1]) == 40
+
+
+def test_a_hazard_shorter_than_a_second_is_said_at_one_time_and_no_speed_is_minus_nothing(tmp_path: Path, capsys: Any) -> None:
+    page, _said = history_page(tmp_path, capsys, [[T0 + k * 100, 20.0 if k < 80 else -0.04, 1, 1 if k == 50 else 0] for k in range(100)])
+    assert history(page)["hazard-on"] == ["at 0:05"]
+    assert "-0.0" not in page and ": 0.0 km/h" in page
+
+
+def test_a_drive_whose_gear_is_always_0_has_no_known_gear(tmp_path: Path, capsys: Any) -> None:
+    rows = [[T0 + k * S, 15.0, None if k == 5 else 0, 0] for k in range(30)]
+    page, _said = history_page(tmp_path, capsys, rows)
+    assert history(page)["gears"] == ["not known: 0 in every sample, though the car moves"]
+    assert '<path class="gear"' not in page and "Gear: not known" in page and "gear not known" in page and "gear 0" not in page
+    page, _said = history_page(tmp_path, capsys, rows + [[T0 + 30 * S, 15.0, 1, 0]])        # one known gear: 0 is neutral again
+    assert history(page)["gears"] == ["0, 1"] and '<path class="gear"' in page and "gear 0" in page and "not known (" not in page
+
+
+def test_the_shadows_one_gear_of_0_is_not_called_neutral() -> None:
+    label = TV.vss_rows({"state": {"reported": {TV.SPEED: 15.0, TV.GEAR: 0}}})[1]
+    assert label == ("Current gear, 0 for neutral or not known", TV.GEAR, "0")
+
+
+def test_a_drive_in_reverse_and_a_single_sample_are_drawn(tmp_path: Path, capsys: Any) -> None:
+    page, _said = history_page(tmp_path, capsys, [[T0 + k * S, -7.5, -1, None] for k in range(20)])
+    assert history(page) == {"length": ["0:19"], "top-speed": ["-7.5"], "gears": ["-1"], "hazard-on": ["no value stored"]}
+    page, _said = history_page(tmp_path, capsys, [[T0, 12.0, None, 1]])
+    assert '<circle class="dot"' in page and history(page)["gears"] == ["no value stored"] and history(page)["hazard-on"] == ["at 0:00"]
+
+
+@pytest.mark.parametrize("rows,words", [
+    ([], "the series holds no sample"), ([[T0, 0.0, 0, 0], [T0 + S, 1.0, 0, 0]], "in no stored sample does the car move")])
+def test_a_series_with_no_drive_says_so(tmp_path: Path, capsys: Any, rows: Any, words: str) -> None:
+    page, _said = history_page(tmp_path, capsys, rows)
+    assert words in page and history(page) == {} and "<svg" not in page
+    assert ("The last sample stored with a speed is of" in page) is bool(rows)
+
+
+def test_a_speed_that_ends_ends_the_drive_though_other_values_go_on(tmp_path: Path, capsys: Any, monkeypatch: Any) -> None:
+    """The feed died at 0:20: the connector sends no speed from then on, and the hazard light still stands."""
+    monkeypatch.setattr(TV, "now_ms", lambda: T0 + 1200 * S)
+    rows = [[T0 + k * S, 50.0 if k <= 20 else None, 1 if k <= 20 else None, 1] for k in range(1200)]
+    page, _said = history_page(tmp_path, capsys, rows)
+    assert TV.LEAD_MS == 60 * S and history(page)["length"] == ["1:20"]          # the page shows a minute past the last sample that moves
+    assert "The last sample shown with a speed is of 2026-01-01 00:00 UTC" in page and "about 19 minutes old" in page
+    page, _said = history_page(tmp_path, capsys, [[T0, None, None, 1]])
+    assert "The last sample stored is of" in page
+
+
+@pytest.mark.parametrize("cells", [[401.0, 200, 2], ["36.5", "1", "1"], [True, True, True], [None, 1.0, 1.0]])
+def test_a_cell_off_its_rule_is_no_value(tmp_path: Path, capsys: Any, cells: Any) -> None:
+    page, _said = history_page(tmp_path, capsys, [[T0, 10.0, 1, 0], [T0 + S] + cells])
+    assert history(page) == {"length": ["0:01"], "top-speed": ["10.0"], "gears": ["1"], "hazard-on": ["in no sample"]}
+
+
+@pytest.mark.parametrize("change", [
+    {"v": 2}, {"v": True}, {"paths": ["Vehicle.Speed"]}, {"rows": {}}, {"rows": [[T0, 1.0, 1]]}, {"rows": [5]}, {"rows": [[1.5, 1.0, 1, 0]]},
+    {"rows": [[1767225600, 1.0, 1, 0]]}, {"note": "planted"}, {"local": 0}, {"car": False}, {"local": True}, {"car": 2},
+])
+def test_a_series_of_another_form_source_or_car_is_refused_and_nothing_is_written(tmp_path: Path, capsys: Any, change: Any) -> None:
+    page, said = history_page(tmp_path, capsys, json.dumps(dict(stored(DRIVE), **change)), expect=2)
+    assert page == "" and "--series" in said and "planted" not in said and str(tmp_path) not in said
+
+
+def test_a_fleet_cars_series_goes_on_that_cars_page_only(tmp_path: Path, capsys: Any) -> None:
+    d = inputs(tmp_path)
+    (d / "car.json").write_text('{"car": 2}', encoding="ascii")
+    page, _said = history_page(tmp_path, capsys, DRIVE, in_dir=d, car=2)
+    assert "car B" in page and history(page)["length"] == ["1:00"]
+    (tmp_path / "history.html").unlink()
+    assert history_page(tmp_path, capsys, DRIVE, expect=2, in_dir=d)[0] == ""
+
+
+def test_a_series_that_cannot_be_read_or_parsed_is_refused_and_no_path_is_said(tmp_path: Path, capsys: Any) -> None:
+    out = tmp_path / "x.html"
+    rc, said = run(["render", "--in", FIXTURES, "--out", out, "--state-dir", state_with(tmp_path), "--series", tmp_path / "none.json"], capsys)
+    assert rc == 2 and "--series cannot be read" in said and str(tmp_path) not in said and not out.exists()
+    for text in ("[]", "{", '{"v": 1, "v": 1}'):
+        assert history_page(tmp_path, capsys, text, expect=2)[0] == ""
 
 
 # ------------------------------------------------------------------------------------------------ render: where it reads and writes
@@ -815,6 +1105,7 @@ def test_collect_then_render_shows_the_twin(rig: Rig, capsys: Any, tmp_path: Pat
     assert rc == 0, said
     page = page_file.read_text(encoding="utf-8")
     assert table(page, "vss") == VSS_SHOWN and table(page, "config") == CONFIG_SHOWN and table(page, "releases") == RELEASES_SHOWN
+    assert table(page, "absent") == ABSENT_SHOWN
     for value in (ACCOUNT, PREFIX, THING, ROLE, PROFILE) + PLANTED:
         assert value not in page, value
 
@@ -836,6 +1127,82 @@ def fleet(rig: Rig) -> Dict[int, str]:
         a["things"][thing] = {"shadows": {"vss": docs["vss.json"], "config": docs["config.json"]}, "principals": {}}
     rig.put(a)
     return things
+
+
+def moved(rig: Rig, wish: Any, reported: Dict[str, Any]) -> None:
+    """The rig's twin with its `wish-shadow` step made, `wish` as that shadow (None: not there), `reported` added to config's."""
+    (rig.state / "state.json").write_text(json.dumps({"v": 1, "steps": {"wish-shadow": {"status": "created"}}, "facts": {}}), encoding="ascii")
+    with (rig.state / "names.env").open("a", encoding="ascii") as f:
+        f.write("TWIN_WISH=1\n")
+    account = rig.account()
+    if wish is not None:
+        account["things"][THING]["shadows"]["wish"] = wish
+    account["things"][THING]["shadows"]["config"]["state"]["reported"].update(reported)
+    rig.put(account)
+
+
+def page_after(rig: Rig, capsys: Any, tmp_path: Path) -> Tuple[Dict[str, Any], str]:
+    out, _said = rig.collect(capsys)
+    page = tmp_path / "wish-page" / "twin.html"
+    page.parent.mkdir()
+    rc, said = run(["render", "--in", out, "--out", page, "--state-dir", rig.state], capsys)
+    assert rc == 0, said
+    return json.loads((out / "config.json").read_text(encoding="utf-8")), page.read_text(encoding="utf-8")
+
+
+def settable_codes(count: int) -> Dict[str, int]:
+    """The first `count` settable enum keys, each with a value its rule takes."""
+    keys = [e.key for e in TV.CT.ENTRIES if e.settable and e.kind == "enum"][:count]
+    return {k: next(v for v in range(256) if TV.CT.allowed_value(TV.CT.BY_KEY[k], v)) for k in keys}
+
+
+def mark(key: str, stamp: int, value: Any) -> str:
+    """The connector's own word for a decided wish."""
+    out: str = COCKPIT.decided_mark(COCKPIT.wish_of(key, stamp, value))
+    return out
+
+
+def test_the_page_makes_the_connectors_mark_of_every_kind_of_value() -> None:
+    for e in TV.CT.ENTRIES:
+        for value in (0, 1, 21, 21.5, True, False, "x", None, [1], {"a": 1}):
+            assert TV.decided_mark(e.key, 1790000000, value) == mark(e.key, 1790000000, value) != mark(e.key, 1790000001, value)
+        assert TV.decided_mark(e.key, None, 1) is None
+
+
+def test_with_the_orders_in_wish_the_page_shows_that_shadow_and_tells_open_from_decided(rig: Rig, capsys: Any, tmp_path: Path) -> None:
+    """What `config` desired holds, which the device can write, is not shown as an order."""
+    codes = settable_codes(3)
+    a, b, c = codes
+    image = "sha256:" + "7" * 64
+    wish = {"state": {"desired": dict(codes, image_id=image)}, "version": 3, "metadata": {"desired": {k: {"timestamp": 50} for k in codes}}}
+    decided = {a: mark(a, 50, codes[a]), b: mark(b, 49, codes[b]), c: mark(c, 50, codes[c] + 1)}          # b another second's, c another value's
+    moved(rig, wish, {"orders": "wish", "cockpit_decided": decided, "cockpit_last": {a: "expired", b: "expired"}})
+    got, page = page_after(rig, capsys, tmp_path)
+    assert got["state"]["desired"] == dict(codes, image_id=image)
+    assert {k: v for k, v in got.items() if k not in ("state", "orders")} == {k: v for k, v in rig.docs["config.json"].items() if k != "state"}
+    assert got["orders"] == {"read": True, "changed_over": True, "wishes": {a: "decided: expired", b: "open", c: "open"}}
+    shown = table(page, "config")
+    assert [shown[k][0] for k in codes] == ["0x%02x, %s" % (codes[k], w) for k, w in zip(codes, ("decided: expired", "open", "open"))]
+    assert shown["image_id"][0] == image
+    assert "CONFIGURATION: DESIRED IN THE WISH SHADOW" in page and not [text for _f, text in TV.ORDERS_NOTES if text in page]
+
+
+@pytest.mark.parametrize("wish,reported,said", [(None, {"orders": "wish"}, [0]), ({"state": {}}, {}, [1]), (None, {}, [0, 1])])
+def test_the_page_says_that_wish_was_not_read_and_that_a_car_is_not_changed_over(rig: Rig, capsys: Any, tmp_path: Path, wish: Any,
+                                                                                 reported: Dict[str, Any], said: List[int]) -> None:
+    moved(rig, wish, reported)
+    _got, page = page_after(rig, capsys, tmp_path)
+    assert [i for i, (_field, text) in enumerate(TV.ORDERS_NOTES) if TV.esc(text) in page] == said
+
+
+def test_the_words_of_a_wish_are_twinctls_reasons_and_no_other_word_is_shown() -> None:
+    assert TV.WISH_WORDS == ("open", "decided") + tuple("decided: " + why for why in TV.twinctl().COCKPIT_REASONS)
+    [(key, code)] = settable_codes(1).items()
+    config = {"state": {"reported": {"cockpit_decided": {key: mark(key, 5, code)}, "cockpit_last": {key: "<b>"}}}}
+    wish = {"state": {"desired": {key: code, "other": 1}}, "metadata": {"desired": {key: {"timestamp": 5}}}}
+    assert TV.orders_of(config, wish, False)["wishes"] == {key: "decided"}
+    doc = {"state": {"desired": {key: code}}, "orders": {"wishes": {key: "<b>"}}}
+    assert [row[2] for row in TV.config_rows(doc)] == ["0x%02x" % code]
 
 
 @pytest.mark.parametrize("car,name", [(2, "car B"), (3, "car C")])
@@ -1055,3 +1422,81 @@ def test_the_number_rule_takes_finite_numbers_only() -> None:
     bad: Tuple[Any, ...] = (math.nan, math.inf, -math.inf, 10**400, True, False, "1", None, [1])
     assert [TV.number_ok(v) for v in good] == [True] * len(good)
     assert [TV.number_ok(v) for v in bad] == [False] * len(bad)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("pi5_result", "done"), ("pi5_result", "APPLIED"), ("pi5_result", 1), ("pi5_result", None), ("pi5_result", ["applied"]),
+    ("pi5_image_id", "sha256:" + "9" * 63), ("pi5_image_id", "sha256:" + "A" * 64), ("pi5_image_id", "rel-0001"),
+    ("pi5_image_id", None), ("pi5_image_id", 7),
+])
+def test_a_pi5_outcome_outside_its_rule_is_not_shown_and_the_other_key_still_is(key: str, value: Any) -> None:
+    good = {"pi5_image_id": REPORTED_ID, "pi5_result": "unreachable"}
+    rows = TV.config_rows({"state": {"reported": dict(good, **{key: value})}})
+    other = [k for k in good if k != key][0]
+    assert [(r[1], r[2], r[3]) for r in rows] == [(other, "-", good[other])]
+
+
+def test_every_pi5_result_is_shown_by_its_word_and_a_desired_pi5_key_never() -> None:
+    assert TV.STATUS.PI5_RESULTS == ("applied", "rolled-back", "refused", "unreachable")
+    for word in TV.STATUS.PI5_RESULTS:
+        rows = TV.config_rows({"state": {"reported": {"pi5_result": word}}})
+        assert rows == [("Pi 5 update", "pi5_result", "-", word)]
+    doc = {"state": {"desired": {"pi5_result": "applied", "pi5_image_id": REPORTED_ID}}}
+    assert TV.config_rows(doc) == []
+    assert TV.config_rows({"state": {"reported": {"pi5_image_id": REPORTED_ID}}}) == [
+        ("Pi 5 update for image", "pi5_image_id", "-", REPORTED_ID)]
+
+
+def test_the_page_says_that_a_consent_is_missing_and_shows_only_the_connectors_words() -> None:
+    consent = _load("consent_for_view", REPO / "sdv" / "connector" / "consent.py")
+    assert TV.CONSENT_STATES == consent.STATES and tuple(TV.CONSENT_LABELS) == consent.SENT
+    for word in consent.STATES:
+        doc = {"state": {"reported": {"consent": {"drive": word, "cockpit": "<b>", "x": "given"}}}}
+        assert TV.consent_rows(doc) == [("Consent: drive data", "consent.drive", "-", word)]
+        assert (word in TV.consent_note(doc)) is (word != "given")
+    assert "not a fault" in TV.consent_note({"state": {"reported": {"consent": {"drive": "never asked"}}}})
+    left = TV.consent_note({"state": {"reported": {"consent": {"drive": "withdrawn", "uncleared": "<i>drive"}}}})
+    assert "could not clear" in left and "erase-car" in left and "<i>" not in left
+    assert "could not clear" not in TV.consent_note({"state": {"reported": {"consent": {"drive": "withdrawn", "uncleared": None}}}})
+    other: List[Any] = [{}, {"state": {"reported": {"consent": "given"}}}, {"state": {"reported": {"consent": {"drive": 7}}}}]
+    for doc in other:
+        assert TV.consent_rows(doc) == [] and TV.consent_note(doc) == ""
+
+
+# ---------------------------------------------------------------------------------------------- the age of the shadows' values
+
+DAY = 1767225600                                    # 2026-01-01 00:00 UTC, in seconds
+
+
+def _texts(vss_at: Dict[str, int], config_at: Dict[str, int], read: Any) -> Dict[str, bytes]:
+    def reply(values: Dict[str, Any], at: Dict[str, int]) -> bytes:
+        doc: Dict[str, Any] = {"state": {"reported": values}, "metadata": {"reported": {k: {"timestamp": t} for k, t in at.items()}}}
+        return json.dumps(doc if read is None else dict(doc, timestamp=read)).encode("ascii")
+    return {"vss.json": reply({"Vehicle.Speed": 47.25, "Vehicle.Powertrain.Transmission.CurrentGear": 3}, vss_at),
+            "config.json": reply({"scenario": "urban-loop-2", "cockpit_link": "up"}, config_at), "releases.json": b'{"imageIds": []}'}
+
+
+def _notes(texts: Dict[str, bytes]) -> Dict[str, List[str]]:
+    page = TV.page_of(texts, TV.REDACT.Literals({}))
+    return {sid: re.findall(r'<p class="note">([^<]*)</p>', page.split('<section id="%s">' % sid)[1].split("</section>")[0])
+            for sid in ("vss", "app", "config")}
+
+
+def test_the_page_says_how_old_the_reported_values_were_when_they_were_read() -> None:
+    gear = "Vehicle.Powertrain.Transmission.CurrentGear"
+    got = _notes(_texts({"Vehicle.Speed": DAY, gear: DAY}, {"scenario": DAY, "cockpit_link": DAY + 9 * 86400}, DAY + 9 * 86400 + 30))
+    assert len(got["vss"]) == 1 and got["app"] == []                             # no value of the app is shown: nothing to date
+    assert got["vss"][0].startswith("The newest of these reported values is of 2026-01-01 00:00 UTC, by the service&#x27;s clock. "
+                                    "It was about 9 days old when it was read. A car sends them only when something changes")
+    assert "2026-01-10 00:00 UTC" in got["config"][0] and "It was less than two minutes old when it was read" in got["config"][0]
+    assert "The oldest of these reported values is of 2026-01-01 00:00 UTC" in got["config"][0]
+
+
+def test_a_value_of_no_known_time_is_never_given_an_age() -> None:
+    unknown = "When the car reported these values is not known."
+    for at in ({}, {"Vehicle.Speed": 7}, {"Vehicle.Speed": DAY + 86400}):         # none, no time, later than the read
+        assert _notes(_texts(at, {}, DAY))["vss"][0].startswith(unknown)
+    some = _notes(_texts({"Vehicle.Speed": DAY}, {}, DAY + 7200))["vss"][0]
+    assert "It was about 2 hours old" in some and "For at least one of them the time is not known." in some
+    none = _notes(_texts({"Vehicle.Speed": DAY}, {}, None))["vss"][0]
+    assert "by the service&#x27;s clock. How old it was when it was read is not known. For" in none

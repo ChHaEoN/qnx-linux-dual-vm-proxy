@@ -4,6 +4,7 @@
 //   {"op": "constants"}                                        -> the core's constants
 //   {"op": "encode", seq, mono_ns, age_ms, v_mms, gear}        -> {"hex"}: v_mms and gear null for an absent slot
 //   {"op": "sender", "events": [...]}                          -> {"out": [...], "counts": [speed, gear, malformed, unstamped]}
+//       ["empty", wall, mono]                                 -> no reply: the socket held no frame then; the first event
 //       ["frame", id, data hex, stamp or null, wall, mono]     -> "speed" | "gear" | "malformed" | "unstamped"
 //       ["send", mono]                                         -> the datagram in hex
 // `--sources` prints the digest of the sources it was built from. Exit status 0 once stdin ends; 2 on a line that is not
@@ -72,15 +73,19 @@ const char* word(cb::Taken t) {
     throw Bad();
 }
 
+bool clocks(const Value& e) { return e.is_array() && e.a.size() == 3 && e.a[0].s == "empty"; }
+
 Value sender(const Value& c) {
     const Value* events = c.get("events");
     if (events == nullptr || !events->is_array()) throw Bad();
-    cb::Core core;
+    if (events->a.empty() || !clocks(events->a[0])) throw Bad();
+    cb::Core core(num(&events->a[0].a[1]), num(&events->a[0].a[2]));
     Value out = Value::array(), counts = Value::array(), r = Value::object();
     for (const Value& e : events->a) {
         if (!e.is_array() || e.a.empty()) throw Bad();
         if (e.a[0].s == "frame") out.push(Value::string(word(core.frame(frame(e), num(&e.a[4]), num(&e.a[5])))));
         else if (e.a[0].s == "send" && e.a.size() == 2) out.push(Value::string(hex(core.datagram(num(&e.a[1])))));
+        else if (clocks(e)) core.empty(num(&e.a[1]), num(&e.a[2]));
         else throw Bad();
     }
     const cb::Counts& n = core.counts();

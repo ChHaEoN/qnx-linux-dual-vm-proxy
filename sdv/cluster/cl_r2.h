@@ -55,7 +55,8 @@
  * tag the one value they name, in either layout. In reverse the tag's place says REVERSE while no drive tag is there,
  * and no path and no nav card is drawn. The view is the renderer's input only: cl_show.c makes it from the cluster's
  * mode (cl_mode.h). The takeover card, like the takeover tag and edges, is drawn only while the source is
- * CL_V_SRC_PRIMARY or CL_V_SRC_BACKUP: under NO DATA it never covers the CL-E01 card.
+ * CL_V_SRC_PRIMARY or CL_V_SRC_BACKUP: under NO DATA it never covers the CL-E01 card. dark 1 leaves
+ * the edges of a takeover 2 out of this frame; the card and the tag stay.
  */
 #ifndef CL_R2_H_INCLUDED
 #define CL_R2_H_INCLUDED
@@ -200,6 +201,7 @@ typedef struct cl_view {
 	int32_t clock_min;	/* minute of the day, 0..1439 */
 	int32_t takeover_s;	/* takeover time left, whole seconds */
 	int32_t card_age_s;	/* the card's "no data for N s"; negative: unknown */
+	uint8_t dark;		/* 1: this frame is in a dark half of the red edges' alert */
 	uint8_t qm;		/* 1: the QM scene below is fresh */
 	cl_view_qm q;
 } cl_view;
@@ -232,6 +234,21 @@ void cl_r2_destroy(cl_r2 *r);
  */
 int cl_r2_draw(cl_r2 *r, const cl_canvas *canvas, const cl_view *view, uint64_t t_ms, int anim_q, int level, int full,
 	       cl_r2_rects *dirty);
+
+/*
+ * Open the picture over another layer (on 1) or not (0, the state at cl_r2_create): cl_layer.h's rule decides it.
+ * Open, and while the source is live, the pixels of the QM area that nothing is drawn on are written 0, wholly
+ * transparent, and every other pixel of the frame stays 0xFF in its top byte and is what the closed frame has there,
+ * but for the road beside the QM area: it is drawn without its lines, which would not meet the layer below's.
+ * The renderer's own QM scene and its "ASSIST VIEW UNAVAILABLE" chip are then not drawn: the layer below has both. The
+ * ego car is. Under CL_V_SRC_NO_DATA and CL_V_SRC_BOOT the picture is closed whatever on is. The next cl_r2_frame
+ * after a change is whole. on does nothing before cl_r2_layered.
+ */
+void cl_r2_open(cl_r2 *r, int on);
+
+/* Make what the open picture needs, the two static layers without the road's lines: once, before the first frame, since a
+ * frame allocates nothing. 0, or -1 when there is no memory (r is then only to be destroyed). */
+int cl_r2_layered(cl_r2 *r);
 
 /*
  * What a dirty frame needs of the canvas's last frame: the same layout, dimmed or not, and level. No more of the

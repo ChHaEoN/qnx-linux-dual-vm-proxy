@@ -16,7 +16,7 @@
 # change to a tool rebuilds nothing. The wheel goes into a venv the system's Python, named by its path /usr/bin/python3,
 # makes with --system-site-packages (that Python is externally managed; rclpy and the message packages come through the
 # PYTHONPATH the setup files set), installed from the context alone and hash-checked, and the build imports it once and
-# fails unless it is 1.0 from the venv.
+# fails unless it is 1.0 from the venv. The context is mounted for that step only, so no layer holds the wheel itself.
 #
 # The image's own entrypoint never runs (2.12): this image's ENTRYPOINT is the project's, sdv/aw/aw-entrypoint.sh, which
 # sources the two setup files and execs its command. The venv is put first on PATH by the command a run gives, as
@@ -46,12 +46,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY aw-entrypoint.sh /sdv-aw/aw-entrypoint.sh
-COPY wheel.lock /tmp/sdv-carla10-wheel/wheel.lock
-COPY wheels/ /tmp/sdv-carla10-wheel/wheels/
-RUN chmod 0755 /sdv-aw/aw-entrypoint.sh \
+RUN --mount=type=bind,target=/tmp/sdv-carla10-wheel \
+    chmod 0755 /sdv-aw/aw-entrypoint.sh \
  && /usr/bin/python3 -m venv --system-site-packages /opt/sdv-carla10/venv \
  && /opt/sdv-carla10/venv/bin/pip install --no-index --no-deps --require-hashes --find-links /tmp/sdv-carla10-wheel/wheels -r /tmp/sdv-carla10-wheel/wheel.lock \
- && rm -rf /tmp/sdv-carla10-wheel \
  && /opt/sdv-carla10/venv/bin/python -c "import carla, importlib.metadata as m; v = m.version('carla'); assert v == '1.0', v; assert carla.__file__.startswith('/opt/sdv-carla10/venv/'), carla.__file__"
 
 USER aw

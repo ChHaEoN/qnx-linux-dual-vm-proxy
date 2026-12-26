@@ -20,11 +20,14 @@ What is tested, and how:
   same file still restored.
 - The order: nothing before `sys.boot_completed` is 1 and car_service answers a get; the restore before any save
   (the state file at every set is the file as it was before the run); the marker `vendor.sdv.units_restored` set to 1
-  once, after the last set, and never cleared; no marker while car_service is silent; the save written to a temp file
+  once, after the last set; no marker while car_service is silent; the save written to a temp file
   and renamed, and only on a change.
 - A restore car_service does not take: each set is read back; a key the stub refuses, or sets only at the next sleep,
   or that reads unavailable just after its set, keeps its saved line in the file (never the boot default) and logs
   `restore of KEY failed`, until it reads the saved value or another value (a change the user made).
+- A VHAL that restarts without a reboot, by its process id (a stub `dumpsys`; with none nothing is saved): its defaults are never saved,
+  the marker goes to 0, the file is restored, the marker goes to 1, and a
+  later change is saved.
 - The .rc: a disabled oneshot and its trigger, as user and group root, and the header naming the SELinux limit; the
   README section naming its own limits.
 
@@ -181,6 +184,16 @@ esac
 exit 0
 """
 
+# The VHAL's process id: the file STUB_VHAL/pid; none, and the image gives no pid (the text is dumpsys's own).
+STUB_DUMPSYS = r"""#!/bin/sh
+[ "$1" = --pid ] || exit 1
+if [ -s "$STUB_VHAL/pid" ]; then cat "$STUB_VHAL/pid"; echo; else echo "Can't find service: $2"; fi
+"""
+
+STUB_SYNC = r"""#!/bin/sh
+echo "sync $(cat "$CAR_UNITS_DIR/units.txt.tmp" 2>/dev/null | wc -l)" >> "$STUB_CALLS"
+"""
+
 STUB_GETPROP = r"""#!/bin/sh
 echo "getprop $*" >> "$STUB_CALLS"
 case $1 in
@@ -191,6 +204,17 @@ esac
 
 STUB_SETPROP = r"""#!/bin/sh
 echo "setprop $*" >> "$STUB_CALLS"
+"""
+
+# The settings of Android, one file per name; STUB_SETTINGS_FAIL: while that file exists, a put fails and removes it.
+STUB_SETTINGS = r"""#!/bin/sh
+echo "settings $*" >> "$STUB_CALLS"
+case "$1 $2" in
+"get global") cat "$STUB_VHAL/global.$3" 2>/dev/null || echo null ;;
+"put global")
+  if [ -n "$STUB_SETTINGS_FAIL" ] && [ -f "$STUB_SETTINGS_FAIL" ]; then rm -f "$STUB_SETTINGS_FAIL"; exit 255; fi
+  echo "$4" > "$STUB_VHAL/global.$3" ;;
+esac
 """
 
 STUB_LOG = r"""#!/bin/sh
@@ -249,10 +273,13 @@ class Rig:
         for d in (self.bin, self.vhal):
             d.mkdir(parents=True)
         for name, body in (("cmd", STUB_CMD), ("getprop", STUB_GETPROP), ("setprop", STUB_SETPROP),
-                           ("log", STUB_LOG), ("mv", STUB_MV), ("sleep", STUB_SLEEP)):
+                           ("log", STUB_LOG), ("mv", STUB_MV), ("sleep", STUB_SLEEP), ("dumpsys", STUB_DUMPSYS),
+                           ("sync", STUB_SYNC), ("settings", STUB_SETTINGS)):
             p = self.bin / name
             p.write_bytes(body.encode())
             p.chmod(0o755)
+        (self.vhal / "pid").write_text("409")
+        (self.vhal / "global.boot_count").write_text("42\n")
         for key, value in DEFAULTS.items():
             self.put(key, value)
 
@@ -370,11 +397,12 @@ def test_script_has_no_bash_only_syntax() -> None:
         assert bashism not in code, bashism
 
 
-def test_marker_only_ever_set_to_one() -> None:
+def test_marker_is_set_in_one_place_to_one_or_zero() -> None:
     code = [line for line in SCRIPT.read_text().splitlines() if not line.lstrip().startswith("#")]
     marks = [line for line in code if "setprop" in line]
     assert len(marks) == 1
-    assert marks[0].split() == ["setprop", '"$MARKER"', "1"]
+    assert marks[0].split() == ["setprop", '"$MARKER"', '"$1"']
+    assert {line.split()[1] for line in code if line.split()[:1] == ["mark"]} == {"0", "1"}
     assert any(line.strip() == "MARKER=%s" % MARKER for line in code)
 
 
@@ -603,6 +631,40 @@ def test_marker_set_once_after_the_last_set(rig: Rig) -> None:
     units_gets = [i for i, c in enumerate(calls) if c == "cmd car_service get-property-value %s" % HVAC_UNITS]
     round_one = min(i for i in units_gets if i > last_set)
     assert marks[0] < round_one
+
+
+def _told(rig: Rig) -> List[str]:
+    """What the app was told of the restore pass, in order."""
+    return [c.split()[-1] for c in rig.calls() if c.startswith("settings put global sdv_units_restored ")]
+
+
+@posix_only
+def test_the_app_is_told_not_restored_before_the_first_set_and_the_boot_after_the_last(rig: Rig) -> None:
+    rig.write_state(_state_text(SAVED))
+    (rig.vhal / "global.sdv_units_restored").write_text("42\n")      # left by a script that ran before in this boot
+    rig.run(rounds=3)
+    calls = rig.calls()
+    sets = [i for i, c in enumerate(calls) if c.startswith("cmd car_service set-property-value ")]
+    assert _told(rig) == ["0", "42"]
+    assert calls.index("settings put global sdv_units_restored 0") < sets[0]
+    assert calls.index("settings put global sdv_units_restored 42") > sets[-1]
+
+
+@posix_only
+@pytest.mark.parametrize("boot", ["", "null", "0", "x1"])
+def test_without_a_boot_count_the_app_is_never_told_restored(rig: Rig, boot: str) -> None:
+    (rig.vhal / "global.boot_count").write_text(boot + "\n")
+    rig.run(rounds=2)
+    assert set(_told(rig)) == {"0"} and _marks(rig) == ["1"]
+
+
+@posix_only
+def test_a_telling_that_failed_is_done_again_at_the_next_round(rig: Rig) -> None:
+    fail = rig.tmp / "fail"
+    fail.write_text("")
+    rig.run(rounds=2, extra={"STUB_SETTINGS_FAIL": str(fail)})
+    assert _told(rig)[-1] == "42" and _marks(rig) == ["1"]
+    assert (rig.vhal / "global.sdv_units_restored").read_text() == "42\n"
 
 
 @posix_only
@@ -856,3 +918,87 @@ def test_state_directory_created(rig: Rig) -> None:
     assert not rig.state_dir.exists()
     rig.run(rounds=1)
     assert rig.state.is_file()
+
+
+# --- a VHAL that restarts without a reboot ----------------------------------------------------------------------------
+
+def _marks(rig: Rig) -> List[str]:
+    return [c.split()[-1] for c in rig.calls() if c.startswith("setprop ")]
+
+
+def _defaults_at_sleep(rig: Rig, nth: str) -> None:
+    for key, shown in DEFAULTS.items():
+        Path(str(rig._vfile(key)) + nth).write_text(shown)
+
+
+@posix_only
+@pytest.mark.parametrize("down_between", [False, True])
+def test_a_restarted_vhal_is_restored_and_its_defaults_are_never_saved(rig: Rig, down_between: bool) -> None:
+    rig.write_state(_state_text(SAVED))
+    (rig.vhal / "pid").write_text("409")
+    if down_between:                                     # the first sleep: no pid; the second: a new one
+        (rig.vhal / "pid.next").write_text("")
+        (rig.vhal / "pid.next2").write_text("977")
+    else:
+        (rig.vhal / "pid.next").write_text("977")
+    _defaults_at_sleep(rig, ".next")
+    rig.run(rounds=5)
+    assert rig.saved() == SAVED
+    assert not any(c.startswith("mv ") for c in rig.calls())
+    assert _marks(rig) == ["1", "0", "1"]
+    assert _told(rig) == ["0", "42", "0", "42"]
+    assert len(rig.sets()) == 2 * len(KEYS)
+    assert {k: rig.shown(k) for k in (DISTANCE, SPEED)} == {DISTANCE: "U(0x23)", SPEED: "U(0x91)"}
+
+
+@posix_only
+@pytest.mark.parametrize("saved", [True, False])
+def test_without_a_process_id_nothing_is_saved(rig: Rig, saved: bool) -> None:
+    (rig.vhal / "pid").write_text("")
+    if saved:
+        rig.write_state(_state_text(SAVED))
+    _defaults_at_sleep(rig, ".next")                     # a restart inside one round: every read answers
+    rig.run(rounds=5)
+    assert (rig.saved() == SAVED) if saved else not rig.state.exists()
+    assert _marks(rig) == ["1"] and not any(c.startswith("mv ") for c in rig.calls())
+    assert len([ln for ln in _logs(rig) if "no process id" in ln]) == 1
+
+
+@posix_only
+@pytest.mark.parametrize("text", ["", "\n", "\0\0\0\0"])
+def test_an_empty_saved_file_is_no_saved_state_until_a_change(rig: Rig, text: str) -> None:
+    rig.write_state(text)
+    rig.run(rounds=2)
+    assert rig.state.read_text() == text                 # the boot defaults are not made the saved state
+    assert any("not a saved state" in ln for ln in _logs(rig))
+    rig.put_next(DISTANCE, "KILOMETER(0x23)")
+    rig.run(rounds=3)
+    assert rig.saved() == dict(DEFAULTS_CANON, **{DISTANCE: "35"})
+
+
+@posix_only
+def test_the_temp_file_is_synced_before_the_rename(rig: Rig) -> None:
+    rig.run(rounds=1)
+    got = [c.split()[0:2] if c.startswith("sync") else ["mv"] for c in rig.calls() if c.startswith(("sync ", "mv "))]
+    assert got == [["sync", str(len(KEYS))], ["mv"], ["sync", "0"]]
+
+
+@posix_only
+def test_a_change_after_a_restart_is_saved(rig: Rig) -> None:
+    rig.write_state(_state_text(SAVED))
+    (rig.vhal / "pid").write_text("409")
+    (rig.vhal / "pid.next").write_text("977")
+    _defaults_at_sleep(rig, ".next")
+    Path(str(rig._vfile(TEMP_L)) + ".next2").write_text("30.0 CELSIUS")
+    rig.run(rounds=5)
+    assert rig.saved() == dict(SAVED, **{TEMP_L: "30.0"})
+
+
+@posix_only
+def test_one_unanswered_question_for_the_process_id_restores_nothing(rig: Rig) -> None:
+    rig.write_state(_state_text(SAVED))
+    (rig.vhal / "pid").write_text("409")
+    (rig.vhal / "pid.next").write_text("")
+    (rig.vhal / "pid.next2").write_text("409")
+    rig.run(rounds=5)
+    assert len(rig.sets()) == len(KEYS) and _marks(rig) == ["1", "0", "1"]

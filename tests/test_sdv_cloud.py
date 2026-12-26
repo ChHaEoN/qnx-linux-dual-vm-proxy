@@ -167,6 +167,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import types
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -219,7 +221,8 @@ ROLES = {"operator-role": ROLE, "rule-role": PREFIX + "-rule-role", "firehose-ro
          "iot-logging-role": PREFIX + "-iot-logging-role", "breaker-role": PREFIX + "-breaker-role"}
 IDENTIFIERS = (ACCOUNT, PREFIX, THING, SUFFIX, ROLE, PROFILE, ADDRESS, ENDPOINT_PREFIX, CANONICAL, CERT_1)
 BREAKER = ("bytes", "records", "shadow", "publish", "failure")
-# Invented counts: no design the owner chose, no figure derive.py wrote.
+COST = ("publish-rest", "connects")               # what is metered under none of the five: a step of their own
+# Invented counts: no chosen design, no figure derive.py wrote.
 THRESHOLDS = {"Firehose.IncomingBytes": 2000000, "Firehose.IncomingRecords": 600, "IoT.UpdateThingShadow.Accepted": 26,
               "IoT.PublishIn.Success": 700, "IoT.RuleAction.Failure": 1, "IoT.RulesExecuted.per_execution": 610,
               "IoT.RulesExecuted.per_5kb_unit": 900, "Lambda.Errors": 1}
@@ -242,7 +245,7 @@ COMMON = 7                                      # --region R --profile P --outpu
 
 def thresholds_doc(notice: bool) -> Dict[str, Any]:
     return {"the_double_says": "ok",
-            "design": {"cap_usd": 10.0, "decided_cap_usd": 10.0, "n_days": 730.0 / 24.0, "things": 1, "alarms_priced": 7 if notice else 6,
+            "design": {"cap_usd": 10.0, "decided_cap_usd": 10.0, "n_days": 730.0 / 24.0, "things": 1, "alarms_priced": 12 if notice else 11,
                        "config_change_s": 60, "batch_bytes": 15387, "batch_bytes_largest": 15387, "share_messages": 0.3,
                        "share_bytes": 0.3, "share_shadow": 0.4, "period_s": 300, "periods_per_month": 8760},
             "thresholds": dict(THRESHOLDS)}
@@ -356,11 +359,28 @@ class Rig:
                 out.append(e["argv"][:-COMMON])
         return out
 
+    def price(self, given: Dict[str, str]) -> None:
+        """The thresholds file as derived for this twin's alarms: the pulls' alarm (two metrics) is priced once a pull step can be there. A
+        file a test wrote with another count is left alone."""
+        path = self.inputs / "thresholds.json"
+        plain = thresholds_doc(self.notice)["design"]["alarms_priced"]
+        try:
+            doc = json.loads(path.read_text(encoding="ascii"))
+            steps = json.loads((self.state / "state.json").read_text(encoding="utf-8"))["steps"] if (self.state / "state.json").is_file() else {}
+            count = doc["design"]["alarms_priced"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return
+        pulls = bool(given.get("TWIN_PULL_ROLE")) or any(s.startswith("pull-") for s in steps)
+        if count in (plain, plain + 2) and not doc.get("by_hand") and count != plain + 2 * pulls:
+            doc["design"]["alarms_priced"] = plain + 2 * pulls
+            path.write_text(json.dumps(doc), encoding="ascii")
+
     # --- the driver
     def run(self, *argv: Any, env: Optional[Dict[str, str]] = None, expect: Optional[int] = None) -> Ran:
         given = {"TWIN_STATE": str(self.state), "TWIN_AWS": str(STUB), "STUB_AWS_DIR": str(self.stub)}
         given.update(self.extra)
         given.update(env or {})
+        self.price(given)
         ran = twinctl([str(a) for a in argv], given)
         self.said.append(ran)
         rc = ran.rc
@@ -542,14 +562,16 @@ def test_plan_executes_nothing_and_gives_every_call_to_the_cli_offline(rig: Rig)
     assert all(e["argv"][-len(tail):] == tail for e in skeleton if e not in own)
     # but for the calls that take an output file: the CLI knows no skeleton for those, and the plan says how many
     no_skeleton = {c for c in planned if c[:2] in TW.SKELETON_UNSUPPORTED}
-    assert {c[:2] for c in no_skeleton} == {("lambda", "invoke"), ("iot-data", "delete-thing-shadow"), ("iot-data", "get-thing-shadow")}
-    assert len(no_skeleton) == 7                                    # the table's two invokes and the trip's, two shadows deleted, two read
+    assert {c[:2] for c in no_skeleton} == {("lambda", "invoke"), ("iot-data", "delete-thing-shadow"), ("iot-data", "get-thing-shadow"),
+                                              ("s3api", "get-object")}
+    assert len(no_skeleton) == 12        # the table's two invokes and the trip's, two shadows deleted by teardown and three by erase-car (the
+                                          # wish shadow too), three read, an export's object
     assert {call_of(e) for e in skeleton} == planned - no_skeleton and len(planned) > 100
     sample = len({tuple(e["argv"]) for e in skeleton if e["env"] is None})
     assert sample > 5 and ("Of %d distinct call(s) the CLI read %d offline; for %d of them its own sample reply then failed its own "
                            "validation, so only the options' names, the required options and each value's form were read and the model's "
-                           "validation of the call's own arguments never ran; 7 take an output file and know no skeleton"
-                           % (len(planned), len(planned) - 7, sample)) in ran.out
+                           "validation of the call's own arguments never ran; 12 take an output file and know no skeleton"
+                           % (len(planned), len(planned) - 12, sample)) in ran.out
     # ... and plan NAMES those calls, by service and operation and no value, on a line before its summary and in plan.json
     named = sorted({"%s %s" % tuple(e["argv"][:2]) for e in skeleton if e["env"] is None})
     line = "  read by option names and value forms only (service and operation, no value): %s" % ", ".join(named)
@@ -761,7 +783,7 @@ def test_the_thresholds_file_is_refused_by_name(rig: Rig, change: Any, name: str
         assert "check-differs" in ran.err                           # derive.py's own refusal, by its name
 
 
-@pytest.mark.parametrize("field,value", [("cap_usd", 12.0), ("n_days", 30.4), ("things", 2), ("alarms_priced", 6), ("config_change_s", 30),
+@pytest.mark.parametrize("field,value", [("cap_usd", 12.0), ("n_days", 30.4), ("things", 2), ("alarms_priced", 7), ("config_change_s", 30),
                                          ("batch_bytes", 11618), ("share_shadow", 0.41)])
 def test_a_design_field_that_is_not_the_decided_value_is_refused(rig: Rig, field: str, value: Any) -> None:
     doc = thresholds_doc(True)
@@ -825,14 +847,30 @@ def test_the_device_policy_has_exactly_the_topics_of_topics_py_and_no_wildcard(p
     t = TOPICS.Topics(THING, PREFIX + "_telemetry")
     assert set(st) == {"ConnectAsTheThing", "Publish", "Subscribe", "Receive"}
     assert st["ConnectAsTheThing"]["Action"] == "iot:Connect" and st["ConnectAsTheThing"]["Resource"] == iot_arn("client", t.client_id)
-    assert st["ConnectAsTheThing"]["Condition"] == {"Bool": {"iot:Connection.Thing.IsAttached": "true"}}
+    assert st["ConnectAsTheThing"]["Condition"] == {"Bool": {"iot:Connection.Thing.IsAttached": "true"},
+                                                    "ForAllValues:StringEquals": {"iot:ConnectAttributes": []}}
+    assert st["Publish"]["Condition"] == {"StringEquals": {"iot:Connection.Thing.ThingName": THING}}
     assert st["Publish"]["Action"] == "iot:Publish" and sorted(st["Publish"]["Resource"]) == sorted(iot_arn("topic", x) for x in t.publish)
     assert st["Subscribe"]["Action"] == "iot:Subscribe"
     assert sorted(st["Subscribe"]["Resource"]) == sorted(iot_arn("topicfilter", x) for x in t.subscribe)
-    assert st["Receive"]["Action"] == "iot:Receive" and sorted(st["Receive"]["Resource"]) == sorted(iot_arn("topic", x) for x in t.subscribe)
+    acts = json.dumps([st[sid] for sid in ("ConnectAsTheThing", "Publish", "Subscribe")])
+    assert "*" not in acts and "?" not in acts and "+" not in acts and "#" not in acts
     text = json.dumps(doc)
-    assert "*" not in text and "?" not in text and "+" not in text and "#" not in text
-    assert "Delete" not in text and "/get/accepted" in text and "vss/get" not in text and all(s["Effect"] == "Allow" for s in st.values())
+    assert "Delete" not in text and "/get/accepted" in acts and "vss/get" not in text and all(s["Effect"] == "Allow" for s in st.values())
+
+
+def test_what_a_device_may_receive_is_its_own_config_shadow_and_the_refusals_of_vss(planned: Rig) -> None:
+    """The four topics of `config` are one string with the policy's one wildcard, which keeps the document within the service's
+    size for a policy. A topic is received on a subscription only, and the Subscribe statement names each."""
+    doc = planned.doc("policy", "device-policy")
+    st = statements(doc)
+    t = TOPICS.Topics(THING, PREFIX + "_telemetry")
+    config = "$aws/things/%s/shadow/name/config/" % THING
+    assert st["Receive"]["Action"] == "iot:Receive"
+    assert sorted(st["Receive"]["Resource"]) == sorted([iot_arn("topic", config + "*")] + [iot_arn("topic", x) for x in t.subscribe
+                                                                                         if not x.startswith(config)])
+    text = json.dumps(doc)
+    assert text.count("*") == 1 and "?" not in text and "+" not in text and "#" not in text
 
 
 def test_each_service_roles_policy_has_exactly_its_actions_each_on_its_one_resource(planned: Rig) -> None:
@@ -872,6 +910,12 @@ def test_each_trust_policy_names_one_service_and_this_account_or_the_account_alo
         assert st["Condition"]["StringEquals"] == {"aws:SourceAccount": ACCOUNT}, step
     rule = planned.doc("rule-role", "rule-role-trust")["Statement"][0]
     assert rule["Condition"]["ArnLike"] == {"aws:SourceArn": iot_arn("rule", PREFIX + "_telemetry")}
+    # the two whose guides name no source ARN: held to the one stream and the one function when the service sends one, and
+    # never refused for sending none (the breaker's function must always get its role)
+    for step, own in (("firehose-role", "arn:aws:firehose:%s:%s:deliverystream/%s-telemetry" % (REGION, ACCOUNT, PREFIX)),
+                      ("breaker-role", "arn:aws:lambda:%s:%s:function:%s-breaker*" % (REGION, ACCOUNT, PREFIX))):
+        got = planned.doc(step, step + "-trust")["Statement"][0]["Condition"]
+        assert got == {"StringEquals": {"aws:SourceAccount": ACCOUNT}, "ArnLikeIfExists": {"aws:SourceArn": own}}, step
     st, = planned.doc("operator-role", "operator-role-trust")["Statement"]
     assert st["Principal"] == {"AWS": "arn:aws:iam::%s:root" % ACCOUNT} and st["Condition"] == {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
 
@@ -881,12 +925,12 @@ def test_the_operator_roles_policy_has_exactly_a1_row_3s_statements(planned: Rig
     st = statements(doc)
     iot = "arn:aws:iot:%s:%s:" % (REGION, ACCOUNT)
     assert list(st) == [
-        "NoResourceType", "Things", "Certificates", "Rules", "Policies", "Clients", "Bucket", "AthenaResults", "LogGroups", "Stream", "Glue",
-        "Workgroup", "Function", "FunctionInvokedByAlarmsOnly", "Topic", "TopicSubscribedByEmailOnly", "Alarms", "PassTheRuleRole",
-        "PassTheFirehoseRole", "PassTheIotLoggingRole", "PassTheBreakerRole", "ReadTheRoles", "ApiListings", "DenyPublicPaths",
-        "DenySubscriptionsThatAreNotEmail", "DenyInvokeGrantsToAnyoneButTheAlarms"]
+        "Any", "Things", "Certs", "Rules", "Policies", "Clients", "Bucket", "Results", "Logs", "Stream", "Glue",
+        "Workgroup", "Function", "AlarmGrant", "Topic", "EmailSub", "Alarms", "PassIot",
+        "PassFh", "PassFn", "Roles", "Api", "Deny",
+        "DenySub", "DenyGrant"]
     # the actions that have no resource type, on *, one by one; the plan's eleven of the IoT service are all there
-    none = st["NoResourceType"]
+    none = st["Any"]
     assert none["Resource"] == "*" and not [a for a in none["Action"] if "*" in a]
     for action in ("CreateCertificateFromCsr", "ListAttachedPolicies", "GetV2LoggingOptions", "SetV2LoggingOptions", "DescribeEndpoint",
                    "ListThings", "ListCertificates", "ListPolicies", "ListTopicRules", "ListAuthorizers", "ListDomainConfigurations"):
@@ -896,8 +940,8 @@ def test_the_operator_roles_policy_has_exactly_a1_row_3s_statements(planned: Rig
         "athena:ListWorkGroups", "lambda:ListFunctions", "sns:ListTopics", "cloudwatch:DescribeAlarms", "cloudwatch:GetMetricData",
         "cloudwatch:ListMetrics", "tag:GetResources", "ec2:DescribeSecurityGroups", "cognito-identity:ListIdentityPools"])
     # certificate actions on cert/*: an id no name prefix matches
-    assert st["Certificates"]["Resource"] == iot + "cert/*"
-    assert sorted(st["Certificates"]["Action"]) == sorted([
+    assert st["Certs"]["Resource"] == iot + "cert/*"
+    assert sorted(st["Certs"]["Action"]) == sorted([
         "iot:UpdateCertificate", "iot:AttachPolicy", "iot:DetachPolicy", "iot:AttachThingPrincipal", "iot:DetachThingPrincipal",
         "iot:DescribeCertificate", "iot:DeleteCertificate"])
     # shadows and the v2 principal listing on the twin's things only
@@ -906,26 +950,24 @@ def test_the_operator_roles_policy_has_exactly_a1_row_3s_statements(planned: Rig
         assert "iot:" + action in st["Things"]["Action"], action
     assert "cloudwatch:SetAlarmState" in st["Alarms"]["Action"]
     assert st["Alarms"]["Resource"] == "arn:aws:cloudwatch:%s:%s:alarm:%s*" % (REGION, ACCOUNT, PREFIX)
-    # PassRole on the four service roles, each to its one service; no other IAM write
-    passed = {sid: (s["Resource"], s["Condition"]) for sid, s in st.items() if listed(s["Action"]) == ["iam:PassRole"]}
+    # PassRole on the four service roles, each to its one service (the two of IoT in one statement); no other IAM write
+    passed = {sid: (listed(s["Resource"]), s["Condition"]) for sid, s in st.items() if listed(s["Action"]) == ["iam:PassRole"]}
     assert passed == {
-        "PassTheRuleRole": ("arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["rule-role"]),
-                            {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
-        "PassTheFirehoseRole": ("arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["firehose-role"]),
-                                {"StringEquals": {"iam:PassedToService": "firehose.amazonaws.com"}}),
-        "PassTheIotLoggingRole": ("arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["iot-logging-role"]),
-                                  {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
-        "PassTheBreakerRole": ("arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["breaker-role"]),
-                               {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}})}
+        "PassIot": (["arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES[n]) for n in ("rule-role", "iot-logging-role")],
+                    {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
+        "PassFh": (["arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["firehose-role"])],
+                   {"StringEquals": {"iam:PassedToService": "firehose.amazonaws.com"}}),
+        "PassFn": (["arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["breaker-role"])],
+                   {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}})}
     iam = sorted({a for s in st.values() if s["Effect"] == "Allow" for a in listed(s["Action"]) if a.startswith("iam:")})
     assert iam == ["iam:GetRole", "iam:GetRolePolicy", "iam:PassRole"]
     # PutObject only under athena-results/, Athena only on the twin's workgroup
     put = [sid for sid, s in st.items() if s["Effect"] == "Allow" and "s3:PutObject" in listed(s["Action"])]
-    assert put == ["AthenaResults"] and st["AthenaResults"]["Resource"] == "arn:aws:s3:::%s-telemetry-%s/athena-results/*" % (PREFIX, SUFFIX)
+    assert put == ["Results"] and st["Results"]["Resource"] == "arn:aws:s3:::%s-telemetry-%s/athena-results/*" % (PREFIX, SUFFIX)
     athena = [sid for sid, s in st.items() if any(a.startswith("athena:") and a != "athena:ListWorkGroups" for a in listed(s["Action"]))]
     assert athena == ["Workgroup"] and st["Workgroup"]["Resource"] == "arn:aws:athena:%s:%s:workgroup/%s*" % (REGION, ACCOUNT, PREFIX)
     # the explicit Deny: "not publicly reachable" is denied beforehand
-    deny = st["DenyPublicPaths"]
+    deny = st["Deny"]
     assert deny["Effect"] == "Deny" and deny["Resource"] == "*" and "Condition" not in deny
     for action in ("lambda:CreateFunctionUrlConfig", "iot:CreateAuthorizer", "iot:CreateDomainConfiguration", "apigateway:POST",
                    "cognito-identity:CreateIdentityPool", "cognito-identity:UpdateIdentityPool", "cognito-identity:SetIdentityPoolRoles",
@@ -939,11 +981,11 @@ def test_the_operator_roles_policy_has_exactly_a1_row_3s_statements(planned: Rig
     assert not [(a, d) for a in allowed for d in denied if fnmatch.fnmatchcase(a.lower(), d.lower())]
     assert "cognito-identity:*" not in deny["Action"] and "cognito-identity:ListIdentityPools" in none["Action"]
     assert "lambda:GetFunctionConcurrency" in st["Function"]["Action"]
-    assert st["DenySubscriptionsThatAreNotEmail"] == {"Sid": "DenySubscriptionsThatAreNotEmail", "Effect": "Deny", "Resource": "*",
+    assert st["DenySub"] == {"Sid": "DenySub", "Effect": "Deny", "Resource": "*",
                                                       "Action": ["sns:Subscribe"], "Condition": {"StringNotEquals": {"sns:Protocol": "email"}}}
-    assert st["DenyInvokeGrantsToAnyoneButTheAlarms"]["Condition"] == {
+    assert st["DenyGrant"]["Condition"] == {
         "StringNotEquals": {"lambda:Principal": "lambda.alarms.cloudwatch.amazonaws.com"}}
-    assert st["FunctionInvokedByAlarmsOnly"]["Action"] == ["lambda:AddPermission"]
+    assert st["AlarmGrant"]["Action"] == ["lambda:AddPermission"]
     assert "lambda:AddPermission" not in st["Function"]["Action"] and "sns:Subscribe" not in st["Topic"]["Action"]
     # every statement's resources and condition, whole: a resource more, by its exact name, is no wildcard and passes the
     # driver's own rule; a condition less leaves an Allow wider than the plan's
@@ -954,33 +996,32 @@ def test_the_operator_roles_policy_has_exactly_a1_row_3s_statements(planned: Rig
     role = "arn:aws:iam::%s:role/" % ACCOUNT
     alarms_only = {"lambda:Principal": "lambda.alarms.cloudwatch.amazonaws.com"}
     held = {
-        "NoResourceType": (["*"], None), "Things": ([iot + "thing/" + PREFIX + "*"], None), "Certificates": ([iot + "cert/*"], None),
+        "Any": (["*"], None), "Things": ([iot + "thing/" + PREFIX + "*"], None), "Certs": ([iot + "cert/*"], None),
         "Rules": ([iot + "rule/" + PREFIX + "*"], None), "Policies": ([iot + "policy/" + PREFIX + "*"], None),
         "Clients": ([iot + "client/" + PREFIX + "*"], None), "Bucket": (["arn:aws:s3:::" + PREFIX + "*"], None),
-        "AthenaResults": (["arn:aws:s3:::%s-telemetry-%s/athena-results/*" % (PREFIX, SUFFIX)], None),
-        "LogGroups": ([logs + PREFIX + "*", logs + "/aws/lambda/" + PREFIX + "*", logs + "AWSIotLogsV2*"], None),
+        "Results": (["arn:aws:s3:::%s-telemetry-%s/athena-results/*" % (PREFIX, SUFFIX)], None),
+        "Logs": ([logs + PREFIX + "*", logs + "/aws/lambda/" + PREFIX + "*", logs + "AWSIotLogsV2*"], None),
         "Stream": (["arn:aws:firehose:%s:%s:deliverystream/%s*" % (REGION, ACCOUNT, PREFIX)], None),
         "Glue": ([glue + "catalog", glue + "database/" + PREFIX + "*", glue + "table/" + PREFIX + "*/*",
                   glue + "userDefinedFunction/" + PREFIX + "*/*"], None),
         "Workgroup": (["arn:aws:athena:%s:%s:workgroup/%s*" % (REGION, ACCOUNT, PREFIX)], None),
-        "Function": ([function], None), "FunctionInvokedByAlarmsOnly": ([function], {"StringEquals": alarms_only}),
-        "Topic": ([topic], None), "TopicSubscribedByEmailOnly": ([topic], {"StringEquals": {"sns:Protocol": "email"}}),
+        "Function": ([function], None), "AlarmGrant": ([function], {"StringEquals": alarms_only}),
+        "Topic": ([topic], None), "EmailSub": ([topic], {"StringEquals": {"sns:Protocol": "email"}}),
         "Alarms": (["arn:aws:cloudwatch:%s:%s:alarm:%s*" % (REGION, ACCOUNT, PREFIX)], None),
-        "PassTheRuleRole": ([role + ROLES["rule-role"]], {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
-        "PassTheFirehoseRole": ([role + ROLES["firehose-role"]], {"StringEquals": {"iam:PassedToService": "firehose.amazonaws.com"}}),
-        "PassTheIotLoggingRole": ([role + ROLES["iot-logging-role"]], {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
-        "PassTheBreakerRole": ([role + ROLES["breaker-role"]], {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}),
-        "ReadTheRoles": ([role + name for name in ROLES.values()], None),
-        "ApiListings": (["arn:aws:apigateway:%s::/restapis" % REGION, "arn:aws:apigateway:%s::/apis" % REGION], None),
-        "DenyPublicPaths": (["*"], None), "DenySubscriptionsThatAreNotEmail": (["*"], {"StringNotEquals": {"sns:Protocol": "email"}}),
-        "DenyInvokeGrantsToAnyoneButTheAlarms": (["*"], {"StringNotEquals": alarms_only}),
+        "PassIot": ([role + ROLES["rule-role"], role + ROLES["iot-logging-role"]], {"StringEquals": {"iam:PassedToService": "iot.amazonaws.com"}}),
+        "PassFh": ([role + ROLES["firehose-role"]], {"StringEquals": {"iam:PassedToService": "firehose.amazonaws.com"}}),
+        "PassFn": ([role + ROLES["breaker-role"]], {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}),
+        "Roles": ([role + name for name in ROLES.values()], None),
+        "Api": (["arn:aws:apigateway:%s::/restapis" % REGION, "arn:aws:apigateway:%s::/apis" % REGION], None),
+        "Deny": (["*"], None), "DenySub": (["*"], {"StringNotEquals": {"sns:Protocol": "email"}}),
+        "DenyGrant": (["*"], {"StringNotEquals": alarms_only}),
     }
     assert {sid: (sorted(listed(s["Resource"])), s.get("Condition")) for sid, s in st.items()} == {
         sid: (sorted(resources), condition) for sid, (resources, condition) in held.items()}
     assert all(set(s) <= {"Sid", "Effect", "Action", "Resource", "Condition"} for s in st.values())
     # every Allow statement but the first is on resources of the account's own names; and the document fits an inline role policy
     for sid, s in st.items():
-        if s["Effect"] == "Allow" and sid != "NoResourceType":
+        if s["Effect"] == "Allow" and sid != "Any":
             assert all(r != "*" and (ACCOUNT in r or r.startswith("arn:aws:s3:::" + PREFIX) or r.startswith("arn:aws:apigateway:"))
                        for r in listed(s["Resource"])), sid
     assert len(json.dumps(doc, separators=(",", ":"))) < 10240
@@ -1010,7 +1051,10 @@ def test_the_rule_payload_is_one_firehose_action_batch_mode_off_and_disabled(pla
     fh = doc["actions"][0]["firehose"]
     assert fh == {"roleArn": "arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["rule-role"]), "deliveryStreamName": PREFIX + "-telemetry",
                   "separator": "\n", "batchMode": False}
-    assert doc["sql"] == "SELECT *, topic(1) AS thing, timestamp() AS rx_ms" and "principal" not in doc["sql"].lower()
+    # the payload's fields by name, never *: no payload key can then stand as thing or rx_ms, in any case (the table's reader folds it)
+    columns = [c["Name"] for c in planned.doc("glue", "glue-table")["StorageDescriptor"]["Columns"]]
+    assert doc["sql"] == "SELECT %s, topic(1) AS thing, timestamp() AS rx_ms" % ", ".join(c for c in columns if c not in ("thing", "rx_ms"))
+    assert "principal" not in doc["sql"].lower()
 
 
 def test_every_alarm_is_not_breaching_with_gap_qs_dimensions_and_a_threshold_of_the_file(planned: Rig) -> None:
@@ -1092,11 +1136,16 @@ def test_every_template_is_rendered_and_no_placeholder_or_local_path_is_left(pla
     # row 19's two wait for the account's first readings and the rehearsal's shadow for the rehearsal: each has a test of its own below; and
     # the image transport's wait for TWIN_ECR and TWIN_PULL_ROLE, the operator policy's two fragments among them (merged into its document,
     # never a document of their own): the image transport's tests render them; and the budget's three wait for TWIN_BUDGET
-    # (tests/test_sdv_cloud_budget.py renders them)
-    assert templates - rendered == {"alarm-rule-count", "function-policy-rule-count", "shadow-rehearsal", "repository-encryption",
-                                    "repository-tags", "repository-lifecycle", "pull-role-trust", "pull-role-policy", "pull-policy",
+    # (tests/test_sdv_cloud_budget.py renders them); the pull alarm waits for the pull steps; and the link-lost
+    # notice's two for TWIN_LINK_LOST (tests/test_sdv_link_lost.py)
+    assert templates - rendered == {"alarm-pulls", "function-policy-pulls", "invoke-pull-trip",
+                                    "alarm-rule-count", "function-policy-rule-count", "shadow-rehearsal", "repository-encryption",
+                                    "repository-tags", "repository-lifecycle", "releases-lifecycle", "pull-role-trust",
+                                    "pull-role-policy", "pull-policy",
                                     "operator-role-policy-ecr", "operator-role-policy-pull",
-                                    "operator-budget-policy", "budget", "budget-notifications"}
+                                    "operator-budget-policy", "budget", "budget-notifications", "link-lost-rule", "alarms-link-lost",
+                                    "device-wish-policy", "wish-shadow",          # TWIN_WISH: tests/test_sdv_cloud_wish.py
+                                    "operator-erase-policy"}          # TWIN_ERASE: tests/test_sdv_cloud_car_data.py
     documents = [p for p in planned.render.rglob("*.json") if p.parent != planned.render and p.parent.name != "offline"]
     assert len(documents) >= 42
     for p in documents:
@@ -1127,22 +1176,22 @@ def test_row_19_is_a_step_once_its_readings_are_in_the_names_file(twin: Rig) -> 
     since = len(twin.log())
     twin.go("apply", "rule-count-alarm")
     assert [c[:2] for c in twin.writes(since)] == [["cloudwatch", "put-metric-alarm"], ["lambda", "add-permission"]]
-    assert len(twin.account()["functions"][PREFIX + "-breaker"]["statements"]) == 6
-    # the sixth alarm is a breaker alarm from then on: its test trips, and a restore waits for it like for the others
+    assert len(twin.account()["functions"][PREFIX + "-breaker"]["statements"]) == 8
+    # the eighth alarm is a breaker alarm from then on: its test trips, and a restore waits for it like for the others
     twin.go("apply", "alarm-test-rule-count")
-    assert twin.account()["certs"][CERT_1]["status"] == "INACTIVE" and twin.account()["alarm_invokes"] == 6
+    assert twin.account()["certs"][CERT_1]["status"] == "INACTIVE" and twin.account()["alarm_invokes"] == 8
     ran = twin.run("status", expect=0)
     assert re.search(r"alarm rule-count +OK; actions enabled; targets: the function, the notice topic", ran.out)
     assert "as rendered" in [line for line in ran.out.split("\n") if line.split()[:1] == ["function-policy"]][0]
     twin.edit(lambda a: a["alarms"]["%s-rule-count" % PREFIX].update(StateValue="ALARM"))
-    assert "of 6 breaker alarm(s)" in twin.run("restore", expect=1).err
+    assert "of 8 breaker alarm(s)" in twin.run("restore", expect=1).err
     # the other reading of the count takes the other figure of the file; and the teardown takes its statement back
     twin.write_names(**dict(readings, TWIN_RULE_COUNT_READING="per_5kb_unit"))
     twin.run("plan", "--no-cli", expect=0)
     assert twin.doc("rule-count-alarm", "alarm-rule-count")[0]["Threshold"] == THRESHOLDS["IoT.RulesExecuted.per_5kb_unit"]
     twin.write_names(**readings)
     twin.go("teardown", "rule-count-alarm")
-    assert len(twin.account()["functions"][PREFIX + "-breaker"]["statements"]) == 5 and "%s-rule-count" % PREFIX not in twin.account()["alarms"]
+    assert len(twin.account()["functions"][PREFIX + "-breaker"]["statements"]) == 7 and "%s-rule-count" % PREFIX not in twin.account()["alarms"]
 
 
 def tampered(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, change: Any) -> None:
@@ -1173,19 +1222,25 @@ def _allow(doc: Any, sid: str) -> Any:
     ("breaker-role-policy", "breaker-role", lambda d: _allow(d, "Logs").update(Resource="*")),
     ("breaker-role-policy", "breaker-role", lambda d: _allow(d, "Rule").update(Action="iot:?etTopicRule")),
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "Things").update(Resource="arn:aws:iot:@@REGION@@:@@ACCOUNT@@:thing/*")),
-    ("operator-role-policy", "operator-role", lambda d: _allow(d, "NoResourceType")["Action"].append("iam:CreateRole")),
+    ("operator-role-policy", "operator-role", lambda d: _allow(d, "Any")["Action"].append("iam:CreateRole")),
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "Function")["Action"].append("lambda:*")),
-    ("operator-role-policy", "operator-role", lambda d: d["Statement"].remove(_allow(d, "DenyPublicPaths"))),
-    ("operator-role-policy", "operator-role", lambda d: _allow(d, "PassTheRuleRole").update(Resource="arn:aws:iam::@@ACCOUNT@@:role/*")),
+    ("operator-role-policy", "operator-role", lambda d: d["Statement"].remove(_allow(d, "Deny"))),
+    ("operator-role-policy", "operator-role", lambda d: _allow(d, "PassIot").update(Resource="arn:aws:iam::@@ACCOUNT@@:role/*")),
     # the function resource the database's delete needs, wider than the prefix
     ("operator-role-policy", "operator-role", lambda d: _allow(d, "Glue")["Resource"].append(
         "arn:aws:glue:@@REGION@@:@@ACCOUNT@@:userDefinedFunction/*")),
     ("operator-role-trust", "operator-role", lambda d: d["Statement"][0].update(Principal={"AWS": "*"})),
     ("rule-role-trust", "rule-role", lambda d: d["Statement"][0]["Condition"].pop("StringEquals")),
     ("breaker-role-trust", "breaker-role", lambda d: d["Statement"][0].update(Principal={"Service": ["lambda.amazonaws.com", "iot.amazonaws.com"]})),
+    ("breaker-role-trust", "breaker-role", lambda d: d["Statement"][0]["Condition"].pop("ArnLikeIfExists")),
+    ("breaker-role-trust", "breaker-role", lambda d: d["Statement"][0]["Condition"].update(
+        ArnLike=d["Statement"][0]["Condition"].pop("ArnLikeIfExists"))),
+    ("firehose-role-trust", "firehose-role", lambda d: d["Statement"][0]["Condition"].pop("ArnLikeIfExists")),
+    ("firehose-role-trust", "firehose-role", lambda d: d["Statement"][0]["Condition"]["ArnLikeIfExists"].update({"aws:SourceArn": "arn:aws:*"})),
     ("rule-payload", "rule", lambda d: d["actions"][0]["firehose"].update(batchMode=True)),
     ("rule-payload", "rule", lambda d: d.update(ruleDisabled=False)),
     ("rule-payload", "rule", lambda d: d["actions"].append({"http": {"url": "https://example.com/"}})),
+    ("rule-payload", "rule", lambda d: d.update(sql="SELECT *, topic(1) AS thing, timestamp() AS rx_ms")),
     ("rule-payload", "rule", lambda d: d.update(sql="SELECT *, principal() AS who, topic(1) AS thing")),
     ("alarms", "alarms", lambda d: d[2].update(TreatMissingData="breaching")),
     ("alarms", "alarms", lambda d: d[0].update(Threshold=5)),
@@ -1438,10 +1493,10 @@ def test_the_built_twin_is_what_the_plan_describes_and_nothing_can_carry_traffic
     live = made.index(["iot", "enable-topic-rule"])
     assert made[live:] == [["iot", "enable-topic-rule"], ["iot", "update-certificate"]]
     assert made.index(["cloudwatch", "put-metric-alarm"]) < made.index(["lambda", "invoke"], made.index(["lambda", "add-permission"])) < live
-    assert made.count(["cloudwatch", "set-alarm-state"]) == 5 and a["alarm_invokes"] == 5 and a["trips"] == 6
+    assert made.count(["cloudwatch", "set-alarm-state"]) == 7 and a["alarm_invokes"] == 7 and a["trips"] == 8
     assert made.index(["iot", "attach-policy"], made.index(["cloudwatch", "set-alarm-state"])) < live
-    assert a["functions"][PREFIX + "-breaker"]["concurrency"] == 1 and len(a["functions"][PREFIX + "-breaker"]["statements"]) == 5
-    assert sorted(a["alarms"]) == sorted("%s-%s" % (PREFIX, k) for k in BREAKER + ("errors",))
+    assert a["functions"][PREFIX + "-breaker"]["concurrency"] == 1 and len(a["functions"][PREFIX + "-breaker"]["statements"]) == 7
+    assert sorted(a["alarms"]) == sorted("%s-%s" % (PREFIX, k) for k in BREAKER + COST + ("errors",))
     assert a["iot_logging"] == {"roleArn": "arn:aws:iam::%s:role/%s" % (ACCOUNT, ROLES["iot-logging-role"]), "defaultLogLevel": "ERROR",
                                 "disableAllLogs": False}
     assert a["log_groups"]["AWSIotLogsV2"]["retention"] == 30 and a["log_groups"]["/aws/lambda/" + PREFIX + "-breaker"]["retention"] == 30
@@ -1496,6 +1551,8 @@ def test_teardown_is_the_table_in_reverse_and_a_step_is_refused_while_a_later_on
     assert "refused: teardown-order:" in twin.run("teardown", "iot-logging", expect=1).err
     twin.go("teardown", "go-live-rule")
     assert twin.account()["rules"][PREFIX + "_telemetry"]["ruleDisabled"] is True
+    assert "refused: teardown-order:" in twin.run("teardown", "iot-logging", expect=1).err         # the cost alarms still stand
+    twin.go("teardown", "cost-alarms")
     twin.go("teardown", "iot-logging")
     assert twin.account()["iot_logging"]["disableAllLogs"] is True
 
@@ -1905,14 +1962,14 @@ def test_restore_is_refused_while_a_breaker_alarm_is_in_alarm_disabled_or_missin
     ran = twin.run("restore", expect=0)
     assert twin.writes(since) == [] and not clean(ran.text)
     calls = [line.split()[2:4] for line in ran.out.split("\n") if line.startswith("  run: ")]
-    assert calls == [["iot", "attach-policy"], ["iot", "update-certificate"], ["iot", "enable-topic-rule"]]
+    assert calls == [["iot", "attach-policy"], ["iot", "enable-topic-rule"], ["iot", "update-certificate"]]
     proofs = [line.split()[2:4] for line in ran.out.split("\n") if line.startswith("  proof: ")]
-    assert proofs == [["iot", "list-attached-policies"], ["iot", "describe-certificate"], ["iot", "get-topic-rule"]]
+    assert proofs == [["iot", "list-attached-policies"], ["iot", "get-topic-rule"], ["iot", "describe-certificate"]]
     lines = (twin.render / "restore.txt").read_text(encoding="utf-8").split("\n")
     assert [line.split()[1:3] for line in lines if line] == [
-        ["iot", "attach-policy"], ["iot", "list-attached-policies"], ["iot", "update-certificate"], ["iot", "describe-certificate"],
-        ["iot", "enable-topic-rule"], ["iot", "get-topic-rule"]]
-    assert "--new-status ACTIVE" in lines[2] and CERT_1 in lines[2] and PREFIX + "_telemetry" in lines[4]
+        ["iot", "attach-policy"], ["iot", "list-attached-policies"], ["iot", "enable-topic-rule"], ["iot", "get-topic-rule"],
+        ["iot", "update-certificate"], ["iot", "describe-certificate"]]
+    assert "--new-status ACTIVE" in lines[4] and CERT_1 in lines[4] and PREFIX + "_telemetry" in lines[2]
     # it only renders: the account is as the trip left it
     assert twin.account()["certs"][CERT_1]["status"] == "INACTIVE"
     (twin.render / "restore.txt").unlink()
@@ -2244,6 +2301,7 @@ def _monitor(a: Dict[str, Any]) -> None:
     (lambda a: a["functions"][PREFIX + "-breaker"]["statements"][0]["Principal"].update(Service="*"),
      "the function: no URL, one statement per breaker alarm"),
     (lambda a: a["rules"][PREFIX + "_telemetry"]["actions"].append({"http": {"url": "https://example.com/"}}), "the rule's actions"),
+    (lambda a: a["rules"][PREFIX + "_telemetry"].update(errorAction={"republish": {"topic": "elsewhere"}}), "the rule's actions"),
     (lambda a: a.update(rest_apis=[{"id": "x"}]), "the topic's policy, the roles' trust policies, no API"),
     (lambda a: a["roles"][ROLE]["trust"]["Statement"][0].update(Principal={"AWS": "*"}), "the topic's policy, the roles' trust policies, no API"),
     (lambda a: a["buckets"]["%s-telemetry-%s" % (PREFIX, SUFFIX)]["objects"].append("elsewhere/x"), "the bucket's top-level prefixes"),
@@ -2278,9 +2336,9 @@ def test_every_call_plan_lists_is_allowed_by_the_operator_roles_policy_and_denie
     assert TW.operator_gaps(doc, calls) == []
     # the Deny the first render had: every Cognito action, the exit's own read among them
     wide = copy.deepcopy(doc)
-    _allow(wide, "DenyPublicPaths")["Action"].append("cognito-identity:*")
+    _allow(wide, "Deny")["Action"].append("cognito-identity:*")
     assert TW.operator_gaps(wide, calls) == [
-        "cognito-identity:ListIdentityPools (cognito-identity list-identity-pools) is denied by the statement DenyPublicPaths"]
+        "cognito-identity:ListIdentityPools (cognito-identity list-identity-pools) is denied by the statement Deny"]
     # an action no statement allows: the read the first render lacked
     short = copy.deepcopy(doc)
     _allow(short, "Function")["Action"].remove("lambda:GetFunctionConcurrency")
@@ -2288,13 +2346,13 @@ def test_every_call_plan_lists_is_allowed_by_the_operator_roles_policy_and_denie
     # a statement with a condition is judged by what the call itself says: a subscription that is not e-mail, a grant to
     # another principal than the alarms', a role passed to another service than its statement's
     sms = TW.W("sns", "subscribe", "--topic-arn", "x", "--protocol", "sms", "--notification-endpoint", "y")
-    assert TW.operator_gaps(doc, [sms]) == ["sns:Subscribe (sns subscribe) is denied by the statement DenySubscriptionsThatAreNotEmail"]
+    assert TW.operator_gaps(doc, [sms]) == ["sns:Subscribe (sns subscribe) is denied by the statement DenySub"]
     grant = TW.W("lambda", "add-permission", "--function-name", "f", "--statement-id", "s", "--action", "lambda:InvokeFunction", "--principal",
                  "events.amazonaws.com")
     assert TW.operator_gaps(doc, [grant]) == [
-        "lambda:AddPermission (lambda add-permission) is denied by the statement DenyInvokeGrantsToAnyoneButTheAlarms"]
+        "lambda:AddPermission (lambda add-permission) is denied by the statement DenyGrant"]
     no_lambda = copy.deepcopy(doc)
-    no_lambda["Statement"].remove(_allow(no_lambda, "PassTheBreakerRole"))
+    no_lambda["Statement"].remove(_allow(no_lambda, "PassFn"))
     assert TW.operator_gaps(no_lambda, calls) == ["iam:PassRole (lambda create-function) is allowed by no statement"]
     # what a call needs beside the action of its own name: the bucket's ownership, the tags, the role it passes
     assert TW.iam_actions(TW.W("s3api", "create-bucket", "--bucket", "b", "--object-ownership", "BucketOwnerEnforced")) == (
@@ -2317,11 +2375,11 @@ def test_plan_fails_when_the_operator_roles_policy_does_not_let_a_call_of_the_dr
                                                                                              tmp_path: Path) -> None:
     """The template and the driver's second copy of its actions agree with each other, and the exit's own read is denied
     all the same: the first render's mistake, which only the calls themselves show."""
-    tampered(monkeypatch, tmp_path, "operator-role-policy", lambda d: _allow(d, "DenyPublicPaths")["Action"].append("cognito-identity:*"))
+    tampered(monkeypatch, tmp_path, "operator-role-policy", lambda d: _allow(d, "Deny")["Action"].append("cognito-identity:*"))
     monkeypatch.setitem(TW.DENIES, "operator-role-policy", TW.OPERATOR_DENY + ("cognito-identity:*",))
     ran = rig.run("plan", "--no-cli", expect=1)
     assert ("the operator role's policy: cognito-identity:ListIdentityPools (cognito-identity list-identity-pools) is denied by the "
-            "statement DenyPublicPaths") in ran.err
+            "statement Deny") in ran.err
     assert "1 gap(s) in the operator role's policy" in ran.out and rig.log() == [] and not clean(ran.text)
 
 
@@ -2444,7 +2502,7 @@ def test_an_action_runs_once_per_approval(twin: Rig) -> None:
         twin.run("apply", step, "--approve", "%s:%s" % (step, digest), expect=0)
         ran = twin.run("apply", step, "--approve", "%s:%s" % (step, digest), expect=1)
         assert "refused: approval-spent:" in ran.err and [c[:2] for c in twin.writes(since)] == [call], step
-    assert twin.account()["alarm_invokes"] == 6
+    assert twin.account()["alarm_invokes"] == 8
     spent = [json.loads(line)["event"] for line in (twin.state / "approvals.jsonl").read_text(encoding="utf-8").split("\n") if line.strip()]
     assert spent[-8:] == ["shown", "used", "spent", "used"] * 2      # given twice, let through once
 
@@ -2828,7 +2886,7 @@ def test_a_record_does_not_outlive_what_it_stood_on(started: Rig, tmp_path: Path
     passed on a breaker that never ran; with the certificate made again, the function was created on a role whose
     policy named the old one."""
     twin = Rig(tmp_path / "twin", notice=False).build(until="go-live-rule")
-    actions = ["dry-trip"] + ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
+    actions = ["dry-trip"] + ["alarm-test-" + k for k in COST + BREAKER] + ["reattach-policy"]
     assert {status_of(twin, s) for s in actions + ["function-status"]} == {"done"}
     gone = standing_down_to(twin, "function")
     assert gone[-1] == "function" and "alarms" in gone and "function-policy" in gone
@@ -3668,13 +3726,13 @@ def test_a_run_of_an_action_that_does_not_come_to_its_end_takes_back_the_record_
     """An action applied AGAIN that ended in a function error left its earlier `done`: the alarm
     tests and go-live stand on that record, and it then said "the breaker ran to its end" of a breaker whose last run
     did not. An action's `done` is the record of its LAST run."""
-    after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
+    after = ["alarm-test-" + k for k in COST + BREAKER] + ["reattach-policy"]
     assert {status_of(twin, s) for s in ["dry-trip"] + after} == {"done"}
     digest = twin.shown("apply", "dry-trip")
     twin.edit(lambda a: a.update(function_faults=[{"op": "update_certificate", "code": "AccessDeniedException", "status": 403}]))
     ran = twin.run("apply", "dry-trip", "--approve", "dry-trip:" + digest, expect=1)
     assert "the function did not run to its end" in ran.err and "the record of its earlier run is taken back" in ran.err
-    assert "apply dry-trip: 6 record(s) stood on this step as it was and are taken back" in ran.out
+    assert "apply dry-trip: 8 record(s) stood on this step as it was and are taken back" in ran.out
     assert status_of(twin, "dry-trip") == "stale" and {status_of(twin, s) for s in after} == {"stale"} and not clean(ran.text)
     assert re.search(r"dry-trip +row 17a +stale ", status_lines(twin.run("status"))["dry-trip"])
     # a step that needs it is refused until it ran again, to its end
@@ -3774,7 +3832,7 @@ def test_a_manual_trip_that_ends_in_a_function_error_takes_the_dry_trips_record_
     invoke. The alarm tests and go-live stand on "the dry trip ran to its end". A manual `trip` that ended in a function
     error, with one of the function's cuts refused, left that `done`: go-live was not refused after a trip that had
     shown the function cannot make one of its cuts. Such a trip takes the dry trip's record back."""
-    after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
+    after = ["alarm-test-" + k for k in COST + BREAKER] + ["reattach-policy"]
     assert {status_of(twin, s) for s in ["dry-trip"] + after} == {"done"}
     twin.edit(lambda a: a.update(function_faults=[dict(DETACH_REFUSED)]))
     ran = twin.run("trip", expect=1)
@@ -3782,8 +3840,8 @@ def test_a_manual_trip_that_ends_in_a_function_error_takes_the_dry_trips_record_
     assert status_of(twin, "dry-trip") == "stale" and {status_of(twin, s) for s in after} == {"stale"}
     assert state_of(twin)["steps"]["dry-trip"]["stale_for"] == "trip"
     assert "trip: the dry trip's record said that the function runs to its end: it is taken back" in ran.err
-    assert "trip dry-trip: 6 record(s) stood on this step as it was and are taken back" in ran.out and not clean(ran.text)
-    assert ran.out.index(STATUS_SAID) < ran.out.index("trip dry-trip: 6 record(s)")           # the status first: bookkeeping never hides it
+    assert "trip dry-trip: 8 record(s) stood on this step as it was and are taken back" in ran.out and not clean(ran.text)
+    assert ran.out.index(STATUS_SAID) < ran.out.index("trip dry-trip: 8 record(s)")           # the status first: bookkeeping never hides it
     # a step that needs the dry trip is refused until it ran to its end again
     since = len(twin.log())
     assert "refused: step-needs:" in twin.go("apply", "alarm-test-bytes", expect=1).err and twin.writes(since) == []
@@ -3945,7 +4003,7 @@ def test_the_table_of_the_functions_own_sentence_forms_is_what_breaker_py_can_ra
     syntax tree, with every word it can put into a `%s`. A sentence added to breaker.py fails this test until the table
     has it; a table entry no sentence of breaker.py matches fails it too."""
     forms, heads, whys = breaker_forms()
-    assert len(forms) == 22 == len(set(forms)) == len(TW.OWN_CLAUSES) and sorted(heads) == [     # the pairs' five sentences
+    assert len(forms) == 29 == len(set(forms)) == len(TW.OWN_CLAUSES) and sorted(heads) == [
         "the %s did not complete: %d failure(s): %s", "the breaker stopped on an error no step names (%s): look at the state by hand"]
     used = set()
     for form in forms:
@@ -3956,7 +4014,7 @@ def test_the_table_of_the_functions_own_sentence_forms_is_what_breaker_py_can_ra
                 hits = [i for i, pattern in enumerate(TW.OWN_CLAUSES) if pattern.fullmatch(clause)]
                 assert len(hits) == 1, clause                       # one entry of the table, and no other
                 used.add(hits[0])
-                for head in ("trip", "status"):
+                for head in ("trip", "status", "pull cut"):
                     assert TW.own_message("the %s did not complete: 1 failure(s): %s" % (head, clause)) is not None, clause
         if "%s" in form and not form.startswith("client "):
             assert not [p for p in TW.OWN_CLAUSES if p.fullmatch(form.replace("%d", "1").replace("%s", "was answered with an error"))], form
@@ -4015,7 +4073,7 @@ def test_the_one_slot_of_the_functions_own_sentences_that_is_no_fixed_word_takes
 @pytest.mark.parametrize("what", ["trip", "dry-trip"])
 def test_error_said_prints_a_clause_of_the_function_in_every_form_with_every_word_and_count_as_the_one_sentence(tmp_path: Path, what: str) -> None:
     """The same cases as the table test above, taken through error_said(), which is all either command
-    prints of a function error: every one of breaker.py's 22 sentence forms, with every word it can put into it and a count of
+    prints of a function error: every one of breaker.py's 29 sentence forms, with every word it can put into it and a count of
     one, two and three figures, as the only clause of a message with the head and the count that are its own: printed whole,
     as the function wrote it, and by nothing else. Then every message of the list of what is NOT in its forms, under the
     function's own type, for both commands: the read-by-hand sentence, the command's own name in front."""
@@ -4035,7 +4093,7 @@ def test_error_said_prints_a_clause_of_the_function_in_every_form_with_every_wor
                 message = "the trip did not complete: 1 failure(s): " + clause
                 assert said(message) == OWN_SAID % (what, message, "payload-trip.json"), message
                 seen += 1
-    assert len(forms) == 22 and seen == 3 * sum(len(clause_words(form, whys)) for form in forms) > 3 * len(forms)     # 17 and the pairs' 5
+    assert len(forms) == 29 and seen == 3 * sum(len(clause_words(form, whys)) for form in forms) > 3 * len(forms)
     for case in OUTSIDE_ITS_FORMS:
         text = said(case)
         assert text == what + NOT_ITS_FORMS[len("trip"):] and text.startswith(what + ": the function's error is of the kind BreakerError"), (
@@ -4307,10 +4365,10 @@ def test_a_failing_run_of_an_action_whose_record_is_taken_back_already_takes_not
     """A run that does not come to its end takes the record of the action's earlier run back. When
     that record is taken back already (`stale`: the run before failed too) there is nothing to take back: no line says it
     is, and what stood on the record was taken back at the first failure."""
-    after = ["alarm-test-" + k for k in BREAKER] + ["reattach-policy"]
+    after = ["alarm-test-" + k for k in COST + BREAKER] + ["reattach-policy"]
     twin.edit(lambda a: a.update(function_faults=[dict(DETACH_REFUSED)]))
     first = twin.go("apply", "dry-trip", expect=1)
-    assert "the record of its earlier run is taken back" in first.err and "6 record(s) stood on this step as it was and are taken back" in first.out
+    assert "the record of its earlier run is taken back" in first.err and "8 record(s) stood on this step as it was and are taken back" in first.out
     assert status_of(twin, "dry-trip") == "stale" and {status_of(twin, s) for s in after} == {"stale"}
     twin.edit(lambda a: a.update(function_faults=[dict(DETACH_REFUSED)]))
     second = twin.go("apply", "dry-trip", expect=1)
@@ -4378,6 +4436,13 @@ READ_BACK = [
                  "it is enabled before go-live", id="rule_enabled_before_go_live"),
     pytest.param("rule", None, lambda a: a["rules"][PREFIX + "_telemetry"].update(ruleDisabled=True), "it is disabled (tripped, or not live)",
                  id="rule_disabled_after_go_live"),
+    pytest.param("rule", None, lambda a: a["rules"][PREFIX + "_telemetry"].update(errorAction={"republish": {"topic": "elsewhere"}}),
+                 "it has an error action", id="rule_with_an_error_action"),
+    pytest.param("stream", None, lambda a: a["streams"][PREFIX + "-telemetry"]["destination"].update(
+        ProcessingConfiguration={"Enabled": True, "Processors": [{"Type": "Lambda"}]}),
+        "it has a processor between its source and its destination", id="stream_with_a_processor"),
+    pytest.param("stream", None, lambda a: a["streams"][PREFIX + "-telemetry"]["destination"].update(
+        DynamicPartitioningConfiguration={"Enabled": True}), "it has dynamic partitioning", id="stream_partitioned"),
     pytest.param("thing", None, lambda a: a["things"][THING].update(attributes={"owner": "somebody"}), "it has attributes",
                  id="thing_with_attributes"),
     pytest.param("policy", None, _device_policy_widened, "its document is not the render", id="device_policy_another"),
@@ -5676,12 +5741,12 @@ def test_the_rehearsals_plan_holds_its_calls_to_the_twins_operator_policy(rig: R
     assert not [p for p in rig.render.rglob("operator-role*") if p.name != "offline"]          # written nowhere
     rig.run("plan", "--no-cli", expect=0)
     assert alone not in [c[:2] for c in every_call(rig)]            # the twin's own plan lists no such call
-    tampered(monkeypatch, tmp_path, "operator-role-policy", lambda d: _allow(d, "DenyPublicPaths")["Action"].append("iot:UpdateThingShadow"))
+    tampered(monkeypatch, tmp_path, "operator-role-policy", lambda d: _allow(d, "Deny")["Action"].append("iot:UpdateThingShadow"))
     monkeypatch.setitem(TW.DENIES, "operator-role-policy", TW.OPERATOR_DENY + ("iot:UpdateThingShadow",))
     assert "0 gap(s) in the operator role's policy." in rig.run("plan", "--no-cli", expect=0).out          # ... so only the rehearsal's net sees it
     ran = rig.run("--rehearsal", "plan", "--no-cli", expect=1)
     assert ("the operator role's policy: iot:UpdateThingShadow (iot-data update-thing-shadow) is denied by the statement "
-            "DenyPublicPaths") in ran.err and "1 gap(s) in the operator role's policy." in ran.out and not clean(ran.text)
+            "Deny") in ran.err and "1 gap(s) in the operator role's policy." in ran.out and not clean(ran.text)
     assert json.loads((rig.render / "rehearsal-plan.json").read_text(encoding="utf-8"))["operator_policy_gaps"] != []
     # a policy that cannot be rendered holds nothing
     monkeypatch.setitem(TW.DENIES, "operator-role-policy", TW.OPERATOR_DENY)
@@ -5886,7 +5951,7 @@ def test_the_operator_roles_put_object_takes_the_one_buckets_athena_results_and_
     in the test itself: a render the driver's list of wildcard exceptions does not take is refused, and that is the test's failure."""
     rig.run("plan", "--no-cli", expect=0)
     bucket = "%s-telemetry-%s" % (PREFIX, SUFFIX)
-    resource = statements(rig.doc("operator-role", "operator-role-policy"))["AthenaResults"]["Resource"]
+    resource = statements(rig.doc("operator-role", "operator-role-policy"))["Results"]["Resource"]
     assert resource == "arn:aws:s3:::%s/athena-results/*" % bucket and resource.count("*") == 1
 
     def takes(key: str) -> bool:
@@ -5999,55 +6064,63 @@ def outputs_of(rig: Rig, tmp: Path) -> Dict[str, str]:
 # source comparison uses these tests' names, inputs and stub). The function pins move with any change of the breaker's
 # source, a comment's too, because its zip holds those bytes.
 # `status`, `exit-checks`, the teardown's order, `verify-gone`, `plan` and `literals` keep their output pins while
-# neither TWIN_ECR nor TWIN_PULL_ROLE is given.
+# neither TWIN_ECR nor TWIN_PULL_ROLE is given. `other` holds the calls of export-car and erase-car too.
+# The cost alarms added three steps and changed the device policy: those pins, and the four outputs that list the steps, are of them;
+# no other step's pin moved.
 HELD_RENDERS: Dict[str, Dict[str, str]] = {
     "started": {
+        "alarm-test-connects": "a3ff47c2a8791eeffc8c2695", "alarm-test-publish-rest": "6411a91c9e6e84537f9cf0ee",
+        "cost-alarms": "f1bf2d595a46f5b92610c858",
         "alarm-notice": "761e5d5930bab9754cb12256", "alarm-test-bytes": "2f5d0dc5cf6d61453481db07",
         "alarm-test-failure": "93e7ae2359259c7290d73ab2", "alarm-test-publish": "a2b8e6c7eb821fe1a88016c5",
         "alarm-test-records": "c26ad12baa9d98cddea65e43", "alarm-test-shadow": "ea123ebba523f6b55df1f505",
         "alarms": "be0985d920d1306dfcd7da38", "attachments": "6a545eb26a4bdfab2ed65be6", "breaker-log": "50eb8be37d3c93c17356b001",
-        "breaker-role": "ff8750e242bbac07a51911ea", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
+        "breaker-role": "a0018166bcaebf311146ef9b", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
         "certificate": "69f5d958b0d287178e31fc70", "dry-trip": "20f1349f6f72f05e3b80d57d", "firehose-log": "b27f58761077a8d69bd380aa",
-        "firehose-role": "52b4063fc0dd410031a14239", "function": "6c542199ccba5afb28732d6e",
+        "firehose-role": "2c9cea9573f7218e566687bc", "function": "9ae0330fbb0ce64a7e8f8c5b",
         "function-concurrency": "5c23891335a46ae6c96b0cde", "function-policy": "fc64402f0278e78b65efad7a",
         "function-status": "542638ef90824ac0721e569d", "glue": "6005f8206c1392f53b3b31ba",
         "go-live-certificate": "d622ea0bf70d89506c99f298", "go-live-rule": "ca6a41e0ac33922663fad61d",
         "iot-log-group": "7c657ecb8e9fc8cb54d8573f", "iot-logging": "3ada0c1842f191f933141c45",
         "iot-logging-role": "f15be7e6fa3727af9ed8f862", "notice-topic": "f1a77942eab9f85824f72197",
-        "operator-role": "4f3d53c3b98510094f3927a6", "other": "b78d2adac96901f796ae3c13", "policy": "cbd15c00f093ec54281e9765",
-        "reattach-policy": "03b961fcdaf32b7dc2ee4eee", "rule": "c910f1ebb26414851eb2fc59", "rule-role": "229917c50254bed294f75b4b",
+        "operator-role": "0658b53e2a3d6089169d13b4", "other": "7ee0095ce7b33cb0642fd9f5", "policy": "7004ab5b19a7918eec89a424",
+        "reattach-policy": "03b961fcdaf32b7dc2ee4eee", "rule": "391250798ea08fa0c66fad3c", "rule-role": "229917c50254bed294f75b4b",
         "shadows": "12b38ae2867afda5da7ad58a", "stream": "5f2a2097042db0dce2a4fcac", "thing": "afbe91b8071a55990ed6394d",
         "workgroup": "d148bafc807d43dacc045878"},
     "started-no-notice": {
+        "alarm-test-connects": "a3ff47c2a8791eeffc8c2695", "alarm-test-publish-rest": "6411a91c9e6e84537f9cf0ee",
+        "cost-alarms": "70016e0d92bc254437a1bc88",
         "alarm-test-bytes": "2f5d0dc5cf6d61453481db07", "alarm-test-failure": "93e7ae2359259c7290d73ab2",
         "alarm-test-publish": "a2b8e6c7eb821fe1a88016c5", "alarm-test-records": "c26ad12baa9d98cddea65e43",
         "alarm-test-shadow": "ea123ebba523f6b55df1f505", "alarms": "eb8944fba45677a635e68c43", "attachments": "6a545eb26a4bdfab2ed65be6",
-        "breaker-log": "50eb8be37d3c93c17356b001", "breaker-role": "ff8750e242bbac07a51911ea", "bucket": "c2468954899ef2576b0f819f",
+        "breaker-log": "50eb8be37d3c93c17356b001", "breaker-role": "a0018166bcaebf311146ef9b", "bucket": "c2468954899ef2576b0f819f",
         "bucket-objects": "d29dbbf789c7a4024184ef16", "certificate": "69f5d958b0d287178e31fc70", "dry-trip": "20f1349f6f72f05e3b80d57d",
-        "firehose-log": "b27f58761077a8d69bd380aa", "firehose-role": "52b4063fc0dd410031a14239", "function": "6c542199ccba5afb28732d6e",
+        "firehose-log": "b27f58761077a8d69bd380aa", "firehose-role": "2c9cea9573f7218e566687bc", "function": "9ae0330fbb0ce64a7e8f8c5b",
         "function-concurrency": "5c23891335a46ae6c96b0cde", "function-policy": "fc64402f0278e78b65efad7a",
         "function-status": "542638ef90824ac0721e569d", "glue": "6005f8206c1392f53b3b31ba",
         "go-live-certificate": "d622ea0bf70d89506c99f298", "go-live-rule": "ca6a41e0ac33922663fad61d",
         "iot-log-group": "7c657ecb8e9fc8cb54d8573f", "iot-logging": "3ada0c1842f191f933141c45",
-        "iot-logging-role": "f15be7e6fa3727af9ed8f862", "operator-role": "4f3d53c3b98510094f3927a6", "other": "b78d2adac96901f796ae3c13",
-        "policy": "cbd15c00f093ec54281e9765", "reattach-policy": "03b961fcdaf32b7dc2ee4eee", "rule": "c910f1ebb26414851eb2fc59",
+        "iot-logging-role": "f15be7e6fa3727af9ed8f862", "operator-role": "0658b53e2a3d6089169d13b4", "other": "7ee0095ce7b33cb0642fd9f5",
+        "policy": "7004ab5b19a7918eec89a424", "reattach-policy": "03b961fcdaf32b7dc2ee4eee", "rule": "391250798ea08fa0c66fad3c",
         "rule-role": "229917c50254bed294f75b4b", "shadows": "12b38ae2867afda5da7ad58a", "stream": "5f2a2097042db0dce2a4fcac",
         "thing": "afbe91b8071a55990ed6394d", "workgroup": "d148bafc807d43dacc045878"},
     "built": {
+        "alarm-test-connects": "a3ff47c2a8791eeffc8c2695", "alarm-test-publish-rest": "6411a91c9e6e84537f9cf0ee",
+        "cost-alarms": "f1bf2d595a46f5b92610c858",
         "alarm-notice": "761e5d5930bab9754cb12256", "alarm-test-bytes": "2f5d0dc5cf6d61453481db07",
         "alarm-test-failure": "93e7ae2359259c7290d73ab2", "alarm-test-publish": "a2b8e6c7eb821fe1a88016c5",
         "alarm-test-records": "c26ad12baa9d98cddea65e43", "alarm-test-shadow": "ea123ebba523f6b55df1f505",
         "alarms": "be0985d920d1306dfcd7da38", "attachments": "4eebedafe2a7b510ca7e32d4", "breaker-log": "50eb8be37d3c93c17356b001",
-        "breaker-role": "46b0f093626945e1a223ed7c", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
+        "breaker-role": "92122b6553caa82496d171f3", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
         "certificate": "3a04a3140ad836f9e344efbb", "dry-trip": "20f1349f6f72f05e3b80d57d", "firehose-log": "b27f58761077a8d69bd380aa",
-        "firehose-role": "52b4063fc0dd410031a14239", "function": "cd01347b5714db94cf98a986",
+        "firehose-role": "2c9cea9573f7218e566687bc", "function": "c9cc96a11706ea324c55e7cd",
         "function-concurrency": "5c23891335a46ae6c96b0cde", "function-policy": "fc64402f0278e78b65efad7a",
         "function-status": "542638ef90824ac0721e569d", "glue": "6005f8206c1392f53b3b31ba",
         "go-live-certificate": "a02d59eb96e3d873c5834ecd", "go-live-rule": "ca6a41e0ac33922663fad61d",
         "iot-log-group": "7c657ecb8e9fc8cb54d8573f", "iot-logging": "3ada0c1842f191f933141c45",
         "iot-logging-role": "f15be7e6fa3727af9ed8f862", "notice-topic": "f1a77942eab9f85824f72197",
-        "operator-role": "4f3d53c3b98510094f3927a6", "other": "a63afb265c8656658cee8f9f", "policy": "cbd15c00f093ec54281e9765",
-        "reattach-policy": "34ebcbea6cb7d909622cfa21", "rule": "c910f1ebb26414851eb2fc59", "rule-role": "229917c50254bed294f75b4b",
+        "operator-role": "0658b53e2a3d6089169d13b4", "other": "00edfbb795ad61417e54b9ba", "policy": "7004ab5b19a7918eec89a424",
+        "reattach-policy": "34ebcbea6cb7d909622cfa21", "rule": "391250798ea08fa0c66fad3c", "rule-role": "229917c50254bed294f75b4b",
         "shadows": "12b38ae2867afda5da7ad58a", "stream": "5f2a2097042db0dce2a4fcac", "thing": "afbe91b8071a55990ed6394d",
         "workgroup": "d148bafc807d43dacc045878"},
     "built-row-19": {
@@ -6056,13 +6129,14 @@ HELD_RENDERS: Dict[str, Dict[str, str]] = {
         "alarms": "a3f52713bea40d223dde9a0d", "attachments": "b6de61782111aad781fc4880", "bucket": "3732d815cf727af32f4f5e06",
         "bucket-objects": "5138883cba77ebd8d5d9c15c", "certificate": "22262728fc33aba3cbf9a525",
         "firehose-log": "fe7b7c9603e55788995b1de2", "glue": "392b26fe0df5b5a6b4ec6f4f", "notice-topic": "ae6759213f5e2ad1b2684c14",
-        "other": "312d760f7be5fa45af4d9101", "policy": "cab05655204006a7ae81eed2", "shadows": "91a75b06aacf7583da7c6710",
+        "other": "62c55d36c7df71b1687e6052", "policy": "0f30e10d9f2cda5390b200fe", "shadows": "91a75b06aacf7583da7c6710",
         "thing": "541995a3a513ffd77f15318a", "workgroup": "42f6a3ff24328a85a8be4a5e"},
 }
-# exit-checks: S11's row holds its count config_keys_outside_the_cockpit (0 on the built twin); nothing else
+# exit-checks: S11's row holds its count config_keys_outside_the_cockpit (0 on the built twin) and the car's word for the consent to
+# the drive data; plan counts the calls of export-car and erase-car too
 HELD_OUTPUTS: Dict[str, str] = {
-    "status": "3199b568b7ed1294e7fb7db1", "exit-checks": "17c34d8873b05354ceee9ae6", "teardown": "805f963739ce433f4926032a",
-    "verify-gone": "e39606e6890d1a745187f7ad", "plan": "1577874a8c01ef80a98b05f7", "literals": "14f9b0f887a57759b5822b51"}
+    "status": "f987accb18fe70423ab329d5", "exit-checks": "faffafd909303d1abf4fe1f6", "teardown": "e7876e88baf14f0abf490298",
+    "verify-gone": "cd6d77c8a66722b7430abd01", "plan": "73e631ac983644af210b7aa4", "literals": "14f9b0f887a57759b5822b51"}
 
 
 @pytest.mark.parametrize("variant", sorted(HELD_RENDERS))
@@ -6070,7 +6144,8 @@ def test_every_existing_step_renders_as_at_the_image_transport_baseline_without_
                                                                                        tmp_path: Path) -> None:
     """With TWIN_ECR unset and no TWIN_PULL_ROLE, every existing step's render, its hash as `apply`
     and `teardown` print it, its reads and its listing keep the held pins, the operator role's policy among them; the
-    calls outside the table too. The function zip's pin includes the publication scrub's prose-only source change. Held
+    calls outside the table too. The rule (its fields by name) and the Firehose and breaker roles (their trusts' source ARN) were
+    pinned again, and no other step moved. The function zip's pin is that of the source as it stands here. Held
     from the started and built rig, without the notice, with row 19's readings and for the rehearsal's set."""
     readings = {"TWIN_RULE_COUNT_METRIC": "RulesExecuted", "TWIN_RULE_COUNT_DIMENSIONS": "RuleName=%s_telemetry" % PREFIX,
                 "TWIN_RULE_COUNT_READING": "per_execution"}
@@ -6084,7 +6159,7 @@ def test_every_existing_step_renders_as_at_the_image_transport_baseline_without_
 
 
 def test_existing_commands_print_as_at_the_image_transport_baseline(built: Rig, tmp_path: Path) -> None:
-    """Item 1 for what the commands print: with no new key, each prints on the built twin what it printed at that baseline."""
+    """What the commands print: with no new key, each prints on the built twin what it printed at that baseline."""
     got = outputs_of(built, tmp_path / "copy")
     assert {k: v for k, v in got.items() if v != HELD_OUTPUTS[k]} == {}
 
@@ -6104,7 +6179,8 @@ REPOSITORIES_ARN = "arn:aws:ecr:%s:%s:repository/sdv-twin/*" % (REGION, ACCOUNT)
 PHASE6_IDENTIFIERS = (PULL_ROLE, CRED_PREFIX, CRED_ENDPOINT, REGISTRY, ECR_PASSWORD)
 ECR_STEPS = ["ecr-repository", "ecr-lifecycle"]
 OTA_STEPS = ["ota-repositories", "ota-lifecycle"]          # with TWIN_ECR=1, right after ECR_STEPS
-PULL_STEPS = ["pull-role", "role-alias", "pull-policy", "pull-certificate", "pull-attachment", "pull-active", "pull-inactive"]
+PULL_STEPS = ["pull-role", "role-alias", "pull-policy", "pull-certificate", "pull-attachment", "pull-alarm", "pull-trip",
+              "alarm-test-pulls", "pull-active", "pull-inactive"]
 # ECR Public's actions of the access levels Write, Permissions management and Tagging, as the Service Authorization Reference's
 # ECR Public page lists them
 ECR_PUBLIC_WRITES = sorted(["ecr-public:BatchDeleteImage", "ecr-public:CompleteLayerUpload", "ecr-public:CreateRepository",
@@ -6143,6 +6219,18 @@ def owner_makes_pull_role(rig: Rig) -> None:
     rig.run("apply", "pull-role", expect=0)
 
 
+def pull_made_active(rig: Rig) -> None:
+    """The pull certificate ACTIVE, as after pull-active, on a rig with no twin of its own: with no function its cut cannot be proven, so
+    the action itself is refused there. What it waits for is held in tests/test_sdv_cloud_cost.py."""
+    since = len(rig.log())
+    assert "refused: step-needs" in rig.go("apply", "pull-active", expect=1).err and rig.writes(since) == []
+    rig.edit(lambda a: a["certs"][facts(rig)["pull_certificate_id"]].update(status="ACTIVE"))
+    path = rig.state / "state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["steps"]["pull-active"] = {"status": "done"}
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
 def build_phase6(rig: Rig) -> Rig:
     """The ECR and OTA steps (with TWIN_ECR) and the pull steps (rows B1-B3), each approved as shown; the two actions are left out."""
     steps = (ECR_STEPS + OTA_STEPS if rig.extra.get("TWIN_ECR") == "1" else []) + PULL_STEPS[:3]
@@ -6170,7 +6258,7 @@ def p6(tmp_path: Path, phase6: Rig) -> Rig:
 
 def step_ids(rig: Rig) -> List[str]:
     rig.run("plan", "--no-cli", expect=0)
-    return [s["id"] for s in rig.plan()]
+    return [s["id"] for s in rig.plan() if s["kind"] != "update"]
 
 
 PULL_POLICY = PREFIX + "-ecr-pull"
@@ -6188,13 +6276,15 @@ def facts(r: Rig) -> Dict[str, Any]:
 
 
 def test_with_the_new_keys_every_existing_step_but_the_operator_roles_renders_as_before(started: Rig, built: Rig, tmp_path: Path) -> None:
-    """Item 1, the other way round: the new keys add steps, the operator role's new statements and the new calls outside the
+    """The other way round: the new keys add steps, the operator role's new statements and the new calls outside the
     table, and change no other existing step's render; TWIN_ECR=0 is the same as no key."""
     pull = (tmp_path / "orin.csr")
     pull.write_bytes(b"the Orin's placeholder, not a signing request\n")
     keys = {"TWIN_ECR": "1", "TWIN_PULL_ROLE": PULL_ROLE, "TWIN_ORIN_CSR": str(pull), "TWIN_ORIN_CERTIFICATE_OUT": str(tmp_path / "orin.crt")}
     for variant, rig in (("started", started), ("built", built)):
-        got = renders_of(rig, tmp_path / variant, env=keys, only=set(HELD_RENDERS[variant]))
+        priced = rig.copy(tmp_path / (variant + "-priced"), logs=False)
+        priced.price(keys)                  # the pulls' alarm is priced in the thresholds file; the thresholds are the same
+        got = renders_of(priced, tmp_path / variant, env=keys, only=set(HELD_RENDERS[variant]))
         assert {k for k, v in got.items() if v != HELD_RENDERS[variant][k]} == {"operator-role", "other"}, variant
         got = renders_of(rig, tmp_path / (variant + "-ecr"), env={"TWIN_ECR": "1"}, only=set(HELD_RENDERS[variant]))
         assert {k for k, v in got.items() if v != HELD_RENDERS[variant][k]} == {"operator-role", "other"}, variant
@@ -6214,15 +6304,16 @@ def test_the_ecr_steps_are_in_the_table_only_with_twin_ecr_and_after_every_exist
                      TWIN_RULE_COUNT_READING="per_execution")
     with_keys(twin)
     ids = step_ids(twin)
-    assert ids[-len(ECR_STEPS + OTA_STEPS + PULL_STEPS):] == ECR_STEPS + OTA_STEPS + PULL_STEPS
+    last = ECR_STEPS + OTA_STEPS + PULL_STEPS
+    assert ids[-len(last):] == last
     assert ids.index("alarm-test-rule-count") < ids.index("ecr-repository")
-    assert teardown_ids(twin)[:9] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories",
-                                      "ecr-lifecycle", "ecr-repository", "rule-count-alarm"]
+    assert teardown_ids(twin)[:10] == ["pull-alarm", "pull-attachment", "pull-certificate", "pull-policy", "role-alias",
+                                       "ota-lifecycle", "ota-repositories", "ecr-lifecycle", "ecr-repository", "rule-count-alarm"]
     assert not clean6("".join(r.text for r in twin.said))
 
 
 def test_the_repository_is_immutable_aes256_tagged_has_no_policy_and_its_lifecycle_keeps_ten(rig: Rig) -> None:
-    """Item 2: create-repository with IMMUTABLE, AES256 given explicitly and the twin's tag, no scanning configuration; one
+    """create-repository with IMMUTABLE, AES256 given explicitly and the twin's tag, no scanning configuration; one
     lifecycle rule, priority 1, any tag status, more than 10; no call of any command sets a repository policy."""
     with_keys(rig, pull=False)
     rig.run("plan", "--no-cli", expect=0)
@@ -6317,7 +6408,7 @@ def test_the_pull_steps_are_in_the_table_only_with_twin_pull_role_and_the_thing_
 
 
 def test_the_pull_roles_trust_is_the_credential_provider_alone_and_its_policy_the_three_ecr_actions(rig: Rig) -> None:
-    """Item 3: trust exactly credentials.iot.amazonaws.com with sts:AssumeRole, held to this account and the role alias (the IoT
+    """Trust exactly credentials.iot.amazonaws.com with sts:AssumeRole, held to this account and the role alias (the IoT
     guide's confused-deputy example for the credential provider); the policy GetAuthorizationToken on * and BatchGetImage and
     GetDownloadUrlForLayer on the twin's repositories, and nothing else (no BatchImportUpstreamImage)."""
     with_keys(rig, ecr=False)
@@ -6357,6 +6448,7 @@ def test_the_role_alias_is_the_pull_role_for_3600_s_and_the_pull_policy_one_acti
     ("pull-policy", "pull-policy", lambda d: d["Statement"][0].update(Resource="arn:aws:iot:@@REGION@@:@@ACCOUNT@@:rolealias/*")),
     ("repository-encryption", "ecr-repository", lambda d: d.update(encryptionType="KMS")),
     ("repository-lifecycle", "ecr-lifecycle", lambda d: d["rules"][0]["selection"].update(countNumber=1000)),
+    ("releases-lifecycle", "ota-lifecycle", lambda d: d["rules"][0]["selection"]["tagPrefixList"].append("rel-")),
 ])
 def test_a_phase6_template_that_gains_an_action_another_resource_or_another_value_is_refused(rig: Rig, monkeypatch: pytest.MonkeyPatch,
                                                                                             tmp_path: Path, template: str, step: str,
@@ -6369,7 +6461,7 @@ def test_a_phase6_template_that_gains_an_action_another_resource_or_another_valu
     assert rig.log() == []
 
 
-def test_the_pull_certificate_is_made_inactive_from_the_orins_csr_and_set_active_and_inactive_by_its_printed_hash(rig: Rig) -> None:
+def test_the_pull_certificate_is_made_inactive_from_the_orins_csr_and_set_inactive_by_its_printed_hash(rig: Rig) -> None:
     with_keys(rig, ecr=False)
     owner_makes_pull_role(rig)
     for step in ("role-alias", "pull-policy", "pull-certificate"):
@@ -6385,14 +6477,11 @@ def test_the_pull_certificate_is_made_inactive_from_the_orins_csr_and_set_active
     a = rig.account()
     assert a["certs"][cert] == {"status": "INACTIVE", "policies": [PREFIX + "-ecr-pull"]}
     assert a["role_aliases"][ALIAS] == {"roleArn": "arn:aws:iam::%s:role/%s" % (ACCOUNT, PULL_ROLE), "credentialDurationSeconds": 3600}
-    # a board day: ACTIVE by its printed hash, INACTIVE after it by its own; one printing lets one run through
-    digest = rig.shown("apply", "pull-active")
-    rig.run("apply", "pull-active", "--approve", "pull-active:" + digest, expect=0)
-    assert rig.account()["certs"][cert]["status"] == "ACTIVE"
-    assert "refused: approval-spent:" in rig.run("apply", "pull-active", "--approve", "pull-active:" + digest, expect=1).err
+    # INACTIVE after a board day by its own hash; ACTIVE, with the cut it waits for, is in tests/test_sdv_cloud_cost.py
+    pull_made_active(rig)
     rig.go("apply", "pull-inactive")
     assert rig.account()["certs"][cert]["status"] == "INACTIVE"
-    assert [c[-2:] for c in rig.writes() if c[1] == "update-certificate"] == [["--new-status", "ACTIVE"], ["--new-status", "INACTIVE"]]
+    assert [c[-2:] for c in rig.writes() if c[1] == "update-certificate"] == [["--new-status", "INACTIVE"]]
     # its id is a literal, and the twin's certificate step is not refused by it as a name nobody knows
     lits = json.loads((rig.state / "literals.json").read_text(encoding="utf-8"))["literals"]
     assert lits["certificate-id"] == [cert] and lits["pull-role"] == [PULL_ROLE]
@@ -6411,7 +6500,7 @@ def test_the_pull_certificate_is_inactive_and_detached_before_its_teardown_and_a
     line = [x for x in rig.run("status").out.split("\n") if x.split()[:1] == ["pull-attachment"]][0]
     assert "DIFFERS: the pull certificate's attachment to the pull thing is not exclusive" in line
     rig.edit(lambda a: a["things"][PULL_THING]["principals"].update({arn: "EXCLUSIVE_THING"}))
-    rig.go("apply", "pull-active")
+    pull_made_active(rig)
     rig.go("teardown", "pull-attachment")
     digest = rig.shown("teardown", "pull-certificate")
     ran = rig.run("teardown", "pull-certificate", "--approve", "pull-certificate:" + digest, expect=1)
@@ -6443,7 +6532,8 @@ def test_a_state_with_the_pull_steps_and_the_ecr_steps_keeps_them_in_its_table_w
     p6.go("teardown", "pull-attachment")
     p6.extra["TWIN_ECR"] = "0"
     ids = [line.split()[0] for line in p6.run("teardown", expect=0).out.split("\n") if line.startswith("  ")]
-    assert ids[:7] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories", "ecr-lifecycle"]
+    assert ids[:8] == ["pull-alarm", "pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle",
+                       "ota-repositories", "ecr-lifecycle"]
 
 
 def test_the_pull_role_stays_bound_while_any_pull_step_is_on_record_so_for_good_once_read(p6: Rig) -> None:
@@ -6645,7 +6735,7 @@ def test_twin_ecr_0_takes_effect_only_once_no_ecr_step_stands(rig: Rig, tmp_path
         rig.go("teardown", step)
     rig.run("plan", "--no-cli", expect=0)
     assert not [s for s in rig.plan() if s["id"] in ECR_STEPS]
-    assert "EcrRepositories" not in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
+    assert "Ecr" not in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
     assert not clean6("".join(x.text for x in rig.said))
 
 
@@ -6658,50 +6748,10 @@ def test_twin_ecr_0_keeps_the_grants_while_the_repository_stands_in_any_form(rig
     rig.extra["TWIN_ECR"] = "0"
     ran = rig.run("plan", "--no-cli", expect=0)
     assert "0 gap(s) in the operator role's policy" in ran.out
-    assert "EcrRepositories" in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
+    assert "Ecr" in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
 
 
 # --- status
-
-def test_status_says_an_active_pull_certificate_and_fails_on_an_active_one_outside_both_sets(built: Rig, tmp_path: Path) -> None:
-    """Item 4: the function's certificates are exactly the data set; an ACTIVE certificate outside the union fails; the pull
-    certificate ACTIVE is said, never a failure."""
-    twin = with_keys(built.copy(tmp_path / "twin"), ecr=False)
-    build_phase6(twin)
-    ran = twin.run("status", expect=0)
-    assert "the pull certificate is INACTIVE" in ran.out
-    assert "ok: the function's environment names exactly the twin's 1 certificate(s)" in ran.out
-    assert "ok: no ACTIVE certificate of the account is outside the twin's set and the pull certificate (2 listed)" in ran.out
-    twin.go("apply", "pull-active")
-    ran = twin.run("status", expect=0)
-    assert "the pull certificate is ACTIVE: active: a board day (`twinctl apply pull-inactive` ends it)" in ran.out
-    assert "FAIL" not in ran.text and not clean6(ran.text)
-    other = hashlib.sha256(b"a certificate nobody made").hexdigest()
-    twin.edit(lambda a: a["certs"].update({other: {"status": "ACTIVE", "policies": []}}))
-    ran = twin.run("status", expect=1)
-    assert ("FAIL: 1 ACTIVE certificate(s) of the account are outside the twin's set and the pull certificate: the breaker does not act "
-            "on them") in ran.err
-    # the function's environment holds the data certificate alone: with the pull certificate in it too, that fails
-    pull = [c for c in twin.account()["certs"] if c not in (CERT_1, other)][0]
-    twin.edit(lambda a: (a["certs"].pop(other), a["functions"][PREFIX + "-breaker"]["config"]["Environment"]["Variables"].update(
-        TWIN_CERTIFICATE_ARNS=iot_arn("cert", CERT_1) + "," + iot_arn("cert", pull))))
-    assert "FAIL: the certificates in the function's environment are not exactly the twin's" in twin.run("status", expect=1).err
-
-
-def test_a_pull_certificate_whose_step_is_recorded_deleted_is_no_longer_in_the_pull_set(built: Rig, tmp_path: Path) -> None:
-    """the pull set is the pull certificate WHILE its step stands. With the record taken to `deleted` and the certificate
-    still ACTIVE in the account, it is a certificate outside both sets: status fails on it."""
-    twin = with_keys(built.copy(tmp_path / "twin"), ecr=False)
-    build_phase6(twin)
-    twin.go("apply", "pull-active")
-    twin.go("teardown", "pull-attachment")
-    state = json.loads((twin.state / "state.json").read_text(encoding="utf-8"))
-    state["steps"]["pull-certificate"]["status"] = "deleted"
-    (twin.state / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    assert [c["status"] for c in twin.account()["certs"].values()].count("ACTIVE") == 2
-    ran = twin.run("status", expect=1)
-    assert "FAIL: 1 ACTIVE certificate(s) of the account are outside the twin's set: the breaker does not act on them" in ran.err
-
 
 # --- the operator policy
 
@@ -6721,35 +6771,39 @@ def test_the_operator_policy_gains_the_ecr_and_the_pull_grants_only_with_their_k
     both = statements(operator_doc(rig))
     old = statements(base)
     # ECR: the reads with no resource type on *, every repository action on the twin's repositories, ECR Public's writes denied
-    assert list(ecr) == list(old)[:-3] + ["EcrRepositories"] + list(old)[-3:]
-    assert sorted(set(ecr["NoResourceType"]["Action"]) - set(old["NoResourceType"]["Action"])) == sorted([
+    assert list(ecr) == list(old)[:-3] + ["Ecr"] + list(old)[-3:]
+    assert sorted(set(ecr["Any"]["Action"]) - set(old["Any"]["Action"])) == sorted([
         "ecr:GetAuthorizationToken", "ecr:DescribeRegistry", "ecr:GetRegistryPolicy", "ecr:DescribePullThroughCacheRules",
         "ecr:GetRegistryScanningConfiguration", "ecr:DescribeRepositories", "ecr-public:DescribeRepositories"])
-    assert ecr["EcrRepositories"] == {"Sid": "EcrRepositories", "Effect": "Allow", "Resource": REPOSITORIES_ARN, "Action": [
+    assert ecr["Ecr"] == {"Sid": "Ecr", "Effect": "Allow", "Resource": REPOSITORIES_ARN, "Action": [
         "ecr:CreateRepository", "ecr:DeleteRepository", "ecr:TagResource", "ecr:PutLifecyclePolicy", "ecr:GetLifecyclePolicy",
         "ecr:DeleteLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListImages", "ecr:DescribeImages", "ecr:BatchDeleteImage",
         "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
         "ecr:BatchGetImage"]}
-    deny = ecr["DenyPublicPaths"]["Action"]
+    deny = ecr["Deny"]["Action"]
     assert "ecr-public:*" not in deny and sorted(a for a in deny if a.startswith("ecr-public:")) == ECR_PUBLIC_WRITES
-    assert [a for a in deny if not a.startswith("ecr-public:")] == [a for a in old["DenyPublicPaths"]["Action"] if a != "ecr-public:*"]
+    assert [a for a in deny if not a.startswith("ecr-public:")] == [a for a in old["Deny"]["Action"] if a != "ecr-public:*"]
     allowed = {a for s in ecr.values() if s["Effect"] == "Allow" for a in listed(s["Action"])}
     assert not [(a, d) for a in allowed for d in deny if fnmatch.fnmatchcase(a.lower(), d.lower())]
     assert sorted(TW.ECR_PUBLIC_WRITES) == ECR_PUBLIC_WRITES
     # the pull identity: the alias's create, describe and delete on that alias, its listing on *, the pull role's reads and PassRole
-    assert list(pull) == list(old)[:-3] + ["PullRoleAlias", "ReadAndPassThePullRole"] + list(old)[-3:]
-    assert set(pull["NoResourceType"]["Action"]) - set(old["NoResourceType"]["Action"]) == {"iot:ListRoleAliases"}
-    assert pull["PullRoleAlias"] == {"Sid": "PullRoleAlias", "Effect": "Allow", "Resource": ALIAS_ARN,
+    assert list(pull) == list(old)[:-3] + ["Alias", "PullRole"] + list(old)[-3:]
+    assert set(pull["Any"]["Action"]) - set(old["Any"]["Action"]) == {"iot:ListRoleAliases"}
+    assert pull["Alias"] == {"Sid": "Alias", "Effect": "Allow", "Resource": ALIAS_ARN,
                                      "Action": ["iot:CreateRoleAlias", "iot:DescribeRoleAlias", "iot:DeleteRoleAlias"]}
-    assert pull["ReadAndPassThePullRole"] == {"Sid": "ReadAndPassThePullRole", "Effect": "Allow",
-                                              "Resource": "arn:aws:iam::%s:role/%s" % (ACCOUNT, PULL_ROLE),
-                                              "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:PassRole"]}
-    assert "ecr-public:*" in pull["DenyPublicPaths"]["Action"]                  # narrowed with TWIN_ECR only
+    assert pull["PullRole"] == {
+        "Sid": "PullRole", "Effect": "Allow", "Resource": "arn:aws:iam::%s:role/%s" % (ACCOUNT, PULL_ROLE),
+        "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:PassRole"],
+        "Condition": {"StringEqualsIfExists": {"iam:PassedToService": ["credentials.iot.amazonaws.com", "iot.amazonaws.com"]}}}
+    assert "ecr-public:*" in pull["Deny"]["Action"]                  # narrowed with TWIN_ECR only
     # both: the two sets of additions and nothing else; every other statement as it was
-    assert list(both) == list(old)[:-3] + ["EcrRepositories", "PullRoleAlias", "ReadAndPassThePullRole"] + list(old)[-3:]
+    assert list(both) == list(old)[:-3] + ["Ecr", "Alias", "PullRole"] + list(old)[-3:]
     for sid in old:
-        if sid not in ("NoResourceType", "DenyPublicPaths"):
+        if sid not in ("Any", "Deny", "Function"):
             assert both[sid] == old[sid], sid
+    assert both["Function"] == pull["Function"] and ecr["Function"] == old["Function"]        # the pull certificate joins the breaker's set
+    assert set(pull["Function"].pop("Action")) - set(old["Function"].pop("Action")) == {"lambda:UpdateFunctionConfiguration"}
+    assert pull["Function"] == old["Function"]
     assert len(json.dumps({"Version": TW.V, "Statement": list(both.values())}, separators=(",", ":"))) < 10240
 
 
@@ -6758,7 +6812,7 @@ def test_the_wildcard_exceptions_gain_the_twins_repositories_and_the_pull_tokens
     got = TW.wildcard_exceptions(TW.Names(names))
     base = TW.wildcard_exceptions(TW.Names(dict(rig.names())))
     added = {k: v for k, v in got.items() if k not in base or base[k] != v}
-    assert added == {("operator-role-policy", "EcrRepositories"): (REPOSITORIES_ARN,),
+    assert added == {("operator-role-policy", "Ecr"): (REPOSITORIES_ARN,),
                      ("pull-role-policy", "PullFromTheTwinsRepositories"): (REPOSITORIES_ARN,), ("pull-role-policy", "GetTheToken"): ("*",)}
     assert all(k in got and got[k] == v for k, v in base.items())
 
@@ -7202,7 +7256,7 @@ def test_every_call_of_the_new_steps_and_commands_is_one_plan_lists_and_the_oper
     p6.run("ecr-config", "--out", tmp_path / "ecr.json", expect=0)
     p6.run("exit-checks", "--capture", tmp_path / "capture", expect=1)
     p6.run("status", expect=0)
-    p6.go("apply", "pull-active")
+    pull_made_active(p6)
     p6.go("apply", "pull-inactive")
     p6.edit(lambda a: a["repositories"][REPOSITORY]["images"].clear())
     for step in ("pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle", "ota-repositories", "ecr-lifecycle",
@@ -7339,6 +7393,23 @@ def test_s11_holds_configs_other_reported_keys_to_the_twelve_cockpit_keys_and_th
     assert "0x15600503:0x2" not in json.dumps(row) and "Vehicle.Speed" not in json.dumps(row)          # counts only
 
 
+def test_s11_says_that_the_consent_to_the_drive_data_is_missing(twin: Rig, tmp_path: Path) -> None:
+    live(twin)
+    said = {"drive": "never asked", "cockpit": "given", "remote": "withdrawn"}
+    row = _s11(twin, tmp_path, "c1", {"consent": said})
+    assert row["result"] == "pass" and row["shape"]["consent_to_the_drive_data"] == "never asked"
+    assert row["shape"]["config_keys_outside_the_cockpit"] == 0
+    assert _s11(twin, tmp_path, "c2", {"consent": {"drive": "a name"}})["shape"]["consent_to_the_drive_data"] == "not reported"
+    text = (REPO / "sdv" / "connector" / "consent.py").read_text(encoding="utf-8")
+    assert all('"%s"' % word in text for word in TW.CONSENT_WORDS)
+
+
+def test_s11_takes_the_cars_security_events(twin: Rig, tmp_path: Path) -> None:
+    live(twin)
+    row = _s11(twin, tmp_path, "c1", {"security": {"release": {"at": 1700000040000, "times": 1}, "token": None}})
+    assert row["result"] == "pass" and row["shape"]["config_keys_outside_the_cockpit"] == 0
+
+
 def test_s11_holds_each_fleet_cars_config_keys_to_the_cockpit_too(twin: Rig, tmp_path: Path) -> None:
     cars = {2: j(PREFIX, "-car-b"), 3: j(PREFIX, "-car-c")}
     twin.extra.update({"TWIN_FLEET_THING_%d" % k: thing for k, thing in cars.items()})
@@ -7365,7 +7436,7 @@ def test_s11_holds_each_fleet_cars_config_keys_to_the_cockpit_too(twin: Rig, tmp
     assert second["S11: the shadows' keys of fleet car 2"]["result"] == "pass" and second["S11: the shadows' keys"]["result"] == "pass"
 
 
-REASONS = ("superseded_local", "not_allowed", "out_of_range", "expired", "apply_failed", "busy_scenario")
+REASONS = ("superseded_local", "not_allowed", "out_of_range", "expired", "apply_failed", "busy_scenario", "not_standing")
 
 
 def test_s11_admits_cockpit_last_with_settable_keys_and_reasons_only(twin: Rig, tmp_path: Path) -> None:
@@ -7390,6 +7461,13 @@ def test_s11_admits_cockpit_last_with_settable_keys_and_reasons_only(twin: Rig, 
     assert TW.config_outside({"cockpit_last": {settable[0]: "expired"}, "rate_hz": 1}) == 0
     assert TW.config_outside({"cockpit_last": {settable[0]: "expired", speed: "expired"}, "x": 1}) == 2
     assert TW.config_outside({"cockpit_last": "expired", "x": 1}) == 2
+    # the Pi 5's update outcome is config's own too: its two keys, the connector's names, and no third beside them
+    assert TW.CONFIG_PI5_KEYS == ("pi5_image_id", "pi5_result")          # status.PI5_KEYS: tests/test_sdv_connector_pi5.py holds the same literal
+    assert TW.config_outside({"pi5_image_id": "sha256:" + "4" * 64, "pi5_result": "applied", "result": "applied"}) == 0
+    assert TW.config_outside({"pi5_image_id": None, "pi5_result": None}) == 0
+    assert TW.config_outside({"pi5_payload": "x", "pi5": {}, "pi5_result": "applied"}) == 2
+    row = _s11(twin, tmp_path, "c5", {"cockpit_last": {}, "pi5_image_id": "sha256:" + "4" * 64, "pi5_result": "rolled-back"})
+    assert row["result"] == "pass" and row["shape"]["config_keys_outside_the_cockpit"] == 0
 
 
 def test_s11_holds_each_fleet_cars_cockpit_last_too(twin: Rig, tmp_path: Path) -> None:
@@ -7482,6 +7560,16 @@ def test_cockpit_desired_refuses_a_key_or_value_off_the_table_before_anything_is
     assert not said.exists() or "cockpit-desired" not in said.read_text(encoding="utf-8")
 
 
+def test_a_passrole_under_if_exists_is_judged_by_the_service_the_call_passes_to() -> None:
+    call = TW.R("iot", "create-role-alias", "--role-arn", "role")
+    refused = ["iam:PassRole (iot create-role-alias) is allowed by no statement"]
+    for names, gaps in ((["credentials.iot.amazonaws.com"], []), (["ec2.amazonaws.com"], refused)):
+        policy = {"Statement": [{"Effect": "Allow", "Resource": "*", "Action": ["iot:CreateRoleAlias"]},
+                                {"Effect": "Allow", "Resource": "*", "Action": "iam:PassRole",
+                                 "Condition": {"StringEqualsIfExists": {"iam:PassedToService": names}}}]}
+        assert TW.operator_gaps(policy, [call]) == gaps
+
+
 @pytest.mark.parametrize("key,value,want", [
     ("0x11400600", "0x23", 0x23), ("0x11400600", "36", 0x24), ("0x1140050e", "0x30", 0x30), ("0x11400602", "0x71", 0x71),
     ("0x11200604", "false", False), ("0x11200604", "true", True), (TEMP_L, "21.5", 21.5), ("0x15600503:0x4", "18", 18.0),
@@ -7490,6 +7578,13 @@ def test_cockpit_desired_refuses_a_key_or_value_off_the_table_before_anything_is
 def test_cockpit_desireds_payload_is_one_key_of_its_kind(key: str, value: Optional[str], want: Any) -> None:
     got = TW.cockpit_desired_payload(key, value, value is None)
     assert got == {"state": {"desired": {key: want}}} and type(got["state"]["desired"][key]) is type(want)
+
+
+def one_reply_file(rig: Rig, stem: str) -> Path:
+    """The one file of a config write under replies/ (shadow_files(): the stem and 16 hex digits)."""
+    found = [p for p in (rig.state / "replies").iterdir() if re.fullmatch(stem + "-[0-9a-f]{16}[.]json", p.name)]
+    assert len(found) == 1, found
+    return found[0]
 
 
 def _cd(twin: Rig, *more: str, expect: int) -> Ran:
@@ -7515,8 +7610,8 @@ def test_cockpit_desired_is_printed_and_written_only_with_its_own_approval_after
     assert twin.writes(since) == []
     twin.edit(lambda a: a.update(identity=new_account()["identity"]))
     done = _cd(twin, "--approve", "cockpit-desired:" + digest, expect=0)
-    payload = twin.state / "replies" / "cockpit-desired.json"
-    reply = twin.state / "replies" / "cockpit-desired-reply.json"
+    payload = one_reply_file(twin, "cockpit-desired")
+    reply = one_reply_file(twin, "cockpit-desired-reply")
     assert twin.writes(since) == [["iot-data", "update-thing-shadow", "--thing-name", THING, "--shadow-name", "config", "--cli-binary-format",
                                    "raw-in-base64-out", "--payload", "file://" + payload.as_posix(), reply.as_posix()]]
     assert json.loads(payload.read_text(encoding="ascii")) == {"state": {"desired": {TEMP_L: 21.5}}}
@@ -7568,8 +7663,10 @@ def test_cockpit_desired_that_the_service_refused_is_recorded_as_failed_and_said
 WRAPPER = """import json, subprocess, sys
 done = subprocess.run([sys.executable, @STUB@] + sys.argv[1:])
 if done.returncode == 0 and "update-thing-shadow" in sys.argv and "config" in sys.argv:
-    reply = [a for a in sys.argv if a.endswith("cockpit-desired-reply.json")][0]
-    open(reply, "w", encoding="utf-8").write(json.dumps({"state": {"desired": {}}, "thingName": @THING@}))
+    reply = sys.argv[sys.argv.index("--payload") + 2]
+    doc = json.load(open(reply, encoding="utf-8"))
+    doc["thingName"] = @THING@
+    open(reply, "w", encoding="utf-8").write(json.dumps(doc))
 sys.exit(done.returncode)
 """
 
@@ -7581,9 +7678,170 @@ def test_cockpit_desireds_reply_is_printed_through_the_redactor(twin: Rig, tmp_p
     twin.extra["TWIN_AWS"] = str(wrapper)
     digest = HASH.search(_cd(twin, expect=3).out).group(1)                                  # type: ignore[union-attr]
     done = _cd(twin, "--approve", "cockpit-desired:" + digest, expect=0)
-    reply = json.loads((twin.state / "replies" / "cockpit-desired-reply.json").read_text(encoding="utf-8"))
+    reply = json.loads(one_reply_file(twin, "cockpit-desired-reply").read_text(encoding="utf-8"))
     assert reply["thingName"] == THING and "cockpit-desired: written" in done.out          # the file holds it, the print does not
     assert THING not in done.out and THING not in done.err and not clean(done.text)
+
+
+# A stand-in that lets a second twinctl run to its end right before the first run's shadow write is read, then hands the call on.
+SECOND_RUN = """import os, subprocess, sys
+marker = os.environ["A2_MARKER"]
+if "update-thing-shadow" in sys.argv and not os.path.exists(marker):
+    open(marker, "w").close()
+    done = subprocess.run([sys.executable, @TWINCTL@] + os.environ["A2_SECOND"].split("|"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    open(marker, "w").write("%d %s" % (done.returncode, done.stderr.decode("utf-8", "replace")))
+sys.exit(subprocess.run([sys.executable, @STUB@] + sys.argv[1:]).returncode)
+"""
+
+
+def second_run(tmp_path: Path, second: List[str]) -> Dict[str, str]:
+    wrapper = tmp_path / "second_run.py"
+    wrapper.write_text(SECOND_RUN.replace("@STUB@", repr(str(STUB))).replace("@TWINCTL@", repr(str(REPO / "sdv" / "cloud" / "twinctl.py"))),
+                       encoding="utf-8")
+    return {"TWIN_AWS": str(wrapper), "A2_MARKER": str(tmp_path / "marker"), "A2_SECOND": "|".join(second)}
+
+
+@pytest.mark.parametrize("other", ["key", "car"])
+def test_a_run_sends_the_payload_it_printed_though_another_run_writes_meanwhile(twin: Rig, tmp_path: Path, other: str) -> None:
+    """One payload file for every write sent the second run's payload to the first run's thing."""
+    first = ["cockpit-desired", "--key", TEMP_L, "--value", "21.5"]
+    if other == "key":
+        second = ["cockpit-desired", "--key", "0x15600503:0x4", "--value", "19.5"]
+        thing = THING
+    else:
+        thing = j(PREFIX, "-car-b")
+        twin.extra["TWIN_FLEET_THING_2"] = thing
+        twin.run("literals", expect=0)
+        twin.edit(lambda a: a["things"].update({thing: {"shadows": {}, "principals": {}}}))
+        state = state_of(twin)
+        state["steps"]["fleet-thing-2"] = {"status": "created"}
+        (twin.state / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        second = ["cockpit-desired", "--key", TEMP_L, "--value", "22.0", "--car", "2"]
+    mine = printed_hash(twin.run(*first, expect=3))
+    theirs = printed_hash(twin.run(*second, expect=3))
+    env = second_run(tmp_path, second + ["--approve", "cockpit-desired:" + theirs])
+    twin.run(*first, "--approve", "cockpit-desired:" + mine, env=env, expect=0)
+    assert (tmp_path / "marker").read_text().startswith("0 "), (tmp_path / "marker").read_text()
+    things = twin.account()["things"]
+    if other == "key":
+        assert TEMP_L in things[THING]["shadows"]["config"]["state"]["desired"] or \
+            "0x15600503:0x4" in things[THING]["shadows"]["config"]["state"]["desired"]
+        sent = sorted((w[w.index("--payload") + 1] for w in twin.writes() if w[1] == "update-thing-shadow"))
+        assert len(set(sent)) == 2
+    else:
+        assert things[THING]["shadows"]["config"] == {"state": {"desired": {TEMP_L: 21.5}}}
+        assert things[thing]["shadows"]["config"] == {"state": {"desired": {TEMP_L: 22.0}}}
+    assert [r["status"] for r in state_of(twin)["cockpit_desired"]] == ["written", "written"]
+    for path in (twin.state / "replies").iterdir():
+        assert THING not in path.name and thing not in path.name
+
+
+def test_a_config_writes_files_are_named_by_the_thing_and_the_payload_and_say_neither(tmp_path: Path) -> None:
+    t = types.SimpleNamespace(top=tmp_path, state_dir=tmp_path)
+    one = TW.shadow_files(t, "select", THING, "{}")                                   # type: ignore[arg-type]
+    assert one == TW.shadow_files(t, "select", THING, "{}")                            # type: ignore[arg-type]
+    names = {p.name for thing in (THING, j(PREFIX, "-car-b")) for text in ("{}", "[]")
+             for p in TW.shadow_files(t, "select", thing, text)}                       # type: ignore[arg-type]
+    assert len(names) == 8 and not any(THING in n for n in names)
+    bare = hashlib.sha256((THING + "\n{}").encode("utf-8")).hexdigest()[:16]           # salted: not to be tried name by name
+    assert bare not in one[0].name
+
+
+# A stand-in whose shadow update succeeds and leaves @REPLY@ as its reply (None: writes no reply at all).
+ODD_REPLY = """import subprocess, sys
+done = subprocess.run([sys.executable, @STUB@] + sys.argv[1:])
+if done.returncode == 0 and "update-thing-shadow" in sys.argv:
+    import os
+    reply = sys.argv[sys.argv.index("--payload") + 2]
+    text = @REPLY@
+    if text is None:
+        os.unlink(reply)
+    else:
+        open(reply, "w", encoding="utf-8").write(text)
+sys.exit(done.returncode)
+"""
+
+OTHERS_REPLY = json.dumps({"state": {"desired": {"0x15600503:0x4": 19.5}}})
+
+
+@pytest.mark.parametrize("text", [OTHERS_REPLY, json.dumps({"state": {}}), json.dumps([1]), "not json", None],
+                         ids=["another-payload", "no-desired", "a-list", "not-json", "no-file"])
+def test_written_is_said_only_when_the_reply_holds_the_approved_desired_state(twin: Rig, tmp_path: Path, text: Optional[str]) -> None:
+    wrapper = tmp_path / "odd_reply.py"
+    wrapper.write_text(ODD_REPLY.replace("@STUB@", repr(str(STUB))).replace("@REPLY@", repr(text)), encoding="utf-8")
+    digest = printed_hash(_cd(twin, expect=3))
+    ran = twin.run("cockpit-desired", "--key", TEMP_L, "--value", "21.5", "--approve", "cockpit-desired:" + digest,
+                 env={"TWIN_AWS": str(wrapper)}, expect=1)
+    assert ran.err.startswith("twinctl: refused: cockpit-desired-unverified: ") and "written" not in ran.out and not clean(ran.text)
+    assert [r["status"] for r in state_of(twin)["cockpit_desired"]] == ["unverified"]
+
+
+@pytest.mark.parametrize("text,held", [
+    (json.dumps({"state": {"desired": {TEMP_L: None}}}), True), (json.dumps({"state": {"desired": {}}}), True),
+    (json.dumps({"state": {"desired": None}}), True), (json.dumps({"state": {}}), True),
+    (json.dumps({"state": {"desired": {TEMP_L: 21.5}}}), False), (OTHERS_REPLY, False), (json.dumps({}), False), ("not json", False),
+], ids=["null", "key-absent", "desired-null", "no-desired", "still-set", "another-key", "no-state", "not-json"])
+def test_a_clear_is_written_when_the_reply_holds_the_key_as_null_or_not_at_all(twin: Rig, tmp_path: Path, text: str, held: bool) -> None:
+    wrapper = tmp_path / "odd_reply.py"
+    wrapper.write_text(ODD_REPLY.replace("@STUB@", repr(str(STUB))).replace("@REPLY@", repr(text)), encoding="utf-8")
+    digest = printed_hash(twin.run("cockpit-desired", "--key", TEMP_L, "--clear", expect=3))
+    ran = twin.run("cockpit-desired", "--key", TEMP_L, "--clear", "--approve", "cockpit-desired:" + digest,
+                   env={"TWIN_AWS": str(wrapper)}, expect=0 if held else 1)
+    assert ("written" in ran.out) is held
+    assert [r["status"] for r in state_of(twin)["cockpit_desired"]] == ["written" if held else "unverified"]
+
+
+def test_an_earlier_runs_reply_of_the_same_name_is_never_the_one_judged(twin: Rig, tmp_path: Path) -> None:
+    """The same thing and payload give the same reply file: a call that writes none must not be judged by the last one's."""
+    _cd(twin, "--approve", "cockpit-desired:" + printed_hash(_cd(twin, expect=3)), expect=0)
+    silent = tmp_path / "no_reply.py"                                   # succeeds and writes nothing at all
+    silent.write_text("import subprocess, sys\nif 'update-thing-shadow' in sys.argv:\n    sys.exit(0)\n"
+                      "sys.exit(subprocess.run([sys.executable, %r] + sys.argv[1:]).returncode)\n" % str(STUB), encoding="utf-8")
+    digest = printed_hash(_cd(twin, expect=3))
+    ran = twin.run("cockpit-desired", "--key", TEMP_L, "--value", "21.5", "--approve", "cockpit-desired:" + digest,
+                   env={"TWIN_AWS": str(silent)}, expect=1)
+    assert ran.err.startswith("twinctl: refused: cockpit-desired-unverified: ")
+
+
+def test_replies_older_than_the_bound_are_pruned_but_never_a_creates_record_or_another_file(tmp_path: Path) -> None:
+    replies = tmp_path / "replies"
+    replies.mkdir()
+    stamp = "20260101T000000Z-12-000000001-0001-"
+    gone = [stamp + "iot-describe-endpoint.json", stamp + "lambda-get-function-status.err.txt",
+            "cockpit-desired-0123456789abcdef.json", "cockpit-desired-reply-0123456789abcdef.json", "select-0123456789abcdef.json",
+            "select-reply-0123456789abcdef.json"]
+    kept = [stamp + "iot-create-certificate-from-csr-certificate.json", stamp + "iot-create-thing-thing.err.txt",
+            "trip-reply.json", "shadow-written.json", "payload-status.json"]
+    for name in gone + kept:
+        (replies / name).write_text("{}")
+    young = "20260101T000000Z-12-000000001-0002-iot-describe-endpoint.json"
+    (replies / young).write_text("{}")
+    now = time.time()
+    for name in gone + kept:
+        os.utime(str(replies / name), (now - TW.REPLY_KEEP_S - 60,) * 2)
+    os.utime(str(replies / young), (now - TW.REPLY_KEEP_S + 60,) * 2)
+    TW.prune_replies(replies)
+    assert sorted(p.name for p in replies.iterdir()) == sorted(kept + [young])
+    assert TW.REPLY_KEEP_S == 30 * 24 * 3600
+
+
+def test_a_run_prunes_the_replies_before_its_first_call(twin: Rig) -> None:
+    old = twin.state / "replies" / "20260101T000000Z-12-000000001-0001-iot-describe-endpoint.json"
+    old.parent.mkdir(exist_ok=True)
+    old.write_text("{}")
+    os.utime(str(old), (time.time() - TW.REPLY_KEEP_S - 60,) * 2)
+    _cd(twin, "--approve", "cockpit-desired:" + printed_hash(_cd(twin, expect=3)), expect=0)
+    assert not old.exists()
+
+
+def test_a_stream_with_a_backup_bucket_is_not_as_rendered() -> None:
+    """The stand-in always answers S3BackupMode Disabled, as the service does for this stream, so the judge is called."""
+    want = {"RoleARN": "r", "BucketARN": "b", "Prefix": "telemetry/"}
+    for mode, diffs in (("Disabled", []), ("Enabled", ["it has a backup of its records to a second bucket"])):
+        dest = dict(want, S3BackupMode=mode, ProcessingConfiguration={"Enabled": False})
+        got = {"stream": {"DeliveryStreamDescription": {"DeliveryStreamStatus": "ACTIVE", "DeliveryStreamType": "DirectPut",
+                                                        "Destinations": [{"ExtendedS3DestinationDescription": dest}]}}}
+        assert TW._j_stream(None, types.SimpleNamespace(obj=lambda name: want), got) == (True, diffs)  # type: ignore[arg-type]
 
 
 def test_cockpit_desired_is_refused_under_the_rehearsal_before_anything_is_read_or_printed(twin: Rig) -> None:

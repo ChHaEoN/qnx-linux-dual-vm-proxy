@@ -18,8 +18,8 @@ name: measure
 #     against), the board heats, and a hung guest can need a power pull. That
 #     is not something a push event should trigger.
 #
-#   * Its output is licensed evaluation output: under NC QDL v7 4.6(i) a result
-#     is kept locally, never committed or published.
+#   * Its output is licensed evaluation output: under NC QDL v7 4.6(i) no result
+#     is committed.
 #
 # IF NO SELF-HOSTED RUNNER IS REGISTERED, this workflow simply never runs: it is
 # workflow_dispatch-only, so nothing queues it, and it is not a required check
@@ -58,7 +58,7 @@ jobs:
           echo "::error::confirm input must be RUN; the board must be attended and free"
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Preconditions
         # Fail early and loudly rather than produce a number from a machine in
@@ -88,15 +88,7 @@ jobs:
           echo "methodology, which this PR does not do."
           echo "samples=${SAMPLES} arms=${ARMS}"
 
-      - name: Restore the board
-        if: always()
-        # The governor is a system-wide setting on someone's desk, not a job
-        # resource. Restore it whatever happened above.
-        run: |
-          for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-            echo schedutil | sudo tee "$c" > /dev/null || true
-          done
-          echo "governor restored:"
-          for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-            printf '  %s = %s\n' "$c" "$(cat "$c")"
-          done
+      # NO RESTORE STEP, because nothing above changes the board: this job does
+      # not pin the governor, and resetting it would unpin a run somebody else
+      # has in progress. When pinning is added, save each policy's value first
+      # and restore those values only if the pin step succeeded.

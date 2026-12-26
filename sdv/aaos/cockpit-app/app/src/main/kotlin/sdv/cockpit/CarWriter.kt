@@ -13,8 +13,8 @@ import java.util.concurrent.Executors
  * [done] on the main thread whether CarService took the call. It shows no value: the screen shows what CarReader
  * reads back.
  *
- * [manager] gives CarReader's manager while CarService is connected, null otherwise; with none, nothing is set and
- * [done] gets false. A set that throws (a permission not held, a property not available, CarService gone) gets false.
+ * [manager] gives CarReader's manager while CarService is connected and says that no distraction optimised screen is
+ * required, null otherwise; with none, nothing is set and [done] gets false. A set that throws (a permission not held, a property not available, CarService gone) gets false.
  */
 class CarWriter(private val manager: () -> CarPropertyManager?, private val done: (Boolean) -> Unit) {
 

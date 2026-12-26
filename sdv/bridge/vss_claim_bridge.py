@@ -3,9 +3,9 @@
 latest held VSS values, sent to the QNX guest's monitor (:7160 svc; :7161 stamp for timing runs only).
 
 The kind 4 wire specification (the project's local design notes, section
-14 and the design values of section 15; not in this tree) defines the bridge; Phase 2's design decisions
-b (the reply timeout) and c (the tick never waits on the gRPC side) and the owner's calls of 2026-10-01
-(reason 21: keep sending; the scenario lock: held while connected) are built in. The frame is packed by
+14 and the design values of section 15; not in this tree) defines the bridge; the reply timeout, a tick that
+never waits on the gRPC side, reason 21 (keep sending) and the scenario lock (held while connected) are
+built in. The frame is packed by
 sdv/frame/vssframe.py; the profile table, the digest, AGE_MAX and the spread thresholds come from the
 generated contract (sdv-out/gen/vss_contract.py), never copied here. Standard library only: the source
 adapters (broker, can, replay) and the write-back sink are bridge_sources.py's, which imports kuksa-client,
@@ -57,7 +57,7 @@ HELD VALUES AND THE TICK (spec 3, 14.1)
   is never sent inside it carrying its packing-time age (with a slow or restarting peer it would otherwise
   go out whenever the connection next allowed, seconds old and judged fresh); only a send already past that
   check when the flag is set completes, at the pause. A pause that ends before that attempt drops nothing.
-  Phase 2's exit wants drop = 0 in every actual run, a pause run included (sdv/stack/step3.py): such a drop
+  The exit test wants drop = 0 in every actual run, a pause run included (sdv/stack/step3.py): such a drop
   there is a finding; the paths with a drop are pytest's.
 
 ACCOUNTING (spec 14.2): packed = replied + drop + lost_on_reconnect; ticks = packed + ticks_empty.
@@ -88,7 +88,7 @@ CONNECTION (spec 14.3 items 1-4 and 6)
   carries the digest, the profile and its source, the declared source vehicle, the mode, AGE_MAX and the
   sha256 of the generated contract.
 
-SCENARIO LOCK (spec 14.3 item 5; owner, 2026-10-01: held while connected)
+SCENARIO LOCK (spec 14.3 item 5: held while connected)
   An flock on a fixed path (/run/lock/sdv-scenario.lock). A path that cannot be opened, or that opens but is
   not a regular file (a character device such as /dev/null, a FIFO), is refused at start. By default the file
   is created if absent, and SDV_SCENARIO_LOCK or --lock moves it. SDV_SCENARIO_LOCK_MUST_EXIST=1 (the container
@@ -107,19 +107,19 @@ SCENARIO LOCK (spec 14.3 item 5; owner, 2026-10-01: held while connected)
   closes the new connection unused, counts lock_busy and backs off like a failed connect; each such attempt
   was still a connection on the guest's side, so it leaves a "monitor: client done: seen=0 accepted=0
   rejected=0" line on the console at the backoff's spacing, which the bridge's log shows only as
-  lock-busy. updater_check() is the updater's non-blocking check (the updater is Phase 6's; this is its
+  lock-busy. updater_check() is the updater's non-blocking check (the updater is sdv/ota; this is its
   double).
 
-REASON 21 (spec 14.4; owner, 2026-10-01): logged once (stderr and the log), counted every time, and the
+REASON 21 (spec 14.4): logged once (stderr and the log), counted every time, and the
   bridge keeps sending: every frame is still judged. An uninjected 21 fails the run's exit condition.
 
 INJECTION (spec 14.4, demos and tests only): nan (slot 0 a quiet NaN: 9), reserved (flag b5: 10), digest
-  (one bit of the digest flipped: 21), profile0 (profile byte 0: 8, Phase 2 WP10 step 3), and the two
+  (one bit of the digest flipped: 21), profile0 (profile byte 0: 8), and the two
   pauses. Every one of them is refused when the target port is :7161 (the stamp port), whatever the
   config's stamp field says (stamp=False with :7161 is refused at start), and on any port marked stamp, so
   no injection can enter a timing run.
 
-SCRIPT (Phase 2 WP10: plan step 3's scripted runs; --script FILE, or Bridge(script=...)): the control calls
+SCRIPT (step3.py's scripted runs; --script FILE, or Bridge(script=...)): the control calls
   above, made by a script thread at fixed offsets: {"format": 1, "steps": [{"at_ns", "call", ["mode",
   "frames"]}, ...]}, the calls inject (mode and frames), pause_tick, resume_tick, pause_intake, resume_intake
   and end (the run ends as at --seconds: drain, summary). Each step runs at origin + at_ns on the source's own
@@ -460,6 +460,8 @@ def bind(cfg: Config, contract: Any) -> Tuple[Optional[rules.Tables], List[str]]
                 problems.append("profile %d has no generated run window (run_window_max_ms): it is not a demo-ODD profile" % dp.id)
             if not (_num(w["start_s"]) and w["start_s"] >= 0):
                 problems.append("demo_odd_window start_s %r must be >= 0" % (w["start_s"],))
+            elif not w["start_s"] < 2**63 / 1e9:           # inf too
+                problems.append("demo_odd_window start_s %r must be finite, and under 2^63 ns" % (w["start_s"],))
             if not (_num(w["duration_s"]) and w["duration_s"] > 0):
                 problems.append("demo_odd_window duration_s %r must be > 0" % (w["duration_s"],))
             elif limit is not None and w["duration_s"] * 1000 > limit:
@@ -552,7 +554,10 @@ class EventLog:
     While a writer thread is set (the claim thread, for a run's duration), only it writes the file: a record
     from any other thread (the intake, a control call) is appended in memory under a lock held only to
     append, and reaches the file at the writer's next flush. So the claim thread never waits on another
-    thread's file I/O. With no writer set, the caller writes the file itself."""
+    thread's file I/O. With no writer set, the caller writes the file itself.
+
+    A file that cannot be written never raises here: the first failure is kept in `error`, nothing more goes to the
+    file, and the records stay in memory. The claim thread ends the run on it, and main() exits 1."""
 
     def __init__(self, path: Optional[Path] = None) -> None:
         self._lock = threading.Lock()                # the records: held only to append or swap
@@ -560,6 +565,7 @@ class EventLog:
         self.records: List[Dict[str, Any]] = []
         self._pending: List[Dict[str, Any]] = []
         self._writer: Optional[threading.Thread] = None
+        self.error: Optional[OSError] = None
         self._f = open(path, "a", encoding="utf-8", buffering=1) if path is not None else None
 
     def set_writer(self, thread: Optional[threading.Thread]) -> None:
@@ -583,9 +589,12 @@ class EventLog:
         with self._flock:
             with self._lock:
                 pending, self._pending = self._pending, []
-            if self._f is not None:
-                for rec in pending:
-                    self._f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+            if self._f is not None and self.error is None:
+                try:
+                    for rec in pending:
+                        self._f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+                except OSError as err:
+                    self.error = err
 
     def find(self, event: str) -> List[Dict[str, Any]]:
         with self._lock:
@@ -596,7 +605,10 @@ class EventLog:
         self.flush()
         with self._flock:
             if self._f is not None:
-                self._f.close()
+                try:
+                    self._f.close()
+                except OSError as err:               # a failed write's rest, still in the file object's buffer
+                    self.error = self.error or err
                 self._f = None
 
 
@@ -999,7 +1011,7 @@ def scenario_lock(cfg: Config) -> ScenarioLock:
 
 
 def updater_check(path: str) -> bool:
-    """The updater's non-blocking check (the updater is Phase 6's; this is its double): may a scenario
+    """The updater's non-blocking check (the updater is sdv/ota; this is its double): may a scenario
     switch go ahead now? False while the bridge (anyone) holds the lock."""
     fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
     try:
@@ -1017,7 +1029,9 @@ def updater_check(path: str) -> bool:
 
 class WriteBack:
     """The queue to the gRPC side (design decision c): offer() never blocks; a full queue drops the record
-    and counts it. With no sink there is no write-back at all (nothing offered, nothing counted)."""
+    and counts it. With no sink there is no write-back at all (nothing offered, nothing counted). At a stop the newest
+    queued record is still written, within stop()'s timeout; the older ones are counted as dropped (each record holds the
+    totals, so the newest says it all)."""
 
     def __init__(self, sink: Optional[Callable[[Dict[str, Any]], None]], maxsize: int = WRITEBACK_QUEUE_MAX) -> None:
         self.sink = sink
@@ -1042,22 +1056,40 @@ class WriteBack:
 
     def _run(self) -> None:
         assert self.sink is not None
-        while not self._stop.is_set():
+        while True:
+            stopping = self._stop.is_set()               # read before the queue: what was offered before the stop is seen
             try:
                 rec = self.q.get(timeout=0.05)
             except queue.Empty:
+                if stopping:
+                    return
                 continue
+            if stopping:
+                rec = self._discard() or rec
             try:
                 self.sink(rec)
                 self.n["written"] += 1
             except Exception:  # noqa: BLE001 -- a failing sink is counted; it never reaches the tick
                 self.n["failed"] += 1
 
+    def _discard(self) -> Optional[Dict[str, Any]]:
+        """Empty the queue, for a record newer than the one in hand: the newest queued, or None; the rest are dropped,
+        the one in hand included."""
+        newest = None
+        while True:
+            try:
+                newest = self.q.get_nowait()
+            except queue.Empty:
+                return newest
+            self.n["dropped"] += 1
+
     def stop(self, timeout: float) -> bool:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout)
-            return not self._thread.is_alive()
+            if self._thread.is_alive():
+                self._discard()                          # the sink still holds a record: what is queued is not written
+                return False
         return True
 
 
@@ -1069,6 +1101,15 @@ def contract_sha256(contract: Any) -> Optional[str]:
         return None
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
+
+
+def write_file(path: Path, record: Mapping[str, Any]) -> bool:
+    """Write record as JSON; False if the file cannot be written whole."""
+    try:
+        path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        return False
+    return True
 
 
 class Bridge:
@@ -1113,6 +1154,7 @@ class Bridge:
         self.contract_sha256 = contract_sha256(self.contract)
         self.stamp = cfg.is_stamp()
         self.fatal: Optional[str] = None
+        self.files_whole = True                          # after stop(): every file of the run directory was written
         self._state = DISCONNECTED
         self._sock: Optional[socket.socket] = None
         self._out: Optional[Packed] = None
@@ -1250,9 +1292,10 @@ class Bridge:
         self.log.write("stop", identity_holds=s["identity"]["holds"], ticks_identity_holds=s["ticks_identity"]["holds"],
                        fatal=self.fatal)
         if self.run_dir is not None:
-            (self.run_dir / "summary.json").write_text(json.dumps(s, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            self.files_whole = write_file(self.run_dir / "summary.json", s)
         self.log.close()
         self.replies.close()
+        self.files_whole = self.files_whole and self.log.error is None and self.replies.error is None
         self._wake_r.close()
         self._wake_w.close()
         self._summary = s
@@ -1381,23 +1424,32 @@ class Bridge:
 
     def _claim_main(self) -> None:
         try:
-            self._loop()
-            self._drain()
-        except Exception as err:  # noqa: BLE001 -- recorded and reported, and the identity still closes below
-            self.fatal = "%s: %s" % (type(err).__name__, err)
-            self.log.write("fatal", error=self.fatal)
-            print("vss_claim_bridge: fatal: %s" % self.fatal, file=sys.stderr, flush=True)
-        finally:
-            self._close("stop" if self.fatal is None else "fatal")
-            if self.core.queued is not None:
-                self.core.drop(self.core.take(), "stop")    # type: ignore[arg-type]
-            self.core.log_demo_window()
-            self.log.set_writer(None)
+            try:
+                self._loop()
+                self._drain()
+                self._check_logs()
+            except Exception as err:  # noqa: BLE001 -- recorded and reported, and the identity still closes below
+                self.fatal = "%s: %s" % (type(err).__name__, err)
+                self.log.write("fatal", error=self.fatal)
+                print("vss_claim_bridge: fatal: %s" % self.fatal, file=sys.stderr, flush=True)
+            finally:
+                self._close("stop" if self.fatal is None else "fatal")
+                if self.core.queued is not None:
+                    self.core.drop(self.core.take(), "stop")    # type: ignore[arg-type]
+                self.core.log_demo_window()
+                self.log.set_writer(None)
+        finally:                                         # whatever failed above, main() hears of the end
             if self.on_end is not None:
                 try:
                     self.on_end()
                 except Exception as err:  # noqa: BLE001 -- the hook's own problem, recorded
                     self.log.write("on-end-failed", error=repr(err))
+
+    def _check_logs(self) -> None:
+        """A log that cannot be written ends the run: a run nobody can read back is not worth its claims."""
+        for log in (self.log, self.replies):
+            if log.error is not None:
+                raise log.error
 
     def _src_now(self) -> int:
         t = self.source.now_ns()
@@ -1427,8 +1479,10 @@ class Bridge:
                 if next_tick <= now:
                     self.core.n["tick_overruns"] += 1
                     next_tick = now + TICK_NS
+            self._check_logs()
             self._try_send(time.monotonic_ns())
             self.log.flush()                         # the other threads' records (EventLog)
+            self._check_logs()
 
     def _drain(self) -> None:
         """At a stop: no tick and no reconnect. The queued frame is sent at once if nothing is outstanding and
@@ -1441,6 +1495,7 @@ class Bridge:
         while True:
             now = time.monotonic_ns()
             self._check_timeouts(now)
+            self._check_logs()
             if now < end:
                 self._try_send(now)
             if self._out is None:
@@ -1576,7 +1631,7 @@ class Bridge:
         self.log.write("connect-failed", error=errno.errorcode.get(err, str(err)), waited_ms=waited, backoff_ms=d // MS)
 
     def _connected(self, s: socket.socket, now: int) -> None:
-        """The connect completed: take the scenario lock now (owner, 2026-10-01: held while connected). If someone
+        """The connect completed: take the scenario lock now (held while connected). If someone
         else holds it, close the unused connection (nothing was sent on it) and back off like a failed connect."""
         try:
             got = self.lock.acquire()
@@ -1769,7 +1824,7 @@ def main(argv: Optional[Sequence[str]] = None, source: Any = None,
             if any(x is None for x in items[:5]):
                 raise BridgeError("without --header, give --mode, --profile, --profile-source, --vehicle and --wheelbase-mm")
             demo = None
-            if a.demo_odd:
+            if a.demo_odd is not None:
                 start, dur = (float(x) for x in a.demo_odd.split(","))
                 demo = {"profile_id": [int(r["id"]) for r in vf.load_contract(a.gen).PROFILES if "run_window_max_ms" in r][0],
                         "start_s": start, "duration_s": dur}
@@ -1802,9 +1857,11 @@ def main(argv: Optional[Sequence[str]] = None, source: Any = None,
             s = bridge.stop()
     finally:
         ending.restore()
+    if not bridge.files_whole:
+        print("vss_claim_bridge: a file of the run directory %s could not be written whole" % run_dir, file=sys.stderr)
     print(json.dumps({"run_dir": str(run_dir), "identity": s["identity"], "ticks_identity": s["ticks_identity"],
                       "by_reason": s["by_reason"], "fatal": s["fatal"]}, sort_keys=True))
-    ok = s["fatal"] is None and s["identity"]["holds"] and s["ticks_identity"]["holds"] and s["seq_partition"]["holds"]
+    ok = bridge.files_whole and s["fatal"] is None and s["identity"]["holds"] and s["ticks_identity"]["holds"] and s["seq_partition"]["holds"]
     return 0 if ok else 1
 
 

@@ -8,7 +8,7 @@ shell with it.
 THE MAP. Each row has one VSS source; the gear's source feeds two rows.
 
     row  VSS source                                    VHAL property               id          conversion
-    R1   Vehicle.DualVm.Motion.LongitudinalVelocity    PERF_VEHICLE_SPEED          0x11600207  identity (m/s, signed)
+    R1   Vehicle.DualVm.Motion.LongitudinalVelocity    PERF_VEHICLE_SPEED          0x11600207  as it is (m/s, signed)
     R2   Vehicle.Speed                                 PERF_VEHICLE_SPEED_DISPLAY  0x11600208  km/h / 3.6
     R3   Vehicle.Chassis.Axle.Row1.SteeringAngle       PERF_STEERING_ANGLE         0x11600209  negate (VSS positive left)
     R4   Vehicle.Powertrain.Transmission.CurrentGear   GEAR_SELECTION              0x11400400  0 NEUTRAL, >0 DRIVE, <0 REVERSE
@@ -20,7 +20,8 @@ VehicleGear and VehicleLightState are interface enum values, checked against the
 no property in NOT_WRITTEN, including PARKING_BRAKE_ON; tests hold every row apart from that set.
 
 THE CONVERSIONS. A float row takes an int or a float (never a bool or a string), refuses NaN, the infinities and a value
-that overflows binary32, and gives the binary32 the VHAL will hold: R2 divides in binary64 and rounds once. A gear is an
+that overflows binary32, and gives the binary32 the VHAL will hold: R2 divides in binary64 and rounds once. The two
+speeds, R1 and R2, are refused above SPEED_MAX_KMH. A gear is an
 int of magnitude 9 or less; anything else, a float gear among them, is refused, never clamped. Gear 0 is
 GEAR_NEUTRAL on both rows, at a standstill too: no row writes GEAR_PARK. R4 writes no numbered gear and R5 never
 GEAR_DRIVE. R6 takes a bool only. A refusal is OutOfRange; the sink counts it and writes nothing.
@@ -68,7 +69,7 @@ import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 SERVICE = "android.hardware.automotive.vehicle.IVehicle/default"   # reference VHAL service
 DUMPSYS = "dumpsys"
@@ -98,7 +99,43 @@ VEHICLE_GEAR: Dict[str, int] = {
 VEHICLE_LIGHT_STATE: Dict[str, int] = {"OFF": 0, "ON": 1, "DAYTIME_RUNNING": 2}
 ENUMS: Dict[str, Dict[str, int]] = {"VehicleGear": VEHICLE_GEAR, "VehicleLightState": VEHICLE_LIGHT_STATE}
 
+# The beat to the cockpit app: which rows are current (BridgeModel.kt's BridgeChannel; tests/test_sdv_aaos_beat.py holds
+# the two equal). --async: am does not wait for the receiver, so a hung app cannot hold the shell.
+BEAT_ACTION = "sdv.cockpit.action.BRIDGE"
+BEAT_PACKAGE = "sdv.cockpit"
+BEAT_KEY = "rows"
+BEAT_UNTIL = "until"           # the Pi 5's time since its boot, in ms, up to which the named rows are current
+UPTIME_COMMAND = "cat /proc/uptime"      # the same clock as Android's elapsedRealtime
+BEAT_NONE = "none"
+UPTIME_LINE = re.compile(r"([0-9]{1,9})\.([0-9]{2}) [0-9]+\.[0-9]{2}\Z")
+BEAT_SENT = "Broadcasting: "       # am's line for a broadcast it handed over
+
+# The guard: a loop on the device that takes the speed and the gear away once their limit is over (vhal_core.py, THE GUARD).
+GUARDED = ("R1", "R2", "R4", "R5")       # the speeds first: Android's driving state is then unknown at once
+GUARD_UNTIL = "debug.sdv.until"          # the sink's: each guarded row's limit, joined by dots
+GUARD_ALIVE = "debug.sdv.guard"          # the guard's: its process id and when it last looked
+GUARD_CLEARED = "debug.sdv.cleared"      # the guard's: when it last took a value away
+GUARD_DEAD_CS = 300                      # design: a guard that has not looked for so long is replaced
+GUARD_GROUP = "/sys/fs/cgroup/cgroup.procs"      # the control group of no service: init ends a service's whole group with it
+GUARD_LINE = re.compile(r"[0-9]{1,10}\.([0-9]{1,10})\Z")
+# Every time in it is the device's time since its boot in 1/100 s. {v} is the VHAL's service, {ids} the guarded rows' ids.
+# `--set ID -a 0` gives the property no value at all: CarService then calls it not available. A limit of 0 is none.
+# A shell's arithmetic runs a command that stands in a word, and others than the sink may set these properties: only digits
+# get there. A limit that is no number is over; a guard's word of another form, or of a time ahead, is of no living guard.
+# `enable-uxr true` makes CarService work its restrictions of use out anew from the driving state it has. One that has just
+# started has none, and applies them at a change of that state only: unknown to unknown is no change.
+GUARD_SCRIPT = (
+    "echo $$ > {group}; while :; do read -r n x < /proc/uptime; n=${{n%.*}}${{n#*.}}; "
+    "g=$(getprop " + GUARD_ALIVE + "); case $g in $$.*|*[!0-9.]*|*.*.*|*.) ;; *.*) g=$((n-${{g#*.}})); "
+    "[ $g -gt {dead} ] || [ $g -lt -{dead} ] || exit 0;; esac; "
+    "setprop " + GUARD_ALIVE + " $$.$n; IFS=.; set -- $(getprop " + GUARD_UNTIL + "); unset IFS; c=; "
+    "o=; for p in {ids}; do u=${{1:-0}}; [ $# -eq 0 ] || shift; case $u in *[!0-9]*) u=1;; esac; "
+    "[ $u -gt 0 ] && [ $n -gt $u ] || continue; o=1; "
+    "case $(dumpsys {v} --get $p) in *[[][0-9-]*) dumpsys {v} --set $p -a 0; c=1;; esac; done; "
+    "[ -z $c ] || setprop " + GUARD_CLEARED + " $n; [ -z $o ] || timeout 2 cmd car_service enable-uxr true; sleep 0.5; done")
+
 GEAR_MAX = 9   # Design: a gear magnitude above 9 is out of range
+SPEED_MAX_KMH = 300.0   # Design: more is no speed of this car; the Display and the cluster show none above it either
 
 Value = Union[int, float]
 
@@ -120,7 +157,7 @@ class Row:
 
 ROWS: Tuple[Row, ...] = (
     Row("R1", "Vehicle.DualVm.Motion.LongitudinalVelocity", "PERF_VEHICLE_SPEED", 0x11600207,
-        "FLOAT", "CONTINUOUS", "READ", "m/s", None, "identity", ()),
+        "FLOAT", "CONTINUOUS", "READ", "m/s", None, "speed_ms", ()),
     Row("R2", "Vehicle.Speed", "PERF_VEHICLE_SPEED_DISPLAY", 0x11600208,
         "FLOAT", "CONTINUOUS", "READ", "m/s", None, "kmh_to_ms", ()),
     Row("R3", "Vehicle.Chassis.Axle.Row1.SteeringAngle", "PERF_STEERING_ANGLE", 0x11600209,
@@ -194,10 +231,11 @@ def _gear_in(v: object) -> int:
 def convert(r: Row, value: object) -> Value:
     """The value row r writes for a source value, or OutOfRange."""
     c = r.conversion
-    if c == "identity":
-        return f32(_float_in(value))
-    if c == "kmh_to_ms":
-        return f32(_float_in(value) / 3.6)
+    if c in ("speed_ms", "kmh_to_ms"):
+        x = _float_in(value)
+        if abs(x) > (SPEED_MAX_KMH if c == "kmh_to_ms" else f32(SPEED_MAX_KMH / 3.6)):          # the databroker holds a binary32
+            raise OutOfRange("above %g km/h" % SPEED_MAX_KMH)
+        return f32(x / 3.6 if c == "kmh_to_ms" else x)
     if c == "negate":
         return f32(-_float_in(value))
     if c == "gear_selection":
@@ -265,6 +303,40 @@ def set_command(r: Row, value: Value, service: str = SERVICE, verb: str = SET_VE
 
 def get_command(prop_id: int, service: str = SERVICE, verb: str = GET_VERB) -> str:
     return "%s %s %s %s" % (DUMPSYS, service, verb, format_id(prop_id))
+
+
+def beat_command(rows: Sequence[str], until_ms: int = 0) -> str:
+    """The broadcast that names the current rows, in the map's order, and until when they are; `cmd activity` is what `am`
+    itself runs. With no row to name it names no time."""
+    named = ".".join(r.name for r in ROWS if r.name in rows) or BEAT_NONE
+    line = "cmd activity broadcast --async -a %s -p %s --es %s %s" % (BEAT_ACTION, BEAT_PACKAGE, BEAT_KEY, named)
+    return line if named == BEAT_NONE else line + " --el %s %d" % (BEAT_UNTIL, until_ms)
+
+
+def uptime_ms(lines: Sequence[str]) -> Optional[int]:
+    """The device's time since its boot out of UPTIME_COMMAND's reply, None when it is of another form."""
+    got = [m for m in (UPTIME_LINE.match(s.strip()) for s in lines) if m]
+    return int(got[0].group(1)) * 1000 + int(got[0].group(2)) * 10 if len(got) == 1 else None
+
+
+def limits_command(limits: Mapping[str, int]) -> str:
+    """The limit of each guarded row for the guard, in 1/100 s; 0 for a row that has none."""
+    return "setprop %s %s" % (GUARD_UNTIL, ".".join("%d" % limits.get(n, 0) for n in GUARDED))
+
+
+def guard_alive(lines: Sequence[str], there_ms: int) -> bool:
+    """Whether the reply of `getprop GUARD_ALIVE` is of a guard that has looked within GUARD_DEAD_CS of there_ms."""
+    got = [m for m in (GUARD_LINE.match(s.strip()) for s in lines) if m]
+    return len(got) == 1 and abs(there_ms // 10 - int(got[0].group(1))) <= GUARD_DEAD_CS
+
+
+def guard_line(seq: int, marker: int, service: str = SERVICE, ids: Optional[Sequence[int]] = None) -> str:
+    """The line that starts the guard apart from the shell, so that it outlives the shell and the link; one that finds a living
+    guard ends at once. Its text is fixed but for the form's service and ids, which are held to the shell's set."""
+    props = ids if ids is not None else [ROW_BY_NAME[n].prop_id for n in GUARDED]
+    script = GUARD_SCRIPT.format(v=check_shell_text(service), ids=" ".join(format_id(p) for p in props), dead=GUARD_DEAD_CS,
+                                 group=check_shell_text(GUARD_GROUP))
+    return "%s; setsid sh -c '%s' > /dev/null 2>&1 < /dev/null & %s\n" % (prop_marker(marker), script, tick_marker(seq))
 
 
 def prop_mark_line(prop_id: int) -> str:

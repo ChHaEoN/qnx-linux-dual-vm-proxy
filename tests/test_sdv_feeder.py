@@ -12,6 +12,8 @@ records.
 Every number asserted here is a design value, a value of the generated contract, a value of the fake simulator or of a
 synthetic record, or computed from them; none is a measurement. The addresses are RFC 5737 documentation addresses; the fake
 CLOCK_REALTIME is the fake clock plus a fixed offset.
+
+"Phase 7", "WP1" and "spec-2 2.4" name a phase, packages and sections of the project's design notes.
 """
 import ast
 import collections
@@ -926,8 +928,11 @@ def test_the_live_run_header_is_carla_live_profile_3_live_default_with_source_rt
     assert c12a[1], c12a
     assert not ctx.check_header(dict(h, profile_id=1))[1]                       # the live default is carla's 3, not sigsim's 1
     staged = ctx.run_dir / "in"
-    assert sorted(os.listdir(staged)) == ["can-provider.ini", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+    assert sorted(os.listdir(staged)) == ["can-provider.ini", "drive-state.json", "slice.dbc", "vss-can-mapping.json",
+                                          "vss-databroker.json"]
     assert (staged / "vss-databroker.json").read_bytes() == (stack.GEN / "vss-databroker-carla.json").read_bytes()
+    assert (staged / "drive-state.json").read_bytes() == stack.DRIVE_CATALOGUE.read_bytes()     # the databroker's second one
+    assert man["staged_inputs_sha256"] == {n: stack.sha256_file(staged / n) for n in os.listdir(staged)}
     assert man["recording"] is None and man["live"]["feeder_out"] == str(ctx.feeder_out) and man["live"]["feed"] == "live"
     writers = [r for r in ctx.rows if r["writer"] == attr.CAN_PROVIDER]
     assert writers and all(r["upstream"] == stack.LIVE_UPSTREAM for r in writers)
@@ -1096,7 +1101,8 @@ def _live_fakes(monkeypatch, events, mode, late_reply=False):
             rep.append({"event": "reply", "seq": 2, "verdict": 2, "reason": 22, "src_now_ns": time.time_ns() + 3600 * 10 ** 9})
         (rd / "bridge" / "replies.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rep), encoding="utf-8")
         (rd / "bridge" / "summary.json").write_text(json.dumps({"counters": {}, "identity": {"holds": True},
-                                                                "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+                                                                "ticks_identity": {"holds": True},
+                                                                "seq_partition": {"holds": True}, "fatal": None}), encoding="utf-8")
         return {"feed": feed, "listeners_before": {}, "listeners": {"ok": True}}
 
     def fake_start(ctx, comp, feed, rd, label):
@@ -1144,6 +1150,22 @@ def test_live_once_starts_the_stack_on_the_vcan_feed_plays_no_recording_waits_fo
     capd = json.loads((rd / stack.LIVE_CAPTURE).read_text(encoding="utf-8"))
     assert capd["frames"] == [[REAL_OFFSET_NS + 5 * MS, 0x100, "00" * 8], [REAL_OFFSET_NS + 6 * MS, 0x101, "01" * 8]]
     assert on_disk["feeder_out"] == str(ctx.feeder_out) and on_disk["bridge_mode"] == mode and on_disk["take"]["completed"] is True
+
+
+@NEEDS_CONTRACT
+def test_live_once_with_a_listener_beyond_loopback_never_starts_the_feed_and_removes_the_stack(tmp_path, monkeypatch):
+    ctx, _man = _live_ctx(tmp_path, monkeypatch, "can")
+    events = []
+    _live_fakes(monkeypatch, events, "can")
+    real = stack.up
+
+    def up(*a, **kw):
+        return dict(real(*a, **kw), listeners={"ok": False, "added_not_loopback": ["synthetic"]})
+    monkeypatch.setattr(stack, "up", up)
+    monkeypatch.setattr(stack, "LIVE_TAKE_WAIT_S", 0.01)          # a run that is not refused ends too
+    with pytest.raises(stack.StackError, match="refused to start the feed.*synthetic"):
+        stack.live_once(ctx)
+    assert not [e for e in events if e[0] == "start"] and events[-1] == ("remove",)
 
 
 @NEEDS_CONTRACT
@@ -1239,7 +1261,7 @@ def _gates_result(**take):
     t = {"completed": True, "timed_out": False, "vehicle_agrees": True, "cleanup": "ok", "errors": []}
     t.update(take)
     return {"c12a": ["C12a", True, ""], "c8": ["C8", True, ""], "listeners": {"ok": True}, "listeners_feed": {"ok": True},
-            "listeners_end": {"ok": True}, "c12b": ["C12b", True, ""], "bridge": {"ok": True}, "take": t}
+            "listeners_end": {"ok": True}, "c12b": ["C12b", True, ""], "bridge": {"ok": True}, "containers": {attr.BRIDGE: "exited 0"}, "take": t}
 
 
 def test_the_live_gates_want_the_take_completed_within_the_wait_and_cleaned_up():
@@ -1320,7 +1342,7 @@ FREEZE_END = FREEZE_START + int(live.FREEZE_S * 1e9)
 DONE_LINE = "monitor: client done: seen=200 accepted=150 rejected=50\n"            # monitor.c's line at a session's end
 MISS_LINE = "monitor: LIVENESS MISS: no claim for 512 ms since seq=200 (deadline 500 ms, miss 1)\n"
 GATES_OK = {"c12a": True, "c8": True, "listeners": True, "take_completed": True, "take_clean": True, "take_vehicle": True,
-            "c12b": True, "bridge": True}
+            "c12b": True, "bridge": True, "bridge_exit": True}
 
 
 def _f2_records(delay_ms=None, miss=0, reject_before=False, no22=False, tail="", stop_ms=None, take_rc=0, only_after_start=False,
@@ -1373,7 +1395,7 @@ def _f2_records(delay_ms=None, miss=0, reject_before=False, no22=False, tail="",
     ("ok", True, []),
     ("at-the-bound", True, []),
     ("late-22", False, ["first_22_within_bound"]),
-    ("no-22", False, ["first_22_found", "first_22_within_bound"]),
+    ("no-22", False, ["first_22_found", "first_22_in_the_freeze", "first_22_within_bound"]),
     ("a-miss", False, ["no_miss"]),
     ("reject-before-the-freeze", False, ["every_frame_before_the_freeze_accepted"]),
     ("a-miss-after-the-last-session", True, []),
@@ -1382,7 +1404,7 @@ def _f2_records(delay_ms=None, miss=0, reject_before=False, no22=False, tail="",
     ("the-feeder-failed", False, ["feeder_ok"]),
     ("no-reply-before-the-freeze", False, ["every_frame_before_the_freeze_accepted"]),
     ("a-reject-exactly-at-the-freeze-start", True, []),
-    ("a-22-exactly-at-the-last-frame", False, ["first_22_found", "first_22_within_bound"]),
+    ("a-22-exactly-at-the-last-frame", False, ["first_22_found", "first_22_in_the_freeze", "first_22_within_bound"]),
 ])
 def test_f2check_on_synthetic_run_records(case, ok, failing, mode):
     """The console's MISS lines count until the bridge's last session ended (its last `client done:`): the native monitor
@@ -1403,6 +1425,30 @@ def test_f2check_on_synthetic_run_records(case, ok, failing, mode):
     assert v["bound_ms"] == _bound_ms() and v["last_frame"]["t_ns"] == LAST_FRAME
     if case in ("ok", "at-the-bound", "late-22"):
         assert v["first_22"]["delay_ms"] == pytest.approx(kw.get("delay_ms", _bound_ms() - 30))
+
+
+@NEEDS_CONTRACT
+@pytest.mark.parametrize("mode", ["can", "broker"])
+@pytest.mark.parametrize("last_ms, first22_ms, failing", [
+    (500, 300, ["first_22_in_the_freeze", "last_frame_in_the_freeze"]),       # the sender kept transmitting past the freeze
+    (0, 300, ["first_22_in_the_freeze", "last_frame_in_the_freeze"]),         # its last frame at the freeze's very end
+    (-100, 101, ["first_22_in_the_freeze"]),                                  # the 22 only after the simulator ran again
+    (-100, 100, []),                                                          # the 22 at the freeze's very end
+])
+def test_f2check_fails_a_run_whose_frames_or_first_22_fall_past_the_freeze_s_end(last_ms, first22_ms, failing, mode):
+    """last_ms: the last frame, from the freeze's end; first22_ms: the first 22, from the last frame, always inside the bound:
+    a 22 the frozen simulator did not cause is no F2."""
+    _replies, frames, console, doc = _f2_records()
+    last = FREEZE_END + last_ms * MS
+    first22 = last + first22_ms * MS
+    assert first22_ms <= _bound_ms()
+    frames += [[t, 0x100, "00" * 8] for t in range(LAST_FRAME + 20 * MS, last + 1, 20 * MS)]
+    times = [*range(REAL_OFFSET_NS, first22, 100 * MS), first22, max(first22, FREEZE_END) + 100 * MS]
+    replies = [{"event": "reply", "seq": i, "verdict": 1 if t < first22 else 2, "reason": 0 if t < first22 else 22, "src_now_ns": t,
+                "age_ms": 20} for i, t in enumerate(times, 1)]
+    v = f2check.verdict(mode, replies, frames, console, doc, C.AGE_MAX_MS, live.TICK_MS, live.FREEZE_S)
+    assert v["last_frame"]["t_ns"] == last and v["first_22"]["src_now_ns"] == first22
+    assert sorted(k for k, x in v["checks"].items() if not x) == failing and v["ok"] is (not failing), v["checks"]
 
 
 @NEEDS_CONTRACT

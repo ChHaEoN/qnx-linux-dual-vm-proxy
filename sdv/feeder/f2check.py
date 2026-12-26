@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""f2check.py -- K4 16.4's F2 over a live run: the guest's first 22 after the feeder's last frame, within AGE_MAX plus one tick (sdv/feeder).
+"""f2check.py -- F2 over a live run (test 16.4 of the kind 4 wire): the guest's first 22 after the feeder's last frame,
+within AGE_MAX plus one tick (sdv/feeder).
 
-SDV plan Phase 7 WP3c (spec-2 2.4 and section 6 item 4). Runs in WSL with the sim venv's
+Runs in WSL with the sim venv's
 or the feeder venv's Python (the standard library, this package and the generated contract), from the repo root, once
 `stack.py live` and `live.py run --freeze-at-s T` have ended:
 
@@ -39,6 +40,8 @@ THE VERDICT (verdict, pure), one per run and so per bridge mode:
                    are counted apart (miss_after_last_session). A console with no `client done:` is judged whole.
   answered after   the bridge's last reply was packed at or after the freeze's end (live.json's end_real_ns): its last
   the freeze       session lasted through the freeze, so a MISS of the freeze cannot fall after that session's end.
+  within the       the last frame and the first 22 both fall before the freeze's end (live.json's end_real_ns): a sender that
+  freeze           kept repeating the frozen step, or a 22 that came only once the simulator ran again, is no pass.
   feeder ok        live.json's take exit code is 0 (completed and cleaned up) and no send failed.
   run gates        result.json's own gates (stack.live_gates: C12a, C8, the listeners, the take, C12b, the bridge) all hold,
                    recorded by name (run_gates): F2's ok is never said of a run the stack itself failed.
@@ -156,8 +159,10 @@ def verdict(mode: str, replies: Sequence[Dict[str, Any]], frames: Sequence[Seque
     checks = {
         "froze": bool(froze),
         "last_frame_found": last is not None,
+        "last_frame_in_the_freeze": last is not None and end_real is not None and last[0] < end_real,
         "first_22_found": first22 is not None,
         "first_22_within_bound": delay_ns is not None and delay_ns <= bound_ms * NS_PER_MS,
+        "first_22_in_the_freeze": first22 is not None and end_real is not None and int(first22["src_now_ns"]) <= end_real,
         "every_frame_before_the_freeze_accepted": bool(before) and not not_accepted,
         "no_miss": miss == 0,
         "bridge_answered_after_the_freeze": end_real is not None and last_reply is not None and last_reply >= end_real,

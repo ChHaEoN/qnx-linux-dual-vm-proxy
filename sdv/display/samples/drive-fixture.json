@@ -6,12 +6,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 82.0,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.96,
      "speed_kmh": 0.0,
@@ -27,12 +29,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 82.0,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.49,
      "speed_kmh": 0.0,
@@ -48,12 +52,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 82.0,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.57,
      "speed_kmh": 0.0,
@@ -69,12 +75,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 82.0,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.07,
      "speed_kmh": 0.0,
@@ -90,12 +98,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.9,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.81,
      "speed_kmh": 0.0,
@@ -111,12 +121,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.9,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.08,
      "speed_kmh": 0.0,
@@ -132,12 +144,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.9,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.11,
      "speed_kmh": 0.0,
@@ -153,12 +167,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.9,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.14,
      "speed_kmh": 0.0,
@@ -174,12 +190,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.92,
      "speed_kmh": 0.0,
@@ -195,12 +213,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.18,
      "speed_kmh": 0.0,
@@ -216,12 +236,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.35,
      "speed_kmh": 0.0,
@@ -237,12 +259,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "P",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.98,
      "speed_kmh": 0.0,
@@ -258,12 +282,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 48.91,
      "speed_kmh": 3.02,
@@ -279,12 +305,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 44.18,
      "speed_kmh": 8.15,
@@ -300,12 +328,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 49.35,
      "speed_kmh": 5.78,
@@ -321,12 +351,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 44.98,
      "speed_kmh": 7.82,
@@ -342,12 +374,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.79,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 48.79,
      "speed_kmh": 3.1,
@@ -363,12 +397,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.79,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 44.13,
      "speed_kmh": 8.45,
@@ -384,12 +420,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.79,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 49.45,
      "speed_kmh": 5.31,
@@ -405,12 +443,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.79,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 45.1,
      "speed_kmh": 7.42,
@@ -426,12 +466,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.75,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 48.31,
      "speed_kmh": 3.97,
@@ -447,12 +489,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.75,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 44.02,
      "speed_kmh": 9.0,
@@ -468,12 +512,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.75,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 49.73,
      "speed_kmh": 3.86,
@@ -489,12 +535,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.75,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 45.57,
      "speed_kmh": 5.78,
@@ -510,12 +558,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 44.05,
      "speed_kmh": 4.75,
@@ -531,12 +581,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 48.49,
      "speed_kmh": 8.9,
@@ -552,12 +604,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 46.4,
      "speed_kmh": 3.31,
@@ -573,12 +627,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 81.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "autonomous",
      "orin_c": 49.97,
      "speed_kmh": 4.87,
@@ -594,13 +650,15 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "released",
      "gear": "D",
-     "mode": "autonomous",
+     "hazard": "off",
+     "mode": "takeover",
      "orin_c": 49.31,
      "speed_kmh": 6.3,
      "steering_deg": 7.67,
@@ -615,13 +673,15 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "released",
      "gear": "D",
-     "mode": "autonomous",
+     "hazard": "off",
+     "mode": "takeover",
      "orin_c": 48.03,
      "speed_kmh": 8.1,
      "steering_deg": 7.81,
@@ -636,13 +696,15 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "released",
      "gear": "D",
-     "mode": "autonomous",
+     "hazard": "off",
+     "mode": "takeover",
      "orin_c": 45.14,
      "speed_kmh": 3.01,
      "steering_deg": 10.59,
@@ -657,13 +719,15 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "released",
      "gear": "D",
-     "mode": "autonomous",
+     "hazard": "off",
+     "mode": "takeover",
      "orin_c": 44.79,
      "speed_kmh": 3.62,
      "steering_deg": 11.42,
@@ -678,12 +742,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 49.31,
      "speed_kmh": 6.0,
@@ -699,12 +765,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 48.03,
      "speed_kmh": 6.0,
@@ -720,12 +788,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 45.14,
      "speed_kmh": 6.0,
@@ -741,12 +811,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.9,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 44.78,
      "speed_kmh": 6.0,
@@ -762,12 +834,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.85,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 49.75,
      "speed_kmh": 1.95,
@@ -783,12 +857,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.85,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 47.21,
      "speed_kmh": 1.95,
@@ -804,12 +880,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.85,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 45.87,
      "speed_kmh": 1.95,
@@ -825,12 +903,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.85,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 44.31,
      "speed_kmh": 1.95,
@@ -846,12 +926,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.82,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 49.89,
      "speed_kmh": 0.0,
@@ -867,12 +949,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.82,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 46.8,
      "speed_kmh": 0.0,
@@ -888,12 +972,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.82,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 46.26,
      "speed_kmh": 0.0,
@@ -909,12 +995,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.82,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 44.15,
      "speed_kmh": 0.0,
@@ -930,12 +1018,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 49.82,
      "speed_kmh": 0.0,
@@ -951,12 +1041,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 45.1,
      "speed_kmh": 0.0,
@@ -972,12 +1064,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 48.08,
      "speed_kmh": 0.0,
@@ -993,12 +1087,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "engaged",
      "gear": "D",
+     "hazard": "on",
      "mode": "manual",
      "orin_c": 44.13,
      "speed_kmh": 0.0,
@@ -1014,12 +1110,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.81,
      "speed_kmh": 2.0,
@@ -1035,12 +1133,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.08,
      "speed_kmh": 2.0,
@@ -1056,12 +1156,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.11,
      "speed_kmh": 2.0,
@@ -1077,12 +1179,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.7,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.14,
      "speed_kmh": 2.0,
@@ -1098,12 +1202,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.68,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.69,
      "speed_kmh": 2.0,
@@ -1119,12 +1225,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.68,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.85,
      "speed_kmh": 2.0,
@@ -1140,12 +1248,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.68,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.39,
      "speed_kmh": 2.0,
@@ -1161,12 +1271,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.68,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.25,
      "speed_kmh": 2.0,
@@ -1182,12 +1294,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.5,
      "speed_kmh": 2.0,
@@ -1203,12 +1317,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.04,
      "speed_kmh": 2.0,
@@ -1224,12 +1340,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.97,
      "speed_kmh": 2.0,
@@ -1245,12 +1363,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "R",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.35,
      "speed_kmh": 2.0,
@@ -1266,12 +1386,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.5,
      "speed_kmh": 5.97,
@@ -1287,12 +1409,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.04,
      "speed_kmh": 3.66,
@@ -1308,12 +1432,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.97,
      "speed_kmh": 3.71,
@@ -1329,12 +1455,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.5,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.36,
      "speed_kmh": 2.05,
@@ -1350,12 +1478,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.22,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.13,
      "speed_kmh": 5.57,
@@ -1371,12 +1501,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.22,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.14,
      "speed_kmh": 4.65,
@@ -1392,12 +1524,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.22,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.8,
      "speed_kmh": 2.79,
@@ -1413,12 +1547,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.22,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.83,
      "speed_kmh": 2.49,
@@ -1434,12 +1570,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 79.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.04,
      "speed_kmh": 3.31,
@@ -1455,12 +1593,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 79.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.3,
      "speed_kmh": 2.46,
@@ -1476,12 +1616,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 79.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.21,
      "speed_kmh": 5.86,
@@ -1497,12 +1639,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 79.8,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.09,
      "speed_kmh": 4.6,
@@ -1522,6 +1666,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.04,
      "speed_kmh": 3.3,
@@ -1541,6 +1686,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.3,
      "speed_kmh": 2.47,
@@ -1560,6 +1706,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.21,
      "speed_kmh": 5.86,
@@ -1579,6 +1726,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.09,
      "speed_kmh": 4.61,
@@ -1598,6 +1746,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.93,
      "speed_kmh": 5.86,
@@ -1617,6 +1766,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.64,
      "speed_kmh": 4.07,
@@ -1636,6 +1786,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.41,
      "speed_kmh": 3.31,
@@ -1655,6 +1806,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.11,
      "speed_kmh": 2.18,
@@ -1674,6 +1826,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.96,
      "speed_kmh": 5.97,
@@ -1693,6 +1846,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.49,
      "speed_kmh": 3.66,
@@ -1712,6 +1866,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 46.57,
      "speed_kmh": 3.71,
@@ -1731,6 +1886,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.07,
      "speed_kmh": 2.05,
@@ -1750,6 +1906,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.58,
      "speed_kmh": 3.87,
@@ -1769,6 +1926,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.58,
      "speed_kmh": 5.92,
@@ -1788,6 +1946,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.53,
      "speed_kmh": 2.0,
@@ -1807,6 +1966,7 @@
     "values": {
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.49,
      "speed_kmh": 4.22,
@@ -1822,12 +1982,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.4,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.88,
      "speed_kmh": 3.11,
@@ -1843,12 +2005,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.4,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 44.75,
      "speed_kmh": 2.61,
@@ -1864,12 +2028,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.4,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.76,
      "speed_kmh": 5.77,
@@ -1885,12 +2051,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.4,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 47.98,
      "speed_kmh": 4.8,
@@ -1906,12 +2074,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.04,
      "speed_kmh": 2.04,
@@ -1927,12 +2097,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 45.51,
      "speed_kmh": 5.04,
@@ -1948,12 +2120,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 49.23,
      "speed_kmh": 3.54,
@@ -1969,12 +2143,14 @@
     "boards": [
      "orin",
      "pi5",
-     "pi4"
+     "pi4",
+     "cluster"
     ],
     "values": {
      "battery_pct": 80.33,
      "estop": "released",
      "gear": "D",
+     "hazard": "off",
      "mode": "manual",
      "orin_c": 48.85,
      "speed_kmh": 5.97,

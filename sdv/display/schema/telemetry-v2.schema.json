@@ -12,8 +12,9 @@
     "timestamp": {"$ref": "#/$defs/time", "description": "v1: the sample time of every value; v2: the record's time, which no field's sampled_at may be later than"},
     "speed_kmh": {"type": "number", "minimum": 0, "maximum": 300, "description": "speed magnitude, km/h; reverse is gear R"},
     "gear": {"enum": ["P", "R", "N", "D"]},
-    "mode": {"type": "string", "minLength": 1, "maxLength": 24, "description": "v2: manual or autonomous; v1: free text"},
+    "mode": {"type": "string", "minLength": 1, "maxLength": 24, "description": "v2: manual, autonomous or takeover (the driver is asked to take over now); v1: free text"},
     "estop": {"enum": ["engaged", "released"], "description": "absent when no source reports it; the pages then show it as unknown"},
+    "hazard": {"enum": ["on", "off"], "description": "the hazard lights"},
     "battery_pct": {"type": "number", "minimum": 0, "maximum": 100, "description": "traction battery state of charge, percent"},
     "steering_deg": {"type": "number", "minimum": -90, "maximum": 90, "description": "measured front wheel angle, degrees, positive left"},
     "steering_target_deg": {"type": "number", "minimum": -90, "maximum": 90, "description": "commanded front wheel angle, degrees, positive left"},
@@ -32,18 +33,18 @@
     },
     "heartbeat": {
       "type": "object",
-      "propertyNames": {"enum": ["orin", "pi5", "pi4"]},
+      "propertyNames": {"enum": ["orin", "pi5", "pi4", "cluster"]},
       "additionalProperties": {"$ref": "#/$defs/time"},
-      "description": "when the writer last had proof of life from each board; a board left out is unknown"
+      "description": "when the writer last had proof of life from each board, and from the Pi 4's cluster: a picture posted, or 0 when the board says that it posts none; one left out is unknown"
     }
   },
   "if": {"required": ["schema_version"]},
   "then": {
     "required": ["seq", "source"],
-    "properties": {"mode": {"enum": ["manual", "autonomous"]}}
+    "properties": {"mode": {"enum": ["manual", "autonomous", "takeover"]}}
   },
   "$defs": {
     "time": {"type": "number", "minimum": 0, "maximum": 100000000000},
-    "field": {"enum": ["speed_kmh", "gear", "mode", "estop", "battery_pct", "steering_deg", "steering_target_deg", "orin_c"]}
+    "field": {"enum": ["speed_kmh", "gear", "mode", "estop", "hazard", "battery_pct", "steering_deg", "steering_target_deg", "orin_c"]}
   }
 }

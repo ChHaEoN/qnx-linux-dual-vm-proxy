@@ -1,7 +1,7 @@
-# sdv/feeder: the live CARLA feed and F2 (Phase 7)
+# sdv/feeder: the live CARLA feed and F2
 
-The live path of the CARLA feeder (SDV plan Phase 7 WP3c): WP1's take
-(`sdv/carla/carla_capture.py`) driven from WSL against the CARLA server on Windows, each simulation step
+The live path of the CARLA feeder: the take
+of `sdv/carla/carla_capture.py` driven from WSL against the CARLA server on Windows, each simulation step
 sent onto `vcan0` as it becomes current, while `sdv/stack/stack.py live` runs the stack on that feed with
 the claim bridge and the native vss monitor; then F2 (the kind 4 specification's test 16.4: freeze the
 simulator, expect reason 22 within a bound) judged from the run's records. The hosts never run this path:
@@ -42,7 +42,7 @@ Three steps, in this order, each in its own WSL shell, from the repo root:
    `vcan0` with its receive time (`sdv/stack/stack.py`'s docstring, LIVE). `--name N` names the run's
    directory (`<date>-N` under the stack's runs directory; the default is `live`): a second run on one day,
    in the other bridge mode say, needs another name, since an existing run directory is refused.
-2. `live.py run` drives WP1's take (the route drive, `drive.py`'s values) against the server at
+2. `live.py run` drives that take (the route drive, `drive.py`'s values) against the server at
    `GATEWAY`, port 2000, and writes it to `DIR` (whose last component is the name `N`), with
    `live.json` beside the take's four files. With `--freeze-at-s T` it stops ticking the server for
    `FREEZE_S` once the take's simulated time passes `T`, then ends the take.
@@ -60,7 +60,7 @@ profile 3 compiled; `fwcheck --for wsl` not passing (PowerShell's read through W
 predicate, P4 included); a `--host` that is not the gateway of the default route (read from
 `/proc/net/route` at run time; the address is never written to any file or printed); no `vcan0`, or one
 that is not a CAN interface or not up; slice.dbc not loadable with cantools; the SocketCAN bus not
-opening; no carla client. After connecting, the take refuses what WP1's take refuses (another
+opening; no carla client. After connecting, the take refuses what `carla_capture.py` refuses by itself (another
 `fixed_delta_seconds`, asynchronous mode, other versions), and nothing is sent.
 
 `stack.py live` refuses before anything is written: any role but the PC's, a `--feeder-out` that exists
@@ -103,8 +103,8 @@ never clamped.
   the age-source time it implies for the oldest value it packed (information only), whether every reply
   before the freeze was ACCEPT, the MISS lines in the monitor's console before the bridge's last session
   ended (its last `client done:`; the MISS the monitor prints after the bridge is stopped, as it outlives
-  it, is counted apart), whether the bridge answered until after the freeze's end, the take's exit code
-  and the send errors, and the run's own gates from `result.json` by name; `ok` only when all of that
+  it, is counted apart), whether the bridge answered until after the freeze's end, whether the last frame
+  and the first 22 fall before that end, the take's exit code and the send errors, and the run's own gates from `result.json` by name; `ok` only when all of that
   holds with a freeze of `FREEZE_S`. A `result.json` without gates is refused (exit 2).
 
 ## Design values

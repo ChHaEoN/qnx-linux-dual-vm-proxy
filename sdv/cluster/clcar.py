@@ -128,7 +128,7 @@ def text() -> str:
            " * A picture a camera (cl_r2_layout.h's CAM_M_*, CAM_A_*): the left half of a symmetric car, w x h pixels,",
            " * its right edge on the camera's centre column, its top y0 below the camera's horizon. Two planes, each",
            " * run-length coded (n < 128: n + 1 bytes as they are; n >= 128: the next byte n - 125 times): the colour,",
-           " * an index into cl_car_pal, and the opacity, 0..255. Included by cl_r2_static.c only.",
+           " * an index into cl_car_pal, and the opacity, 0..255. Included by cl_r2_static.c and scene/scene_car.cpp.",
            " */",
            "#ifndef CL_CAR_EGO_H",
            "#define CL_CAR_EGO_H",

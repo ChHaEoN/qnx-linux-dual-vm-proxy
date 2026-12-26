@@ -3,7 +3,7 @@
 'use strict'
 const $ = id => document.getElementById(id)
 document.body.classList.toggle('demo', DS.demo)
-const scale = (() => { const s = Number(new URLSearchParams(location.search).get('scale')); return [10, 20, 50, 100].includes(s) ? s : 10 })()
+const scale = DS.scale
 const fmt = n => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
 
 const link = $('toCluster')
@@ -23,16 +23,20 @@ const set = DS.set
 function paint(v) {
   const x = v.values
   const status = $('status')
-  status.className = v.demo ? '' : v.quality === 'lost' || v.status === 'nodata' ? 'lost' : v.kind === 'replay' || v.kind === 'sim' ? 'replay' : 'live'
-  set(status, v.demo ? '● ' + DS.KIND.demo : v.status === 'nodata' ? '● 無新資料' : '● ' + DS.QUALITY[v.quality] + (v.kind ? ' · ' + DS.KIND[v.kind] : ''))
-  set($('hint'), v.demo ? '展示模式 · 數值為模擬，音訊在本機播放'
+  status.className = v.demo ? '' : v.quality === 'lost' || v.status === 'nodata' ? 'lost' : v.kind === 'replay' || v.kind === 'sim' || v.kind === 'snapshot' ? 'replay' : 'live'
+  set(status, v.demo ? '● ' + DS.KIND.demo : v.status === 'nodata' ? '● 無新資料' : v.snapshot && v.quality !== 'lost' ? '● ' + DS.KIND.snapshot + ' · ' + v.snapshot : '● ' + DS.QUALITY[v.quality] + (v.kind ? ' · ' + DS.KIND[v.kind] : ''))
+  set($('hint'), (v.takeoverOld ? DS.OLD + ' · ' : '') + (v.demo ? '展示模式 · 數值為模擬，音訊在本機播放'
     : v.quality === 'lost' ? '資料中斷，已清空讀值。請檢查網路與車端資料來源。'
       : v.status === 'nodata' ? '服務在線，但沒有最新資料，已清空讀值。'
-        : ({sim: '模擬回放（非車端）', replay: '回放資料（非車端）', unlabelled: '未標示來源'}[v.kind] || '來源未知') + ' · 速度刻度上限 ' + scale + ' km/h' + (v.stale.length ? ' · 部分讀值過期，已清空' : ''))
+        : ({sim: '模擬回放（非車端）', replay: '回放資料（非車端）', snapshot: '快照（非即時、非車端） · ' + v.snapshot, vehicle: '車端訊號（Orin）', unlabelled: '未標示來源'}[v.kind] || '來源未知') + (v.stale.length ? ' · 部分讀值過期，已清空' : '')) + ' · 速度刻度上限 ' + scale + ' km/h')
   set($('speed'), DS.fmt('speed_kmh', x.speed_kmh))
   const gear = $('gear')
   set(gear, x.gear || '—'); gear.classList.toggle('rev', x.gear === 'R')
-  set($('mode'), DS.fmt('mode', x.mode))
+  const mode = $('mode'), hazard = $('hazard')
+  mode.className = x.mode === 'takeover' ? 'takeover' : ''
+  set(mode, DS.fmt('mode', x.mode))
+  hazard.className = x.hazard || ''
+  set(hazard, DS.fmt('hazard', x.hazard))
   set($('bat'), DS.fmt('battery_pct', x.battery_pct))
   set($('steer'), DS.fmt('steering_deg', x.steering_deg))
   set($('target'), '目標 ' + DS.fmt('steering_target_deg', x.steering_target_deg))

@@ -1,0 +1,45 @@
+# The number a speed display shows for a received speed (sdv/cluster, sdv/aaos/cockpit-app).
+#
+# The rule: rounded up to the next whole number of the unit, so that no display shows less than the speed it received
+# (UN R39, 5.4). A binary32 stands for every number that rounds to it, so the one next below it, toward zero, is the one
+# rounded up: 50 km/h arrives as 13.888889 m/s, a hair above, and is shown as 50. A speed in reverse is shown by its
+# magnitude. Every value is a design value of the tests.
+#
+# One row a line, fields apart by one tab: the received speed in m/s as binary32 bits (hex), the same for reading, the
+# unit, the number shown. The cluster has km/h only. Its range ends at 300 km/h, so no row goes past it.
+00000000	0	km/h	0
+00000000	0	mph	0
+00000001	1e-45	km/h	0
+3c23d70a	0.01	km/h	1
+3c23d70a	0.01	mph	1
+3e800000	0.25	km/h	1
+3e8e38e4	0.2777778	km/h	1
+3e8f5c29	0.28	km/h	2
+4031c71c	2.7777777	km/h	10
+4031eb85	2.78	km/h	11
+41055555	8.333333	km/h	30
+4131c71c	11.111111	km/h	40
+4131eb85	11.12	km/h	41
+41480000	12.5	km/h	45
+414828f6	12.51	km/h	46
+41580000	13.5	km/h	49
+415e147b	13.88	km/h	50
+415e38e4	13.888889	km/h	50
+415e3d71	13.89	km/h	51
+41b1c71c	22.222221	km/h	80
+41b1d70a	22.23	km/h	81
+42055555	33.333332	km/h	120
+42055c29	33.34	km/h	121
+421070a4	36.11	km/h	130
+42107ae1	36.12	km/h	131
+42855555	66.666664	km/h	240
+42855c29	66.68	km/h	241
+42a6aaab	83.333336	km/h	300
+bfe00000	-1.75	km/h	7
+bfe00000	-1.75	mph	4
+41569446	13.4112	mph	30
+4156b852	13.42	mph	31
+41b2d0e5	22.352	mph	50
+41b2e148	22.36	mph	51
+41fa57a8	31.2928	mph	70
+41fa6666	31.3	mph	71

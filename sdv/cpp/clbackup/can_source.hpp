@@ -17,7 +17,7 @@ public:
     enum class Read { Got, Empty, Failed };
 
     CanSource() = default;
-    ~CanSource();
+    ~CanSource() { shut(); }
     CanSource(const CanSource&) = delete;
     CanSource& operator=(const CanSource&) = delete;
 
@@ -26,6 +26,10 @@ public:
 
     // The next frame waiting, without waiting. Failed, with the reason, once the interface is down or away.
     Read read(Frame& out, std::string& why);
+
+    // Close it: a socket whose interface went away hears nothing more, also when one of that name is back.
+    void shut();
+    bool is_open() const { return fd_ >= 0; }
 
     int fd() const { return fd_; }
 

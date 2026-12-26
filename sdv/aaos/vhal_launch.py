@@ -8,11 +8,12 @@ Standard library only; run in WSL with its own python3 (the bridge specification
 It checks the rule of where the bridge runs, then starts the sink and, once the sink's start checks have passed, one
 container, the tap, whose stdout is piped into the sink:
 
-    docker run --rm --pull never --name sdv-aaos-tap --label sdv.aaos.tap=NONCE --network host <the stack's COMMON
-        flags> --read-only --user UID:GID -v <sdv/aaos/vhal_tap.py>:/vhal_tap.py:ro --entrypoint python <recorder
+    docker run --rm --pull never --name sdv-aaos-tap --label sdv.aaos.tap=NONCE --label sdv.aaos.launcher=WHO
+        --network host <the stack's COMMON flags> --read-only --user UID:GID -v <sdv/aaos/vhal_tap.py>:/vhal_tap.py:ro --entrypoint python <recorder
         image ID> /vhal_tap.py 127.0.0.1:PORT  |  python3 sdv/aaos/vhal_sink.py --serial S ...
 
-NONCE is a random hexadecimal word drawn for each launch: it marks the container as this launcher's own.
+NONCE is a random hexadecimal word drawn for each launch: it marks the container as this launcher's own. WHO names the launcher's
+process (launcher_word), so that the next one can tell a tap that was left behind.
 
 The recorder image is the stack's own (images.json local.kuksa-csv-provider-recorder): its tag is read from
 sdv/stack/images.json and its ID from Docker by that tag, as stack.py's build reads it, and the tap runs by that ID. The
@@ -39,8 +40,10 @@ the rule, the CARLA check included, is the operator's. Refused, each before anyt
   - a process (read from /proc) of a run the rule names: step3.py (a step-3 run), stack.py exit-test (an exit test),
     an argument --record (a record run's tooling), a qemu-system-* process (a QNX guest: a latency run, or a step-3
     run's guest monitor);
-  - a container already named sdv-aaos-tap;
-  - the databroker running outside the host's namespace (the dumpfile feed: loopback only, as the twin connector
+  - a container already named sdv-aaos-tap, but for one whose own launcher has provably ended (it was killed before it could
+    stop its tap): that one is removed. The label sdv.aaos.launcher names the launcher by the boot, the PID namespace, the pid
+    and the start time, and a tap without it, or one whose launcher cannot be looked for, refuses the start;
+  - the databroker running where the host's loopback does not reach it (the dumpfile feed: loopback only, as the twin connector
     refuses it);
   - no recorder image by its tag, or an ID that is not a sha256 digest.
 The checks are made once, at the start; a run started later is not seen.
@@ -98,11 +101,13 @@ SINK_FILE = HERE / "vhal_sink.py"
 RECORDER = "kuksa-csv-provider-recorder"            # images.json local.<this>: the stack's recorder image
 TAP_NAME = "sdv-aaos-tap"
 TAP_LABEL = "sdv.aaos.tap"
+LAUNCHER_LABEL = "sdv.aaos.launcher"            # launcher_word(): which process started the tap
+LAUNCHER_RE = re.compile(r"([0-9a-f-]{36})\.([0-9]{1,20})\.([1-9][0-9]{0,9})\.([0-9]{1,20})\Z")
 BROKER_HOST, BROKER_PORT = "127.0.0.1", 55555        # stack.py's
 FLEET_BROKER_PORT_BASE = 55560                       # stack.py's: instance k's databroker on base + k
 DATABROKER = "sdv-stack-databroker"                  # stack.py's container name; an instance's carries -f<k>
 COMMON = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m",
-          "--memory", "512m", "--memory-swap", "512m"]  # stack.py's COMMON
+          "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "512"]  # stack.py's COMMON; sdv/cpp/lib/vhal.cpp has the same
 BESIDE = ("demo", "lab")
 RULE = ("the bridge never runs beside an exit test, a step-3 run, a record run or a latency run: only beside a demo or "
         "a lab replay (--beside demo or --beside lab)")
@@ -156,14 +161,76 @@ def new_nonce() -> str:
     return secrets.token_hex(8)
 
 
-def tap_argv(docker: str, image_id: str, uid: int, gid: int, port: int, tap_file: str, nonce: str) -> List[str]:
+VSS_AUTH_NAME = "aaos-tap"        # the tap's row in sdv/vssauth/access.py
+
+
+def _start_time(proc_root: Any, pid: int) -> Optional[int]:
+    """The start of process `pid` in clock ticks since the boot, None when there is no such process; OSError or ValueError when
+    /proc does not say."""
+    try:
+        text = Path(proc_root, str(pid), "stat").read_text(encoding="utf-8", errors="replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    fields = text.rpartition(")")[2].split()             # from field 3, the state; the name in brackets may hold spaces
+    return None if fields[0] in ("Z", "X") else int(fields[19])
+
+
+def launcher_word(proc_root: Any = "/proc", pid: Optional[int] = None) -> Optional[str]:
+    """This process as nobody else ever is: the boot's id, the PID namespace, the pid and the start time. None when /proc does not
+    say all of it: the tap then carries no such label, and no launcher will ever take it away."""
+    pid = os.getpid() if pid is None else pid
+    try:
+        boot = Path(proc_root, "sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        word = "%s.%d.%d.%s" % (boot, os.stat(str(Path(proc_root, "self/ns/pid"))).st_ino, pid, _start_time(proc_root, pid))
+    except (OSError, ValueError, IndexError):
+        return None
+    return word if LAUNCHER_RE.match(word) else None
+
+
+def launcher_gone(word: str, proc_root: Any = "/proc") -> bool:
+    """Whether the launcher of `word` is known to have ended: named in this boot and this PID namespace, where process 1 can be
+    read, so that /proc hides nobody, and no process has its pid and its start time. Anything else is not known, so not gone."""
+    own, was = launcher_word(proc_root), LAUNCHER_RE.match(word)
+    if own is None or was is None or own.split(".")[:2] != [was.group(1), was.group(2)]:
+        return False
+    try:
+        return _start_time(proc_root, 1) is not None and _start_time(proc_root, int(was.group(3))) != int(was.group(4))
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def tap_argv(docker: str, image_id: str, uid: int, gid: int, port: int, tap_file: str, nonce: str,
+             vss_auth: Optional[str] = None, started_by: Optional[str] = None, name: str = TAP_NAME, label: str = TAP_LABEL) -> List[str]:
     if not NONCE_RE.match(nonce):
         raise ValueError("a nonce is 16 hexadecimal digits")
-    return ([docker, "run", "--rm", "--pull", "never", "--name", TAP_NAME, "--label", "%s=%s" % (TAP_LABEL, nonce),
-             "--network", "host"]
+    mounts: List[str] = []
+    launcher: List[str] = []
+    if vss_auth is not None:            # sdv/vssauth/vss_auth.py's client_args, by the same names (a test holds them equal)
+        mounts = ["--mount", "type=bind,src=%s/%s,dst=/vss-auth/own,readonly" % (vss_auth, VSS_AUTH_NAME),
+                  "-e", "SDV_VSS_TOKEN_FILE=/vss-auth/own/token",
+                  "--mount", "type=bind,src=%s/bin/token_run.py,dst=/vss-auth/token_run.py,readonly" % vss_auth]
+        launcher = ["/vss-auth/token_run.py"]
+    return ([docker, "run", "--rm", "--pull", "never", "--name", name, "--label", "%s=%s" % (label, nonce)]
+            + ([] if started_by is None else ["--label", "%s=%s" % (LAUNCHER_LABEL, started_by)])
+            + ["--network", "host"]
             + COMMON
-            + ["--read-only", "--user", "%d:%d" % (uid, gid), "-v", "%s:/vhal_tap.py:ro" % tap_file,
-               "--entrypoint", "python", image_id, "/vhal_tap.py", "%s:%d" % (BROKER_HOST, port)])
+            + ["--read-only", "--user", "%d:%d" % (uid, gid), "-v", "%s:/vhal_tap.py:ro" % tap_file]
+            + mounts + ["--entrypoint", "python", image_id] + launcher + ["/vhal_tap.py", "%s:%d" % (BROKER_HOST, port)])
+
+
+def vss_auth_dir() -> Optional[str]:
+    """The token deployment SDV_VSS_AUTH names (sdv/vssauth), or None when it is unset; refused when the tap's token, the
+    databroker's certificate or the launcher is not in it."""
+    directory = os.environ.get("SDV_VSS_AUTH")
+    if directory is None:
+        return None
+    if not re.fullmatch(r"(?:/[A-Za-z0-9_.@-]+)+", directory):
+        raise LaunchRefused("SDV_VSS_AUTH is not a plain absolute path")
+    for name in (VSS_AUTH_NAME + "/token", VSS_AUTH_NAME + "/broker.pem", "bin/token_run.py"):
+        path = Path(directory, name)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise LaunchRefused("SDV_VSS_AUTH: %s is missing or empty in the deployment (sdv/vssauth/vss_auth.py)" % name)
+    return directory
 
 
 def sink_argv(python: str, sink_file: str, serial: str, adb: Optional[str], meta: Optional[str], per_tick: bool,
@@ -263,6 +330,23 @@ def tap_containers(run: Runner, docker: str) -> List[str]:
     return [n for n in text.split() if n == TAP_NAME]
 
 
+def clear_left_tap(run: Runner, docker: str, proc_root: Any, err: IO[str]) -> None:
+    """A tap whose own launcher was killed before it could stop it is removed, by its ID. Any other tap refuses the start."""
+    if not tap_containers(run, docker):
+        return
+    rc, text = run([docker, "ps", "-a", "--no-trunc", "--filter", "name=" + TAP_NAME, "--filter", "label=" + LAUNCHER_LABEL,
+                    "--format", '{{.ID}} {{.Names}} {{.Label "%s"}}' % LAUNCHER_LABEL], QUERY_S)
+    for row in (line.split() for line in text.splitlines()) if rc == 0 else ():
+        if len(row) == 3 and row[1] == TAP_NAME and CONTAINER_ID_RE.match(row[0]) and launcher_gone(row[2], proc_root):
+            print("vhal_launch: the tap container %s is left from a launcher that has ended: stopping and removing it" % row[0][:12],
+                  file=err, flush=True)
+            run([docker, "stop", "-t", str(DOCKER_STOP_S), row[0]], QUERY_S + DOCKER_STOP_S)
+            run([docker, "rm", "-f", row[0]], QUERY_S)
+    if tap_containers(run, docker):
+        raise LaunchRefused("a container named %s is already there, and its launcher is not known to have ended (another tap?): "
+                            "remove it first" % TAP_NAME)
+
+
 def own_containers(run: Runner, docker: str, nonce: str) -> List[str]:
     """The IDs of the containers that carry this launch's label: its own, never another launcher's."""
     rc, text = run([docker, "ps", "-a", "-q", "--no-trunc", "--filter", "label=%s=%s" % (TAP_LABEL, nonce)], QUERY_S)
@@ -277,7 +361,7 @@ def check_broker_namespace(run: Runner, docker: str, instance: Optional[int]) ->
     if rc != 0:
         return                      # no databroker yet: the tap waits for it
     mode = text.strip()
-    if mode != "host":
+    if mode not in ("host", name + "-net"):          # the second is its own of `stack.py up --standing`, its port published on this host's loopback
         raise LaunchRefused("the databroker %s runs in network mode %r, not the host's: the dumpfile feed has loopback "
                             "only, and the bridge refuses it" % (name, _printable(mode)))
 
@@ -431,15 +515,15 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[Runner] = None, pop
             raise LaunchRefused("tasklist.exe not found on PATH (WSL interop): the CARLA check cannot be made")
         check_windows(run, tasklist)
         check_processes(proc_root)
-        if tap_containers(run, docker):
-            raise LaunchRefused("a container named %s is already there (another tap?): remove it first" % TAP_NAME)
+        clear_left_tap(run, docker, proc_root, err)
         check_broker_namespace(run, docker, args.instance)
         image_id = recorder_id(run, docker, recorder_tag())
+        auth = vss_auth_dir()
     except LaunchRefused as exc:
         print("vhal_launch: refused: %s" % exc, file=err, flush=True)
         return 1
     word = nonce()
-    tap = tap_argv(docker, image_id, uid, gid, broker_port(args.instance), str(TAP_FILE), word)
+    tap = tap_argv(docker, image_id, uid, gid, broker_port(args.instance), str(TAP_FILE), word, auth, launcher_word(proc_root))
     sink = sink_argv(sys.executable, str(SINK_FILE), args.serial, args.adb, args.meta, args.per_tick_shell, args.form)
     if args.print:
         print(shlex.join(tap) + " | " + shlex.join(sink), file=out, flush=True)

@@ -26,7 +26,9 @@
     <uses-permission android:name="android.car.permission.CAR_DRIVING_STATE" />
 
     <application
+        android:name=".FaultKeeper"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
@@ -39,20 +41,42 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- shown while the car moves: the screen shows values; its one button opens the settings screen -->
+            <!-- shown while the car moves: the screen shows values; its two buttons open the other screens -->
             <meta-data android:name="distractionOptimized" android:value="true" />
         </activity>
 
-        <!-- the settings screen, opened from the main screen only: not distraction optimised, so CarService is expected
-             to keep it closed while the car moves (not read on an image) -->
+        <!-- the settings screen, opened from the main screen only: not distraction optimised; it closes itself once the car
+             requires a screen that is -->
         <activity
             android:name=".SettingsActivity"
+            android:exported="false" />
+
+        <!-- the links and updates page, opened from the main screen only: values in large text and one button that closes
+             it, so it is shown while the car moves -->
+        <activity
+            android:name=".LinksActivity"
+            android:exported="false">
+            <meta-data android:name="distractionOptimized" android:value="true" />
+        </activity>
+
+        <!-- the update page, opened from the main screen only: text to read and a decision, so not distraction optimised; it
+             closes itself once the car requires a screen that is -->
+        <activity
+            android:name=".UpdateActivity"
             android:exported="false" />
 
         <!-- the Orin's status (sdv/aaos/app_status.py): an explicit broadcast to this component only, so no intent
              filter; not exported, so only the app's own uid, the system or root (the Orin's root adb) reaches it -->
         <receiver
             android:name=".StatusReceiver"
+            android:exported="false" />
+        <!-- the Orin's live record (sdv/cpp/cockpitpush): reached the same way -->
+        <receiver
+            android:name=".LiveReceiver"
+            android:exported="false" />
+        <!-- the Orin's update (sdv/cpp/cockpitpush): reached the same way; the user's answer is its result -->
+        <receiver
+            android:name=".UpdateReceiver"
             android:exported="false" />
     </application>
 </manifest>

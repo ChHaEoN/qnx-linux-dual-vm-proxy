@@ -24,9 +24,9 @@ PORTABLE := cl_step.c cl_feed.c cl_render.c
 # (it reads the guest's record and draws it); cluster-sim does not, and its command line stays as it is.
 PORTABLE_LINK := cl_link.c
 # The renderer v2 (cl_r2.h), its glyph atlases and its budget check (cl_budget.h), and what it is run by: the mode
-# (cl_mode.h), the backup source (cl_backup.h) and the three joined (cl_show.h), portable as the others. qnx-cluster
+# (cl_mode.h), the backup source (cl_backup.h), the network link (cl_net.h) and all joined (cl_show.h), portable. qnx-cluster
 # takes them for --renderer v2 and --budget-check; cluster-sim does not.
-PORTABLE_R2 := cl_r2.c cl_r2_static.c cl_budget.c cl_show.c cl_mode.c cl_backup.c
+PORTABLE_R2 := cl_r2.c cl_r2_static.c cl_budget.c cl_show.c cl_net.c cl_layer.c cl_mode.c cl_backup.c
 # --source score's loader of S-CORE's library (cl_load.h): it opens the library only when asked, so nothing is linked.
 SCORE_LOADER := ../score/cl_load.c
 SIM_SOURCES := $(addprefix $(HERE)/,cluster_sim.c $(PORTABLE))
@@ -84,6 +84,19 @@ cl-super:
 	+@$(OUT_GUARD)
 	mkdir -p "$(OUTDIR)"
 	$(SUPER_CC) $(CLUSTER_CFLAGS) -o "$(OUTDIR)/cl-super" $(SUPER_SOURCES)
+
+# cl-sign, which says to the Orin that this board runs and whether its cluster posts pictures (cl_sign.h): POSIX only. As above,
+# for QNX make cl-sign SUPER_CC="qcc -Vgcc_ntoaarch64le" SIGN_CXX="q++ -Vgcc_ntoaarch64le" SIGN_LIBS=-lsocket.
+.PHONY: cl-sign
+
+SIGN_CXX ?= g++
+SIGN_LIBS ?=
+
+cl-sign:
+	+@$(OUT_GUARD)
+	mkdir -p "$(OUTDIR)"
+	$(SUPER_CC) $(CLUSTER_CFLAGS) -c -o "$(OUTDIR)/cl-sign-layer.o" "$(HERE)/cl_layer.c"
+	$(SIGN_CXX) -std=gnu++17 -Wall -Wextra -O2 -fno-exceptions -fno-rtti -o "$(OUTDIR)/cl-sign" "$(HERE)/cl_sign.cpp" "$(OUTDIR)/cl-sign-layer.o" $(SIGN_LIBS)
 
 # cluster-pc (cluster_pc.c): qnx-cluster's own sources but Screen's, behind a display in memory that writes pictures, to
 # look at the cluster on a PC with gcc. It keeps the rules above on OUT.

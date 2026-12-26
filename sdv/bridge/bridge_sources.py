@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bridge_sources.py -- the kind 4 claim bridge's source adapters (broker, can, replay), its write-back to the
-databroker's Monitor branch, and its command line with a real source (sdv/bridge; Phase 2 WP7).
+databroker's Monitor branch, and its command line with a real source (sdv/bridge).
 
 The core (vss_claim_bridge.py) packs, sends and accounts; this module gives it
 the three intakes of the kind 4 wire specification (the project's local design notes, section 14.1; not in this
@@ -37,7 +37,7 @@ THE MODES (spec 14.1; the run header's bridge_mode)
           backlog. A stream that ends or fails is logged by the core and not retried: the values then age into 22.
           So a databroker restart during a broker-mode run turns every later frame into 22 until the bridge is
           restarted (the write-back's VSSClient may reconnect on its own): the stack restarts the bridge after
-          the databroker (WP8), or a long run resubscribes, which this module does not.
+          the databroker, or a long run resubscribes, which this module does not.
   can     python-can's SocketCAN bus on --channel, filtered in the kernel to the slot messages' CAN ids, each frame
           decoded with cantools through the DBC (scaled, choices not applied). The age source is the frame's
           SocketCAN receive time (python-can's Message.timestamp), treated as CLOCK_REALTIME. The adapter
@@ -93,8 +93,8 @@ DESIGN VALUES (this file's, also rows of spec 15; none is generated)
 
 DOES NOT DEMONSTRATE: any timing; that the databroker serves what a provider wrote (broker mode samples what the
 VSS API presents, spec 14.2); the databroker's stamping behaviour (the adapter assumes a receipt stamp and
-`stack.py ageprobe` checks it); a broker run end to end (the tests use a fake databroker client and a fake bus; WP8 and WP10 run the real stack,
-sdv/stack); anything about the guest.
+`stack.py ageprobe` checks it); a broker run end to end (the tests use a fake databroker client and a fake bus; sdv/stack runs the real
+stack); anything about the guest.
 """
 from __future__ import annotations
 
@@ -129,6 +129,7 @@ DEFAULT_CHANNEL = "vcan0"
 SUBSCRIBE_BUFFER = 1000
 BROKER_TIMEOUT_S = 10.0
 WRITEBACK_RPC_TIMEOUT_S = 2.0
+RECONNECT_MAX_MS = 2000          # design: the longest wait between two tries of a channel; gRPC's own grows to two minutes
 CAN_RECV_POLL_S = 0.2
 
 REALTIME = "CLOCK_REALTIME"
@@ -560,6 +561,18 @@ class MonitorWriteBack:
 
 # --- the real databroker client ---------------------------------------------------------------------------------
 
+def bound_reconnect(grpc: Any) -> None:
+    """kuksa-client gives its channel no options, so they are added where it is made. gRPC's own wait grows to two minutes."""
+    plain = grpc.insecure_channel
+    if getattr(plain, "bounded", False):
+        return
+
+    def insecure_channel(target: str, options: Any = None, compression: Any = None) -> Any:
+        return plain(target, [*(options or ()), ("grpc.max_reconnect_backoff_ms", RECONNECT_MAX_MS)], compression)
+    insecure_channel.bounded = True  # type: ignore[attr-defined]
+    grpc.insecure_channel = insecure_channel
+
+
 class KuksaBroker:
     """The BrokerClient protocol (BrokerSource) over grpc and kuksa-client 0.6.0, imported here. The subscription
     and the Wheelbase read use the kuksa.val.v2 stub on a channel of their own (witness.py's template); the
@@ -574,6 +587,7 @@ class KuksaBroker:
             raise BridgeError("the databroker address %r is not HOST:PORT" % target)
         self._grpc, self._types, self._val = grpc, types_pb2, val_pb2
         self._timeout = timeout_s
+        bound_reconnect(grpc)
         self._channel = grpc.insecure_channel(target)
         self._stub = val_pb2_grpc.VALStub(self._channel)
         self._client = VSSClient(host, int(port), ensure_startup_connection=False)
@@ -767,7 +781,7 @@ def config_of(a: argparse.Namespace, contract: Any) -> vb.Config:
     if any(x is None for x in items[:5]):
         raise BridgeError("without --header, give --mode, --profile, --profile-source, --vehicle and --wheelbase-mm")
     demo = None
-    if a.demo_odd:
+    if a.demo_odd is not None:
         start, dur = (float(x) for x in a.demo_odd.split(","))
         demo = {"profile_id": [int(r["id"]) for r in contract.PROFILES if "run_window_max_ms" in r][0], "start_s": start, "duration_s": dur}
     return vb.Config(host=a.host, port=a.port, mode=a.mode, profile_id=a.profile, profile_source=a.profile_source,
@@ -872,10 +886,12 @@ def main(argv: Optional[Sequence[str]] = None, env: Optional[Env] = None) -> int
     finally:
         ending.restore()
     source = opened.source.stats()
-    (run_dir / "source.json").write_text(json.dumps(source, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    whole = vb.write_file(run_dir / "source.json", source) and bridge.files_whole
+    if not whole:
+        print("bridge_sources: a file of the run directory %s could not be written whole" % run_dir, file=sys.stderr)
     print(json.dumps({"run_dir": str(run_dir), "identity": s["identity"], "ticks_identity": s["ticks_identity"],
                       "by_reason": s["by_reason"], "fatal": s["fatal"], "source": source}, sort_keys=True))
-    ok = s["fatal"] is None and s["identity"]["holds"] and s["ticks_identity"]["holds"] and s["seq_partition"]["holds"]
+    ok = whole and s["fatal"] is None and s["identity"]["holds"] and s["ticks_identity"]["holds"] and s["seq_partition"]["holds"]
     return 0 if ok else 1
 
 

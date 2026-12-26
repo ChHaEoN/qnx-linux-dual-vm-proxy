@@ -1,10 +1,12 @@
-// sdvcpp_selftest.cpp -- the C++ base's self-test (sdv/cpp; the cpp-rewrite plan's CPP-0).
+// sdvcpp_selftest.cpp -- the C++ base's self-test (sdv/cpp).
 //
 // Run by the build (build_image.py's BUILD_SH) after each build and before any binary leaves the container: a failure
 // fails the build. It needs no network and no file outside the container's own: FIPS 180-4's published SHA-256 examples,
 // hand cases of the JSON reader and writer (each output written as json.dumps writes it), of Python's str operations and
 // of serial_kind and server_argv, and the runner on /bin/sh. The Python equality of every port is the test module's
 // (tests/test_sdv_cpp_base.py), not this file's. Prints each failure and, last, "sdvcpp_selftest: ok" or exits 1.
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -98,7 +100,7 @@ void vhal_cases() {
     check(!sdv::vhal::serial_kind("256.1.1.1:5555", k, why) && why.find("256") == std::string::npos, "serial refused");
     std::vector<std::string> argv;
     check(sdv::vhal::server_argv("/usr/bin/docker", "sha256:" + std::string(64, 'a'), "0123456789abcdef", 1000, 1000, "/h", "",
-                                 argv, why) && argv.size() == 33 && argv.back() == "server",
+                                 argv, why) && argv.size() == 35 && argv.back() == "server",
           "server_argv");
     check(!sdv::vhal::server_argv("/usr/bin/docker", "adb:latest", "0123456789abcdef", 1000, 1000, "/h", "", argv, why),
           "server_argv refuses a tag");
@@ -116,6 +118,13 @@ void run_cases() {
     o.argv = {"/bin/sh", "-c", "sleep 5"};
     o.timeout_s = 0.2;
     check(sdv::run::run(o).how == sdv::run::Result::How::TimedOut, "run times out");
+    struct sigaction unkept {}, old {};
+    unkept.sa_flags = SA_NOCLDWAIT;
+    sigaction(SIGCHLD, &unkept, &old);
+    o.argv = {"/bin/true"};
+    r = sdv::run::run(o);
+    sigaction(SIGCHLD, &old, nullptr);
+    check(r.how == sdv::run::Result::How::SpawnFailed && r.spawn_errno == ECHILD, "run refuses while no child's end is kept");
 }
 
 }  // namespace

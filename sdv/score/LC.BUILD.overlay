@@ -1,0 +1,28 @@
+# sdv/score/LC.BUILD.overlay -- the Bazel file of the feed under S-CORE's launch manager: build_lifecycle.py copies it, as
+# BUILD, with the sources it names into sdv_lc of a clone of S-CORE's lifecycle at the pinned commit.
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("//:defs.bzl", "launch_manager_config")
+
+cc_binary(
+    name = "lc-super",
+    srcs = [
+        "cl_super.c",
+        "cl_super.h",
+        "lc_super.cpp",
+    ],
+    linkopts = [
+        "-lpthread",
+        "-lrt",
+    ],
+    deps = [
+        "//score/launch_manager:alive_cc",
+        "//score/launch_manager:lifecycle_cc",
+    ],
+)
+
+# lc_feed.json checked against upstream's schema and compiled: feed_config/lc_feed.bin
+launch_manager_config(
+    name = "feed_config",
+    config = ":lc_feed.json",
+    flatbuffer_out_dir = "feed_config",
+)

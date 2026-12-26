@@ -400,7 +400,8 @@ def on_sigint(_signum, _frame):
 signal.signal(signal.SIGINT, on_sigint)
 say("start")
 names = ("SDV_STACK_INSTANCE", "SDV_STACK_FEED_GATE", "SDV_RECORDING", "SDV_RUNS", "SDV_DEVICE_DIR", "SDV_CONNECTOR_IMAGE", "SDV_STATE",
-         "SDV_SPOOL_DIR", "SDV_STATUS_DIR", "SDV_DEVICE_DIR_A", "SDV_DEVICE_DIR_B", "SDV_DEVICE_DIR_C")
+         "SDV_SPOOL_DIR", "SDV_STATUS_DIR", "SDV_DEVICE_DIR_A", "SDV_DEVICE_DIR_B", "SDV_DEVICE_DIR_C",
+         "SDV_CONSENT_DIR", "SDV_CONSENT_DIR_A", "SDV_CONSENT_DIR_B", "SDV_CONSENT_DIR_C")
 (test_dir / ("env-%d.json" % k)).write_text(json.dumps({"argv": sys.argv[1:], "env": {n: os.environ.get(n) for n in names}, "pid": os.getpid(),
                                                         "pgid": os.getpgid(0), "cwd": os.getcwd()}), encoding="utf-8")
 mode = os.environ.get("FLEET_TEST_MODE_%d" % k, "ok")
@@ -498,11 +499,15 @@ class Fleet:
         self.runs = tmp_path / "runs"
         monkeypatch.setattr(stack, "STATE", self.state)
         monkeypatch.setattr(stack, "RUNS", self.runs)
-        for name in fleet.REFUSED_ENV + ("SDV_DEVICE_DIR_A", "SDV_DEVICE_DIR_B", "SDV_DEVICE_DIR_C", "SDV_STATE", "SDV_HOST_ROLE", "SDV_TWIN_RULE"):
+        for name in fleet.REFUSED_ENV + ("SDV_DEVICE_DIR_A", "SDV_DEVICE_DIR_B", "SDV_DEVICE_DIR_C", "SDV_CONSENT_DIR_A",
+                                         "SDV_CONSENT_DIR_B", "SDV_CONSENT_DIR_C", "SDV_STATE", "SDV_HOST_ROLE", "SDV_TWIN_RULE"):
             monkeypatch.delenv(name, raising=False)
         if caller_state:
             monkeypatch.setenv("SDV_STATE", str(self.state))
         monkeypatch.setenv("SDV_CONNECTOR_IMAGE", IMAGE)
+        for L in self.labels:
+            (tmp_path / ("consent-%s" % L.lower())).mkdir()
+            monkeypatch.setenv("SDV_CONSENT_DIR_%s" % L, str(tmp_path / ("consent-%s" % L.lower())))
         monkeypatch.setenv("FLEET_TEST_DIR", str(self.test_dir))
         monkeypatch.setenv("FLEET_TEST_PREPARE_S", "0.4")
         self.devices: Dict[str, Path] = {}
@@ -511,6 +516,7 @@ class Fleet:
             d.mkdir()
             for f in ("device.key", "device.crt", "ca.pem"):
                 (d / f).write_text("made up\n", encoding="ascii")
+            (d / "device.key").chmod(0o600)
             (d / "connector.env").write_text("SDV_TWIN_ENDPOINT=%s\nSDV_TWIN_THING=%s\nSDV_TWIN_RULE=example_rule\n" % (ENDPOINT, THINGS[L]),
                                              encoding="ascii")
             monkeypatch.setenv("SDV_DEVICE_DIR_%s" % L, str(d))
@@ -520,7 +526,7 @@ class Fleet:
         self.instance_containers: Dict[str, str] = {}          # `ps -aq --filter label=sdv.stack.instance=<k>`: its ids
         self.docker_calls: List[List[str]] = []
         self.image_labels = {"sdv.twin.allowlist_version": str(stack.attr.ALLOWLIST_VERSION), "sdv.twin.allowlist_digest": "0x12345678",
-                             "sdv.twin.catalogue_sha256": stack.sha256_file(self.rig.gen / "vss-ids.vspec")}
+                             "sdv.twin.consent": "1", "sdv.twin.catalogue_sha256": stack.sha256_file(self.rig.gen / "vss-ids.vspec")}
         self.image_user = "1000:1000"
         self.image_in_store = True
         self.sockets: List[Dict[str, str]] = []
@@ -628,6 +634,9 @@ def test_car_a_keeps_the_callers_state_directory_b_and_c_their_own_and_the_fleet
     r = run_main(f.argv(), capsys)
     assert r.code == 0, r
     assert f.env(1)["env"]["SDV_STATE"] == (str(f.state) if caller_state else None), "car A's state directory is the caller's"
+    for k, L in enumerate(f.labels, 1):
+        given = {n: v for n, v in f.env(k)["env"].items() if n.startswith("SDV_CONSENT_DIR")}
+        assert given.pop("SDV_CONSENT_DIR") == str(tmp_path / ("consent-%s" % L.lower())) and set(given.values()) == {None}
     for k, L in ((2, "B"), (3, "C")):
         assert f.env(k)["env"]["SDV_STATE"] == str(f.state / "fleet" / ("car-%s" % L))
     stamp = json.loads((f.state / "fleet" / "started.json").read_text(encoding="ascii"))
@@ -830,6 +839,31 @@ def test_run_refuses_a_car_check_would_not_pass(tmp_path, monkeypatch, capsys):
     f.recs["B"] = f.rig.twin(f.recs["A"], "20990101-copy-of-a")
     r = refused(f, capsys)
     assert "car B" in r.err or "car A" in r.err
+
+
+@POSIX
+@pytest.mark.parametrize("label", ["A", "B", "C"])
+@pytest.mark.parametrize("value", [None, "", "relative"])
+def test_run_refuses_a_car_with_no_consent_record_of_its_own(tmp_path, monkeypatch, capsys, label, value):
+    f = Fleet(tmp_path, monkeypatch, n=3)
+    var = "SDV_CONSENT_DIR_%s" % label
+    monkeypatch.delenv(var)
+    if value is not None:
+        monkeypatch.setenv(var, value)
+    err = refused(f, capsys).err
+    assert var in err and "car %s" % label in err and "SDV_CONSENT_DIR" not in os.environ
+
+
+@POSIX
+def test_one_users_consent_is_no_other_cars(tmp_path, monkeypatch, capsys):
+    f = Fleet(tmp_path, monkeypatch, n=2)
+    (tmp_path / "link").symlink_to(tmp_path / "consent-a")
+    monkeypatch.setenv("SDV_CONSENT_DIR_B", str(tmp_path / "link"))
+    err = refused(f, capsys).err
+    assert "SDV_CONSENT_DIR_A" in err and "SDV_CONSENT_DIR_B" in err
+    monkeypatch.setenv("SDV_CONSENT_DIR_B", str(tmp_path / "consent-b"))
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path / "consent-a"))          # one for all is not taken either
+    assert "SDV_CONSENT_DIR is set" in refused(f, capsys).err
 
 
 @POSIX
@@ -1136,7 +1170,7 @@ def test_the_broker_tests_default_recordings_are_video_3s_three_drives_and_its_d
 
 @pytest.mark.parametrize("gen", ["carla-autoware", "carla10-autoware"])
 def test_a_passive_recordings_player_bound_is_read_by_its_carla_log(tmp_path, monkeypatch, gen):
-    """SDV Phase 9: fleet.py's player_bound_s reads the log the stack identifies (recording_identity, by the one
+    """fleet.py's player_bound_s reads the log the stack identifies (recording_identity, by the one
     log-name table), so a carla10-autoware recording is bounded by its carla.log as a carla-autoware one is, and one whose
     line names another log is refused by the stack's rule."""
     import test_sdv_stack_playerbound as PB
@@ -1793,7 +1827,7 @@ def test_the_stack_readme_has_a_fleet_section_after_the_twin_connectors_with_the
               "`%s=<k>`" % stack.INSTANCE_LABEL, "`<run>/gate/%s`" % stack.GATE_GO, "`<run>/gate/%s`" % stack.GATE_ABORT, "`GATE_WAIT_S`",
               "one fleet start per %d s" % limits.START_SPACING_S, "`<STATE>/fleet/%s`" % ss.FILE, "`<STATE>/fleet/car-<L>`",
               "car A shares the one-car run's stamp", "`<run>/fleet.json`", "`SDV_RUNS/<YYYYMMDD>-<NAME>`", "`%s`" % stack.WITNESS_LOG,
-              "`trip_summary.py --local`", "no device directory's path", "no value of `%s`" % stack.CONNECTOR_ENV_FILE,
+              "no device directory's path", "no value of `%s`" % stack.CONNECTOR_ENV_FILE,
               "at least %d s inside its own bound on its player" % fleet.PLAYER_MARGIN_S, "whose bound the stack refuses",
               "`SDV_FLEET_BROKER=1`", "`tests/test_sdv_fleet_broker.py`", "Does not demonstrate", "the cloud", "any timing",
               "the PC's capacity", "removes the fleet's containers"]

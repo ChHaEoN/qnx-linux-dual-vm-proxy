@@ -11,9 +11,9 @@
  *   fresh    the slot was refreshed within the feed step's STALE_MS (cl_state_from_feed: as present).
  * The values, in integer display units, each held within its display range below. A periodic value is drawn only
  * while its slot is fresh, so the cluster never draws a zero it did not receive; the hazard telltale follows hazard
- * while present[CL_SLOT_HAZARD] is 1 and the mode is CL_MODE_LIVE, and is grey otherwise (the hazard's own
+ * while present[CL_SLOT_HAZARD] is 1 and the mode is CL_MODE_LIVE, and is not known otherwise (the hazard's own
  * rule); cl_state_from_feed writes 0 for an absent slot:
- *   speed_kmh10  tenths of km/h, |v| x 36, never negative;
+ *   speed_kmh10  tenths of km/h, |v| x 36 rounded up (UN R39, 5.4), never negative;
  *   ctl_kmh10    tenths of km/h, |ctl_v| x 36 (Autoware's set speed), never negative;
  *   ax_cms2      cm/s^2, positive forward;
  *   steer_d10    tenths of a degree, positive left (ISO 8855);

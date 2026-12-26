@@ -13,19 +13,21 @@ the file's path, never the value, so the address is on no command line of this l
 The sink and the tap are vhal_launch.py's, unchanged; only where they run and how adb is reached differ. Three pieces:
 
   1. The adb server: one container of the adb tool image (adb_image.py, adb_image.json) by its pinned ID, the server on
-     loopback only:
+     a socket in the container's own tmpfs and on no TCP port, so that only `docker exec` reaches it:
 
         docker run -d --pull never --name sdv-aaos-adb --label sdv.aaos.adb=NONCE --network host <the stack's COMMON
             flags> [--cpuset-cpus C] --read-only --user UID:GID --tmpfs HOME:rw,nosuid,nodev,noexec,size=16m,mode=0700,
-            uid=UID,gid=GID --entrypoint adb <adb image ID> -L tcp:localhost:5037 nodaemon server
+            uid=UID,gid=GID -e ADB_SERVER_SOCKET=localfilesystem:HOME/server.sock -e ADB_MDNS=0
+            --entrypoint adb <adb image ID> nodaemon server
 
-     The server's argv (`-L tcp:localhost:5037`, the nodaemon form) is held by a test, and the image's adb has taken it
-     on the Orin. adb's home is a tmpfs: a fresh key each session, nothing kept. If a container named sdv-aaos-adb
-     already runs from the pinned image (another reader of the Pi 5), it is reused and left running at the end; the
-     launcher stops only a server it started, found by its own label. The server runs without --rm, so that one which
-     ends at once leaves its log: when it does not come up, the last lines of `docker logs --tail 20` are printed before
-     it is stopped and removed by its ID. Not checked: whether the image's adb server also opens an mDNS socket beside
-     tcp 5037.
+     The line is held by a test, and the pinned image's adb has taken it on the PC (under emulation): the socket is
+     there, `docker exec` reaches the server through it, and nothing listens on 5037. `docker exec` hands every client the
+     container's environment, so the wrapper names no socket. adb's home is a tmpfs: a fresh key each session, nothing
+     kept. If a container named sdv-aaos-adb already runs from the pinned image (another reader of the Pi 5), it is
+     reused and left running at the end; the launcher stops only a server it started, found by its own label. The
+     server runs without --rm, so that one which ends at once leaves its log: when it does not come up, the last lines
+     of `docker logs --tail 20` are printed before
+     it is stopped and removed by its ID. ADB_MDNS=0 asks adb for no mDNS; no mDNS socket was seen with it or without.
   2. The tap: vhal_launch.tap_argv's container in the stack's recorder image by its arm64 pin's ID
      (images.json local.kuksa-csv-provider-recorder.arm64.id), on the stack's databroker at 127.0.0.1:55555 (or
      55560 + K with --instance K).
@@ -48,26 +50,31 @@ THE CHECKS, each before anything starts (no container, no process), in this orde
 exit 2); Linux on aarch64; --beside demo or lab; not root; docker and ip on PATH; the wrapper executable;
 SDV_CONTAINER_CPUSET, when set, by the stack's own rule (stack.container_cpuset); the adb image's pin set and in its form
 (adb_image.image_pin, naming each field unset); a process of a run the rule names (vhal_launch.check_processes: step3.py,
-stack.py exit-test, an argument --record, qemu-system-*); a container already named sdv-aaos-tap; the databroker outside
+stack.py exit-test, an argument --record, qemu-system-*); a container already named sdv-aaos-tap, but for one whose own
+launcher has provably ended, which is removed (vhal_launch.clear_left_tap); the databroker outside
 the host's namespace; the recorder's arm64 pin and the adb image, each present by its ID as linux/arm64; a container
-named sdv-aaos-adb that is not running or not from the pinned image, or with none, something already listening on port
-5037; and the route: `ip -j route get` for the serial's address must answer one unicast route, on-link (no gateway and
-no via), through an interface that /sys/class/net knows, that is not wireless (no `wireless` or `phy80211` there) and
-that stands on no wireless interface (its lower_* and brif/* entries followed down, at most STACK_DEPTH levels), so
-the Pi 5's root adb never goes over the Wi-Fi. A docker query that fails or times out during the checks refuses.
+named sdv-aaos-adb that is not running, not from the pinned image or without its socket; anything listening on port
+5037, at any address (another adb server, or one of the earlier form); and the route: `ip -j route get` for the
+serial's address must answer one unicast route, on-link (no gateway and no via), through an interface that
+/sys/class/net knows, that is not wireless (no `wireless` or `phy80211` there) and that stands on no wireless
+interface (its lower_* and brif/* entries followed down, at most STACK_DEPTH levels), so the Pi 5's root adb never
+goes over the Wi-Fi. A docker query that fails or times out during the checks refuses.
 The CARLA check (a CARLA server on Windows) does not apply on the Orin and is not made.
 The checks are made once, at the start; a run started later is not seen.
 
 THE START. The server (unless one was found), then a wait of at most SERVER_WAIT_S for it: its container running by its
-label and a listener on port 5037 in /proc/net/tcp or tcp6. A listener on 5037 at any address but loopback refuses (a
-server it started is stopped). Then the sink and, after its ready byte, the tap, as vhal_launch.py runs them. A server
+label and its socket there (`docker exec ID test -S`). A listener on port 5037 in /proc/net/tcp or tcp6, at any address,
+refuses (a server it started is stopped). Then the sink and, after its ready byte, the tap, as vhal_launch.py runs them. A server
 that does not come up, or a stop signal before the sink starts, starts no sink: the launcher looks at its stop signals
 once more at the sink's start, so one that comes before vhal_launch.run_pipe takes the signals is not lost.
 
 THE END. SIGTERM, SIGINT and SIGHUP are passed on to the sink and the tap as on the PC (vhal_launch.run_pipe: the tap
 stopped and its container removed by its label). Then the server, only if this launch started it: stopped and removed by
 its ID, found by its label, never by its name. Exit status: the sink's (or run_pipe's); 1 on a refusal; 2 on a usage
-error. The Pi 5's adb network port is the runbook's to close.
+error. The Pi 5's adb network port is the runbook's to close. Once the sink has ended the launcher opens one connection
+to that port and says which it is: closed (the connection was refused), still open, or not known (no answer in PORT_S).
+The exit status does not depend on it, as the port stays open between two runs of a day; the day's end is checked by
+port_closed.py, which fails unless the connection is refused.
 
 The tests do not demonstrate: anything on the Orin or the Pi 5 (they run on a stub docker and stub ip, a fake /proc and
 /sys/class/net, and fake processes); that Docker accepts the server's line; that the image's adb takes the server's
@@ -83,6 +90,7 @@ import platform
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -100,7 +108,8 @@ WRAPPER = HERE / "orin-adb"
 ADB_NAME = "sdv-aaos-adb"
 ADB_LABEL = "sdv.aaos.adb"
 ADB_PORT = 5037
-SERVER_ARGS = ["-L", "tcp:localhost:5037", "nodaemon", "server"]   # the image's adb has taken it on the Orin
+SERVER_ARGS = ["-L", "tcp:localhost:5037", "nodaemon", "server"]   # server_argv's; private_argv takes the port away
+SERVER_SOCKET = "server.sock"       # in adb's home, the container's own tmpfs
 TMPFS_SIZE = "16m"                  # design: adb's home, its key and its state only
 PLATFORM = "linux/arm64"
 ARCHES = ("aarch64", "arm64")
@@ -109,6 +118,7 @@ CPUSET_ENV = "SDV_CONTAINER_CPUSET"   # the stack's (stack.py CPUSET_ENV)
 SERVER_WAIT_S = 10.0                # design: the adb server's start, before the launch gives up on it
 POLL_S = 0.25                       # design: the wait's poll
 STACK_DEPTH = 8                     # design: how far down stacked interfaces (lower_*, brif/*) are followed
+PORT_S = 3.0                        # design: the connection that reads whether the Pi 5's adb port still answers
 LOG_TAIL = 20                       # design: the lines of a server's log printed when it does not come up
 DEV_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:-]{0,14}\Z")
 LISTEN = "0A"                       # /proc/net/tcp's state for LISTEN
@@ -119,7 +129,8 @@ LaunchRefused = vl.LaunchRefused
 # --- the lines -------------------------------------------------------------------------------------------------------
 
 def server_argv(docker: str, image_id: str, nonce: str, uid: int, gid: int, home: str, cpuset: Optional[str] = None) -> List[str]:
-    """The adb server's docker run line: the pinned image by its ID, the server on loopback only."""
+    """The adb server's docker run line but for its socket: private_argv makes the line that runs. The two are apart so that
+    this one stays equal to sdvcpp's library port (vhal::server_argv), whose change would move every C++ target's pins."""
     if not vl.NONCE_RE.match(nonce):
         raise ValueError("a nonce is 16 hexadecimal digits")
     if not isinstance(image_id, str) or not vl.IMAGE_ID_RE.match(image_id):
@@ -132,6 +143,15 @@ def server_argv(docker: str, image_id: str, nonce: str, uid: int, gid: int, home
             + vl.COMMON + (["--cpuset-cpus", cpuset] if cpuset else [])
             + ["--read-only", "--user", "%d:%d" % (uid, gid), "--tmpfs", tmpfs, "--entrypoint", "adb", image_id]
             + SERVER_ARGS)
+
+
+def private_argv(line: List[str], home: str) -> List[str]:
+    """server_argv's line with the server on a socket in adb's home, on no TCP port, and mDNS off: the line that runs."""
+    if line[-len(SERVER_ARGS):] != SERVER_ARGS:
+        raise ValueError("the line is not server_argv's")
+    at = line.index("--entrypoint")
+    return (line[:at] + ["-e", "ADB_SERVER_SOCKET=localfilesystem:%s/%s" % (home, SERVER_SOCKET), "-e", "ADB_MDNS=0"]
+            + line[at:-len(SERVER_ARGS)] + ["nodaemon", "server"])
 
 
 def with_cpuset(argv: List[str], cpuset: Optional[str]) -> List[str]:
@@ -300,31 +320,56 @@ def below_of(node: Path) -> List[str]:
     return sorted(set(names))
 
 
+# --- the Pi 5's adb port ---------------------------------------------------------------------------------------------
+
+def port_open(serial: str) -> Optional[bool]:
+    """Whether the serial's TCP port takes a connection: True when it does, False only when it is refused, None when
+    neither was read (no answer in PORT_S, no route). The connection is closed at once and nothing is sent on it."""
+    host, port = serial.rsplit(":", 1)
+    try:
+        socket.create_connection((host, int(port)), timeout=PORT_S).close()
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        return None
+    return True
+
+
+PORT_WORDS = {True: "still open: close it before the day ends, then run port_closed.py",
+              False: "closed (a connection to it was refused)",
+              None: "not known to be closed (no answer): run port_closed.py at the day's end"}
+
+
 # --- the server ------------------------------------------------------------------------------------------------------
 
-def check_loopback_only(proc_root: Any) -> List[str]:
-    """The listeners on 5037 when every one is on loopback; LaunchRefused when one is not."""
+def check_no_listener(proc_root: Any) -> None:
+    """LaunchRefused when anything listens on 5037: every process of the host's network namespace could use that server."""
     found = listeners(proc_root, ADB_PORT)
-    wide = [a for a, lo in found if not lo]
-    if wide:
-        raise LaunchRefused("something listens on port %d beyond loopback (%s): the adb server listens on 127.0.0.1 only"
-                            % (ADB_PORT, ", ".join(sorted({a if a in ("0.0.0.0", "::") else "an address of this host"
-                                                           for a in wide}))))
-    return [a for a, _lo in found]
+    if found:
+        raise LaunchRefused("something listens on port %d (%s): the adb server listens on no TCP port, stop that one first"
+                            % (ADB_PORT, ", ".join(sorted({"loopback" if lo else a if a in ("0.0.0.0", "::") else
+                                                           "an address of this host" for a, lo in found}))))
 
 
-def wait_server(run: vl.Runner, docker: str, nonce: str, proc_root: Any, stopping: List[int],
+def socket_there(run: vl.Runner, docker: str, cid: str, home: str) -> bool:
+    """Whether the container's adb server has its socket. adb itself is not asked: it would start a second server."""
+    return run([docker, "exec", cid, "test", "-S", "%s/%s" % (home, SERVER_SOCKET)], vl.QUERY_S)[0] == 0
+
+
+def wait_server(run: vl.Runner, docker: str, nonce: str, home: str, proc_root: Any, stopping: List[int],
                 sleep: Callable[[float], None], clock: Callable[[], float]) -> None:
-    """Until the server this launch started is running by its label and listens on 5037, on loopback only."""
+    """Until the server this launch started is running by its label with its socket there, and nothing listens on 5037."""
     deadline = clock() + SERVER_WAIT_S
     while True:
-        if check_loopback_only(proc_root) and labelled(run, docker, nonce, running=True):
+        up = labelled(run, docker, nonce, running=True)
+        check_no_listener(proc_root)
+        if up and socket_there(run, docker, up[0], home):
             return
         if stopping:
             raise LaunchRefused("a stop signal came while the adb server came up: no sink started")
         if clock() >= deadline:
-            raise LaunchRefused("the adb server did not come up within %g s (its container running, a listener on "
-                                "127.0.0.1:%d)" % (SERVER_WAIT_S, ADB_PORT))
+            raise LaunchRefused("the adb server did not come up within %g s (its container running, its "
+                                "socket there)" % SERVER_WAIT_S)
         sleep(POLL_S)
 
 
@@ -371,7 +416,8 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
          machine: Callable[[], str] = platform.machine, ids: Optional[Callable[[], Tuple[int, int]]] = None,
          which: Callable[[str], Optional[str]] = shutil.which, err: Optional[IO[str]] = None, install_signals: bool = True,
          nonce: Callable[[], str] = vl.new_nonce, sleep: Callable[[float], None] = time.sleep,
-         clock: Callable[[], float] = time.monotonic, pins: Path = ai.PINS, wrapper: Path = WRAPPER) -> int:
+         clock: Callable[[], float] = time.monotonic, pins: Path = ai.PINS, wrapper: Path = WRAPPER,
+         probe: Callable[[str], Optional[bool]] = port_open) -> int:
     ap = parser()
     args = ap.parse_args(argv)
     if args.instance is not None and args.instance < 0:
@@ -416,12 +462,12 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
             raise LaunchRefused("the adb image: %s" % exc) from None
         rec_id = recorder_arm64_id()
         vl.check_processes(proc_root)
-        if vl.tap_containers(run, docker):
-            raise LaunchRefused("a container named %s is already there (another tap?): remove it first" % vl.TAP_NAME)
+        vl.clear_left_tap(run, docker, proc_root, err)
         vl.check_broker_namespace(run, docker, args.instance)
         check_image(run, docker, rec_id, "the recorder image (its arm64 pin)")
         check_image(run, docker, adb_pin["id"], "the adb image")
         found = find_server(run, docker)
+        check_no_listener(proc_root)
         if found is not None:
             cid, state, image = found
             if state != "running":
@@ -430,12 +476,10 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
             if image != adb_pin["id"]:
                 raise LaunchRefused("the adb server %s found running is not the pinned adb image (%s)"
                                     % (cid[:12], vl._printable(image[:19])))
-            if not check_loopback_only(proc_root):
-                raise LaunchRefused("the adb server %s found running has no listener on 127.0.0.1:%d" % (cid[:12], ADB_PORT))
-        elif listeners(proc_root, ADB_PORT):
-            raise LaunchRefused("port %d already has a listener and no %s runs (a host adb server?): stop it first"
-                                % (ADB_PORT, ADB_NAME))
+            if not socket_there(run, docker, cid, adb_home):
+                raise LaunchRefused("the adb server %s found running has no socket of its own: remove it first" % cid[:12])
         route_device(run, ip, serial.rsplit(":", 1)[0], sys_net)
+        auth = vl.vss_auth_dir()
     except LaunchRefused as exc:
         print("vhal_orin: refused: %s" % exc, file=err, flush=True)
         return 1
@@ -443,8 +487,9 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
         print("vhal_orin: refused: a query failed (%s): nothing started" % exc.__class__.__name__, file=err, flush=True)
         return 1
     word = nonce()
-    server = server_argv(docker, adb_pin["id"], word, adb_uid, adb_gid, adb_home, cpuset)
-    tap = with_cpuset(vl.tap_argv(docker, rec_id, uid, gid, vl.broker_port(args.instance), str(vl.TAP_FILE), word), cpuset)
+    server = private_argv(server_argv(docker, adb_pin["id"], word, adb_uid, adb_gid, adb_home, cpuset), adb_home)
+    tap = with_cpuset(vl.tap_argv(docker, rec_id, uid, gid, vl.broker_port(args.instance), str(vl.TAP_FILE), word,
+                                   auth, vl.launcher_word(proc_root)), cpuset)
     sink = vl.sink_argv(sys.executable, str(vl.SINK_FILE), args.serial_file if args.serial_file is not None else serial,
                         str(wrapper), args.meta, args.per_tick_shell, "board")
     if args.serial_file is not None:
@@ -469,7 +514,7 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
                     raise LaunchRefused("the adb server did not start: docker run exited %d (%s)"
                                         % (rc, vl._printable(" ".join(text.split()))))
                 try:
-                    wait_server(run, docker, word, proc_root, stopping, sleep, clock)
+                    wait_server(run, docker, word, adb_home, proc_root, stopping, sleep, clock)
                 except LaunchRefused:
                     if not stopping:
                         server_log(run, docker, word, err)
@@ -485,7 +530,9 @@ def main(argv: Optional[Sequence[str]] = None, run: Optional[vl.Runner] = None, 
             print("vhal_orin: refused: the adb server's start failed (%s)" % exc.__class__.__name__, file=err, flush=True)
             return 1
         try:
-            return vl.run_pipe(tap, sink, guarded, run, docker, word, install_signals, err)
+            rc = vl.run_pipe(tap, sink, guarded, run, docker, word, install_signals, err)
+            print("vhal_orin: the Pi 5's adb port is %s" % PORT_WORDS[probe(serial)], file=err, flush=True)
+            return rc
         except LaunchRefused as exc:
             print("vhal_orin: refused: %s" % exc, file=err, flush=True)
             return 1

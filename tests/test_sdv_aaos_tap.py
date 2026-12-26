@@ -45,7 +45,7 @@ Nothing here is a result: every value is the specification's, a design value of 
 runs adb, starts the Android emulator or a container, imports grpc or kuksa, or opens a socket.
 
 What this does NOT show: the tap against a real databroker or in the real recorder image; the docker run line accepted
-by Docker; adb.exe through WSL interop, its line ends, or the per-tick fallback on a device; anything on the emulator;
+by Docker; adb.exe's line ends or the per-tick fallback on a device; anything on the emulator;
 that the launcher's process and container checks see every run the rule names (a replay meant to become
 a record looks like a demo replay: --beside is the operator's word); any timing.
 """
@@ -55,6 +55,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -148,9 +149,22 @@ class Val:
         return [(Field(k), v) for k, v in self._fields]
 
 
+class Stamp:
+    def __init__(self, seconds, nanos):
+        self.seconds, self.nanos = seconds, nanos
+
+
 class DP:
-    def __init__(self, **kw):
+    """A Datapoint, stamped by the databroker; `stamp=None`: with no time stamp."""
+
+    def __init__(self, stamp=(1000, 250_000_000), **kw):
         self.value = Val(**kw)
+        self.stamped = stamp is not None
+        self.timestamp = Stamp(*stamp) if stamp is not None else Stamp(0, 0)
+
+    def HasField(self, name):
+        assert name == "timestamp"
+        return self.stamped
 
 
 class Resp:
@@ -195,7 +209,8 @@ class Grpc:
         self.RpcError = FakeRpcError
         self.StatusCode = types.SimpleNamespace(CANCELLED=CANCELLED, UNAVAILABLE=UNAVAILABLE)
 
-    def insecure_channel(self, target):
+    def insecure_channel(self, target, options):
+        assert options == [("grpc.max_reconnect_backoff_ms", 2000)]
         self.channels.append(target)
         return self
 
@@ -267,7 +282,12 @@ def test_the_first_response_is_written_first_and_marked_initial():
     assert lines[:5] == vals[:5]
     assert [v["path"] for v in vals[:5]] == sorted(FIVE)
     assert all(v["initial"] is True for v in vals[:5])
-    assert vals[5] == {"event": "value", "path": SPEED, "value": 3.5, "initial": False}
+    assert vals[5] == {"event": "value", "path": SPEED, "value": 3.5, "initial": False, "ts": 1000.25}
+
+
+def test_a_value_with_no_stamp_says_so():
+    _rc, lines, _g, _sleeps, _tap = tap_run([FakeCall([Resp({SPEED: DP(float=1.0, stamp=None)})])])
+    assert [v["ts"] for v in values(lines)] == [None]
 
 
 def test_one_json_line_per_value_with_its_type_kept():
@@ -289,14 +309,25 @@ def test_a_stream_that_ends_or_fails_is_reported_and_opened_again_after_one_seco
              FakeCall([], then=RuntimeError("boom")),
              FakeCall([all_five(speed=2.0)])]
     rc, lines, g, sleeps, tap = tap_run(calls)
-    assert rc == 0 and len(g.requests) == 4
-    assert sleeps[:3] == [1.0, 1.0, 1.0] and vt.RETRY_S == 1.0
+    assert rc == 0 and len(g.requests) == 5
+    # one that gave values is first opened again at once: its token has ended, and the next one is there
+    assert sleeps[:2] == [1.0, 1.0] and vt.RETRY_S == 1.0
     events = [x["event"] for x in lines if x["event"] != "value"]
     assert events[:3] == ["stream-ended", "subscription-error", "subscription-error"]
     errs = [x for x in lines if x["event"] == "subscription-error"]
     assert errs[0]["code"] == "UNAVAILABLE" and errs[1]["code"] == "RuntimeError"
     # each stream's first response is marked initial again
     assert [v["initial"] for v in values(lines) if v["path"] == SPEED] == [True, True, True]
+
+
+@pytest.mark.parametrize("held, waits", [(120.0, []), (1.0, [1.0, 1.0])])
+def test_each_end_of_a_token_is_followed_at_once_and_streams_that_end_shortly_are_not_run_after(monkeypatch, held, waits):
+    """Five streams in a row that gave values and ended, each after `held` seconds."""
+    now = [0.0]
+    monkeypatch.setattr(vt.time, "monotonic", lambda: now[0])
+    ends = [FakeCall([all_five(), lambda: now.__setitem__(0, now[0] + held)]) for _ in range(5)]
+    _rc, _lines, _g, sleeps, _tap = tap_run(ends + [FakeCall([], then=RuntimeError("the last"))])
+    assert sleeps == waits + [1.0]
 
 
 def test_a_stop_cancels_the_call_and_ends_with_a_stop_line_and_no_error():
@@ -378,7 +409,7 @@ class Call:
 class Mods:
     RpcError = Exception
 
-    def insecure_channel(self, target):
+    def insecure_channel(self, target, options):
         return self
 
     def close(self):
@@ -451,7 +482,7 @@ def test_the_tap_docstring_says_a_closed_stdout_ends_it_only_outside_a_container
 def test_the_tap_usage(argv, capsys):
     g = Grpc([])
 
-    def at_once(_target):
+    def at_once(_target, options):
         raise AssertionError("a bad argument was accepted: the tap went on to open a channel")
     g.insecure_channel = at_once       # an accepted bad target fails here at once, not in a retry loop
     assert vt.main(argv, modules=g.modules, install_signals=False) == 2
@@ -524,7 +555,7 @@ class RecSink:
         self.started = True
         self.events.append(("start", self.clock.t))
 
-    def offer(self, path, value):
+    def offer(self, path, value, initial=False, age=0.0):
         self.events.append(("offer", self.clock.t, path, value))
 
     def maybe_tick(self):
@@ -538,6 +569,13 @@ class RecSink:
 
     def tick(self):
         self.events.append(("tick", self.clock.t))
+
+    def finish(self, stop=lambda: False):
+        self.tick()
+        return True
+
+    def source_down(self):
+        pass
 
     def source_lost(self):
         self.events.append(("lost", self.clock.t))
@@ -572,8 +610,8 @@ def rec(**kw):
     return json.dumps(kw).encode() + b"\n"
 
 
-def value_line(path, value, initial=False):
-    return rec(event="value", path=path, value=value, initial=initial)
+def value_line(path, value, initial=False, **more):
+    return rec(event="value", path=path, value=value, initial=initial, **more)
 
 
 def test_live_offers_each_value_and_ticks_every_tick_s():
@@ -748,6 +786,9 @@ class OkShell:
         self.closed = False
 
     def send(self, line):
+        if "; setsid sh -c '" in line:            # the guard's start
+            self.out += ["", line.split("; ")[1][5:], "", line[:-1].rsplit("; echo ", 1)[1]]
+            return
         assert re.match(r"[0-9a-zA-Z._ /;$-]*\n\Z", line), line
         self.dev.lines.append(line)
         for part in line.rstrip("\n").split("; "):
@@ -759,6 +800,12 @@ class OkShell:
                 self.out += ["Set property: synthetic success", ""]
             elif " --get " in part:
                 self.out += ["VehiclePropValue{synthetic-get}", ""]
+            elif part.startswith("dumpsys --pid "):
+                self.out.append("409")
+            elif part == "cat /proc/uptime":
+                self.out.append("5000.00 1.00")
+            elif part.startswith("cmd activity broadcast "):
+                self.out.append("Broadcasting: Intent { }")
 
     def readline(self, timeout):
         if self.out:
@@ -818,9 +865,9 @@ def test_live_end_to_end_on_the_real_sink():
     logs = []
     sink = vc.Sink(dev, clock, logs.append)
     sink.start()
-    t0 = clock.t
-    script = Script(clock, [(t0, value_line(SPEED, 12.5, True)), (t0, value_line(GEARP, 1, True)),
-                            (t0, value_line(HAZARD, True, True)), (t0, value_line(SPEED, 13.0)),
+    t0, now = clock.t, {"ts": time.time()}
+    script = Script(clock, [(t0, value_line(SPEED, 12.5, True)), (t0, value_line(GEARP, 1, **now)),
+                            (t0, value_line(HAZARD, True, True)), (t0, value_line(SPEED, 13.0, **now)),
                             (t0 + 0.3, value_line(SPEED, "12.5; reboot")), (t0 + 0.6, vs.EOF)])
     vs.run_live(sink, script.get, clock, lambda: False, logs.append)
     w = written(dev)
@@ -829,6 +876,53 @@ def test_live_end_to_end_on_the_real_sink():
     assert sink.counts["R1"].coalesced == 1 and sink.counts["R1"].out_of_range == 1
     assert all("reboot" not in line for line in dev.lines)
     assert any(x.startswith("source lost") for x in logs), logs
+
+
+class LosesItsShell(OkDevice):
+    """Its first shell ends once a --set has carried `at`; `back`: whether the device answers after that."""
+
+    def __init__(self, clock, at, back=True):
+        super().__init__(clock)
+        self.at, self.back, self.lost = at, back, False
+
+    def get_state(self):
+        return "device" if self.back or not self.lost else "offline"
+
+    def open_shell(self):
+        sh = super().open_shell()
+        send, dev = sh.send, self
+
+        def losing(line):
+            send(line)
+            if not dev.lost and any(text == dev.at for _p, _f, text in sets(line)):
+                dev.lost = True
+
+        def readline(timeout, read=sh.readline):
+            if dev.lost and sh is dev.shells[0] and not sh.out:
+                raise vc.ShellEnded("EOF")
+            return read(timeout)
+        sh.send, sh.readline = losing, readline
+        return sh
+
+
+@pytest.mark.parametrize("back", [True, False])
+@pytest.mark.parametrize("mode", ["live", "file"])
+def test_a_shell_lost_before_the_last_value_is_waited_for_and_an_unwritten_end_is_status_1(tmp_path, mode, back):
+    clock, logs = FakeClock(), []
+    dev = LosesItsShell(clock, "-10", back)
+    sink = vc.Sink(dev, clock, logs.append)
+    sink.start()
+    if mode == "live":
+        t0 = clock.t
+        script = Script(clock, [(t0 + 0.2 * i, value_line(STEER, v)) for i, v in enumerate((10.0, 5.0, 1.0))]
+                        + [(t0 + 0.41, vs.EOF)])
+        rc = vs.run_live(sink, script.get, clock, lambda: False, logs.append)
+    else:
+        path = witness_log(tmp_path / "w.jsonl", [w_value(STEER, v, 100.0 + 0.2 * i) for i, v in enumerate((10.0, 5.0, 1.0))])
+        rc = vs.run_file(sink, vs.load_witness(path), clock, lambda: False, logs.append)
+    last = [t for pid, t in written(dev) if pid == ROW_ID["R3"]][-1]
+    assert (rc, last) == ((0, "-1") if back else (1, "-10")), logs
+    assert any("end on the device" in x for x in logs) == back and any("not all written" in x for x in logs) != back
 
 
 # --- the file mode ---------------------------------------------------------------------------------------------------
@@ -1036,6 +1130,12 @@ class Shell:
                 self.out += ["Set property: synthetic success", ""]
             elif " --get " in part:
                 self.out += ["VehiclePropValue{synthetic-get}", ""]
+            elif part.startswith("dumpsys --pid "):
+                self.out.append("409")
+            elif part == "cat /proc/uptime":
+                self.out.append("5000.00 1.00")
+            elif part.startswith("cmd activity broadcast "):
+                self.out.append("Broadcasting: Intent { }")
 
     def readline(self, timeout):
         return self.out.pop(0) if self.out else None
@@ -1342,6 +1442,8 @@ def stack_literal(name):
 
 def test_the_launchers_flags_are_the_stacks_own():
     assert vl.COMMON == stack_literal("COMMON")
+    twin = (REPO / "sdv" / "cpp" / "lib" / "vhal.cpp").read_text(encoding="utf-8")
+    assert ", ".join('"%s"' % w for w in vl.COMMON) in " ".join(twin.split())          # the C++ launcher's words, in order
     assert vl.FLEET_BROKER_PORT_BASE == stack_literal("FLEET_BROKER_PORT_BASE")
     assert vl.BROKER_HOST == "127.0.0.1" and vl.BROKER_PORT == 55555
     text = (STACK / "stack.py").read_text(encoding="utf-8")
@@ -1541,6 +1643,92 @@ def test_each_refusal_comes_before_anything_starts(tmp_path, kw, why):
     assert not any(c[1:2] in (["run"], ["stop"], ["rm"]) for c in docker.calls)
 
 
+def left_tap(proc, word, cid=CID):
+    """Docker with one sdv-aaos-tap whose launcher label is `word`, until it is removed by its ID."""
+    there, calls = [cid], []
+
+    def run(argv, timeout):
+        calls.append(list(argv))
+        if argv[1] == "rm":
+            there.remove(argv[-1])
+        elif argv[1:3] == ["ps", "-a"] and "label=sdv.aaos.launcher" in argv:
+            return 0, "".join("%s sdv-aaos-tap %s\n" % (c, word) for c in there) if word else ""
+        elif argv[1:3] == ["ps", "-a"]:
+            return 0, "sdv-aaos-tap\n" * len(there)
+        return 0, ""
+    return run, calls, there
+
+
+@pytest.fixture
+def proc(tmp_path):
+    """A /proc with this launcher (pid 50), process 1, and pid 40, a launcher that started at 700."""
+    root = tmp_path / "proc-l"
+    (root / "sys/kernel/random").mkdir(parents=True)
+    (root / "sys/kernel/random/boot_id").write_text("01234567-89ab-cdef-0123-456789abcdef\n")
+    (root / "self/ns").mkdir(parents=True)
+    (root / "self/ns/pid").write_text("")
+
+    def put(pid, start, state="S"):
+        (root / str(pid)).mkdir(exist_ok=True)
+        (root / str(pid) / "stat").write_text("%d (a (b) c) %s %s %d 0 0\n" % (pid, state, " ".join("0" * 18), start))
+    put(1, 3)
+    put(40, 700)
+    put(os.getpid(), 900)
+    return types.SimpleNamespace(root=root, put=put, word=vl.launcher_word(root, 40))
+
+
+def test_a_tap_whose_own_launcher_was_killed_is_removed_and_the_next_one_starts(proc):
+    assert proc.word and proc.word.endswith(".40.700")
+    shutil.rmtree(proc.root / "40")
+    run, calls, there = left_tap(proc.root, proc.word)
+    err = io.StringIO()
+    vl.clear_left_tap(run, "/usr/bin/docker", proc.root, err)
+    assert there == [] and "has ended" in err.getvalue() and CID[:12] in err.getvalue()
+    assert [c[1:] for c in calls if c[1] in ("stop", "rm")] == [["stop", "-t", "10", CID], ["rm", "-f", CID]]
+
+
+@pytest.mark.parametrize("case", ["pid used again", "zombie"])
+def test_a_launcher_is_told_from_a_later_process_with_its_pid(proc, case):
+    proc.put(40, *((701,) if case == "pid used again" else (700, "Z")))
+    assert vl.launcher_gone(proc.word, proc.root)
+
+
+@pytest.mark.parametrize("case", ["lives", "no label", "another boot", "another namespace", "not a word", "hidden processes", "no stat"])
+def test_a_tap_whose_launcher_is_not_known_to_have_ended_is_left_and_refuses_the_start(proc, case):
+    word = proc.word
+    if case != "lives":
+        shutil.rmtree(proc.root / "40")
+    if case == "no label":
+        word = ""
+    elif case == "another boot":
+        word = "f" + word[1:]
+    elif case == "another namespace":
+        word = word.replace(".", ".9", 1)
+    elif case == "not a word":
+        word = "x.40.700"
+    elif case == "hidden processes":
+        shutil.rmtree(proc.root / "1")
+    elif case == "no stat":
+        (proc.root / "40").mkdir()
+        (proc.root / "40" / "stat").write_text("40 (")
+    run, calls, there = left_tap(proc.root, word)
+    with pytest.raises(vl.LaunchRefused, match="not known to have ended"):
+        vl.clear_left_tap(run, "/usr/bin/docker", proc.root, io.StringIO())
+    assert there == [CID] and not [c for c in calls if c[1] in ("stop", "rm")]
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs Linux's /proc")
+def test_this_process_is_not_gone_and_an_ended_one_is():
+    p = subprocess.Popen(["sleep", "60"])
+    try:
+        word = vl.launcher_word(pid=p.pid)
+        assert word and not vl.launcher_gone(word) and not vl.launcher_gone(vl.launcher_word())
+    finally:
+        p.kill()
+        p.wait()
+    assert vl.launcher_gone(word)
+
+
 def test_beside_is_required_and_a_refused_value_names_the_rule(tmp_path):
     with pytest.raises(SystemExit):
         launch(tmp_path, [])
@@ -1554,9 +1742,12 @@ def test_the_launcher_asks_the_port_and_databroker_of_a_fleet_instance(tmp_path)
     assert ["/usr/bin/docker", "container", "inspect", "-f", "{{.HostConfig.NetworkMode}}", "sdv-stack-databroker-f2"] in docker.calls
 
 
-def test_the_host_namespace_databroker_passes(tmp_path):
-    rc, docker, out, err = launch(tmp_path, ["--beside", "demo", "--print"], docker=Docker(net=(0, "host\n")))
-    assert rc == 0, err
+@pytest.mark.parametrize("mode, passes", [("host", True), ("sdv-stack-databroker-net", True), ("sdv-stack-databroker-f2-net", False),
+                                          ("bridge", False), ("none", False)])
+def test_a_databroker_on_the_hosts_loopback_passes(tmp_path, mode, passes):
+    """In the host's namespace, or in its own of `stack.py up --standing` with its port published there."""
+    rc, docker, out, err = launch(tmp_path, ["--beside", "demo", "--print"], docker=Docker(net=(0, mode + "\n")))
+    assert (rc == 0) == passes, err
 
 
 class Proc:

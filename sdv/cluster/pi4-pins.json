@@ -1,0 +1,37 @@
+{
+  "about": "The Pi 4's programs, built with qcc for QNX 8.0 on aarch64 outside the repository, and the names of the two sets on the card. sources_sha256: of the sources (tests/test_sdv_cluster_pins.py), for cl-gw and libcl_score.so of sdv/score/build_score.py. cl-super and cl-sign belong in the host's image and qnx-cluster-guest in the QNX guest's; the others go on the host's card.",
+  "programs": {
+    "cl-gw": {
+      "sha256": "1af6cf54b46df03f9089fabfcb267e9dad3fb59b64174efbfcaa9fcb3dc50a17",
+      "sources_sha256": "bba5e4861c41bcd69cb3d45a1e227deeed0d16a3363808cbfcda6f715cba0959"
+    },
+    "cl-sign": {
+      "sha256": "5ae789b8f38a7485218178336747ecf0087b5fc97ecaffcaa0ee69ee73b0c9bb",
+      "sources_sha256": "87f28c6a26d30a98892e3c87cbeef4b5564edb2bd1684267669e778183cc0cbb"
+    },
+    "cl-super": {
+      "sha256": "f0f7aeec106d0f8dd5b001db88612c1a6cd494fc2e99e991a48ea04ea3890528",
+      "sources_sha256": "c8f6703b7e08078d8c67fc9dbe23ffd49ea1af3706946a0ae90417c66bbc1c09"
+    },
+    "libcl_score.so": {
+      "sha256": "65e336e2a691a41f16e6b25d13afcfb307b8d60781be8afacaad197be77b4407",
+      "sources_sha256": "bba5e4861c41bcd69cb3d45a1e227deeed0d16a3363808cbfcda6f715cba0959"
+    },
+    "qnx-cluster": {
+      "sha256": "fcbb4a2724af7bd56da847a422be080b38e5afe5e1e2320a6b418365345a5914",
+      "sources_sha256": "b36c5d98653151c3f67cf39ce8a28e852fa747dc235647d0638b70695b92f761"
+    },
+    "qnx-cluster-guest": {
+      "sha256": "27015fa03793a1e7283b98f804a74c3a0b64dc6d73f28058c977803808e973c0",
+      "sources_sha256": "11056c4d455602f0df63e8f8bd98e7f676b7586b0661ea42ed0657c387f71c84"
+    },
+    "qnx-cluster-scene": {
+      "sha256": "8e3cf63a637a815332745b68349f9056fe4c18d45e4d6e3c025a25dc2a83cdb8",
+      "sources_sha256": "f8b68795ca580b224f3b440ad4bd56c11e96f95a2433e51aa2391104c1463f17"
+    }
+  },
+  "sets": {
+    "score": "74c077ba85a57420",
+    "udp": "b0cd268754a43e7d"
+  }
+}

@@ -64,6 +64,7 @@ std::uint32_t route_id_of(const std::string& key, const std::vector<std::int64_t
 // --- the datagram, QCQ1 -----------------------------------------------------------------------------------------------
 
 constexpr std::size_t MAX_BYTES = 1200;
+constexpr std::uint8_t SEC_SPEED = 3;                    // the car's speed when the pose's is 0 by T1
 constexpr std::size_t PATH_MIN = 2, PATH_MAX = 60, OBJECTS_MAX = 32, SECTIONS_MAX = 8, STREET_MAX = 40;
 
 struct WirePose {
@@ -145,6 +146,9 @@ struct ObjectsMsg {                                      // /perception/object_r
 struct RemainingMsg {                                    // /planning/mission_remaining_distance_time
     double distance = 0, time = 0;
 };
+// T1: a /clock runs with the wall when it kept within CLOCK_OFF of the monotonic clock for a whole CLOCK_WINDOW, and its last
+// message is at most CLOCK_SILENT old. Design values.
+constexpr std::int64_t CLOCK_WINDOW_NS = 2000000000, CLOCK_OFF_NS = 40000000, CLOCK_SILENT_NS = 200000000;
 constexpr int ROUTE_SET = 2, ROUTE_ARRIVED = 3;          // /api/routing/state
 
 struct Counts {
@@ -166,6 +170,7 @@ public:
     void on_path(std::int64_t at, const PathMsg& m);
     void on_objects(std::int64_t at, const ObjectsMsg& m);
     void on_remaining(std::int64_t at, const RemainingMsg& m);
+    void on_clock(std::int64_t at, std::int64_t sim);    // /clock [ns]; never called where nothing publishes one
 
     // The next datagram, at monotonic time now and wall time wall [ns]; clock_synced is the kernel's word on the wall clock.
     std::string tick(std::int64_t now, std::int64_t wall, bool clock_synced);
@@ -194,6 +199,13 @@ private:
         double arc = 0, dist = 0;
     };
 
+    struct Clock {
+        std::int64_t from_at, from_sim;                  // where the window began
+        std::int64_t last_at;
+        bool with_wall = false;
+    };
+
+    bool with_wall(std::int64_t now) const;
     std::optional<Near> nearest(const Route& r, std::size_t from_lane, double from_arc, double to_arc, double x, double y,
                                 const double* yaw, bool first = false) const;
     bool follow(Route& r, const Pose& p) const;
@@ -214,6 +226,7 @@ private:
     std::optional<std::vector<ObjectMsg>> objects_;
     bool objects_lost_ = false;                          // the message held an object the wire cannot
     std::optional<WireRemaining> remaining_;
+    std::optional<Clock> clock_;
 };
 
 }  // namespace scene

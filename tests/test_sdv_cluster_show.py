@@ -27,6 +27,7 @@ fail instead. The manifest is rewritten, after a deliberate change of the render
 `python3 -B tests/test_sdv_cluster_show.py regold` (gcc on Linux); `pictures DIR` in regold's place writes the pictures.
 """
 import hashlib
+import mmap
 import os
 import random
 import re
@@ -63,7 +64,7 @@ CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the desig
 STRICT = ("-Werror", "-Wpedantic")
 SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 SOURCES = ("cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c", "cl_r2.c", "cl_r2_static.c", "cl_budget.c",
-           "cl_show.c", "cl_mode.c", "cl_backup.c")
+           "cl_show.c", "cl_net.c", "cl_layer.c", "cl_mode.c", "cl_backup.c")
 
 # The numbers of cl_r2.h a view holds.
 BOOT, NO_DATA, PRIMARY, BACKUP = range(4)
@@ -85,8 +86,9 @@ FIELDS = _fields()
 
 # One command a line. `at MS` sets the time, `feed HEX` and `backup HEX` take a datagram then, `qm 0|1` and `clock MIN` set an
 # input, `view` makes one step and prints its view, `draw` draws it too, `frame OUT` also holds the canvas to a whole draw and
-# writes it as a PPM (- for none), `restart` begins the cluster again, `counts` prints the end's lines, and `pure SOURCE DRIVE
-# CARD CHIPS MISSING COUNTDOWN SPEED_SRC GEAR_SRC` maps a mode made by hand with the step's state.
+# writes it as a PPM (- for none), `policy BITS` sets cl_show's policy, `restart` begins the cluster again, `counts`
+# prints the end's lines, and `pure SOURCE DRIVE CARD CHIPS MISSING COUNTDOWN SPEED_SRC GEAR_SRC` maps a mode made by hand
+# with the step's state.
 DRIVER_C = r"""
 #include <inttypes.h>
 #include <stdio.h>
@@ -99,6 +101,7 @@ static cl_step step;
 static cl_show show;
 static uint64_t now, gap;
 static int clock_min = CL_SHOW_CLOCK_UNKNOWN;
+static uint8_t policy;
 static cl_canvas canvas, fresh;
 
 static void make(cl_canvas *c)
@@ -114,6 +117,9 @@ static void begin(cl_r2 *r2)
 {
 	cl_step_init(&step);
 	cl_show_init(&show, r2, CL_R2_LEVEL_DEFAULT);
+	step.run.have = 1;		/* the scripts' run is followed from their first datagram on, not from the second */
+	step.run.from = 1;
+	show.policy = policy;
 	gap = 0;
 	clock_min = CL_SHOW_CLOCK_UNKNOWN;
 }
@@ -135,8 +141,9 @@ static void print_view(const cl_view *v, int anim)
 		v->hazard, (int)v->gear, (int)v->speed_kmh10, (int)v->needle_kmh10, (int)v->set_kmh10, (int)v->ax_cms2,
 		(int)v->ay_cms2, (int)v->steer_d10, (int)v->odo_km, (int)v->trip_hm, (int)v->range_km, (int)v->temp_c,
 		(int)v->clock_min, (int)v->takeover_s);
-	printf(" age=%d e03=%d card=%d chip=%d speed_backup=%d gear_backup=%d reverse=%d qm=%d trail=%d\n", (int)v->card_age_s,
-		v->e03, v->card, v->chip, v->speed_backup, v->gear_backup, v->reverse, v->qm, v->n_trail);
+	printf(" age=%d e03=%d card=%d chip=%d speed_backup=%d gear_backup=%d reverse=%d qm=%d trail=%d dark=%d\n",
+		(int)v->card_age_s, v->e03, v->card, v->chip, v->speed_backup, v->gear_backup, v->reverse, v->qm, v->n_trail,
+		v->dark);
 }
 
 static void one_step(cl_view *v)
@@ -203,13 +210,31 @@ static void pure(const char *s)
 	print_view(&v, 0);
 }
 
-int main(void)
+/* cl_show_args on the words after `args`: its return, the policy the next show has, and the words it left. */
+static int args(int argc, char **argv)
+{
+	int i, r = cl_show_args(&argc, argv);
+	cl_show *made = r == 0 ? cl_app_r2_ops.create(CL_R2_W, CL_R2_H, 0, 0) : NULL;
+
+	printf("%d %d", r, made ? made->policy : -1);
+	for (i = 1; r == 0 && i < argc; i++)
+		printf(" %s", argv[i]);
+	printf("\n");
+	if (made)
+		cl_app_r2_ops.destroy(made);
+	return 0;
+}
+
+int main(int argc, char **argv)
 {
 	static char line[4096], op[16], arg[4000];
 	static unsigned char b[4096];
-	cl_r2 *r2 = cl_r2_create(CL_R2_W, CL_R2_H, 0);
+	cl_r2 *r2;
 	cl_view v;
 
+	if (argc > 1)
+		return args(argc - 1, argv + 1);
+	r2 = cl_r2_create(CL_R2_W, CL_R2_H, 0);
 	if (!r2)
 		return 3;
 	make(&canvas);
@@ -222,11 +247,13 @@ int main(void)
 		if (!strcmp(op, "at")) {
 			now = strtoull(arg, NULL, 10);
 		} else if (!strcmp(op, "feed")) {
-			printf("feed %d\n", cl_app_take(&step, &gap, now, b, bytes(arg, b)));
+			printf("feed %d\n", cl_app_take(&step, &gap, now, 1, b, bytes(arg, b)));
 		} else if (!strcmp(op, "backup")) {
 			printf("backup %d\n", cl_backup_rx_step(&show.backup, now, b, bytes(arg, b)));
 		} else if (!strcmp(op, "qm")) {
 			show.qm_fresh = (uint8_t)atoi(arg);
+		} else if (!strcmp(op, "policy")) {
+			show.policy = policy = (uint8_t)atoi(arg);
 		} else if (!strcmp(op, "clock")) {
 			clock_min = atoi(arg);
 		} else if (!strcmp(op, "view")) {
@@ -261,10 +288,12 @@ int main(void)
 APP_C = r"""
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -350,7 +379,7 @@ static int fk_draw(void *r2, const cl_canvas *c, const cl_step *step, uint64_t l
 
 /* ECHO=1: each datagram of the backup source sends itself again to the same port before it is taken, so that its socket is
  * never empty. */
-static void fk_backup(void *r2, uint64_t now_ms, const unsigned char *buf, size_t len)
+static void fk_backup(void *r2, uint64_t now_ms, uint64_t from, const unsigned char *buf, size_t len)
 {
 	static int fd = -1;
 	struct sockaddr_in to;
@@ -364,10 +393,11 @@ static void fk_backup(void *r2, uint64_t now_ms, const unsigned char *buf, size_
 		to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		(void)sendto(fd, buf, len, 0, (const struct sockaddr *)&to, sizeof to);
 	}
-	cl_app_r2_ops.backup(r2, now_ms, buf, len);
+	cl_app_r2_ops.backup(r2, now_ms, from, buf, len);
 }
 
-/* REALTIME=S: the host's time of day stands at S; the linker's --wrap hands every clock_gettime here. */
+/* REALTIME=S: the host's time of day stands at S; the linker's --wrap hands every clock_gettime here.
+ * MONO=FILE: the monotonic clock stands at the ns in the file's first eight bytes until the test writes others. */
 int __real_clock_gettime(clockid_t id, struct timespec *ts);
 int __wrap_clock_gettime(clockid_t id, struct timespec *ts);
 
@@ -376,6 +406,19 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *ts)
 	if (id == CLOCK_REALTIME && getenv("REALTIME")) {
 		ts->tv_sec = env("REALTIME", 0);
 		ts->tv_nsec = 0;
+		return 0;
+	}
+	if (id == CLOCK_MONOTONIC && getenv("MONO")) {
+		static const volatile uint64_t *mono;
+		uint64_t ns;
+
+		if (!mono)
+			mono = mmap(NULL, sizeof *mono, PROT_READ, MAP_SHARED, open(getenv("MONO"), O_RDONLY), 0);
+		if ((const void *)mono == MAP_FAILED)
+			return -1;
+		ns = *mono;
+		ts->tv_sec = (time_t)(ns / 1000000000u);
+		ts->tv_nsec = (long)(ns % 1000000000u);
 		return 0;
 	}
 	return __real_clock_gettime(id, ts);
@@ -394,6 +437,8 @@ int main(int argc, char **argv)
 	logf = fopen(getenv("LOG"), "a");
 	if (!logf)
 		return 99;
+	if (cl_show_args(&argc, argv) != 0)
+		return 2;
 	ops = cl_app_r2_ops;
 	ops.draw = fk_draw;
 	ops.backup = fk_backup;
@@ -644,7 +689,7 @@ def golden_frame(drv, name, out):
 def full(**fields):
     """A view, every field not named as in an empty one."""
     want = dict.fromkeys(("source drive anim hazard gear speed needle set ax ay steer odo trip range temp clock takeover card "
-                          "chip speed_backup gear_backup reverse qm trail").split(), 0)
+                          "chip speed_backup gear_backup reverse qm trail dark").split(), 0)
     want.update(age=-1, valid=set(), e03=set())
     want.update(fields)
     return want
@@ -840,9 +885,11 @@ def test_the_speed_and_the_gear_of_the_backup_are_taken_and_tagged_one_by_one(dr
 
 
 def test_the_needle_is_the_eased_one_for_the_primary_and_the_speed_itself_for_the_backup(driver):
-    fast = dict(V2, v=40.0)
-    got = last(driver, Script().run(0, SETTLED, V2).see(SETTLED, feed=fast).see(SETTLED + 40, feed=fast))
-    assert got["speed"] == 1440 and 720 < got["needle"] < 1440
+    fast, slow = dict(V2, v=40.0), dict(V2, v=10.0)
+    got = last(driver, Script().run(0, SETTLED, V2).see(SETTLED, feed=fast))
+    assert got["speed"] == got["needle"] == 1440, "up at once: never less than the speed (UN R39, 5.4)"
+    got = last(driver, Script().run(0, SETTLED, V2).see(SETTLED, feed=slow).see(SETTLED + 40, feed=slow))
+    assert got["speed"] == 360 and 360 < got["needle"] < 720, "down it eases"
     got = last(driver, Script().run(0, SETTLED, None, BK).see(SETTLED, backup={"v_mms": 30000, "gear": 2}))
     assert got["speed"] == got["needle"] == 1080
 
@@ -850,6 +897,40 @@ def test_the_needle_is_the_eased_one_for_the_primary_and_the_speed_itself_for_th
 def test_a_reverse_gear_of_either_source_is_reverse(driver):
     assert last(driver, Script().run(0, SETTLED, None, {"v_mms": 500, "gear": -1}))["reverse"] == 1
     assert last(driver, Script().run(0, SETTLED, None, {"v_mms": 500, "gear": 0}))["reverse"] == 0
+
+
+AFRESH = 1              # cl_mode.h's CL_MODE_ALERT_AFRESH
+
+
+def test_a_new_request_flashes_the_edges_while_an_earlier_one_stands(driver):
+    """--takeover-alert afresh: Autoware is normal again and asks a second time, and nobody has taken the car between."""
+    def flashes(policy):
+        s = Script().op("policy", policy).run(0, SETTLED, AUTOPILOT).run(SETTLED, SETTLED + 4000, TAKEOVER_2)
+        s.run(SETTLED + 4000, SETTLED + 5000, AUTOPILOT).run(SETTLED + 5000, SETTLED + 9000, TAKEOVER_2)
+        rows = [v for v in views(driver, s) if v["t"] >= SETTLED]
+        assert all(v["drive"] == TO2 for v in rows)
+        return {v["t"] - SETTLED for v in rows if v["dark"]}
+    dark = flashes(AFRESH)
+    assert dark and flashes(0) == set()
+    assert {t // 1000 for t in dark} == {0, 1, 2, 5, 6, 7}, "three seconds from each request, and none between"
+    assert all(t % 1000 % 500 >= 250 for t in dark)
+
+
+@pytest.mark.parametrize("words, said", [
+    ("--renderer v2", "0 1 --renderer v2"), ("--takeover-alert steady --renderer v2", "0 0 --renderer v2"), ("--takeover-alert steady", "0 0"),
+    ("", "0 0"), ("--renderer v1", "0 0 --renderer v1"), ("--renderer v2 --takeover-alert steady", "0 0 --renderer v2"),
+    ("--takeover-alert afresh --renderer v2 --clock", "0 1 --renderer v2 --clock"), ("--takeover-alert", "-1 -1"),
+    ("--renderer v2 --takeover-alert red", "-1 -1"), ("--takeover-alert afresh --renderer v1", "-1 -1"),
+    ("--takeover-alert steady --takeover-alert steady", "-1 -1"), ("--takeover-alert --renderer v2", "-1 -1")])
+def test_the_policy_s_command_line(driver, words, said):
+    """The renderer v2 alerts at each new request unless it is told not to; v1 knows no alert."""
+    cp = subprocess.run([str(driver), "args", *words.split()], capture_output=True, text=True, timeout=60)
+    assert (cp.returncode, cp.stdout) == (0, said + "\n") and bool(cp.stderr) == said.startswith("-1")
+
+
+def test_both_back_ends_take_the_policy_s_options():
+    for name in ("qnx_cluster.c", "cluster_pc.c"):
+        assert "if (scene < 0 || cl_show_args(&argc, argv) != 0)" in (CLUSTER / name).read_text(encoding="ascii"), name
 
 
 def test_the_time_of_day_is_shown_in_every_state_and_only_when_it_is_known(driver):
@@ -1262,12 +1343,106 @@ def test_a_backup_socket_that_is_never_empty_does_not_hold_up_the_frames(live):
     live.send(a.port, lambda n: cf.encode2(n, 0, **V2))
     a.wait(lambda: a.posts() >= 1, "the first frame")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.sendto(cb.encode(1, 0, 0, 15000, 2), ("127.0.0.1", a.backup_port))
+        for n in range(1, 6):           # a run that is taken, so that what comes again is refused and counted
+            s.sendto(cb.encode(n, 0, 0, 15000, 2), ("127.0.0.1", a.backup_port))
+            time.sleep(0.1)
     at = a.posts()
     a.wait(lambda: a.posts() > at + 10, "the frames beside a drain that never empties")
     a.shows("and the feed", source=PRIMARY)
     rc, out, _err = a.stop()
     assert rc == 0 and int(re.search(r"backup .* order (\d+)", out).group(1)) > 64
+
+
+class Feeders:
+    """Two feeders beside a program whose clock stands still between two steps: what waits in its socket, and in which order, is
+    the test's. Each sends every 100 ms, the second one 50 ms after the first."""
+
+    def __init__(self, file):
+        self.ms, self.first, self.second, self.beside = 1000000, None, None, False
+        self.seqs = [0, 0]
+        file.write_bytes(bytes(8))
+        with open(file, "r+b") as f:
+            self.clock = mmap.mmap(f.fileno(), 8)
+        self.at(self.ms)
+
+    def at(self, ms):
+        self.ms = ms
+        self.clock[:] = (ms * 1000000).to_bytes(8, sys.byteorder)
+
+    def follow(self, a):
+        self.a, self.socks = a, [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
+
+    def state(self):
+        return Path("/proc/%d/stat" % self.a.p.pid).read_text().rsplit(")", 1)[1].split()[0]
+
+    def waiting(self):
+        """Bytes in the socket of the feed, None before it is open."""
+        rows = [ln.split() for ln in Path("/proc/net/udp").read_text().splitlines()[1:]]
+        return next((int(r[4].split(":")[1], 16) for r in rows if r[1] == "0100007F:%04X" % self.a.port), None)
+
+    def settled(self):
+        """Everything sent was read, and the program sleeps in poll(): it has judged the last datagram by the clock as it stands."""
+        self.a.wait(lambda: self.waiting() == 0 and self.state() == "S" and self.waiting() == 0, "the program at rest")
+
+    def send(self, which, ms):
+        self.seqs[which] += 1
+        data = cf.encode2(self.seqs[which], ms * 1000000, **(AUTOPILOT if which else V2))
+        self.socks[which].sendto(data, ("127.0.0.1", self.a.port))
+
+    def tick(self):
+        """100 ms of a program that keeps up."""
+        self.at(self.ms + 50)
+        if self.beside:
+            self.send(1, self.ms)
+        self.settled()
+        self.at(self.ms + 50)
+        self.send(0, self.ms)
+        self.settled()
+
+    def stall(self, ticks):
+        """The program is stopped right after the first feeder's datagram, and both feeders go on: the second one's waits in front."""
+        self.a.p.send_signal(signal.SIGSTOP)
+        self.a.wait(lambda: self.state() == "T", "the program stopped")
+        begun = self.ms
+        self.at(begun + 100 * ticks)
+        for n in range(ticks):
+            self.send(1, begun + 100 * n + 50)
+            self.send(0, begun + 100 * n + 100)
+        self.a.p.send_signal(signal.SIGCONT)
+        self.settled()
+
+    def close(self):
+        for s in self.socks:
+            s.close()
+        self.clock.close()
+
+
+def test_a_program_that_stalls_beside_two_senders_goes_on_with_the_one_it_followed(live, tmp_path):
+    """300 ms each time, more than CL_TAKEOVER_MS: both senders' datagrams wait in the socket, the second one's first."""
+    two = Feeders(tmp_path / "mono")
+    a = live.start(*V2_ARGS, env={"MONO": str(tmp_path / "mono")})
+    two.follow(a)
+    a.wait(lambda: two.waiting() is not None, "the feed's socket")
+    for _ in range(200):
+        two.tick()
+        if a.modes() and a.modes()[-1]["source"] == PRIMARY:
+            break
+    a.shows("the first sender", source=PRIMARY, drive=0)
+    two.beside = True
+    for _ in range(12):
+        for _n in range(3):
+            two.tick()
+        posts = a.posts()
+        two.stall(3)
+        assert a.posts() > posts, "a frame is drawn right after the stall"
+    for _ in range(3):
+        two.tick()
+    drawn = a.modes()
+    shown = drawn[[m["source"] for m in drawn].index(PRIMARY):]
+    rc, out, _err = a.stop()
+    two.close()
+    assert rc == 0 and {(m["source"], m["drive"]) for m in shown} == {(PRIMARY, 0)}
+    assert int(re.search(r"qnx-cluster: accepted \d+ restarts (\d+)", out).group(1)) == 24, "each stall lets the second one in and the first one back"
 
 
 def test_a_block_of_the_program_leaves_no_old_value_of_the_backup_on_the_screen(live):
@@ -1530,8 +1705,8 @@ def test_cl_show_is_integer_only_and_calls_no_clock_socket_signal_or_file_by_nam
                      r"\bsignal\b", r"\bscreen_", r"\bfopen\b"):
             assert not re.search(word, code), (name, word)
         includes = set(re.findall(r"#include [<\"]([\w./]+)", (CLUSTER / name).read_text(encoding="ascii")))
-        assert includes <= {"stdint.h", "stdio.h", "stdlib.h", "string.h", "cl_app.h", "cl_backup.h", "cl_budget.h", "cl_mode.h",
-                            "cl_r2.h", "cl_show.h", "cl_step.h"}, name
+        assert includes <= {"stdint.h", "stdio.h", "stdlib.h", "string.h", "cl_app.h", "cl_backup.h", "cl_budget.h", "cl_layer.h", "cl_net.h",
+                            "cl_mode.h", "cl_r2.h", "cl_show.h", "cl_step.h"}, name
 
 
 def test_the_package_s_files_are_ascii_with_lf_only_and_narrow():

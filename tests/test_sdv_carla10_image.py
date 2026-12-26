@@ -1,8 +1,8 @@
 """CARLA 1.0's client image and server pin (sdv/carla10: Dockerfile, build_image.py, wheel.lock, README.md) and
 images.json's entries for it (carla10, carla10client) and for its base (autoware2): SDV Phase 9's CARLA 1.0 switch (the
 switch's specification, its 4.1, 4.2 and 4.3 and the client-image requirements) and the Autoware 2.x upgrade (the client
-image rebuilt on Autoware 2.1.0; the 1.9.0 entry kept for every other image); the project's local design notes, not in
-this tree.
+image rebuilt on Autoware 2.1.0; the 1.9.0 entry kept for every other image); the project's design
+notes.
 
 What is tested, and how. Docker, ROS, CARLA and the network are stand-ins in every test: nothing here builds an image,
 creates or starts a container, copies a wheel out of an image or reads the CARLA image, the wheel or the base.
@@ -14,7 +14,7 @@ creates or starts a container, copies a wheel out of an image or reads the CARLA
   labels from build arguments; nothing copied in but the entrypoint, the lock and the wheel.
 - wheel.lock's one pin: carla 1.0's cp312 wheel by the sha256 of the wheel inside the CARLA image (held once more in READ).
 - images.json: autoware2 (Autoware 2.1.0 by its index and amd64 digests, the index digest the store's ID, no revision
-  field, the arm64 member named and not pulled), straight after the 1.9.0 entry autoware, which stays as it was, with the
+  field), straight after the 1.9.0 entry autoware, which stays as it was, with the
   feeder's and the 0.10.0 interface's base labels on it; carla10 (the server: repo, release, trust on first use, the
   manifest digest, which is the store's ID, and the config digest, amd64 only) and carla10client (the rosvss shape, by
   ID, its labels this tree's, its base autoware2's amd64 manifest), both before zenoh, in no group the stack pulls,
@@ -29,7 +29,7 @@ creates or starts a container, copies a wheel out of an image or reads the CARLA
 - CI's mypy loop, licences.md's rows and the README (each file of the directory named, the never-compared sentence, no
   figure the results guard would question).
 
-What this does NOT show: that the image builds or runs (the build is a run on the PC and its proof stays local), that the
+What this does NOT show: that the image builds or runs (the build is a run of its own), that the
 image's layout is the stand-in's the proof's script is run on, that the client in it reaches a 1.0 server, that a project
 tool mounted into it runs, how a real docker behaves on a timeout or an interrupt, or any timing.
 """
@@ -169,12 +169,15 @@ def test_the_image_runs_as_aw_after_every_run():
 
 
 def test_nothing_is_copied_in_but_the_entrypoint_the_lock_and_the_wheel():
-    """The image carries the wheel's venv and the project entrypoint only. Every project tool is mounted read-only
-    from the export, so no COPY or ADD brings in a module, and a merge that changes one rebuilds nothing."""
+    """The image carries the wheel's venv and the project entrypoint only: the lock and the wheel are mounted for the one RUN
+    that installs them, so no layer holds them. Every project tool is mounted read-only from the export, so no COPY or ADD
+    brings in a module, and a merge that changes one rebuilds nothing."""
     ins = _instructions()
     assert not [rest for word, rest in ins if word == "ADD"]
     copies = sorted(rest.split()[0] for word, rest in ins if word == "COPY")
-    assert copies == ["aw-entrypoint.sh", "wheel.lock", "wheels/"], copies
+    assert copies == ["aw-entrypoint.sh"], copies
+    [run] = [rest for word, rest in ins if word == "RUN"]
+    assert run.split()[0] == "--mount=type=bind,target=/tmp/sdv-carla10-wheel" and "--find-links /tmp/sdv-carla10-wheel/wheels" in run
     assert not [w for w, _r in ins if w in ("VOLUME", "EXPOSE", "ONBUILD", "HEALTHCHECK")]
 
 
@@ -189,7 +192,7 @@ def test_the_wheel_goes_into_a_venv_with_the_systems_site_packages_by_the_lock_a
     assert {"--no-index", "--no-deps", "--require-hashes"} <= set(flags), flags
     assert not [f for f in flags if f.startswith(("--index-url", "--extra-index-url", "-i", "--trusted-host"))], flags
     assert m.group(2).endswith("/wheel.lock") and bi().VENV == VENV
-    assert runs.index("rm -rf /tmp/sdv-carla10-wheel") > runs.index("pip install"), "the wheel and the lock leave the image"
+    assert "--find-links /tmp/sdv-carla10-wheel/wheels " in runs and "--mount=type=bind,target=/tmp/sdv-carla10-wheel " in runs
 
 
 def test_the_build_imports_carla_once_and_fails_unless_it_is_1_0_from_the_venv():
@@ -296,7 +299,7 @@ def test_the_two_entries_stand_before_zenoh_which_stays_the_last_key():
 
 def test_the_autoware2_entry_pins_2_1_0_by_its_index_and_amd64_digests_the_index_digest_the_stores_id():
     """The 1.9.0 entry's shape, by the registry and store reads that made the pin: an OCI index whose digest is the
-    store's ID, the amd64 member pulled, the arm64 member named and not pulled (no leg runs 2.x on arm64), the first pull
+    store's ID, the amd64 member pulled, the arm64 member pulled for the C++ build image, the first pull
     by digest. No revision field: the image carries no revision label, as the 1.9.0 one does not."""
     e, old = IMAGES["autoware2"], IMAGES["autoware"]
     assert set(e) == {"about", "repo", "tag", "release", "trust", "index_digest", "amd64", "arm64", "entrypoint"}, set(e)
@@ -308,7 +311,7 @@ def test_the_autoware2_entry_pins_2_1_0_by_its_index_and_amd64_digests_the_index
     assert e["arm64"] == {"manifest_digest": AW2["arm64"], "pulled": "2026-12-12"}, e["arm64"]   # the C++ base's build image
     assert e["entrypoint"] == old["entrypoint"] == "never run (2.12)"
     for words in ("release 2.1.0", "by its index digest", "the image ID is the index digest", "no revision label",
-                  "/opt/autoware-venv", "carla10client", "the autoware entry", "named and not pulled"):
+                  "/opt/autoware-venv", "(carla10client)", "(ctlcpp)", "the autoware entry", "(cppbuild)"):
         assert words in e["about"], words
 
 
@@ -360,7 +363,7 @@ def test_the_entry_key_pattern_finds_a_reader_that_names_either_key_quoted_and_n
 
 # The Dockerfile's sha256 as the pinned image was built from it (the build record's dockerfile_sha256). No label covers the
 # Dockerfile (the labels name the base, the staged project sources and the wheel), so its text is held here.
-PINNED_DOCKERFILE_SHA256 = "bff4443534663550df8a08cc37c30ecb3a22f53684bd6cbf36eac03ada0a296b"
+PINNED_DOCKERFILE_SHA256 = "30bcd78d239d3a0c26497f68a336d4d10370926e66c0443ce9c40c501ca0105e"
 
 
 def test_the_dockerfile_is_the_text_the_pinned_image_was_built_from():

@@ -174,6 +174,7 @@ std::string exc_of_errno(int e) {
     if (e == ENOENT) return "FileNotFoundError";
     if (e == EACCES || e == EPERM) return "PermissionError";
     if (e == ENOTDIR) return "NotADirectoryError";
+    if (e == ECHILD) return "ChildProcessError";
     return "OSError";
 }
 
@@ -475,7 +476,7 @@ bool server_argv(const std::string& docker, const std::string& image_id, const s
                         std::to_string(gid);
     argv = {docker, "run", "-d", "--pull", "never", "--name", ADB_NAME, "--label", std::string("sdv.aaos.adb=") + nonce,
             "--network", "host", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m",
-            "--memory", "512m", "--memory-swap", "512m"};
+            "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "512"};
     if (!cpuset.empty()) argv.insert(argv.end(), {"--cpuset-cpus", cpuset});
     argv.insert(argv.end(), {"--read-only", "--user", std::to_string(uid) + ":" + std::to_string(gid), "--tmpfs", tmpfs,
                              "--entrypoint", "adb", image_id, "-L", "tcp:localhost:5037", "nodaemon", "server"});

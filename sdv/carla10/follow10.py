@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """follow10.py -- the passive take on CARLA 1.0: follow the ego while the project client ticks (sdv/carla10).
 
-SDV Phase 9's CARLA 1.0 switch (the switch's specification, its 5.3 and 2.3; the project's local design notes,
-not in this tree). follow010.py's take, written anew for 1.0: sdv/carla's files stay as they are. It runs in a container of
+follow010.py's take, written anew for 1.0: sdv/carla's files stay as they are. It runs in a container of
 the client image (images.json's carla10client, by ID) on WSL with --network host, as `python3` under build_image.py's
 LAUNCH_ENV (the venv's carla 1.0 first), with the export's tree mounted read-only and the take root bound at TAKE_ROOT; it
 reaches the 1.0 server on WSL's loopback, 127.0.0.1, only, and no Windows firewall check runs: no Windows client exists on
@@ -117,7 +116,7 @@ HOST = "127.0.0.1"                     # WSL's loopback: the server and every cl
 PORT = 2000
 VERSION = "1.0"                        # client and server (the client image's wheel; the server image's release)
 MAP = "Carla/Maps/Town10HD_Opt"        # the level a passive 1.0 client read on the switch's probes (recorded, not refused)
-BLUEPRINT = "vehicle.taxi.ford"        # the ego (D18: the taxi with no shim)
+BLUEPRINT = "vehicle.taxi.ford"        # the ego (the taxi with no shim)
 ROLE_NAME = "ego"                      # the project client's ego, not the bridge's ego_vehicle
 MODE = "passive"
 SEG = "passive"
@@ -524,6 +523,8 @@ def take(name: str, *, carla: Any, take_root: Path, host: str, contract: Any, cl
                 if len(rows) % REREAD_FRAMES == 0:
                     read_settings("reread", it.frame, True)
             if end is None and gone:
+                if not rows:
+                    raise RuntimeError("the ego was gone before the first frame")
                 end = "ego-gone"
             elif end is None and clock_ns() - last_ns > IDLE_TIMEOUT_S * 1e9:
                 if not rows:

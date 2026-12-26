@@ -1,4 +1,4 @@
-// fs.hpp -- the guarded read, the non-blocking lock and the JSONL log (sdv/cpp, sdvcpp; the cpp-rewrite plan's CPP-0).
+// fs.hpp -- the guarded read, the non-blocking lock and the JSONL log (sdv/cpp, sdvcpp).
 //
 // read_regular opens with O_NOFOLLOW (a link at the path is refused, never followed) and O_NONBLOCK (a FIFO cannot hold
 // the open), takes the file only when fstat says S_ISREG on that descriptor, and bounds what it reads. Link::Follow drops
@@ -7,9 +7,8 @@
 // O_NOFOLLOW, mode 0600: it creates a missing lock file and needs write access to it (ota_lite's scenario lock is opened
 // O_RDONLY and never created: a package that takes that lock needs a read-only, no-create mode added here first); a lock
 // another holder has is "held" at once, never waited for. append_jsonl writes one compact JSON line (json.dumps(rec,
-// sort_keys=True, separators=(",", ":")) + "\n") with one write(2) to a file opened O_APPEND | O_NOFOLLOW, created 0600;
-// its open has no O_NONBLOCK and no S_ISREG check, so a FIFO at the log path holds the caller in open(2) until a reader
-// opens it, as Python's open(path, "a") does: a log path is the component's own, never one another user can place.
+// sort_keys=True, separators=(",", ":")) + "\n") with one write(2) to a regular file opened O_APPEND | O_NOFOLLOW |
+// O_NONBLOCK, created 0600: anything else at the log path ("io") is refused, and a FIFO cannot hold the caller.
 // Every descriptor is close-on-exec.
 #ifndef SDVCPP_FS_HPP
 #define SDVCPP_FS_HPP

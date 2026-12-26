@@ -18,7 +18,7 @@ What it holds:
   * no serial, address or fingerprint in any file the push writes or any line it prints;
   * the confirmation rule and the device checks: confirmation only when `trial` exists, the marker reads 1 and
     vendor.sdv.ota_slot names the pushed slot; the bridge's adb server running, a wired on-link route and no 5037
-    listener beyond loopback before any adb call, through vhal_orin's functions; the state lock; `previous` dropped
+    listener at any address before any adb call, through vhal_orin's functions; the state lock; `previous` dropped
     before its slot is refilled; ota-lite's gate as a module function; the serial file.
 
 Stand-ins only: a fake adb that logs every call and keeps a device's slots, links and properties; a fake docker (the
@@ -33,7 +33,9 @@ on that build, or any timing (60 s is a design bound).
 """
 from __future__ import annotations
 
+import ast
 import contextlib
+import datetime
 import hashlib
 import importlib
 import importlib.util
@@ -50,11 +52,15 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_sdv_drivestate import databroker  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[1]
 OTA_DIR = ROOT / "sdv" / "ota"
@@ -70,6 +76,11 @@ DOCKER = "/opt/stand-in/docker"
 FPX = '"$(getprop ro.build.fingerprint)"'
 VERIFIER = "/vendor/bin/sdv-ota-verify"
 ROW1, ROW2 = "0x11400600", "0x1140050e"
+ACCEPTED_Q = VERIFIER + " accepted"
+# activate as the push sends it: the slot, the fingerprint and the Orin's time. The fakes take the time off and keep it, so
+# a command is compared, hooked and failed by its text without it.
+ACTIVATE = re.compile(r"(%s activate [ab] %s) ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"
+                      % (re.escape(VERIFIER), re.escape(FPX)))
 PENDING_Q = "if [ -e /data/vendor/sdv-ota/pending ]; then echo pending; else echo none; fi"
 IP = "/opt/stand-in/ip"
 CURRENT_Q = "readlink /data/vendor/sdv-ota/current || echo none"
@@ -81,6 +92,7 @@ SERVER_ID = "0123456789ab" * 4 + "0123456789abcdef"
 ADB_IMAGE_ID = "sha256:" + "8" * 64                   # the stand-in pin of the adb image (adb_image.json's is unset)
 SLOT_Q = "getprop vendor.sdv.ota_slot"
 SLOT_RESET = "setprop vendor.sdv.ota_slot none"
+STATE_READ = ["id -u", PENDING_Q, CURRENT_Q]              # what became of the pushed slot's trial
 ROUTE = [{"dst": HOST, "dev": "eth0", "prefsrc": "192.0.2.20", "flags": [], "uid": 0, "cache": []}]
 
 
@@ -327,6 +339,11 @@ def _bad_lists() -> List[Any]:
         pytest.param(_with(g[:4] + [""] + g[4:]), id="blank-before-files"),
         pytest.param(_with(g[:6] + [""] + g[6:]), id="blank-before-run"),
         pytest.param(_with(g[:6] + ["run A.sh"]), id="run-other-case"),
+        # the four the Pi 5's verifier is held to as well (test_sdv_ota_pi5_device.py): one byte put in or changed
+        pytest.param(_with(g) + b" ", id="a-space-after-the-final-lf"),
+        pytest.param(_with([g[0], " " + g[1][1:]] + g[2:]), id="fingerprint-line-misnamed"),
+        pytest.param(_with(g[:2] + ["vhal  " + ROW2[1:]] + g[3:]), id="vhal-space-for-its-0"),
+        pytest.param(_with(g[:4] + ["file %s0a.sh" % h1, g[5], g[6]]), id="file-no-space-after-the-hash"),
     ]
 
 
@@ -440,6 +457,8 @@ class Device:
         self.links: Dict[str, Optional[str]] = {"current": None, "previous": None}
         self.pending: Optional[str] = None
         self.trial = False
+        self.accepted: Dict[str, Tuple[int, str]] = {}      # the file `accepted`: kind -> sequence, sha256 of the statement
+        self.now = ""                                       # the time the last activate was given
         self.marker = "1"
         self.marker_after_restart: Optional[str] = "1"      # what the launcher's payload sets after a restart
         self.marker_delay = 0.0                             # seconds after the restart before it is set
@@ -456,6 +475,7 @@ class Device:
         self.connect_rc = 0                                 # and the exit status it prints it with
         self.slot_rc = 0                                    # the exit status of the ran slot's getprop, its answer printed
         self.restarts = 0
+        self.value_word = "Value: "                         # what stands before the value in a get's answer
         self.writes_trial = True                            # the launcher writes `trial` when it starts a pending slot
         self.ran = "vendor"                                 # vendor.sdv.ota_slot: the slot the launcher exec'd (its start
                                                             # since the boot ran the vendor copy: no current link)
@@ -466,6 +486,7 @@ class Device:
         self.execs = True                                   # the launcher reaches its exec (and names the slot)
         self.defer_next_start = False                       # the next restart's start runs late (below)
         self.deferred = False
+        self.synced: Dict[str, Dict[str, bytes]] = {"a": {}, "b": {}}   # what a power cut leaves: the files as last synced
         self.start_lag = 0                                  # reads of the ran slot answered before a late start runs
 
     def rows_now(self) -> set:
@@ -478,6 +499,11 @@ class Device:
             if self.clock() >= self.restarted_at + self.marker_delay:
                 return self.marker_after_restart
         return self.marker
+
+    def claim(self, slot: str) -> Tuple[str, Tuple[int, str], str]:
+        data = self.files[slot]["statement.json"]
+        st = json.loads(data)
+        return ("test" if st.get("test") else "release"), (st["sequence"], _sha(data)), st["not_after"]
 
     def start(self) -> None:
         """The launcher's start, as sdv-ota-launch.sh: a trial never confirmed is rolled back, a pending slot alone gets
@@ -508,6 +534,9 @@ class Device:
             return 0, "", ""
         if cmd in self.fail:
             return self.fail[cmd], "", "error: device '%s' offline" % SERIAL
+        if cmd == "sync":
+            self.synced = {s: dict(f) for s, f in self.files.items()}
+            return 0, "", ""
         if cmd == "id -u":
             return 0, ("0\n" if self.root else "2000\n"), ""
         if cmd == PENDING_Q:
@@ -539,6 +568,10 @@ class Device:
             if cmd == "%s activate %s %s" % (VERIFIER, s, FPX):    # as sdv_ota_verify.c's activate
                 if self.pending is not None:
                     return 1, "", "sdv-ota-verify: a trial is pending: it is confirmed or rolled back first\n"
+                kind, claim, not_after = self.claim(s)
+                have = self.accepted.get(kind, (0, ""))
+                if claim[0] < have[0] or (claim[0] == have[0] and claim[1] != have[1]) or not_after <= self.now:
+                    return 1, "", "sdv-ota-verify: the statement's order or expiry\n"
                 if self.links["current"] is not None:
                     self.links["previous"] = self.links["current"]
                 elif self.links["previous"] == s:
@@ -550,7 +583,7 @@ class Device:
         if cmd.startswith("cmd car_service get-property-value "):
             row = cmd.split()[-1]
             if row in self.rows_now():
-                return 0, "HalPropValue{Property ID: X(%s), Area ID: 0x0(0x0), Status: AVAILABLE, Value: 1}\n" % row, ""
+                return 0, "HalPropValue{Property ID: X(%s), Area ID: 0x0(0x0), Status: AVAILABLE, %s1}\n" % (row, self.value_word), ""
             return 0, "Status: NOT_AVAILABLE\n", ""
         if cmd == "setprop vendor.sdv.units_restored 0":
             self.marker = "0"
@@ -564,7 +597,12 @@ class Device:
             return 0, "", ""
         if cmd == "getprop vendor.sdv.units_restored":
             return 0, self.marker_now() + "\n", ""
+        if cmd == ACCEPTED_Q:
+            return 0, "".join("%s %d %s\n" % ((k,) + v) for k, v in sorted(self.accepted.items())), ""
         if cmd == VERIFIER + " confirm":
+            if self.pending is not None:
+                kind, claim, _ = self.claim(self.pending)
+                self.accepted[kind] = claim
             self.pending, self.trial = None, False
             return 0, "", ""
         if cmd == VERIFIER + " rollback":                       # as sdv_ota_verify.c's rollback
@@ -610,6 +648,11 @@ class Fake:
         self.rooted = False
 
     def __call__(self, argv: Sequence[str], timeout: float, data: Optional[bytes] = None) -> Tuple[int, str, str]:
+        argv = list(argv)
+        if argv[0] == ADB and VERIFIER + " activate " in argv[-1]:
+            m = ACTIVATE.fullmatch(argv[-1])
+            assert m is not None, argv[-1]
+            argv[-1], self.dev.now = m[1], m[2]
         rc, out, err = self._answer(argv, timeout, data)
         rest = list(argv)[3:]
         key = rest[1] if rest[:1] == ["shell"] and len(rest) == 2 else " ".join(rest)
@@ -702,6 +745,8 @@ class Push:
         (self.proc / "self").mkdir()
         self.sys_net = tmp / "sys-net"                         # /sys/class/net: one wired interface
         (self.sys_net / "eth0").mkdir(parents=True)
+        self.time_state = tmp / "time-state"
+        self.time_state.write_bytes(b"network\n")
         self.clock = Clock()
         self.fake = Fake(self.clock)
         self.source = Speed()
@@ -714,13 +759,15 @@ class Push:
         self.sdir.mkdir()
         self.statement_file = self.put(self.statement())
 
-    def write_manifest(self, test_key: bool = True) -> None:
+    def write_manifest(self, test_key: bool = True, release_key: bool = True) -> None:
         ota: Dict[str, Any] = {"statements": {"via": "dir", "path": str(self.tmp / "statements")},
                                "release_key": {"pub": str(self.rel_pub), "pin": self.rel.key_pin(self.rel_pub)}}
+        if not release_key:
+            del ota["release_key"]
         if test_key:
             ota["test_key"] = {"pub": str(self.test_pub), "pin": self.rel.key_pin(self.test_pub)}
         m = {"manifest_version": 1, "host_role": "orin", "arch": "arm64", "written": "2099-01-02", "components": [],
-             "scenarios": [], "ota": ota}
+             "scenarios": [], "bench": True, "ota": ota}
         self.manifest.write_text(json.dumps(m), encoding="utf-8")
 
     def statement(self, test: bool = True, **over: Any) -> Dict[str, Any]:
@@ -733,7 +780,8 @@ class Push:
             st["test"] = True
         else:
             st["cloud_gate"] = {"record": "20991231-ota-s1", "run_id": "run-1"}
-            st["companions"] = []
+            st["compat"]["ota_lite_min"] = "1.3.0"
+            st["companion_gates"] = [{"companion": self.digest, "record": "20991231-payload", "run_id": "run-1"}]
         st.update(over)
         return st
 
@@ -748,7 +796,7 @@ class Push:
         a = {"--statement": str(self.statement_file), "--payload": str(self.payload), "--serial": SERIAL, "--adb": ADB,
              "--state": str(self.state), "--manifest": str(self.manifest), "--armed-marker": str(self.armed),
              "--measurement-marker": str(self.measurement), "--docker": DOCKER, "--proc": str(self.proc), "--ip": IP,
-             "--sys-net": str(self.sys_net)}
+             "--sys-net": str(self.sys_net), "--time-state": str(self.time_state)}
         a.update(over)
         out = ["push"]
         for k, v in a.items():
@@ -790,13 +838,34 @@ def ph(pi5, rel, pl, tmp_path, monkeypatch) -> Push:
 
 GOOD = [
     ["connect", SERIAL], ["get-state"], ["root"], ["connect", SERIAL], ["wait-for-device"], ["shell", "id -u"],
-    ["shell", SLOT_Q], ["shell", PENDING_Q], ["shell", CURRENT_Q], ["shell", PREVIOUS_Q],
+    ["shell", ACCEPTED_Q], ["shell", SLOT_Q], ["shell", PENDING_Q], ["shell", CURRENT_Q], ["shell", PREVIOUS_Q],
     ["shell", "rm -rf /data/vendor/sdv-ota/a && mkdir -p /data/vendor/sdv-ota/a"],
 ]
 WRITTEN = ("statement.json", "statement.sig", "payload.lst", "car_units_persist.sh")
 
 
 # --- the push: the order and the good case ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word", ["", "own\n", "own-step\n", "orin\n", "none\n", "network2\n", "a-directory", "absent"])
+def test_a_push_by_hand_judges_no_statement_on_a_clock_the_time_gate_did_not_set(ph, word):
+    ph.time_state.unlink()
+    why = "is not network"
+    if word == "a-directory":
+        ph.time_state.mkdir()
+        why = "cannot be read (Is a directory)"
+    elif word == "absent":
+        why = "cannot be read (No such file or directory)"
+    else:
+        ph.time_state.write_bytes(word.encode())
+    assert ph.run() == 1
+    assert ph.refusal() == ("may-run", "the clock is not checked: the time state " + why)
+    assert ph.fake.calls == [] and ph.status()["result"] == "refused"
+
+
+def test_the_time_states_word_is_read_without_its_blanks(ph):
+    ph.time_state.write_bytes(b" \tnetwork\r\n\n")
+    assert ph.run() == 0
+
 
 def test_a_good_push_is_applied_in_order(ph):
     assert ph.run() == 0
@@ -806,6 +875,7 @@ def test_a_good_push_is_applied_in_order(ph):
     assert pushes == [["shell", "-T", "cat > /data/vendor/sdv-ota/a/" + n] for n in WRITTEN]
     rows = sorted([ROW1, ROW2])
     assert rest[len(GOOD) + 4:] == [
+        ["shell", "sync"],
         ["shell", "%s verify a %s" % (VERIFIER, FPX)],
         ["shell", "cmd car_service get-property-value " + rows[0]],
         ["shell", "cmd car_service get-property-value " + rows[1]],
@@ -849,23 +919,263 @@ def test_a_current_link_naming_no_slot_is_refused_before_any_push(ph):
     assert ph.status()["result"] == "refused"
 
 
+# --- the order: this Orin's record and the Pi 5's ------------------------------------------------------------------------
+
+def _claim(ph: Push) -> Tuple[int, str]:
+    data = ph.statement_file.read_bytes()
+    return json.loads(data)["sequence"], _sha(data)
+
+
+def _offer(ph: Push, sequence: int, **over: Any) -> Tuple[int, str]:
+    ph.statement_file = ph.put(ph.statement(sequence=sequence, **over))
+    return _claim(ph)
+
+
+def _record(ph: Push, **claims: Tuple[int, str]) -> None:
+    (ph.state / "pi5-accepted").write_bytes(b"".join(b"%s %d %s\n" % (n.encode(), q, h.encode()) for n, (q, h) in claims.items()))
+
+
+def _recorded(ph: Push) -> str:
+    return (ph.state / "pi5-accepted").read_text(encoding="ascii")
+
+
+OTHER = "d" * 64
+
+
+def test_a_first_push_has_no_record_to_hold_to_and_leaves_one_on_both_sides(ph):
+    q, h = _offer(ph, 4)
+    seen = []
+    ph.fake.dev.hooks[VERIFIER + " confirm"] = lambda: seen.append(_recorded(ph))
+    assert ph.run() == 0
+    assert seen == ["trying 4 %s\n" % h]                       # what a lost answer would leave
+    assert _recorded(ph) == "accepted 4 %s\n" % h and ph.fake.dev.accepted == {"test": (q, h)}
+    assert stat.S_IMODE((ph.state / "pi5-accepted").stat().st_mode) == 0o600
+    assert [(e["orin"], e["device"], e["lost"]) for e in ph.log() if e["event"] == "accepted"] == [(None, None, False)]
+
+
+def test_a_newer_statement_raises_both_records_and_the_same_one_goes_in_again(ph):
+    _offer(ph, 4)
+    assert ph.run() == 0
+    q, h = _offer(ph, 7)
+    assert ph.run() == 0 and ph.run() == 0
+    assert _recorded(ph) == "accepted 7 %s\n" % h and ph.fake.dev.accepted == {"test": (q, h)}
+
+
+@pytest.mark.parametrize("sequence,reason", [
+    (6, "the statement's sequence 6 is below 7, the highest accepted one in this Orin's record"),
+    (7, "the statement's sequence 7 was accepted for another statement, by this Orin's record")])
+def test_an_older_or_a_second_statement_is_refused_by_the_orins_record_before_any_adb_call(ph, sequence, reason):
+    _record(ph, accepted=(7, OTHER))
+    _offer(ph, sequence)
+    assert ph.run("--after-reset") == 1                        # which never lets an older one in
+    assert ph.refusal() == ("anti-rollback", reason)
+    assert ph.fake.adb_rest() == [] and ph.status()["result"] == "refused"
+    assert _recorded(ph) == "accepted 7 %s\n" % OTHER
+
+
+@pytest.mark.parametrize("sequence,reason", [
+    (6, "the statement's sequence 6 is below 7, the highest accepted one in the Pi 5's record"),
+    (7, "the statement's sequence 7 was accepted for another statement, by the Pi 5's record")])
+def test_an_older_statement_is_refused_by_the_pi_5s_record_when_the_orin_has_none(ph, sequence, reason):
+    """the Orin's state was lost: the board's record still holds, and no slot is touched."""
+    ph.fake.dev.accepted = {"test": (7, OTHER)}
+    _offer(ph, sequence)
+    assert ph.run() == 1
+    assert ph.refusal() == ("anti-rollback", reason)
+    assert ph.fake.writes() == [] and not [s for s in ph.fake.shells() if "rm -rf" in s or " activate " in s]
+    assert not (ph.state / "pi5-accepted").exists()
+
+
+def test_a_release_record_on_the_pi_5_does_not_hold_a_test_statement(ph):
+    ph.fake.dev.accepted = {"release": (90, OTHER)}
+    q, h = _offer(ph, 2)
+    assert ph.run() == 0
+    assert ph.fake.dev.accepted == {"release": (90, OTHER), "test": (q, h)}
+
+
+@pytest.mark.parametrize("theirs", [None, (6, OTHER), (7, "e" * 64)], ids=["gone", "lowered", "another"])
+def test_a_pi_5_record_gone_or_changed_is_refused_until_a_push_by_hand_says_after_reset(ph, theirs):
+    """a factory reset, a new card, or the file removed over adb: the Orin sees it at the next push and says so."""
+    _record(ph, accepted=(7, OTHER))
+    ph.fake.dev.accepted = {} if theirs is None else {"test": theirs}
+    q, h = _offer(ph, 8)
+    assert ph.run() == 1
+    step, reason = ph.refusal()
+    assert step == "anti-rollback" and "missing or not this Orin's" in reason and "--after-reset" in reason
+    assert ph.fake.writes() == [] and ph.status()["result"] == "refused"
+    assert [e["lost"] for e in ph.log() if e["event"] == "accepted"] == [True]
+    assert ph.run("--after-reset") == 0
+    assert ph.fake.dev.accepted == {"test": (q, h)} and _recorded(ph) == "accepted 8 %s\n" % h
+
+
+def test_a_pi_5_record_above_the_orins_holds_and_is_not_taken_over(ph):
+    _record(ph, accepted=(7, OTHER))
+    ph.fake.dev.accepted = {"test": (9, OTHER)}
+    _offer(ph, 8)
+    assert ph.run() == 1 and ph.refusal()[1].endswith("in the Pi 5's record")
+    assert _recorded(ph) == "accepted 7 %s\n" % OTHER
+
+
+def test_a_confirm_whose_answer_was_lost_counts_at_the_next_push(ph):
+    """the Pi 5 confirmed and then went out of reach: the Orin has only `trying`, and the Pi 5's record settles it."""
+    dev = ph.fake.dev
+    q, h = _offer(ph, 5)
+    dev.hooks[VERIFIER + " confirm"] = lambda: dev.fail.update({CURRENT_Q: 255})
+    dev.exit_over[VERIFIER + " confirm"] = 255
+    assert ph.run() == 1 and ph.status()["result"] == "unreachable"
+    assert _recorded(ph) == "trying 5 %s\n" % h and dev.accepted == {"test": (q, h)}
+    dev.hooks.clear(), dev.exit_over.clear(), dev.fail.clear()
+    ph.fake.calls.clear()
+    _offer(ph, 4)
+    assert ph.run() == 1
+    assert _recorded(ph) == "accepted 5 %s\n" % h and ph.fake.writes() == []
+    dev.accepted = {}                                           # and from then on a lost record is seen
+    _offer(ph, 6)
+    assert ph.run() == 1
+    assert [e["lost"] for e in ph.log() if e["event"] == "accepted"] == [False, False, True]
+
+
+def test_a_confirm_that_never_happened_leaves_the_accepted_record_standing(ph):
+    _record(ph, accepted=(3, OTHER), trying=(5, OTHER))
+    ph.fake.dev.accepted = {"test": (3, OTHER)}
+    q, h = _offer(ph, 4)                                        # below `trying`, which the Pi 5 never took
+    assert ph.run() == 0
+    assert _recorded(ph) == "accepted 4 %s\n" % h and ph.fake.dev.accepted == {"test": (q, h)}
+
+
+def test_an_orin_record_that_cannot_be_written_after_the_confirm_undoes_nothing(ph):
+    def break_record() -> None:
+        (ph.state / "pi5-accepted").unlink()
+        (ph.state / "pi5-accepted").mkdir()
+    ph.fake.dev.hooks[VERIFIER + " confirm"] = break_record
+    assert ph.run() == 0
+    assert ph.status()["result"] == "applied" and VERIFIER + " rollback" not in ph.fake.shells()
+    assert [e["ok"] for e in ph.log() if e["event"] == "accepted" and "ok" in e] == [False]
+
+
+def test_a_record_and_a_status_a_short_write_cuts_are_written_whole(pi5, tmp_path, monkeypatch):
+    """os.write may take a part (a disk nearly full): a cut pi5-accepted renamed into place would refuse every later push."""
+    real = os.write
+    monkeypatch.setattr(pi5.os, "write", lambda fd, data: real(fd, bytes(data)[:7]))
+    rec = {"accepted": (4, "a" * 64), "trying": (5, "b" * 64)}
+    pi5.write_record(tmp_path, rec)
+    assert pi5.read_record(tmp_path) == rec
+    image = "sha256:" + "c" * 64
+    pi5.write_status(tmp_path, image, None, "refused")
+    assert json.loads((tmp_path / pi5.STATUS_FILE).read_text()) == {"image_id": image, "payload": None, "result": "refused"}
+
+
+@pytest.mark.parametrize("body", [
+    b"", b"\n", b"accepted 1 " + b"d" * 64, b"accepted 0 " + b"d" * 64 + b"\n", b"accepted 01 " + b"d" * 64 + b"\n",
+    b"accepted 1 " + b"D" * 64 + b"\n", b"accepted 1 " + b"d" * 63 + b"\n", b"accepted 12345678901234567 " + b"d" * 64 + b"\n",
+    b"other 1 " + b"d" * 64 + b"\n", (b"accepted 1 " + b"d" * 64 + b"\n") * 2, (b"accepted 1 " + b"d" * 64 + b"\n") * 4,
+    b"trying 1 " + b"d" * 64 + b"\naccepted 1 " + b"d" * 64 + b"\n", b"accepted 1 " + b"d" * 64 + b"\n\n",
+    b"accepted 1 " + b"\xe4" * 64 + b"\n"])
+def test_an_orin_record_of_another_form_is_refused_never_read_as_none(ph, body):
+    (ph.state / "pi5-accepted").write_bytes(body)
+    assert ph.run("--after-reset") == 1
+    assert ph.refusal() == ("anti-rollback", "pi5-accepted is not in its form") and ph.fake.adb_rest() == []
+    assert (ph.state / "pi5-accepted").read_bytes() == body
+
+
+@pytest.mark.parametrize("what,why", [("link", "pi5-accepted cannot be opened as a regular file (Too many levels of symbolic links)"),
+                                      ("directory", "pi5-accepted is not in its form"), ("fifo", "pi5-accepted is not in its form")])
+def test_an_orin_record_that_is_no_regular_file_is_refused(ph, what, why):
+    f = ph.state / "pi5-accepted"
+    if what == "link":
+        os.symlink("elsewhere", str(f))
+    elif what == "directory":
+        f.mkdir()
+    else:
+        os.mkfifo(str(f))
+    assert ph.run() == 1 and ph.refusal() == ("anti-rollback", why)
+
+
+@pytest.mark.parametrize("answer", ["none\n", "test 0 " + "d" * 64 + "\n", "test 1 " + "d" * 64,
+                                    "test 1 %s\nrelease 1 %s\n" % (OTHER, OTHER), "\n"])
+def test_a_pi_5_record_answered_in_another_form_is_refused(ph, answer, monkeypatch):
+    dev = ph.fake.dev
+    shell = dev.shell
+    monkeypatch.setattr(dev, "shell", lambda cmd: (0, answer, "") if cmd == ACCEPTED_Q else shell(cmd))
+    assert ph.run("--after-reset") == 1
+    assert ph.refusal() == ("anti-rollback", "the Pi 5's record of the highest accepted statement is not in its form")
+    assert ph.fake.writes() == []
+
+
+@pytest.mark.parametrize("rc,hint", [
+    (2, ": its verifier is probably an older one that keeps no record; install the new vendor image first"), (1, "")])
+def test_a_verifier_that_gives_no_record_ends_the_push(ph, rc, hint):
+    """an image whose verifier does not know the word answers its usage, exit 2: the refusal says what to do."""
+    ph.fake.dev.fail[ACCEPTED_Q] = rc
+    assert ph.run("--after-reset") == 1
+    assert ph.refusal() == ("anti-rollback", "the Pi 5's record of the highest accepted statement could not be read (exit %d)%s" % (rc, hint))
+    assert ph.status()["result"] == "refused" and ph.fake.writes() == []
+
+
+def test_a_pi_5_lost_at_its_record_is_unreachable(ph):
+    dev = ph.fake.dev
+    dev.fail[ACCEPTED_Q] = 255
+    dev.hooks[ACCEPTED_Q] = lambda: setattr(dev, "reachable", False)
+    assert ph.run() == 1
+    assert ph.refusal()[0] == "anti-rollback" and ph.status()["result"] == "unreachable"
+
+
+def test_activate_is_given_the_orins_time(ph):
+    before = int(time.time())
+    assert ph.run() == 0
+    if isinstance(ph.pi5, World):                               # in lockstep: the test's clock
+        before = int(_wall(ph.clock)) - 10
+    got = datetime.datetime.strptime(ph.fake.dev.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    assert before <= got <= before + 60
+
+
+def test_the_hooks_push_has_no_way_over_a_lost_record(pi5):
+    sub = pi5.build_parser()._subparsers._group_actions[0].choices
+    assert "--after-reset" in sub["push"].format_help()
+    assert "after_reset=False" in inspect.getsource(pi5.push_verified)
+
+
 # --- the Orin's own checks ----------------------------------------------------------------------------------------------
 
-def test_a_release_statement_is_refused_before_any_adb_call(ph):
+def test_a_release_signed_by_the_test_key_is_refused_before_any_adb_call(ph):
     f = ph.put(ph.statement(test=False), key=ph.test_key, name="r" * 8)
     assert ph.run(**{"--statement": str(f)}) == 1
-    assert ph.refusal() == ("statement", "a release statement: the Pi 5 payload joins no release (OT.O6)")
+    assert ph.refusal() == ("statement", "the signature does not verify under the public key")
     assert ph.fake.calls == []
     assert ph.status() == {"image_id": "sha256:" + "4" * 64, "payload": None, "result": "refused"}
 
 
-def test_a_release_statement_with_companions_is_refused(ph):
-    st = ph.statement(test=False)
-    st["companions"] = [ph.digest]
-    f = ph.put(st, key=ph.rel_key, name="c" * 8)
+@pytest.mark.parametrize("kind", ["release", "test"])
+def test_a_statement_of_a_kind_whose_key_is_not_pinned_is_refused(ph, kind):
+    ph.write_manifest(test_key=kind != "test", release_key=kind != "release")
+    f = ph.put(ph.statement(test=kind == "test"), name="r" * 8)
     assert ph.run(**{"--statement": str(f)}) == 1
-    assert ph.refusal() == ("statement", "a release statement: the Pi 5 payload joins no release (OT.O6)")
+    assert ph.refusal() == ("statement", "a %s statement, and no %s key is pinned" % (kind, kind))
     assert ph.fake.calls == []
+
+
+def test_a_release_whose_companion_has_no_gate_is_refused(ph):
+    st = ph.statement(test=False)
+    del st["companion_gates"]
+    f = ph.put(st, name="c" * 8)
+    assert ph.run(**{"--statement": str(f)}) == 1
+    assert ph.refusal()[0] == "statement" and "outside the format" in ph.refusal()[1]
+    assert ph.fake.calls == []
+
+
+def test_a_release_reaches_the_board_under_the_release_key_and_counts_apart_from_the_test_statements(ph):
+    """The payload of a release is confirmed, and its sequences are of its own kind on both sides."""
+    ph.statement_file = ph.put(ph.statement(sequence=5))
+    assert ph.run() == 0
+    f = ph.put(ph.statement(test=False, sequence=1), name="r" * 8)
+    data = f.read_bytes()
+    assert ph.run(**{"--statement": str(f)}) == 0
+    assert ph.status()["result"] == "applied"
+    assert (ph.state / "pi5-accepted-release").read_text() == "accepted 1 %s\n" % _sha(data)
+    assert (ph.state / "pi5-accepted").read_text().startswith("accepted 5 ")
+    other = ph.put(ph.statement(test=False, sequence=1, version="1.3.1"), name="s" * 8)
+    assert ph.run(**{"--statement": str(other)}) == 1
+    assert ph.log()[-2]["step"] == "anti-rollback" and "was accepted for another statement" in ph.log()[-2]["reason"]
 
 
 @pytest.mark.parametrize("what", ["flipped", "other-key", "release-key", "lapsed", "not-canonical", "short-sig"])
@@ -887,13 +1197,6 @@ def test_a_statement_that_does_not_verify_under_the_test_pin_is_refused(ph, what
         sig.write_bytes(ph.rel.sign_bytes(data, ph.test_key, workdir=str(ph.tmp)))
     assert ph.run() == 1
     assert ph.refusal()[0] == "statement"
-    assert ph.fake.calls == []
-
-
-def test_a_manifest_pinning_no_test_key_is_refused(ph):
-    ph.write_manifest(test_key=False)
-    assert ph.run() == 1
-    assert ph.refusal()[0] == "statement" and "test key" in ph.refusal()[1]
     assert ph.fake.calls == []
 
 
@@ -919,6 +1222,13 @@ def test_no_armed_marker_refuses_before_any_adb_call(ph):
     assert ph.run() == 1
     assert ph.refusal() == ("may-run", "the ota-armed marker is not set")
     assert ph.fake.calls == []
+
+
+def test_an_armed_marker_that_is_a_link_to_nothing_is_not_set(ph):
+    ph.armed.unlink()
+    os.symlink(str(ph.tmp / "nothing-here"), str(ph.armed))
+    assert ph.run() == 1
+    assert ph.refusal() == ("may-run", "the ota-armed marker is not set") and ph.fake.calls == []
 
 
 @pytest.mark.parametrize("speed", [5, 0.5, True, None, RuntimeError("no broker"), -1.5])
@@ -1031,7 +1341,7 @@ def test_a_ran_slot_named_by_a_getprop_that_fails_is_no_exec_seen(ph):
     assert ph.refusal()[0] == "slot" and "named no slot it ran within 60 s" in ph.refusal()[1]
     assert ph.status()["result"] == "refused"                  # the device still answers get-state
     assert ph.clock.sleeps == [2.0] * 30
-    assert ph.fake.shells() == ["id -u"] + [SLOT_Q] * 31 and ph.fake.writes() == []
+    assert ph.fake.shells() == ["id -u", ACCEPTED_Q] + [SLOT_Q] * 31 and ph.fake.writes() == []
 
 
 def test_a_device_whose_shell_is_not_root_is_refused(ph):
@@ -1046,8 +1356,8 @@ def test_a_refusal_of_the_devices_verifier_activates_nothing(ph):
     ph.fake.dev.verify_rc = 1
     ph.fake.dev.verify_err = "sdv-ota-verify: the fingerprint does not start with the payload's prefix\n"
     assert ph.run() == 1
-    assert ph.refusal() == ("verify", "the device's verifier refused (exit 1): sdv-ota-verify: the fingerprint does not "
-                                      "start with the payload's prefix")
+    assert ph.refusal() == ("verify", "the device's verifier refused or did not run (exit 1): sdv-ota-verify: the "
+                                      "fingerprint does not start with the payload's prefix")
     assert not [s for s in ph.fake.shells() if " activate " in s or "ctl.restart" in s]
     assert ph.fake.dev.links["current"] is None
 
@@ -1057,6 +1367,40 @@ def test_rows_the_device_prints_must_be_the_lists(ph):
     assert ph.run() == 1
     assert ph.refusal() == ("verify", "the device's verifier printed other rows than the payload lists")
     assert not [s for s in ph.fake.shells() if " activate " in s]
+
+
+def test_a_pending_trial_whose_rollback_is_not_followed_by_a_restart_ends_the_push_at_slot(ph):
+    dev = ph.fake.dev
+    dev.links = {"current": "b", "previous": "a"}
+    dev.pending, dev.trial = "b", True
+    dev.files["a"] = {"keep": b"the last confirmed payload"}
+    dev.fail["setprop ctl.restart vendor.sdv_ota_launch"] = 1
+    assert ph.run() == 1
+    assert ph.refusal() == ("slot", "the launcher could not be restarted after an earlier trial was rolled back")
+    assert ph.status()["result"] == "refused" and not ph.fake.writes()
+    assert dev.files["a"] == {"keep": b"the last confirmed payload"}
+
+
+def test_a_get_that_does_not_give_its_value_is_no_answer(ph):
+    ph.fake.dev.value_word = "Value:"
+    assert ph.run() == 1
+    assert ph.refusal() == ("vhal", "row %s does not answer a get" % ROW2)
+
+
+@pytest.mark.parametrize("n", [200, 201])
+def test_a_verifiers_line_is_shown_up_to_its_bound(ph, n):
+    ph.fake.dev.verify_rc = 1
+    ph.fake.dev.verify_err = "sdv-ota-verify: " + "a" * n + "\n"
+    assert ph.run() == 1
+    shown = "sdv-ota-verify: " + "a" * n if n == 200 else "(the device's message is not shown)"
+    assert ph.refusal() == ("verify", "the device's verifier refused or did not run (exit 1): " + shown)
+
+
+def test_a_verifiers_line_with_a_nul_byte_is_not_shown(ph):
+    ph.fake.dev.verify_rc = 1
+    ph.fake.dev.verify_err = "sdv-ota-verify: a\0b\n"
+    assert ph.run() == 1
+    assert ph.refusal() == ("verify", "the device's verifier refused or did not run (exit 1): (the device's message is not shown)")
 
 
 def test_a_row_that_does_not_answer_refuses_before_activate(ph):
@@ -1072,6 +1416,22 @@ def test_a_failed_push_is_refused_before_verify(ph):
     assert ph.refusal() == ("push", "the write of payload.lst failed (exit 1)")
     assert ph.status()["result"] == "refused"
     assert not [s for s in ph.fake.shells() if " verify " in s]
+
+
+def test_the_slots_files_are_synced_before_activate_makes_it_current(ph):
+    """A power cut right after the confirm: the links are durable (the verifier syncs them), so the files must be too."""
+    dev, seen = ph.fake.dev, []
+    dev.hooks["%s activate a %s" % (VERIFIER, FPX)] = lambda: seen.append(dict(dev.synced["a"]))
+    assert ph.run() == 0
+    assert set(seen[0]) == set(WRITTEN) and seen == [dev.files["a"]]
+
+
+def test_a_sync_that_fails_is_refused_before_verify_and_nothing_is_activated(ph):
+    ph.fake.dev.fail["sync"] = 1
+    assert ph.run() == 1
+    assert ph.refusal() == ("push", "the slot's files could not be synced (exit 1)")
+    assert ph.status()["result"] == "refused" and ph.fake.dev.links["current"] is None
+    assert not [s for s in ph.fake.shells() if " verify " in s or " activate " in s]
 
 
 def test_a_device_that_drops_during_the_push_is_unreachable(ph):
@@ -1228,7 +1588,7 @@ def test_a_launcher_start_still_to_come_after_the_boot_is_waited_for_before_the_
     assert ph.run() == 0
     assert ph.status()["result"] == "applied"
     sh = ph.fake.shells()
-    assert sh[:3] == ["id -u", SLOT_Q, SLOT_Q] and sh[3] == PENDING_Q
+    assert sh[:4] == ["id -u", ACCEPTED_Q, SLOT_Q, SLOT_Q] and sh[4] == PENDING_Q
     assert ph.clock.sleeps[:1] == [2.0]
     assert dev.links == {"current": "b", "previous": "a"} and dev.pending is None and dev.restarts == 1
     assert dev.files["a"] == {"keep": b"the last confirmed payload"}
@@ -1268,7 +1628,7 @@ def test_a_rolled_back_pushs_closing_restart_leaves_no_slot_named_so_the_next_pu
     assert ph.run() == 1
     assert ph.status()["result"] == "rolled-back"
     sh = ph.fake.shells()
-    assert sh[-3:] == [VERIFIER + " rollback", SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
+    assert sh[-6:] == [VERIFIER + " rollback"] + STATE_READ + [SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
     assert dev.deferred and dev.ran == "none" and dev.links == {"current": "a", "previous": "a"}
     del dev.hooks[VERIFIER + " rollback"]
     dev.marker_after_restart = "1"
@@ -1276,7 +1636,7 @@ def test_a_rolled_back_pushs_closing_restart_leaves_no_slot_named_so_the_next_pu
     assert ph.run() == 0
     assert ph.status()["result"] == "applied"
     sh = ph.fake.shells()
-    assert sh[:3] == ["id -u", SLOT_Q, SLOT_Q] and sh[3] == PENDING_Q
+    assert sh[:4] == ["id -u", ACCEPTED_Q, SLOT_Q, SLOT_Q] and sh[4] == PENDING_Q
     assert dev.links == {"current": "b", "previous": "a"} and dev.pending is None
     assert dev.files["a"] == {"keep": b"the last confirmed payload"}
 
@@ -1289,7 +1649,7 @@ def test_a_ran_slot_reset_that_fails_before_the_closing_restart_is_logged_and_th
     dev.fail[SLOT_RESET] = 1
     assert ph.run() == 1
     assert ph.status()["result"] == "rolled-back"
-    assert ph.fake.shells()[-3:] == [VERIFIER + " rollback", SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
+    assert ph.fake.shells()[-6:] == [VERIFIER + " rollback"] + STATE_READ + [SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
     assert [(e["ok"], e["reason"]) for e in ph.log() if e["event"] == "slot" and "ok" in e] == [
         (False, "the ran-slot property could not be reset before the restart (exit 1)")]
 
@@ -1343,6 +1703,36 @@ def test_a_log_write_failing_before_activate_is_refused_with_a_status(ph):
     (ph.state / "ota-pi5.jsonl").mkdir()
     assert ph.run() == 1
     assert ph.status() == {"image_id": None, "payload": None, "result": "refused"} and ph.fake.calls == []
+
+
+def test_a_launcher_not_restarted_after_the_rollback_is_unreachable_at_rollback(ph):
+    """The rollback is made and its closing restart fails: the rolled-back slot may still run, so never rolled-back."""
+    dev = ph.fake.dev
+    restart = "setprop ctl.restart vendor.sdv_ota_launch"
+    dev.marker_after_restart = "0"
+    dev.hooks[VERIFIER + " rollback"] = lambda: dev.fail.update({restart: 1})
+    assert ph.run() == 1
+    assert ph.status()["result"] == "unreachable"
+    assert ph.refusal() == ("rollback", "the launcher could not be restarted after the rollback: it runs the rolled-back "
+                                        "slot at its next start")
+
+
+def test_a_slot_that_cannot_be_emptied_ends_the_push_with_nothing_written(ph):
+    ph.fake.dev.fail["rm -rf /data/vendor/sdv-ota/a && mkdir -p /data/vendor/sdv-ota/a"] = 1
+    assert ph.run() == 1
+    assert ph.status()["result"] == "refused"
+    assert ph.refusal() == ("push", "the slot could not be emptied (exit 1)")
+    assert ph.fake.writes() == [] and not [s for s in ph.fake.shells() if "activate" in s]
+
+
+def test_a_marker_that_cannot_be_reset_is_rolled_back_and_never_confirmed(ph):
+    """An old start's 1 would otherwise stand as this trial's confirmation."""
+    ph.fake.dev.fail["setprop vendor.sdv.units_restored 0"] = 1
+    assert ph.run() == 1
+    assert ph.status()["result"] == "rolled-back"
+    assert VERIFIER + " confirm" not in ph.fake.shells()
+    assert ("restart", False, "the marker could not be reset (exit 1)") in [
+        (e["event"], e.get("ok"), e.get("reason")) for e in ph.log()]
 
 
 def test_any_error_after_activate_ends_in_a_rollback_with_its_kind_logged(ph):
@@ -1417,6 +1807,39 @@ def test_a_log_that_is_a_link_is_not_followed_and_the_push_is_refused_with_a_sta
     assert ph.status() == {"image_id": None, "payload": None, "result": "refused"} and ph.fake.calls == []
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is POSIX's")
+@pytest.mark.parametrize("reader", [False, True])
+def test_a_log_that_is_a_fifo_never_holds_the_push_and_is_refused_with_a_status(ph, reader):
+    """With no reader the open itself fails, with one the log is no regular file: refused either way, nothing written to it."""
+    os.mkfifo(str(ph.state / "ota-pi5.jsonl"))
+    fd = os.open(str(ph.state / "ota-pi5.jsonl"), os.O_RDONLY | os.O_NONBLOCK) if reader else -1
+    try:
+        assert ph.run() == 1
+        assert not reader or os.read(fd, 10) == b""
+    finally:
+        if reader:
+            os.close(fd)
+    assert ph.status() == {"image_id": None, "payload": None, "result": "refused"} and ph.fake.calls == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is POSIX's")
+@pytest.mark.parametrize("name", ["payload.lst", "car_units_persist.sh"])
+def test_a_payload_file_that_is_a_fifo_is_refused_and_not_waited_on(ph, name):
+    (ph.payload / name).unlink()
+    os.mkfifo(str(ph.payload / name))
+    assert ph.run() == 1
+    assert ph.refusal() == ("payload", "%s is not a regular file" % ("payload.lst" if name == "payload.lst" else "a listed file"))
+    assert ph.fake.calls == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is POSIX's")
+def test_a_statement_that_is_a_fifo_is_refused_and_not_waited_on(ph):
+    ph.statement_file.unlink()
+    os.mkfifo(str(ph.statement_file))
+    assert ph.run() == 1
+    assert ph.refusal()[0] == "statement" and ph.fake.calls == []
+
+
 def test_every_connect_after_adb_root_failing_is_tried_five_times_and_the_push_goes_on(ph, pi5):
     """the device re-enumerates after `adb root`; the connects are ROOT_CONNECT_TRIES, none of them an error."""
     ph.fake.no_connect_after_root = True
@@ -1453,7 +1876,7 @@ def test_without_the_marker_the_trial_is_rolled_back_after_60_s(ph):
     assert ph.run() == 1
     sh = ph.fake.shells()
     assert VERIFIER + " confirm" not in sh
-    assert sh[-3:] == [VERIFIER + " rollback", SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
+    assert sh[-6:] == [VERIFIER + " rollback"] + STATE_READ + [SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
     assert ph.status()["result"] == "rolled-back"
     assert ph.fake.dev.links["current"] is None and ph.fake.dev.pending is None
     assert 60.0 <= ph.clock.t - 1000.0 <= 62.0
@@ -1501,8 +1924,104 @@ def test_a_marker_reading_10_is_not_a_confirmation(ph):
 def test_a_failed_confirm_rolls_back(ph):
     ph.fake.dev.fail[VERIFIER + " confirm"] = 1
     assert ph.run() == 1
-    assert ph.fake.shells()[-3:] == [VERIFIER + " rollback", SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
+    assert ph.fake.shells()[-6:] == [VERIFIER + " rollback"] + STATE_READ + [SLOT_RESET, "setprop ctl.restart vendor.sdv_ota_launch"]
     assert ph.status()["result"] == "rolled-back"
+
+
+@pytest.mark.parametrize("rc", [255, 124], ids=["dropped", "timed out"])
+def test_a_confirm_whose_answer_is_lost_is_applied_by_the_devices_state(ph, rc):
+    """the confirm took effect and adb's answer did not come back: nothing is pending and current names the pushed slot."""
+    ph.fake.dev.exit_over[VERIFIER + " confirm"] = rc
+    assert ph.run() == 0
+    sh = ph.fake.shells()
+    assert sh[-4:] == [VERIFIER + " confirm"] + STATE_READ
+    assert ph.status()["result"] == "applied" and ph.fake.dev.links["current"] == "a" and ph.fake.dev.restarts == 1
+    assert [e["ok"] for e in ph.log() if e["event"] == "confirm"] == [False, True]
+
+
+def test_a_log_that_fails_after_the_confirm_does_not_undo_it(ph):
+    log = ph.state / "ota-pi5.jsonl"
+
+    def break_log() -> None:
+        log.unlink()
+        log.mkdir()
+    ph.fake.dev.hooks[VERIFIER + " confirm"] = break_log
+    assert ph.run() == 0
+    assert ph.status()["result"] == "applied" and VERIFIER + " rollback" not in ph.fake.shells()
+
+
+@pytest.mark.parametrize("what", ["the link", "the state"])
+def test_a_lost_confirm_whose_state_cannot_be_read_is_unreachable_and_not_known(ph, what):
+    """never `rolled-back`: the slot is confirmed here, and the push has no way to read it."""
+    dev = ph.fake.dev
+
+    def lose() -> None:
+        if what == "the link":
+            dev.reachable = False
+        else:
+            dev.fail[CURRENT_Q] = 255
+    dev.hooks[VERIFIER + " confirm"] = lose
+    dev.exit_over[VERIFIER + " confirm"] = 255
+    assert ph.run() == 1
+    assert ph.status()["result"] == "unreachable" and dev.links["current"] == "a" and dev.pending is None
+    step, reason = ph.refusal()
+    assert step == "rollback" and "confirmed is not known" in reason, reason
+
+
+def test_a_state_read_only_after_the_rollback_call_still_finds_the_confirm(ph):
+    dev = ph.fake.dev
+    dev.hooks[VERIFIER + " confirm"] = lambda: dev.fail.update({CURRENT_Q: 255})
+    dev.hooks[VERIFIER + " rollback"] = lambda: dev.fail.pop(CURRENT_Q, None)
+    dev.exit_over[VERIFIER + " confirm"] = 255
+    assert ph.run() == 0
+    assert ph.status()["result"] == "applied" and dev.links["current"] == "a"
+
+
+def test_a_confirm_that_ends_between_the_read_and_the_rollback_is_applied(ph):
+    """its answer timed out while it still ran: pending is read, it ends, and the rollback exits 0 with nothing to do."""
+    dev = ph.fake.dev
+    confirm = VERIFIER + " confirm"
+    dev.fail[confirm] = 124
+
+    def end() -> None:
+        del dev.fail[confirm]
+        dev.shell(confirm)
+    dev.hooks[VERIFIER + " rollback"] = end
+    assert ph.run() == 0
+    assert VERIFIER + " rollback" in ph.fake.shells()
+    assert ph.status()["result"] == "applied" and dev.links["current"] == "a" and dev.restarts == 1
+
+
+@pytest.mark.parametrize("rollback_rc", [0, 1])
+def test_a_state_read_by_another_user_than_root_is_not_known(ph, monkeypatch, rollback_rc):
+    """the Pi 5 restarted after the confirm: adb's shell is no longer root, and both reads answer none for what it cannot see."""
+    dev = ph.fake.dev
+    real = dev.shell
+    confirm = VERIFIER + " confirm"
+
+    def shell(cmd: str) -> Tuple[int, str, str]:
+        if not dev.root and cmd in (PENDING_Q, CURRENT_Q):
+            return 0, "none\n", ""
+        if not dev.root and cmd == VERIFIER + " rollback":
+            return rollback_rc, "", ""
+        rc, out, err = real(cmd)
+        if cmd == confirm:
+            dev.root = False
+            return 255, "", ""
+        return rc, out, err
+    monkeypatch.setattr(dev, "shell", shell)
+    assert ph.run() == 1
+    assert ph.status()["result"] == "unreachable" and dev.links["current"] == "a"
+    step, reason = ph.refusal()
+    assert step == "rollback" and "confirmed is not known" in reason, reason
+
+
+def test_a_rollback_whose_answer_is_lost_is_rolled_back_by_the_devices_state(ph):
+    ph.fake.dev.marker_after_restart = "0"
+    ph.fake.dev.exit_over[VERIFIER + " rollback"] = 255
+    assert ph.run() == 1
+    assert ph.status()["result"] == "rolled-back" and ph.fake.dev.links["current"] is None
+    assert ph.fake.shells()[-1] == "setprop ctl.restart vendor.sdv_ota_launch"
 
 
 def test_a_rollback_that_fails_is_unreachable_and_says_the_launcher_rolls_back(ph):
@@ -1595,13 +2114,13 @@ def test_s2_a_route_not_wired_and_on_link_is_refused_with_no_adb_call(ph, capsys
         assert HOST not in text
 
 
-def test_s3_an_adb_port_listener_beyond_loopback_is_refused(ph):
+def test_s3_a_wildcard_adb_port_listener_is_refused(ph):
     (ph.proc / "net").mkdir()
     head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
     (ph.proc / "net" / "tcp").write_text(head + "   0: 00000000:13AD 00000000:0000 0A 00000000:00000000 00:00000000 "
                                          "00000000     0        0 1 1 0000000000000000 100 0 0 10 0\n", encoding="ascii")
     assert ph.run() == 1
-    assert ph.refusal()[0] == "device" and "beyond loopback" in ph.refusal()[1]
+    assert ph.refusal()[0] == "device" and "listens on port 5037 (0.0.0.0)" in ph.refusal()[1]
     assert ph.fake.adb_rest() == []
 
 
@@ -1611,8 +2130,8 @@ def test_s3_a_listener_on_an_address_of_this_host_is_refused_and_the_address_is_
     (ph.proc / "net" / "tcp").write_text(head + "   0: 020200C0:13AD 00000000:0000 0A 00000000:00000000 00:00000000 "
                                          "00000000     0        0 1 1 0000000000000000 100 0 0 10 0\n", encoding="ascii")
     assert ph.run() == 1
-    assert ph.refusal() == ("device", "something listens on port 5037 beyond loopback (an address of this host): the adb server "
-                                      "listens on 127.0.0.1 only")
+    assert ph.refusal() == ("device", "something listens on port 5037 (an address of this host): the adb server "
+                                      "listens on no TCP port, stop that one first")
     assert ph.status()["result"] == "refused" and ph.fake.adb_rest() == []
     cap = capsys.readouterr()
     files = [p.read_text(encoding="utf-8") for p in ph.state.iterdir()]
@@ -1629,12 +2148,12 @@ def _tcp_rows(ph: Push, *addrs: str) -> None:
     (ph.proc / "net" / "tcp").write_text(head + rows, encoding="ascii")
 
 
-def test_s3_listeners_beyond_loopback_are_named_once_each_and_in_order(ph):
+def test_s3_listeners_are_named_once_each_and_in_order(ph):
     """192.0.2.2 and 192.0.2.3 are two listeners of this host, named once; 0.0.0.0 sorts before the text."""
     _tcp_rows(ph, "020200C0", "00000000", "030200C0")
     assert ph.run() == 1
-    assert ph.refusal() == ("device", "something listens on port 5037 beyond loopback (0.0.0.0, an address of this host): "
-                                      "the adb server listens on 127.0.0.1 only")
+    assert ph.refusal() == ("device", "something listens on port 5037 (0.0.0.0, an address of this host): "
+                                      "the adb server listens on no TCP port, stop that one first")
     assert ph.fake.adb_rest() == []
 
 
@@ -1646,12 +2165,14 @@ def test_a_measurement_marker_that_is_a_dangling_link_still_refuses(ph):
     assert ph.fake.adb_rest() == []
 
 
-def test_s3_a_loopback_listener_passes(ph):
+def test_s3_a_loopback_listener_is_refused_too(ph):
     (ph.proc / "net").mkdir()
     head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
     (ph.proc / "net" / "tcp").write_text(head + "   0: 0100007F:13AD 00000000:0000 0A 00000000:00000000 00:00000000 "
                                          "00000000     0        0 1 1 0000000000000000 100 0 0 10 0\n", encoding="ascii")
-    assert ph.run() == 0
+    assert ph.run() == 1
+    assert ph.refusal()[0] == "device" and "listens on port 5037 (loopback)" in ph.refusal()[1]
+    assert ph.fake.adb_rest() == []
 
 
 def test_s4_a_launch_refusal_is_a_stop_at_device_with_the_serial_and_address_taken_out(ph, pi5, monkeypatch):
@@ -1827,9 +2348,9 @@ def test_the_push_calls_ota_lites_gate_function(ph, pi5, monkeypatch):
     seen: List[Any] = []
     real = pi5.ota_lite.gate_armed_and_parked
 
-    def spy(armed_marker: Any, source_now: Any, log: Any) -> None:
+    def spy(armed_marker: Any, *rest: Any, **kw: Any) -> None:
         seen.append(str(armed_marker))
-        real(armed_marker, source_now, log)
+        real(armed_marker, *rest, **kw)
     monkeypatch.setattr(pi5.ota_lite, "gate_armed_and_parked", spy)
     assert ph.run() == 0
     assert seen == [str(ph.armed)]
@@ -1989,6 +2510,33 @@ def test_a_statement_outside_the_format_ends_the_push_at_statement(ph, what, edi
     assert ph.status()["result"] == "refused"
 
 
+# (what, old, new): one place of the canonical statement changed so that it is no JSON, each where a reader that went on
+# after a fault would still end well. The Pi 5's verifier is held to the same eight (test_sdv_ota_pi5_device.py).
+A_BYTE_OFF = [
+    ("array-opens-with-a-comma", b'["s42"]', b'[,"s42"]'),
+    ("inner-array-ends-with-a-comma-and-the-outer-is-not-closed", b'"1.3.0"}', b'"1.3.0","zz":[[1,]}'),
+    ("companions-end-with-a-comma", b'"],"compat"', b'",],"compat"'),
+    ("companions-not-closed", b'"],"compat"', b'",,"compat"'),
+    ("object-not-closed", b'"},"host_role"', b'",,"host_role"'),
+    ("string-ends-in-a-backslash", b'"1.3.0"}', b'"1.3.\\"}'),
+    ("inner-array-not-closed", b'"1.3.0"}', b'"1.3.0","zz":[[1,[2]],{"k":[true,false,null}]}'),
+    ("inner-object-not-closed", b'"1.3.0"}', b'"1.3.0","zz":[[1,[2]],{"k":[true,false,null]]}'),
+]
+
+
+@pytest.mark.parametrize("what,old,new", A_BYTE_OFF, ids=[w for w, _o, _n in A_BYTE_OFF])
+def test_a_signed_statement_a_byte_off_its_json_ends_the_push_at_statement(ph, what, old, new):
+    """The lockstep holds the C++ to the exit, the step and the status here, not to the reason's text."""
+    good = ph.rel.canonical(ph.statement())
+    assert good.count(old) == 1
+    data = good.replace(old, new)
+    ph.statement_file.write_bytes(data)
+    ph.statement_file.with_suffix(".sig").write_bytes(ph.rel.sign_bytes(data, ph.test_key, workdir=str(ph.tmp)))
+    assert ph.run() == 1
+    assert ph.refusal()[0] == "statement" and ph.fake.calls == []
+    assert ph.status()["result"] == "refused"
+
+
 def test_a_docker_command_of_several_words_is_split_for_both_queries(ph, pi5):
     """--docker is shlex-split: the tap's `docker ps` and the adb server's queries all carry its words."""
     seen: List[List[str]] = []
@@ -2115,6 +2663,8 @@ def test_the_defaults_and_the_design_values(pi5):
                                        "--state", "d", "--manifest", "m"])
     assert (a.host_role, a.arch, a.armed_marker, a.measurement_marker, a.docker, a.proc, a.kuksa) == (
         "orin", "arm64", "/run/sdv-local/ota-armed", "/run/sdv-local/measurement", "docker", "/proc", "127.0.0.1:55555")
+    assert a.time_state == pi5.ota_lite.TIME_STATE_FILE == "/run/sdv-time/state"
+    assert 'time_state = "/run/sdv-time/state";' in (CPP_DIR / "otapi5" / "sdv_ota_pi5.cpp").read_text(encoding="utf-8")
     assert (a.ip, a.sys_net, a.serial_file) == ("ip", "/sys/class/net", None)
     assert (pi5.LOCK_FILE, pi5.SLOT_PROP, pi5.TRIAL_QUERY) == ("ota-pi5.lock", "vendor.sdv.ota_slot", TRIAL_Q)
 
@@ -2131,12 +2681,16 @@ def _cpp_constants(*names: str) -> Dict[str, float]:
 
 def test_cppc_the_binarys_bounds_and_design_values_are_the_references(pi5):
     """The lockstep compares no call's time bound (the fakes answer at once): each is held here, text against module."""
-    [rpc] = re.findall(r"^RPC_TIMEOUT_S = ([0-9.]+)", (OTA_DIR / "ota_kuksa.py").read_text(encoding="utf-8"), re.M)
+    kuksa = (OTA_DIR / "ota_kuksa.py").read_text(encoding="utf-8")
+    [rpc] = re.findall(r"^RPC_TIMEOUT_S = ([0-9.]+)", kuksa, re.M)
+    [mark] = re.findall(r"^MARK_MAX_AGE_S = ([0-9.]+)", kuksa, re.M)
+    [ages] = [ast.literal_eval(n.value) for n in ast.parse(kuksa).body
+              if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "MAX_AGE_S" and n.value is not None]
     want = {"CONFIRM_NS": pi5.CONFIRM_S * 1e9, "CONFIRM_POLL_NS": pi5.CONFIRM_POLL_S * 1e9, "CONFIRM_S": pi5.CONFIRM_S,
             "ADB_CALL_S": pi5.ADB_CALL_S, "ADB_PUSH_S": pi5.ADB_PUSH_S, "ROOT_WAIT_S": pi5.ROOT_WAIT_S,
             "ROOT_CONNECT_TRIES": pi5.ROOT_CONNECT_TRIES, "ROOT_CONNECT_GAP_NS": pi5.ROOT_CONNECT_GAP_S * 1e9,
             "QUERY_S": pi5.QUERY_S, "RPC_TIMEOUT_S": float(rpc), "REASON_MAX": pi5.REASON_MAX,
-            "SERIAL_FILE_MAX": pi5.SERIAL_FILE_MAX}
+            "SERIAL_FILE_MAX": pi5.SERIAL_FILE_MAX, "VALUE_MAX_AGE_NS": ages[pi5.ota_lite.SPEED_LEAF] * 1e9, "MARK_MAX_AGE_NS": float(mark) * 1e9}
     assert _cpp_constants(*want) == want
 
 
@@ -2151,13 +2705,13 @@ README_FACTS = [
     "`sdv-pi5-payload/1`",
     "`/vendor/bin/sdv-ota-verify`",
     "`verify SLOT FINGERPRINT`",
-    "`activate SLOT FINGERPRINT`",
+    "`activate SLOT FINGERPRINT NOW`",
     "`rename(2)`",
     "`vendor.sdv.units_restored`",
-    "each option and its value are two words (no `--option=value`",
+    "each option and its value are two words, but for `--after-reset`, which has none (no `--option=value`",
     "`pi5-status.json`",
     "ota-lite's status file keeps its three keys",
-    "No anti-rollback on the Pi 5",
+    "An order or an expiry that holds against root on the Pi 5",
     "The manifest's `pi5` section names the serial file, the adb, the payload directory and the push binary with its "
     "sha256", "the manifest holds no LAN address",
     "The push is the C++ binary `sdv-ota-pi5`", "`ota_pi5.py` stays its reference and is never deployed",
@@ -2168,12 +2722,14 @@ README_FACTS = [
     "`ota-pi5.lock`",
     "a refused or unreachable push leaves the Orin's applied image as it is",
     # the two limits; the stdin form and what is not checked about it; the drop; the measurement marker
-    "It reads no `not_after` either: a lapsed signed test statement still verifies on the Pi 5 at every start",
+    "NOW is the Orin's checked time: the Pi 5's own clock is set once per start or not at all, so it is never asked",
+    "A record removed or lowered is seen at the next push, not before.",
     "Which slot the launcher ran: `applied` means `trial` existed, the marker read 1, `vendor.sdv.ota_slot` named the "
     "pushed slot and `car_service` answered after the restart, not that the slot's restore was correct",
     "each file as `adb shell -T 'cat > PATH'` with the bytes the Orin checked on stdin",
     "Not checked: that `adb shell -T` through `orin-adb`'s `docker exec -i` carries a file's bytes",
     "A write that fails is `unreachable` when `adb get-state` then no longer answers `device`, else `refused`.",
+    "then `sync`, so a power cut after the confirm finds the files whole.",
     "no measurement session marked (ota-lite's measurement marker)",
     "a `pending` left by an earlier push (one that ended `unreachable`, or a stop) is rolled back and the launcher "
     "restarted first",
@@ -2299,6 +2855,21 @@ def _py_verify(rel: Any, data: bytes, sig: bytes, pub: Path, pin: str, now_ns: i
     return True, ""
 
 
+def _gate_cases(ph: Push) -> Dict[str, Dict[str, Any]]:
+    st = ph.statement(test=False)
+    [g] = st["companion_gates"]
+    other = "sha256:" + "0" * 64
+    none = {k: v for k, v in st.items() if k != "companion_gates"}
+    return {"one": st, "two": dict(st, companions=[ph.digest, other], companion_gates=[dict(g, companion=other), g]),
+            "none-needed": dict(none, companions=[]), "missing": none, "empty": dict(st, companion_gates=[]),
+            "no-companion": dict(st, companions=[]), "one-of-two": dict(st, companions=[ph.digest, other]),
+            "for-another": dict(st, companion_gates=[dict(g, companion=other)]),
+            "twice": dict(st, companion_gates=[g, dict(g, run_id="run-2")]), "a-field-more": dict(st, companion_gates=[dict(g, extra="x")]),
+            "a-field-less": dict(st, companion_gates=[{"companion": ph.digest, "record": "r"}]), "no-list": dict(st, companion_gates=g),
+            "a-text": dict(st, companion_gates=["x"]), "record-form": dict(st, companion_gates=[dict(g, record="-r")]),
+            "for-an-older-ota-lite": dict(st, compat=dict(st["compat"], ota_lite_min="1.2.9"))}
+
+
 def _verify_cases(ph: Push) -> List[Tuple[str, bytes, bytes, Path, str, int]]:
     """(name, data, sig, pub, pin, now_ns): the release statement form under the test key, and each way it fails."""
     rel, pub, pin = ph.rel, ph.test_pub, ph.rel.key_pin(ph.test_pub)
@@ -2315,9 +2886,12 @@ def _verify_cases(ph: Push) -> List[Tuple[str, bytes, bytes, Path, str, int]]:
     garbage = ph.keys / "garbage.pem"
     garbage.write_bytes(b"-----BEGIN PUBLIC KEY-----\nnot a key\n-----END PUBLIC KEY-----\n")
 
-    def signed(d: bytes) -> Tuple[bytes, bytes]:
-        return d, rel.sign_bytes(d, ph.test_key, workdir=str(ph.tmp))
+    def signed(d: bytes, key: Optional[Path] = None) -> Tuple[bytes, bytes]:
+        return d, rel.sign_bytes(d, key or ph.test_key, workdir=str(ph.tmp))
     flipped = bytes([sig[0] ^ 1]) + sig[1:]
+    import test_sdv_ota_update as update                                 # here: it imports this module through ota-lite's tests
+
+    new = dict(st, compat=dict(st["compat"], ota_lite_min="1.2.0"))
     t_after = 4102358400                                       # 2099-12-31T00:00:00Z, the fixture's not_after
     out = [
         ("valid", data, sig, pub, pin, NOW_NS),
@@ -2360,6 +2934,27 @@ def _verify_cases(ph: Push) -> List[Tuple[str, bytes, bytes, Path, str, int]]:
         ("l4t-r39", *signed(rel.canonical(dict(st, compat=dict(st["compat"], l4t="R39")))), pub, pin, NOW_NS),
         ("statement-id-2", *signed(rel.canonical(dict(st, statement="sdv-ota-release/2"))), pub, pin, NOW_NS),
         ("companion-x", *signed(rel.canonical(dict(st, companions=["x"]))), pub, pin, NOW_NS),
+        ("image-id-x", *signed(rel.canonical(dict(st, image_id="x"))), pub, pin, NOW_NS),
+        ("vss-digest-x", *signed(rel.canonical(dict(st, compat=dict(st["compat"], vss_generation_digest="x")))), pub, pin, NOW_NS),
+        ("compat-extra-key", *signed(rel.canonical(dict(st, compat=dict(st["compat"], extra="1")))), pub, pin, NOW_NS),
+        ("app-upper-case", *signed(rel.canonical(dict(st, app="App"))), pub, pin, NOW_NS),
+        ("version-of-two-parts", *signed(rel.canonical(dict(st, version="1.3"))), pub, pin, NOW_NS),
+        ("scenarios-none", *signed(rel.canonical(dict(st, allowed_scenarios=[]))), pub, pin, NOW_NS),
+        ("scenario-with-a-space", *signed(rel.canonical(dict(st, allowed_scenarios=["s 1"]))), pub, pin, NOW_NS),
+        # the fields ota-lite 1.2.0 reads (test_sdv_ota_update.py's cases, each through both readers)
+        *[("new-" + k, *signed(rel.canonical(dict(new, **v))), pub, pin, NOW_NS) for k, v in update.BAD.items() if "guest" not in k],
+        ("information", *signed(rel.canonical(dict(new, information=update.INFO))), pub, pin, NOW_NS),
+        ("information-manual", *signed(rel.canonical(dict(new, information=dict(update.INFO, manual="Chapter 4", unavailable=[])))),
+         pub, pin, NOW_NS),
+        ("information-function", *signed(rel.canonical(dict(new, information=dict(update.INFO, function="f" * 40)))), pub, pin, NOW_NS),
+        ("rxswin", *signed(rel.canonical(dict(new, rxswin=[{"regulation": "R79", "code": ""}, {"regulation": "R48", "code": "A-1/2 b"}]))),
+         pub, pin, NOW_NS),
+        ("rxswin-R079", *signed(rel.canonical(dict(new, rxswin=[{"regulation": "R079", "code": ""}]))), pub, pin, NOW_NS),
+        # the companions' gates (test_sdv_ota_release.py): what a release has to name, and a test statement may not
+        *[("gates-" + k, *signed(rel.canonical(v), key=ph.rel_key), ph.rel_pub, rel.key_pin(ph.rel_pub), NOW_NS) for k, v in _gate_cases(ph).items()],
+        ("gates-in-a-test", *signed(rel.canonical(dict(new, companion_gates=ph.statement(test=False)["companion_gates"],
+                                                       compat=dict(new["compat"], ota_lite_min="1.3.0")))), pub, pin, NOW_NS),
+        ("second-60", *signed(rel.canonical(dict(st, not_after="2099-12-31T00:00:60Z"))), pub, pin, NOW_NS),
     ]
     return out
 
@@ -2388,8 +2983,11 @@ def test_cppc_the_c_plus_plus_verify_agrees_with_release_verify(ph, otapi5):
             assert g["image_id"] == ph.statement()["image_id"] and g["companions"] == json.loads(d)["companions"]
     assert [g["ok"] for g in got[:2]] == [True, True]
     by_name = {c[0]: g["ok"] for c, g in zip(cases, got)}
+    assert {k for k, ok in by_name.items() if ok and ("new-" in k or "information" in k or "rxswin" in k)} == {
+        "information", "information-manual", "information-function", "rxswin"}
     assert [by_name[k] for k in ("scenarios-64", "scenarios-65", "companions-8", "companions-9", "test-with-a-cloud-gate")] == [
         True, False, True, False, False]
+    assert {k for k, ok in by_name.items() if k.startswith("gates-") and ok} == {"gates-one", "gates-two", "gates-none-needed"}
     assert [by_name[k] for k in ("a-companion-twice", "sequence-0", "sequence-2-53", "ota-lite-min-of-two-parts", "host-role-pc",
                                  "leap-day-2400")] == [False] * 5 + [True]
     assert [by_name[k] for k in ("arch-amd64", "manifest-digest-x", "l4t-r39", "statement-id-2", "companion-x")] == [False] * 5
@@ -2476,6 +3074,7 @@ def test_cppc_the_payload_and_hand_over_bounds_are_the_references_and_the_plans(
     def const(name: str) -> int:
         [(a, b)] = re.findall(r"^constexpr std::size_t %s = (\d+)u?(?: << (\d+))?;" % name, text, re.M)
         return int(a) << int(b or 0)
+    assert const("PAYLOAD_MAX_ROWS") == pl.MAX_ROWS
     assert [const(n) for n in ("PAYLOAD_MAX_FILES", "PAYLOAD_MAX_FILE_BYTES", "PAYLOAD_MAX_LIST_BYTES", "HANDOVER_S_MAX",
                                "HANDOVER_HEAD_MAX")] == [pl.MAX_FILES, pl.MAX_FILE_BYTES, pl.MAX_LIST_BYTES, 64 << 10, 128]
 
@@ -2487,6 +3086,7 @@ def test_cppc_the_c_plus_plus_list_parse_agrees_with_parse_list(pl, otapi5, tmp_
     sixteen = ["file %s f%02d" % (_sha(b""), i) for i in range(17)]
     lists += [("17-files", _with(g[:2] + sixteen + ["run f00"])), ("16-files", _with(g[:2] + sixteen[:16] + ["run f00"])),
               ("over-64-KiB", _with(g[:2] + ["vhal 0x%08x" % (0x11000000 + i) for i in range(4200)] + g[4:])), ("empty", b"")]
+    lists += [("%d-rows" % n, _with(g[:2] + ["vhal 0x%08x" % (0x11000000 + i) for i in range(n)] + g[4:])) for n in (32, 33)]
     cases = []
     for i, (_what, lst) in enumerate(lists):
         d = _payload_dir(tmp_path / ("p%02d" % i), FILES, "a.sh", lst=lst)
@@ -2498,7 +3098,9 @@ def test_cppc_the_c_plus_plus_list_parse_agrees_with_parse_list(pl, otapi5, tmp_
             assert got == {"ok": False, "refused": str(exc)}, (what, got)
         else:
             assert got["ok"] and got["digest"] == digest, what
-    assert [r["ok"] for r in _vectors(otapi5, cases)].count(True) == 1
+    got = {what: r for (what, _lst_bytes), r in zip(lists, _vectors(otapi5, cases))}
+    assert got["32-rows"]["ok"] and got["33-rows"] == {"ok": False, "refused": "the list names more than 32 vhal rows"}
+    assert [r["ok"] for r in got.values()].count(True) == 2
 
 
 def _handover(s: bytes, g: bytes, **over: Any) -> bytes:
@@ -2541,7 +3143,7 @@ def test_cppc_the_handover_frame_is_read_exactly(otapi5, what, frame, ok):
 
 def test_cppc_resolve_and_inside_agree_with_realpath_and_ota_manifest_inside(otapi5, tmp_path):
     """resolve() follows each component as realpath does (a link then '..' is the link's target's parent);
-    inside is ota_manifest.inside(path, root) with --repo's root."""
+    inside is ota_manifest.inside(path, root) with --repo's root; a loop of links has no real path and counts as inside."""
     om = _import("ota_manifest")
     repo, other = tmp_path / "repo", tmp_path / "other-tree"
     (repo / "sdv" / "ota").mkdir(parents=True)
@@ -2553,18 +3155,17 @@ def test_cppc_resolve_and_inside_agree_with_realpath_and_ota_manifest_inside(ota
     paths = [str(repo / "sdv" / "ota" / "x"), str(repo / "out-link" / "x"), str(repo / "out-link" / ".." / "sdv"),
              str(repo / "in-link" / ".." / "x"), str(other / "sdv" / "x"), str(repo), str(repo) + "-sibling",
              str(repo / "sdv" / ".." / ".." / "repo" / "x"), str(tmp_path / "loop-a" / "x"), "relative/x", "/",
-             str(repo / "no" / "such" / ".." / "x")]
-    loop = str(tmp_path / "loop-a" / "x")                      # inside() on a loop: the Python raises
-    ins = [p for p in paths if p != loop]
+             str(repo / "no" / "such" / ".." / "x"), str(tmp_path / "loop-b")]
     got = _vectors(otapi5, [{"op": "resolve", "path": p} for p in paths] +
-                   [{"op": "inside", "path": p, "repo": str(repo)} for p in ins], cwd=str(repo))
+                   [{"op": "inside", "path": p, "repo": str(repo)} for p in paths], cwd=str(repo))
     saved = os.getcwd()
     os.chdir(str(repo))
     try:
-        want = [os.path.realpath(p) for p in paths] + [om.inside(p, repo) for p in ins]
+        want = [os.path.realpath(p) for p in paths] + [om.inside(p, repo) for p in paths]
     finally:
         os.chdir(saved)
     assert [g.get("path", g.get("inside")) for g in got] == want
+    assert [w for p, w in zip(paths, want[len(paths):]) if "loop" in p] == [True, True]
 
 
 def test_cppc_a_der_key_with_a_trailing_byte_is_read_as_openssl_pkey_reads_it(ph, otapi5):
@@ -2612,24 +3213,39 @@ os._exit(rc)
 '''
 
 PUSH_BROKER = r'''
-import json, sys
+import json, sys, time
 from concurrent import futures
 sys.dont_write_bytecode = True
 import grpc
 from kuksa.val.v2 import types_pb2, val_pb2, val_pb2_grpc
-CUR = [None, None]
+CUR = [None, None, None, None]
+N = [0]
 
 
 class Fake(val_pb2_grpc.VALServicer):
     def GetValue(self, request, context):
-        if request.signal_id.path != "Vehicle.Speed":
+        kind, value, stamp, others = CUR
+        leaf = request.signal_id.path
+        if leaf == "Vehicle.Speed":
+            N[0] += 1
+        elif leaf not in (others or {}):
             context.abort(grpc.StatusCode.NOT_FOUND, "made-up: not in the catalogue")
-        kind, value = CUR
+        if stamp == "live":                             # a provider that writes all the time, on the real clock
+            stamp = time.time_ns()
+        if others is not None:                          # a car read once a second: a list a leaf, an item a second
+            values = others[leaf]
+            kind, value, *older_ns = values[min(N[0], len(values)) - 1]
+            stamp += (N[0] - 1) * 10 ** 9 - sum(older_ns)
+            if leaf.endswith(".Source"):                # as the pinned one: each write has its own time, and this one is made first
+                stamp -= 1000
         if kind == "abort":
             context.abort(grpc.StatusCode.UNKNOWN, "made-up: the read fails")
-        if kind is None:
-            return val_pb2.GetValueResponse(data_point=types_pb2.Datapoint())
-        return val_pb2.GetValueResponse(data_point=types_pb2.Datapoint(value=types_pb2.Value(**{kind: value})))
+        dp = types_pb2.Datapoint()
+        if kind is not None:
+            dp.value.CopyFrom(types_pb2.Value(**{kind: value}))
+        if stamp is not None:
+            dp.timestamp.FromNanoseconds(stamp)
+        return val_pb2.GetValueResponse(data_point=dp)
 
 
 server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
@@ -2637,7 +3253,7 @@ val_pb2_grpc.add_VALServicer_to_server(Fake(), server)
 print(server.add_insecure_port("127.0.0.1:0"), flush=True)
 server.start()
 for line in sys.stdin:
-    CUR[:] = json.loads(line)
+    CUR[:], N[0] = json.loads(line), 0
     print("ok", flush=True)
 server.stop(0)
 '''
@@ -2659,7 +3275,7 @@ def _grpc_python() -> str:
 
 
 class Broker:
-    """A fake databroker in a process of its own, answering Vehicle.Speed with the value set before each push."""
+    """A fake databroker in a process of its own, answering Vehicle.Speed with the value and the stamp set before each push."""
 
     def __init__(self, where: Path) -> None:
         script = where / "push_broker.py"
@@ -2669,8 +3285,9 @@ class Broker:
         assert self.p.stdout is not None
         self.target = "127.0.0.1:%d" % int(self.p.stdout.readline())
 
-    def set(self, factory: Callable[[], Any]) -> str:
-        """The address to read from so that the leaf answers as `factory()`'s source does; no source: nothing listens."""
+    def set(self, factory: Callable[[], Any], wall: Optional[float]) -> str:
+        """The address to read from so that the leaf answers as `factory()`'s source does, stamped the source's age_ns before
+        `wall` (no age: no stamp; no wall: stamped as it is read); no source: nothing listens."""
         try:
             source = factory()
         except Exception:  # noqa: BLE001 -- whatever the stand-in raises: there is no source
@@ -2682,6 +3299,8 @@ class Broker:
         else:
             cur = [None, None] if v is None else ["bool", v] if isinstance(v, bool) else \
                 list(v) if isinstance(v, tuple) else ["float", v]     # a tuple names the value's kind itself
+        age_ns = getattr(source, "age_ns", 0)
+        cur += ["live" if wall is None else None if age_ns is None else round(wall * 1e9) - age_ns, getattr(source, "seconds", None)]
         assert self.p.stdin is not None and self.p.stdout is not None
         self.p.stdin.write(json.dumps(cur).encode("ascii") + b"\n")
         self.p.stdin.flush()
@@ -2814,8 +3433,11 @@ class CppWorld(World):
                 continue
             i += 2
             if k == "--manifest":
-                key = json.loads(Path(v).read_text(encoding="utf-8"))["ota"]["test_key"]
-                out += ["--test-key", key["pub"], "--test-key-pin", key["pin"].split(":", 1)[1]]
+                pinned = json.loads(Path(v).read_text(encoding="utf-8"))["ota"]
+                for kind in ("test", "release"):
+                    if kind + "_key" in pinned:
+                        key = pinned[kind + "_key"]
+                        out += ["--%s-key" % kind, key["pub"], "--%s-key-pin" % kind, key["pin"].split(":", 1)[1]]
             elif k in ("--armed-marker", "--measurement-marker"):
                 out += [k[:-len("-marker")], v]
             elif k in ("--adb", "--ip"):
@@ -2832,7 +3454,7 @@ class CppWorld(World):
         tools = Tools(self.tmp / ("tools-%d" % self.n), run)
         try:
             args = self.options(argv[1:], tools)
-            args = ["--repo", str(ROOT), "--kuksa", self.broker.set(source_factory)] + self.image() + args
+            args = ["--repo", str(ROOT), "--kuksa", self.broker.set(source_factory, _wall(clock))] + self.image() + args
             return self.spawn([argv[0]] + args, tools, clock, sleep)
         finally:
             tools.close()
@@ -2859,27 +3481,27 @@ class CppWorld(World):
                              for ln in text.decode("utf-8").splitlines(keepends=True)))
         return r.returncode
 
-    def verified(self, ph: Push, frame: bytes, drop: str = "", over: Optional[Dict[str, str]] = None) -> int:
+    def verified(self, ph: Push, frame: bytes, drop: str = "", over: Optional[Dict[str, str]] = None,
+                 flags: Sequence[str] = ()) -> int:
         """push-verified, as ota-lite's hook spawns it, with `frame` on its stdin (`drop`: an option left out; `over`: options
-        given another value)."""
+        given another value; `flags`: options with none)."""
         self.n += 1
         tools = Tools(self.tmp / ("tools-%d" % self.n), ph.fake)
         a = {"--payload": str(ph.payload), "--state": str(ph.state), "--serial-file": str(_serial_file(ph)), "--adb": tools.path(ADB),
              "--docker": tools.path(DOCKER), "--ip": tools.path(IP), "--sys-net": str(ph.sys_net), "--proc": str(ph.proc),
              "--test-key": str(ph.test_pub), "--test-key-pin": ph.rel.key_pin(ph.test_pub).split(":", 1)[1],
-             "--armed": str(ph.armed), "--measurement": str(ph.measurement), "--kuksa": self.broker.set(lambda: ph.source),
+             "--armed": str(ph.armed), "--measurement": str(ph.measurement), "--kuksa": self.broker.set(lambda: ph.source, _wall(ph.clock)),
              "--home": str(ph.tmp), "--repo": str(ROOT), "--adb-image": ADB_IMAGE_ID}
         a.update(over or {})
         a.pop(drop, None)
         try:
-            return self.spawn(["push-verified"] + [w for kv in a.items() for w in kv], tools, ph.clock, ph.clock.sleep, frame)
+            return self.spawn(["push-verified"] + [w for kv in a.items() for w in kv] + list(flags), tools, ph.clock, ph.clock.sleep, frame)
         finally:
             tools.close()
 
 
 LOCKSTEP_NOT = {                                               # push tests with no counterpart in the binary, each with why
-    "test_a_manifest_pinning_no_test_key_is_refused": "the binary reads no manifest: no key named is its usage error",
-    "test_the_serial_is_read_before_the_statement_is_checked": "as above; the order is held by "
+    "test_the_serial_is_read_before_the_statement_is_checked": "the binary reads no manifest; the order is held by "
                                                                "test_a_bad_serial_file_comes_before_a_statement_that_does_not_verify",
     "test_any_error_after_activate_ends_in_a_rollback_with_its_kind_logged": "raises a Python error inside the process; the "
                                                                              "log's error after activate is in lockstep",
@@ -2889,7 +3511,9 @@ LOCKSTEP_NOT = {                                               # push tests with
     "test_the_push_calls_ota_lites_gate_function": "spies on a Python function",
 }
 # the cases compared by exit, step and status only, not by the reason's text
-BY_STEP_ONLY = ("test_a_statement_outside_the_format_ends_the_push_at_statement",)
+BY_STEP_ONLY = ("test_a_statement_outside_the_format_ends_the_push_at_statement",
+                "test_a_release_whose_companion_has_no_gate_is_refused",
+                "test_a_signed_statement_a_byte_off_its_json_ends_the_push_at_statement")
 
 
 def _lockstep_cases() -> List[Any]:
@@ -3080,6 +3704,11 @@ def test_cppc_push_verified_with_a_frame_refused_exits_2_and_writes_nothing(ph, 
     assert (ph.state / "pi5-status.json").read_bytes() == EARLIER
 
 
+def test_cppc_push_verified_takes_no_after_reset(ph, cw):
+    assert cw.verified(ph, _frame_of(ph), over={"--after-reset": "x"}) not in (0, 1)
+    assert ph.fake.calls == [] and list(ph.state.iterdir()) == []
+
+
 def test_cppc_push_verified_verifies_the_frames_statement_again(ph, cw):
     ph.put(ph.statement(), key=ph.other_key)
     assert cw.verified(ph, _frame_of(ph)) == 1
@@ -3101,6 +3730,132 @@ def test_cppc_a_speed_of_any_numeric_kind_is_parked_only_at_zero(ph, cw, kind, v
         assert ph.fake.calls == [] and ph.status()["result"] == "refused"
 
 
+@pytest.mark.parametrize("age_ns,parked", [
+    (0, True), (10 ** 9, True), (10 ** 9 + 1, False), (3600 * 10 ** 9, False), (-1, False), (None, False),
+], ids=["now", "one-second", "just-older", "an-hour", "ahead-of-the-clock", "no-stamp"])
+def test_cppc_a_zero_speed_is_parked_only_while_it_is_live(ph, cw, age_ns, parked):
+    """The databroker keeps the last speed of a provider that ended: the 0 of a stop would read as parked while the car drives.
+    ota_kuksa reads such a value as none, and the binary holds the same bound."""
+    ph.source.age_ns = age_ns
+    assert cw.verified(ph, _frame_of(ph)) == int(not parked)
+    assert [e["parked"] for e in ph.log() if e["event"] == "parked"] == [parked]
+    if not parked:
+        assert ph.refusal() == ("may-run", "the vehicle is not parked")
+        assert ph.fake.calls == [] and ph.status()["result"] == "refused"
+
+
+SPEED, GEAR, ENGAGED = "Vehicle.Speed", "Vehicle.Powertrain.Transmission.CurrentGear", "Vehicle.DualVm.DriveState.Engagement"
+PARK, BRAKE = "Vehicle.Powertrain.Transmission.IsParkLockEngaged", "Vehicle.Chassis.ParkingBrake.IsEngaged"
+
+
+@pytest.mark.parametrize("rule, over, leaf, took", [
+    ("speed", {GEAR: [("int32", 1)]}, None, 0),
+    ("standstill", {}, None, 10), ("secured", {}, None, 10), ("standstill", {ENGAGED: [("uint32", 1)]}, None, 10),
+    ("secured", {ENGAGED: [("uint32", 1)]}, ENGAGED, 0), ("secured", {ENGAGED: [("uint32", 2)]}, ENGAGED, 0),
+    ("standstill", {GEAR: [("int32", 1)]}, GEAR, 0), ("standstill", {GEAR: [("int32", -1)]}, GEAR, 0),
+    ("standstill", {SPEED: [("float", 0.0)] * 10 + [("float", 0.5)]}, SPEED, 10),
+    ("secured", {ENGAGED: [("uint32", 0)] * 4 + [("uint32", 1), ("uint32", 0)]}, ENGAGED, 4),
+    ("held", {}, None, 10), ("held", {PARK: [("bool", False)]}, PARK, 0), ("held", {BRAKE: [("bool", False)]}, BRAKE, 0),
+    ("held", {PARK: [("int32", 1)]}, PARK, 0), ("held", {PARK: [("int32", 0)]}, PARK, 0), ("held", {ENGAGED: [("uint32", 1)]}, ENGAGED, 0),
+    ("held", {SPEED: [("float", 0.5)]}, SPEED, 0), ("held", {BRAKE: [("bool", True)] * 10 + [("bool", False)]}, BRAKE, 10)])
+def test_cppc_the_rule_of_parked(ph, cw, rule, over, leaf, took):
+    """--parked, as ota_lite.is_parked (test_the_rule_of_parked): the same leaves, the same times and the same line."""
+    ph.source.seconds = dict({SPEED: [("float", 0.0)], GEAR: [("int32", 0)], ENGAGED: [("uint32", 0)], PARK: [("bool", True)],
+                              BRAKE: [("bool", True)]}, **over)
+    t = ph.clock.t
+    assert cw.verified(ph, _frame_of(ph), over={"--parked": rule}) == int(leaf is not None)
+    said = {"parked": leaf is None} if rule == "speed" else {"parked": True, "rule": rule} if leaf is None else \
+        {"parked": False, "rule": rule, "leaf": leaf}
+    [line] = [e for e in ph.log() if e["event"] == "parked"]
+    assert {k: v for k, v in line.items() if k in ("parked", "rule", "leaf")} == said
+    assert ph.clock.sleeps[:took] == [1.0] * took
+    if leaf is not None:
+        assert ph.refusal() == ("may-run", "the vehicle is not parked") and ph.fake.calls == [] and ph.clock.t == t + took
+
+
+MARK = "Vehicle.DualVm.ParkState.Source"
+
+
+@pytest.mark.parametrize("mark, bench, over, leaf", [
+    ([("string", "simulated")], False, {}, PARK), ([("string", "simulated")], True, {}, None),
+    ([("string", "simulated", 2 * 10 ** 9)], False, {}, PARK), ([("string", "simulated", 3 * 10 ** 9)], False, {}, None),
+    ([("string", "simulated", -10 ** 9)], False, {}, PARK), ([("string", "vehicle")], False, {}, None), ([(None, None)], False, {}, None),
+    ([("abort", None)], False, {}, PARK), ([("string", "")] * 4 + [("string", "simulated")], False, {}, PARK),
+    ([("string", "simulated")], True, {BRAKE: [("bool", False)]}, BRAKE)])
+def test_cppc_a_park_value_marked_simulated_is_taken_on_a_bench_only(ph, cw, mark, bench, over, leaf):
+    """--bench, as ota_lite.reads_parked. The mark is always older than the value it is written before; one ahead of the clock counts, and
+    one over MARK_MAX_AGE_S old is that of a writer that has ended."""
+    ph.source.seconds = dict({SPEED: [("float", 0.0)], GEAR: [("int32", 0)], ENGAGED: [("uint32", 0)], PARK: [("bool", True)],
+                              BRAKE: [("bool", True)], MARK: mark}, **over)
+    assert cw.verified(ph, _frame_of(ph), over={"--parked": "held"}, flags=["--bench"] * bench) == int(leaf is not None)
+    [line] = [e for e in ph.log() if e["event"] == "parked"]
+    assert line["parked"] is (leaf is None) and line.get("leaf") == leaf
+
+
+HOLD_WRITES = """
+import sys, time
+import grpc
+from google.protobuf.timestamp_pb2 import Timestamp
+from kuksa.val.v2 import types_pb2, val_pb2, val_pb2_grpc
+stub = val_pb2_grpc.VALStub(grpc.insecure_channel(sys.argv[1]))
+speed, gear, engaged, park, brake, mark = sys.argv[2:]
+def put(path, t, **v):
+    ts = Timestamp(seconds=t // 10 ** 9, nanos=t % 10 ** 9)
+    stub.PublishValue(val_pb2.PublishValueRequest(signal_id=types_pb2.SignalID(path=path), data_point=types_pb2.Datapoint(
+        timestamp=ts, value=types_pb2.Value(**v))), timeout=5)
+while True:
+    t = time.time_ns()
+    for path, v in ((speed, {"float": 0.0}), (gear, {"int32": 0}), (engaged, {"uint32": 0}), (mark, {"string": "simulated"}), (park, {"bool": True}),
+                    (brake, {"bool": True})):
+        put(path, t, **v)
+    print("ok", flush=True)
+    time.sleep(0.05)
+"""
+ASKS = """
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import ota_kuksa, ota_lite
+src = ota_kuksa.KuksaSource(sys.argv[2])
+print([ota_lite.reads_parked(lambda: src, lambda *_a, **_kw: None, sys.argv[3], bench) for bench in (False, True)])
+"""
+
+
+@pytest.mark.parametrize("bench", [False, True], ids=["vehicle", "bench"])
+def test_cppc_the_pinned_databroker_gives_a_simulated_cars_park_lock_that_counts_on_a_bench_only(ph, cw, databroker, bench, monkeypatch):  # noqa: F811
+    """Values written with one time come back from the pinned databroker with the time each arrived. Neither ota-lite's reader nor the
+    push may take the mark for an old one."""
+    py = _grpc_python()
+    writer = subprocess.Popen([py, "-I", "-B", "-c", HOLD_WRITES, databroker, SPEED, GEAR, ENGAGED, PARK, BRAKE, MARK], stdout=subprocess.PIPE)
+    try:
+        assert writer.stdout is not None and writer.stdout.readline() == b"ok\n"
+        r = subprocess.run([py, "-B", "-c", ASKS, str(OTA_DIR), databroker, PARK], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and r.stdout == "[False, True]\n", r.stderr[-1500:]
+        monkeypatch.setitem(globals(), "_wall", lambda _clock: time.time())
+        cw.verified(ph, _frame_of(ph), over={"--parked": "held", "--kuksa": databroker}, flags=["--bench"] * bench)
+        said = [(e.get("parked"), e.get("leaf")) for e in ph.log() if e["event"] == "parked"]
+        assert said == [(True, None) if bench else (False, PARK)], ph.log()[-6:]
+    finally:
+        writer.kill()
+        writer.wait(30)
+
+
+def test_cppc_a_leaf_the_databroker_lacks_is_not_parked(ph, cw):
+    assert cw.verified(ph, _frame_of(ph), over={"--parked": "secured"}) == 1
+    assert [e["error"] for e in ph.log() if e["event"] == "speed-error"] == ["NOT_FOUND"]
+    assert ph.refusal() == ("may-run", "the vehicle is not parked") and ph.fake.calls == []
+
+
+def test_the_push_holds_the_manifests_rule_of_parked(ph, pi5, monkeypatch):
+    asked: List[str] = []
+    monkeypatch.setattr(pi5.ota_lite, "is_parked", lambda _s, _l, rule, _sleep, _seconds, _bench: asked.append(rule) or True)
+    m = json.loads(ph.manifest.read_text(encoding="utf-8"))
+    for rule in ("speed", "secured"):
+        ph.manifest.write_text(json.dumps(dict(m, ota=dict(m["ota"], parked=rule))), encoding="utf-8")
+        ph.run()
+    assert asked == ["speed", "secured"]
+
+
 @pytest.mark.parametrize("drop", ["--test-key", "--test-key-pin", "--armed", "--measurement", "--kuksa", "--serial-file", "--repo",
                                   "--home", "--docker", "--ip", "--proc", "--sys-net"])
 def test_cppc_push_verified_without_one_of_its_options_is_a_usage_error(ph, cw, drop, capsys):
@@ -3108,6 +3863,17 @@ def test_cppc_push_verified_without_one_of_its_options_is_a_usage_error(ph, cw, 
     assert cw.verified(ph, _frame_of(ph), drop=drop) == 2
     assert ph.fake.calls == [] and list(ph.state.iterdir()) == []
     assert capsys.readouterr().err == "ota_pi5: usage: the command line does not parse: see --help\n"
+
+
+@pytest.mark.parametrize("over", [{"--serial": SERIAL}, {"--statement": "/a/statement.json"}, {"--test-key-pin": "x"},
+                                  {"--test-key-pin": "A" * 64}, {"--test-key-pin": "0" * 63}, {"--parked": "Speed"}],
+                         ids=["a-serial", "a-statement", "a-pin-off-its-form", "a-pin-in-upper-case", "a-short-pin", "a-parked-rule"])
+def test_cppc_push_verified_takes_no_serial_no_statement_and_no_bad_pin(ph, cw, over, capsys):
+    """The serial comes in a file and the statement in the frame: neither on the command line, which any user can read."""
+    assert cw.verified(ph, _frame_of(ph), over=over) == 2
+    assert ph.fake.calls == [] and list(ph.state.iterdir()) == []
+    err = capsys.readouterr().err
+    assert err.startswith("ota_pi5: usage: ") and SERIAL.split(":")[0] not in err, err
 
 
 @pytest.mark.parametrize("over", [{"--adb": "orin-adb"}, {"--ip": "./ip"}, {"--docker": "docker"}, {"--adb": ""}],

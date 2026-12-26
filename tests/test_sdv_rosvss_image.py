@@ -25,8 +25,8 @@ container or pulls anything.
   second FROM in any case, refused before docker runs.
 
 What this does NOT show: that the image builds or runs (the build is a run on the PC, its record local), that the feeder
-works inside it (WP4b's runs), or anything about the arm64 image (not built: no planned run puts the feeder on an arm64
-host).
+works inside it (WP4b's runs), or that the arm64 image builds: what is staged for it is held here, and the feeder's modules
+run on arm64 under emulation in tests/test_sdv_rosvss_arm64.py.
 """
 import hashlib
 import importlib.util
@@ -194,9 +194,13 @@ def test_the_autoware_entry_is_2_6s_shape_with_w4s_digests():
         assert "autoware" not in IMAGES[group], "never a slice image the stack pulls, builds, bundles or scans"
 
 
-def test_the_rosvss_entry_is_the_bridges_shape_amd64_only_and_its_labels_are_this_trees():
+def test_the_rosvss_entry_is_the_bridges_shape_for_both_architectures_and_its_labels_are_this_trees():
     e = IMAGES["rosvss"]
-    assert set(e) == {"about", "amd64", "labels"}, set(e)
+    assert set(e) == {"about", "amd64", "arm64", "labels"}, set(e)
+    arm = e["arm64"]
+    assert set(arm) == {*e["amd64"], "labels"} and SHA.fullmatch(arm["id"]) and SHA.fullmatch(arm["config_digest"])
+    assert (arm["tag"], arm["lock"]) == ("sdv-rosvss:local-arm64", "sdv/apps/hard-brake-hazard/requirements.aarch64.lock")
+    assert arm["labels"] == _build_image().labels(IMAGES, "arm64")
     pin = e["amd64"]
     assert set(pin) == set(IMAGES["bridge"]["arm64"]) == {"id", "config_digest", "tag", "lock"}
     assert SHA.fullmatch(pin["id"]) and SHA.fullmatch(pin["config_digest"]) and pin["id"] != pin["config_digest"]
@@ -331,6 +335,29 @@ def test_the_build_is_the_bridges_pattern_amd64_only_with_the_three_labels(rig):
     assert record["pin"] == {"amd64": {"id": rig["md"], "config_digest": rig["cd"], "tag": "sdv-rosvss:local",
                                        "lock": "sdv/rosvss/requirements.lock"}, "labels": labels}
     assert not (Path(argv[-1])).exists(), "the staged context is removed after the build"
+
+
+def test_the_arm64_build_has_that_members_base_and_lock_and_differs_in_nothing_else(rig, tmp_path):
+    bi = rig["bi"]
+    for arch in bi.LOCKS:
+        bi.stage(tmp_path / arch, IMAGES, arch)
+    files = {a: {r: (tmp_path / a / r).read_bytes() for r in bi.STAGED} for a in bi.LOCKS}
+    assert sorted(r for r in bi.STAGED if files["amd64"][r] != files["arm64"][r]) == ["Dockerfile", "requirements.lock"]
+    assert files["arm64"]["Dockerfile"] == files["amd64"]["Dockerfile"].replace(READ["amd64"].encode(), READ["arm64"].encode())
+    here, there = (_lock_pins(tmp_path / a / "requirements.lock") for a in ("amd64", "arm64"))
+    assert [p[:2] for p in here] == [p[:2] for p in there], "the same packages and versions"
+    assert all(f.endswith("-py3-none-any.whl") or f.endswith("aarch64.whl") for _n, _v, _h, f in there)
+    data, md, cd = _save_stream(arch="arm64")
+    rig.update(data=data, md=md, cd=cd)
+    monkeypatched, bi.image_id = bi.image_id, lambda ref: rig["tagged"] if ref == "sdv-rosvss:local-arm64" else None
+    try:
+        record = bi.build(IMAGES, smoke=True, arch="arm64")
+    finally:
+        bi.image_id = monkeypatched
+    argv = next(c for c in rig["calls"] if c[:1] == ["build"])
+    assert argv[argv.index("--platform") + 1] == "linux/arm64" and argv[argv.index("-t") + 1] == "sdv-rosvss:local-arm64"
+    assert record["pin"]["arm64"]["lock"] == bi.LOCKS["arm64"] and record["labels"]["sdv.rosvss.base_digest"] == READ["arm64"]
+    assert record["labels"]["sdv.rosvss.sources_sha256"] == bi.sources_sha256()
 
 
 def test_the_host_check_is_read_before_and_after_the_build_and_a_changed_setting_fails_it(rig):

@@ -37,6 +37,8 @@ THE `config` REPORT
   each decided key's desired value null (which the service deletes) and, in cockpit_last, the agent's reason, or null
   after an apply (which deletes an earlier reason). The only desired value the connector writes is that null; no value
   of the key is in the clear. reported(state, desired) builds it; without `desired` the payload has no desired part.
+  With the orders in the `wish` shadow (wish.py) the report never has a desired part: `cockpit_decided` {<key>: <the
+  decided wish's stamp>} stands beside cockpit_last instead.
 
 THE GUARDS (the service's limits; held here before anything is sent)
   reported() refuses (DocRefused) a document whose JSON is over limits.SHADOW_DOC_LIMIT_BYTES (8 KB; held on the
@@ -93,17 +95,23 @@ def changed(previous: Mapping[str, Any], current: Mapping[str, Any], ignore: Fro
 
 
 def config_state(rate_hz: int, effective: Sequence[str], status: Optional[Mapping[str, Any]] = None,
-                 cockpit: Optional[Mapping[str, Any]] = None, last: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                 cockpit: Optional[Mapping[str, Any]] = None, last: Optional[Mapping[str, Any]] = None,
+                 pi5: Optional[Mapping[str, Any]] = None, decided: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """The `config` report's state: the rate and the path set, the status record's three keys when `status` is given
-    (the connector's own: a valid record, or three nulls that clear one), the cockpit keys of `cockpit` after them, and
-    `cockpit_last` ({key: reason or null}) when `last` is given."""
+    (the connector's own: a valid record, or three nulls that clear one), the Pi 5's two keys when `pi5` is given (a
+    valid record, or two nulls), the cockpit keys of `cockpit` after them, and `cockpit_last` ({key: reason or null})
+    when `last` is given, with `cockpit_decided` ({key: cockpit.decided_mark}) when `decided` is."""
     state: Dict[str, Any] = {"rate_hz": int(rate_hz), "paths": list(effective)}
     if status is not None:
         state.update((key, status[key]) for key in statusrec.KEYS)
+    if pi5 is not None:
+        state.update((key, pi5[key]) for key in statusrec.PI5_KEYS)
     if cockpit:
         state.update(cockpit)
     if last:
         state["cockpit_last"] = dict(last)
+    if decided:
+        state["cockpit_decided"] = dict(decided)
     return state
 
 

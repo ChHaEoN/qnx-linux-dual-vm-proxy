@@ -1,0 +1,6 @@
+{
+  "appId": "LM",
+  "logLevel": "kInfo",
+  "logLevelThresholdConsole": "kInfo",
+  "logMode": "kConsole"
+}

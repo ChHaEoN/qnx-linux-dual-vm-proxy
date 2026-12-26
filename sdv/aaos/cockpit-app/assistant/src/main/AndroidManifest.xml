@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The assistant's one screen, merged into the app only when the build has the assistant. It asks for no permission.
+     Its own launcher entry, so the main screen is as it is without it. Not distraction optimised: it
+     closes itself once the car requires a screen that is. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="sdv.cockpit.AssistantActivity"
+            android:exported="true"
+            android:label="@string/assistant_name"
+            android:windowSoftInputMode="stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

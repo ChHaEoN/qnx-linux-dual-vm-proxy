@@ -52,7 +52,7 @@ FUNCTION = tc.PREFIX + "-breaker"
 CODE_DIFFERS = "its code is not the zip the state records (CodeSha256 differs)"
 UPDATE = "lambda:UpdateFunctionCode"
 RUN_AGAIN = ("function-status", "dry-trip")
-TAKEN_BACK = ["alarm-test-" + k for k in tc.BREAKER] + ["reattach-policy"]      # what stood on the old code through the dry trip
+TAKEN_BACK = ["alarm-test-" + k for k in tc.COST + tc.BREAKER] + ["reattach-policy"]      # what stood on the old code through the dry trip
 
 # The stand-in with the two calls it does not model. The waiter's name is a word with no option before it, which the stand-in's
 # parser refuses: it is handed on as `--waiter NAME`, and sent() puts it back as it was sent.

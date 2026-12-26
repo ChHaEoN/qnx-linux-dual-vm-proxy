@@ -1,4 +1,4 @@
-// main.cpp -- sdv-claim-bridge, the C++ claim bridge (sdv/cpp/bridge; the cpp-rewrite plan's CPP-B).
+// main.cpp -- sdv-claim-bridge, the C++ claim bridge (sdv/cpp/bridge).
 //
 //     sdv-claim-bridge run --port N (--header FILE | --mode broker --profile ID --profile-source S --vehicle NAME
 //                          --wheelbase-mm MM [--demo-odd START_S,DURATION_S]) [--host H] [--broker HOST:PORT]
@@ -13,11 +13,14 @@
 // are refused right after bind with a fixed text: those modes stay the Python bridge's (--bridge-impl py). A usage
 // error is argparse's in substance (a usage line, then "bridge_sources: error: ...", exit 2), not in its words; four forms
 // the reference takes are usage errors or refusals here: an option's prefix (--head for --header), --help, a --seconds
-// with an underscore (0_0.3, which Python's float reads) and a script step whose at_ns is past int64. An empty --header,
+// with an underscore (0_0.3, which Python's float reads) and a script step whose at_ns is past int64. On
+// absurd input a time is held inside its type where the reference's goes on: a databroker stamp to 2^62 ns either side of
+// the epoch, --seconds to 0..1e9, a script step's due time to int64's end. An empty --header,
 // --out or --name is absent, as in the reference. check
 // prints the contract, the write-back paths, the implementation and the sources digest; it loads no DBC.
 // A failed write of bridge.jsonl or replies.jsonl ends the run as the reference's does (fatal, exit 1); a run file not
-// written whole at the end is one line on stderr and exit 1, where the reference ends in a traceback and exit 1.
+// written whole at the end is one line on stderr and exit 1, as in the reference. A
+// last stdout line that cannot be written is one line on stderr and exit 1 too, where the reference's exit is 120.
 //
 // What this does NOT show: anything about timing; that a run agrees with the Python's beyond the tests' cases.
 #include <algorithm>
@@ -42,6 +45,7 @@
 
 #include "bridge.hpp"
 #include "sdvcpp/clock.hpp"
+#include "sdvcpp/kuksa.hpp"
 
 using namespace bridgecpp;
 
@@ -282,7 +286,7 @@ Config config_of(const Args& a, const Contract& c) {
     cfg.profile_source = V(*a.profile_source);
     cfg.source_vehicle = O({{"name", V(*a.vehicle)}, {"wheelbase_mm", V(*a.wheelbase_mm)}});
     cfg.lock_path = a.lock;
-    if (a.demo_odd && !a.demo_odd->empty()) {
+    if (a.demo_odd) {
         std::vector<std::string> parts;
         std::stringstream ss(*a.demo_odd);
         std::string p;
@@ -429,6 +433,7 @@ struct Run {
                 next_tick += TICK_NS;
                 if (next_tick <= now) { b.core->n("tick_overruns") += 1; next_tick = now + TICK_NS; }
             }
+            check_logs();                                   // no frame goes out after a write that failed in this pass
             b.try_send(sdv::clock::mono_ns());
             b.log.flush();
             check_logs();
@@ -441,6 +446,7 @@ struct Run {
         for (;;) {
             std::int64_t now = sdv::clock::mono_ns();
             b.check_timeouts(now);
+            check_logs();
             if (now < end_ns) b.try_send(now);
             if (!b.out) return;
             wait(static_cast<double>(std::max<std::int64_t>(0, b.reply_due - now)) / 1e9);
@@ -525,7 +531,8 @@ struct Run {
             std::int64_t n = 0;
             for (const auto& step : *b.script) {
                 ++n;
-                std::int64_t due = origin + step.at_ns;
+                std::int64_t due = 0;
+                if (__builtin_add_overflow(origin, step.at_ns, &due)) due = INT64_MAX;      // at_ns >= 0: a step past the clock's end
                 while (!script_stop) {
                     std::int64_t left = due - sdv::clock::wall_ns();
                     if (left <= 0) break;
@@ -606,6 +613,7 @@ int main(int argc, char** argv) {
         std::printf("%s\n", SDVCPP_SOURCES);
         return 0;
     }
+    ::signal(SIGXFSZ, SIG_IGN);                             // as Python has it: a file at its size limit fails its write (EFBIG)
     sdv::clock::init();
     Args a;
     try {
@@ -635,6 +643,8 @@ int main(int argc, char** argv) {
         if (cfg.mode.s != "broker") throw BridgeError("refused to start: " + refuse_mode(cfg.mode.s));
         mode_options(a, cfg.mode.s);
         std::int64_t l_mm = bd.tables->profiles.at(cfg.profile_id.i).l_mm;
+        const std::string no_token = sdv::kuksa::token_problem(a.broker);
+        if (!no_token.empty()) throw BridgeError("refused to start: " + no_token);
         client = std::make_unique<KuksaBroker>(a.broker);
         records.push_back(start_checks(*client, *contract, l_mm));
         Sink sink;
@@ -710,7 +720,7 @@ int main(int argc, char** argv) {
     }
 
     std::optional<std::int64_t> end_at;
-    if (a.seconds) end_at = sdv::clock::mono_ns() + static_cast<std::int64_t>(*a.seconds * 1e9);
+    if (a.seconds) end_at = sdv::clock::mono_ns() + static_cast<std::int64_t>(std::max(0.0, std::min(1e9, *a.seconds)) * 1e9);   // a nan is 1e9
     while (!signalled) {
         std::int64_t left = END_POLL_NS;
         if (end_at) left = std::min(left, *end_at - sdv::clock::mono_ns());
@@ -752,8 +762,10 @@ int main(int argc, char** argv) {
     if (!wrote) std::fprintf(stderr, "bridge_sources: a file of the run directory %s could not be written whole\n", run_dir.c_str());
     Value last = O({{"run_dir", V(run_dir)}, {"identity", *s.get("identity")}, {"ticks_identity", *s.get("ticks_identity")},
                     {"by_reason", *s.get("by_reason")}, {"fatal", *s.get("fatal")}, {"source", source}});
-    std::printf("%s\n", dumps_sorted_default(last).c_str());
-    std::fflush(stdout);
+    if (std::printf("%s\n", dumps_sorted_default(last).c_str()) < 0 || std::fflush(stdout) != 0) {
+        std::fprintf(stderr, "bridge_sources: the last line could not be written to stdout\n");
+        wrote = false;
+    }
     bool ok = wrote && !b.fatal && s.get("identity")->get("holds")->b && s.get("ticks_identity")->get("holds")->b &&
               s.get("seq_partition")->get("holds")->b;
     if (!claim_alive && !intake_alive && !script_alive && wb_stopped) {

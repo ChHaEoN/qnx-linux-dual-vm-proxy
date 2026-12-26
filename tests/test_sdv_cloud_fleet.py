@@ -55,7 +55,7 @@ POLICIES = {2: tc.PREFIX + "-device-2", 3: tc.PREFIX + "-device-3"}
 FUNCTION = tc.PREFIX + "-breaker"
 RULE = tc.PREFIX + "_telemetry"
 CONFIG_ACTION = "lambda:UpdateFunctionConfiguration"
-TESTS = ["alarm-test-" + k for k in tc.BREAKER]
+TESTS = ["alarm-test-" + k for k in tc.COST + tc.BREAKER]
 RERUN = ["function-status", "dry-trip"] + TESTS + ["reattach-policy"]
 SET_RECORDS = ["breaker-role"] + RERUN                                          # what stands on the set, the fleet-active-j's besides
 STEPS = ("fleet-thing-%d", "fleet-shadows-%d", "fleet-certificate-%d", "fleet-policy-%d", "fleet-attachments-%d", "fleet-active-%d",
@@ -344,7 +344,9 @@ def test_each_fleet_step_is_rendered_made_read_and_judged_for_its_own_car(twin: 
     text = json.dumps(policy)
     assert THINGS[2] in text and tc.THING not in text and client_arn(THINGS[2]) in text
     connect, = [s for s in policy["Statement"] if s["Action"] == "iot:Connect"]
-    assert connect["Resource"] == client_arn(THINGS[2]) and connect["Condition"] == {"Bool": {"iot:Connection.Thing.IsAttached": "true"}}
+    assert connect["Resource"] == client_arn(THINGS[2]) and connect["Condition"]["Bool"] == {"iot:Connection.Thing.IsAttached": "true"}
+    publish, = [s for s in policy["Statement"] if s["Action"] == "iot:Publish"]
+    assert publish["Condition"] == {"StringEquals": {"iot:Connection.Thing.ThingName": THINGS[2]}}
     assert a["policies"][POLICIES[2]]["tags"] is True                      # created with its tags (the stand-in keeps that it had some)
     # read: each as rendered; the certificate ACTIVE or INACTIVE is no difference, and its state is said
     lines = tc.status_lines(twin.run("status"))
@@ -905,7 +907,7 @@ def test_a_config_record_is_settled_against_the_recorded_to_after_the_render_mov
 @pytest.mark.parametrize("kind", [None, "code"])
 @pytest.mark.parametrize("settler", ["status", "update-config", "update-code"])
 def test_a_code_record_is_settled_as_merged_by_every_settler(twin: Rig, kind: Any, settler: str) -> None:
-    """A record with no kind (the merged update-code's) or "code" is settled by settle_update: by LastUpdateStatus, then CodeSha256."""
+    """A record with no kind (one written before records had kinds) or "code" is settled by settle_update: by LastUpdateStatus, then CodeSha256."""
     update: Dict[str, Any] = {"from": uc.sha(uc.OLD_ZIP), "to": uc.sha(uc.NEW_ZIP), "render": "0" * 64, "sent": [0]}
     if kind:
         update["kind"] = kind
@@ -987,6 +989,7 @@ def test_the_configuration_grant_is_rendered_only_with_a_fleet_key_or_its_record
 # 10,240 characters for the sum of all inline policies on one role, whitespace not counted,
 # and it cannot be raised. The operator role has the one inline policy, which the owner's remake replaces.
 ROLE_INLINE_LIMIT = 10240
+ROLE_INLINE_FREE = 300                          # design: what stays free of it for the next grant
 
 
 def test_the_operator_policy_with_every_grant_and_the_longest_names_is_within_iams_inline_limit_for_a_role(
@@ -1012,7 +1015,7 @@ def test_the_operator_policy_with_every_grant_and_the_longest_names_is_within_ia
              "TWIN_OPERATOR_ROLE": longest("TWIN_OPERATOR_ROLE", tc.ROLE, "0"), "TWIN_PREFIX": prefix, "TWIN_THING": prefix + "-thing",
              "TWIN_BUCKET_SUFFIX": longest("TWIN_BUCKET_SUFFIX", tc.SUFFIX, "0"), "TWIN_NOTICE": "1", "TWIN_NOTICE_ADDRESS": tc.ADDRESS,
              "TWIN_ECR": "1", "TWIN_PULL_ROLE": longest("TWIN_PULL_ROLE", tc.PULL_ROLE, "0"), "TWIN_PULL_THING": prefix + "-pull-thing",
-             "TWIN_FLEET_THING_2": prefix + "-car-b", "TWIN_FLEET_THING_3": prefix + "-car-c"}
+             "TWIN_ERASE": "1", "TWIN_FLEET_THING_2": prefix + "-car-b", "TWIN_FLEET_THING_3": prefix + "-car-c"}
     for key, value in names.items():
         monkeypatch.setenv(key, value)
     state = tmp_path / "state"
@@ -1021,10 +1024,46 @@ def test_the_operator_policy_with_every_grant_and_the_longest_names_is_within_ia
         {"from": "0" * 64, "to": "1" * 64, "render": "2" * 64, "at": "2026-01-01T00:00:00Z"}]}}}), encoding="utf-8")
     doc = operator_policy(state, tmp_path / "render")
     sids = [s["Sid"] for s in doc["Statement"]]
-    assert {"EcrRepositories", "PullRoleAlias", "ReadAndPassThePullRole", "Topic"} <= set(sids)          # every part of the grants
+    assert {"Ecr", "Alias", "PullRole", "Topic"} <= set(sids)          # every part of the grants
     function, = [s for s in doc["Statement"] if s["Sid"] == "Function"]
     assert {TW.UPDATE_ACTION, CONFIG_ACTION} <= set(function["Action"])
-    assert len("".join(json.dumps(doc).split())) <= ROLE_INLINE_LIMIT
+    assert len("".join(json.dumps(doc).split())) <= ROLE_INLINE_LIMIT - ROLE_INLINE_FREE
+
+
+GRANTS = Path(__file__).with_name("sdv_operator_grants.txt")
+
+
+def grants(doc: Dict[str, Any]) -> List[str]:
+    """What a policy allows and denies, one line per (effect, action, resource, condition): how its statements are cut and
+    named does not show."""
+    def each(value: Any) -> List[str]:
+        return value if isinstance(value, list) else [value]
+    return sorted({" ".join([st["Effect"], action, resource, json.dumps(st.get("Condition", {}), sort_keys=True, separators=(",", ":"))])
+                   for st in doc["Statement"] for action in each(st["Action"]) for resource in each(st["Resource"])})
+
+
+def test_the_operator_policy_grants_exactly_the_held_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every key that adds grants given. A change to sdv_operator_grants.txt is a change of what the operator role may do:
+    it is read as that in review, line by line. Cutting or naming the statements otherwise changes no line."""
+    no_twin_variables(monkeypatch)
+    names = {"TWIN_NO_NAMES_FILE": "1", "TWIN_ACCOUNT": tc.ACCOUNT, "TWIN_REGION": tc.REGION, "TWIN_PROFILE": tc.PROFILE,
+             "TWIN_OPERATOR_ROLE": tc.ROLE, "TWIN_PREFIX": tc.PREFIX, "TWIN_THING": tc.THING, "TWIN_BUCKET_SUFFIX": tc.SUFFIX,
+             "TWIN_NOTICE": "1", "TWIN_NOTICE_ADDRESS": tc.ADDRESS, "TWIN_ECR": "1", "TWIN_PULL_ROLE": tc.PULL_ROLE,
+             "TWIN_PULL_THING": tc.PREFIX + "-pull-thing", "TWIN_FLEET_THING_2": tc.PREFIX + "-car-b"}
+    for key, value in names.items():
+        monkeypatch.setenv(key, value)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "state.json").write_text(json.dumps({"v": 1, "facts": {}, "steps": {"function": {"code_updates": [
+        {"from": "0" * 64, "to": "1" * 64, "render": "2" * 64, "at": "2026-01-01T00:00:00Z"}]}}}), encoding="utf-8")
+    # the file holds no value the driver keeps out of a work tree (its literals): each of the test's names by what it is
+    by_name = ((tc.ROLE, "@OPERATOR_ROLE@"), (tc.PULL_ROLE, "@PULL_ROLE@"), (tc.ACCOUNT, "@ACCOUNT@"), (tc.SUFFIX, "@SUFFIX@"),
+               (tc.PREFIX, "@PREFIX@"))
+    got = grants(operator_policy(state, tmp_path / "render"))
+    for value, name in by_name:
+        got = [g.replace(value, name) for g in got]
+    held = GRANTS.read_text(encoding="ascii").split("\n")[:-1]
+    assert [g for g in got if g not in held] == [] and [g for g in held if g not in got] == []
 
 
 # ================================================================================================= fleet-active-k and fleet-inactive-k
@@ -1298,10 +1337,10 @@ def test_restore_gives_the_twins_three_calls_and_one_attach_for_each_set_car_and
     ran = both.run("restore", expect=0)
     assert both.writes(since) == []
     calls = [line.split()[2:4] for line in ran.out.split("\n") if line.startswith("  run: ")]
-    assert calls == [["iot", "attach-policy"], ["iot", "update-certificate"], ["iot", "enable-topic-rule"], ["iot", "attach-policy"],
+    assert calls == [["iot", "attach-policy"], ["iot", "enable-topic-rule"], ["iot", "update-certificate"], ["iot", "attach-policy"],
                      ["iot", "attach-policy"]]
     runs = [line for line in ran.out.split("\n") if line.startswith("  run: ")]
-    assert "--new-status ACTIVE" in runs[1] and not [r for r in runs if "ACTIVE" in r and r is not runs[1]]
+    assert "--new-status ACTIVE" in runs[2] and not [r for r in runs if "ACTIVE" in r and r is not runs[2]]
     assert "these three, each read before the next" in ran.out and "and one call for each fleet car of the set" in ran.out
     text = (both.render / "restore.txt").read_text(encoding="utf-8")
     assert text.count("--new-status ACTIVE") == 1
@@ -1700,7 +1739,7 @@ def test_the_functions_environment_for_three_cars_names_each_cars_certificate_cl
     assert env_of(both) == {"TWIN_CERTIFICATE_ARNS": ",".join([arn(tc.CERT_1), arn(cert_of(both, 2)), arn(cert_of(both, 3))]),
                             "TWIN_CLIENT_IDS": ",".join([tc.THING, THINGS[2], THINGS[3]]), "TWIN_RULE": RULE,
                             "TWIN_POLICY": ",".join([POLICY, POLICIES[2], POLICIES[3]])}
-    assert fn_config(both)["Timeout"] == 45
+    assert fn_config(both)["Timeout"] == 60
 
 
 def test_the_whole_teardown_with_both_cars_named_needs_no_update_config(both: Rig) -> None:
@@ -1823,7 +1862,7 @@ def test_restore_after_car_c_left_the_set_attaches_for_car_b_alone(both: Rig) ->
     both.go("teardown", "fleet-attachments-3")
     ran = both.run("restore", expect=0)
     runs = [line for line in ran.out.split("\n") if line.startswith("  run: ")]
-    assert [r.split()[2:4] for r in runs] == [["iot", "attach-policy"], ["iot", "update-certificate"], ["iot", "enable-topic-rule"],
+    assert [r.split()[2:4] for r in runs] == [["iot", "attach-policy"], ["iot", "enable-topic-rule"], ["iot", "update-certificate"],
                                               ["iot", "attach-policy"]]
     assert "-device-2 " in runs[3] and not [r for r in runs if "-device-3" in r]               # the output is scrubbed of the prefix
 

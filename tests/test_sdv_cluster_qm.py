@@ -21,9 +21,12 @@ What is tested, and how:
   each part's own age (path and objects 1000 ms, remaining 3000 ms, the rest of the head with the pose), nothing held over
   from an older datagram, the wrong map and no pack, a clock that stands still or goes back, the ms since the last accepted
   and the last rejected datagram. A model written in clqm is held to the C, call by call, on a seeded corpus of random streams.
+- The live step, for a socket: one sender is followed while it sends, a second one with a seq far above it is dropped and
+  counted; a restart on the same host, a host's restart, a burst that is lost, a late read. A model (`Live`, on clfeed's Run at
+  this feed's tick) is held to the C on seeded streams of three senders.
 - The play file: qm-play.jsonl parsed, every datagram of it decoded and stepped through the timeline it describes, and sent over
   loopback; a destination that is not loopback refused.
-- The rules of the package: cl_qm.c and cl_qm.h take only <stdint.h>, <stddef.h>, <string.h> and their own, no float and no
+- The rules of the package: cl_qm.c and cl_qm.h take only <stdint.h>, <stddef.h>, <string.h>, cl_step.h and their own, no float and no
   allocation, LF and ASCII.
 
 Nothing here is a result: every value is a design value of sdv/cluster, a hand case or a made-up value.
@@ -34,6 +37,7 @@ this is the QM layer.
 The Python half needs only the standard library. The C half needs gcc on Linux (WSL Ubuntu-24.04 or CI's tooling job); without
 it those tests skip, and under SDV_REQUIRE_GEN=1 they fail instead.
 """
+import importlib.util
 import os
 import random
 import re
@@ -44,6 +48,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -56,10 +61,19 @@ REQUIRE_ENV = "SDV_REQUIRE_GEN"
 
 _saved = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
-if str(CLUSTER) not in sys.path:
-    sys.path.insert(0, str(CLUSTER))
+for _dir in (CLUSTER, HERE):
+    if str(_dir) not in sys.path:
+        sys.path.insert(0, str(_dir))
 import clmap  # noqa: E402
 import clqm as cq  # noqa: E402
+from cluster_runs import Runs  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("clfeed_at_50_ms", CLUSTER / "clfeed.py")
+assert _spec and _spec.loader
+cf50: Any = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = cf50
+_spec.loader.exec_module(cf50)
+cf50.SEND_MS = cq.TICK_MS       # the vehicle feed's order rule, at this feed's tick
 
 sys.dont_write_bytecode = _saved
 
@@ -165,7 +179,7 @@ def test_every_byte_of_every_field_reads_back_where_it_was_put():
                 continue
             q = cq.decode(data)
             changed = {k for k, v in q.__dict__.items() if v != base.__dict__[k]}
-            assert changed == {name}, (name, i, changed)
+            assert changed == ({"speed", "car"} if name == "speed" else {name}), (name, i, changed)
 
 
 def test_each_present_bit_alone_and_the_absent_field_is_zero_bytes():
@@ -363,6 +377,7 @@ SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 #   init             cl_qm_init                    (every command below replies "RESULT SNAPSHOT": clqm.Step.snapshot after it)
 #   pack ID          cl_qm_set_pack
 #   feed NOW HEX     cl_qm_step
+#   live NOW FROM HEX   cl_qm_step_live; its reply ends with the count of another sender's
 #   tick NOW         cl_qm_tick
 #   consts           the headers' constants, as NAME=VALUE
 # Every input is copied into a heap block of exactly its length.
@@ -422,6 +437,19 @@ static void print_qm(const cl_qm *q)
 			(unsigned)q->obj[i].height_dm);
 }
 
+/* The car's own speed in the view, which the lines above leave out. */
+static void car(const char *hex, size_t *len)
+{
+	unsigned char *p = unhex(hex, len);
+	cl_qm q;
+
+	if (cl_qm_decode(p, *len, &q) == CL_QM_OK)
+		printf("%d %d\n", (int)q.car_cms, (int)q.speed_cms);
+	else
+		printf("drop\n");
+	free(p);
+}
+
 static void snap(int r)
 {
 	int i;
@@ -466,6 +494,9 @@ int main(void)
 				printf("\n");
 			}
 			free(p);
+		} else if (strcmp(cmd, "car") == 0) {
+			sscanf(line, "%*s %4095s", arg);
+			car(arg, &len);
 		} else if (strcmp(cmd, "init") == 0) {
 			cl_qm_init(&ctx);
 			snap(0);
@@ -481,6 +512,16 @@ int main(void)
 			r = cl_qm_step(&ctx, now, p, len);
 			free(p);
 			snap(r);
+		} else if (strcmp(cmd, "live") == 0) {
+			unsigned long long from;
+			int r;
+
+			sscanf(line, "%*s %llu %llu %4095s", &now, &from, arg);
+			p = unhex(arg, &len);
+			r = cl_qm_step_live(&ctx, now, from, p, len);
+			free(p);
+			printf("%" PRIu64 " ", ctx.others);
+			snap(r);
 		} else if (strcmp(cmd, "tick") == 0) {
 			sscanf(line, "%*s %llu", &now);
 			cl_qm_tick(&ctx, now);
@@ -491,13 +532,13 @@ int main(void)
 			C(CL_QM_XY_ABS_MAX); C(CL_QM_HEADING_MAX); C(CL_QM_ARRIVAL_MAX); C(CL_QM_LIMIT_MAX);
 			C(CL_QM_F_POSE); C(CL_QM_F_MAP); C(CL_QM_F_ROUTE); C(CL_QM_F_TURN); C(CL_QM_F_REMAIN); C(CL_QM_F_ARRIVAL);
 			C(CL_QM_F_STREET); C(CL_QM_F_LIMIT); C(CL_QM_F_SIM); C(CL_QM_F_CUT); C(CL_QM_F_RESERVED);
-			C(CL_QM_SEC_PATH); C(CL_QM_SEC_OBJECTS);
+			C(CL_QM_SEC_PATH); C(CL_QM_SEC_OBJECTS); C(CL_QM_SEC_SPEED);
 			C(CL_QM_DROP_LENGTH); C(CL_QM_DROP_MAGIC); C(CL_QM_DROP_VERSION); C(CL_QM_DROP_FLAGS); C(CL_QM_DROP_RESERVED);
 			C(CL_QM_DROP_ABSENT); C(CL_QM_DROP_DEPEND); C(CL_QM_DROP_RANGE); C(CL_QM_DROP_STREET); C(CL_QM_DROP_SEQ_ZERO);
 			C(CL_QM_DROP_SECTIONS); C(CL_QM_DROP_BOUNDS); C(CL_QM_DROP_ORDER_TYPES); C(CL_QM_DROP_SEC_RESERVED);
 			C(CL_QM_DROP_SEC_COUNT); C(CL_QM_DROP_OBJECT); C(CL_QM_DROP_TRAILING); C(CL_QM_DROP_COUNT);
 			C(CL_QM_FRESH_MS); C(CL_QM_LIST_MS); C(CL_QM_REMAIN_MS); C(CL_QM_RESTART_MS); C(CL_QM_DROP_SEQ_ORDER);
-			C(CL_QM_STEP_DROPS);
+			C(CL_QM_STEP_DROPS); C(CL_QM_SEND_MS); C(CL_QM_STEP_HELD);
 		} else {
 			return 2;
 		}
@@ -538,7 +579,8 @@ def driver(request, tmp_path_factory):
         opts = SAN
     src, out = d / "driver.c", d / "driver"
     src.write_text(DRIVER_C, encoding="ascii")
-    r = subprocess.run([gcc, *CFLAGS, *opts, "-I", str(CLUSTER), "-o", str(out), str(src), str(CLUSTER / "cl_qm.c")],
+    r = subprocess.run([gcc, *CFLAGS, *opts, "-I", str(CLUSTER), "-o", str(out), str(src),
+                        *(str(CLUSTER / n) for n in ("cl_qm.c", "cl_step.c", "cl_feed.c")), "-lm"],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr
     return str(out)
@@ -576,6 +618,20 @@ def test_the_c_agrees_on_each_hand_case_and_reserved_and_absent_byte(driver):
     bufs += [patch(pose, (i, b"\x80")) for off, n, bit in cq.ABSENT_SPANS if bit != B0 for i in range(off, off + n)]
     got = run(driver, ["decode %s" % hx(b) for b in bufs])
     assert all(cq.result_line(b) == g for b, g in zip(bufs, got))
+
+
+def test_the_car_s_own_speed_is_section_3_s_or_the_head_s(driver):
+    still, moving = dict(POSE), dict(POSE, speed=-700)
+    own = struct.pack("<hH", 1234, 0)
+    cases = [(cq.encode(1, pose=still), 0), (cq.encode(1, pose=moving), -700), (cq.encode(1, pose=still, extra=[(3, 1, own, 0)]), 1234),
+             (cq.encode(1, pose=still, extra=[(3, 1, struct.pack("<hH", -1234, 0), 0)]), -1234),
+             # another form of the section is a type nobody knows: the datagram counts, its speed is the head's
+             (cq.encode(1, pose=moving, extra=[(3, 2, own, 0)]), -700), (cq.encode(1, pose=moving, extra=[(3, 1, own * 2, 0)]), -700),
+             (cq.encode(1, pose=moving, extra=[(3, 1, struct.pack("<hH", 1234, 1), 0)]), -700),
+             (cq.encode(1, pose=moving, extra=[(3, 0, b"", 0)]), -700),
+             (cq.encode(1, pose=moving, extra=[(4, 1, own, 0)]), -700)]
+    assert [cq.decode(b).car for b, _w in cases] == [w for _b, w in cases]
+    assert run(driver, ["car " + hx(b) for b, _w in cases]) == ["%d %d" % (w, cq.decode(b).speed) for b, w in cases]
 
 
 def rand_valid(rng, seq=None):
@@ -658,9 +714,10 @@ def test_the_headers_constants_are_clqms(driver):
     want = {"CL_QM_VERSION": cq.VERSION, "CL_QM_PORT": cq.PORT, "CL_QM_HEAD_BYTES": 128, "CL_QM_MAX_BYTES": 1200,
             "CL_QM_MAX_SECTIONS": 8, "CL_QM_PATH_MIN": 2, "CL_QM_PATH_MAX": 60, "CL_QM_OBJ_MAX": 32, "CL_QM_OBJ_BYTES": 12,
             "CL_QM_STREET_MAX": 40, "CL_QM_XY_ABS_MAX": cq.XY_ABS_MAX, "CL_QM_HEADING_MAX": cq.HEADING_MAX,
-            "CL_QM_ARRIVAL_MAX": cq.ARRIVAL_MAX, "CL_QM_LIMIT_MAX": cq.LIMIT_MAX, "CL_QM_SEC_PATH": 1, "CL_QM_SEC_OBJECTS": 2,
+            "CL_QM_ARRIVAL_MAX": cq.ARRIVAL_MAX, "CL_QM_LIMIT_MAX": cq.LIMIT_MAX, "CL_QM_SEC_PATH": 1, "CL_QM_SEC_OBJECTS": 2, "CL_QM_SEC_SPEED": 3,
             "CL_QM_DROP_COUNT": 18, "CL_QM_FRESH_MS": cq.FRESH_MS, "CL_QM_LIST_MS": cq.LIST_MS, "CL_QM_REMAIN_MS": cq.REMAIN_MS,
-            "CL_QM_RESTART_MS": cq.RESTART_MS, "CL_QM_DROP_SEQ_ORDER": 18, "CL_QM_STEP_DROPS": 19}
+            "CL_QM_RESTART_MS": cq.RESTART_MS, "CL_QM_DROP_SEQ_ORDER": 18, "CL_QM_STEP_DROPS": 19,
+            "CL_QM_SEND_MS": cq.TICK_MS, "CL_QM_STEP_HELD": HELD}
     want.update({"CL_QM_F_" + k: v for k, v in flags.items()})
     c_names = ["LENGTH", "MAGIC", "VERSION", "FLAGS", "RESERVED", "ABSENT", "DEPEND", "RANGE", "STREET", "SEQ_ZERO", "SECTIONS",
                "BOUNDS", "ORDER_TYPES", "SEC_RESERVED", "SEC_COUNT", "OBJECT", "TRAILING"]
@@ -906,6 +963,145 @@ def test_the_c_step_agrees_with_the_model_on_seeded_random_streams(driver):
 
 # --- the play file ----------------------------------------------------------------------------------------------------
 
+# --- the live step: one sender ------------------------------------------------------------------------------------------
+
+HELD, ORDER = 19, 18            # cl_qm_step_live's results beside 0
+MS = 10**6
+UP = 3_600_000                  # the sending host's clock [ms] at this host's 0
+
+
+class Live(cq.Step):
+    """cl_qm_step_live written again: the last accepted datagram of the one sender that is followed."""
+
+    def __init__(self):
+        super().__init__()
+        self.run, self.others, self.waiting = cf50.Run(), 0, 0
+
+    def live(self, now, who, buf):
+        now = self._advance(now)
+        reasons = cq.drop_reasons(buf)
+        if reasons:
+            return self._reject(now, cq.DROP_CODES[reasons[0]])
+        q, followed = cq.decode(buf), self.run.now and self.run.now[0]
+        got = self.run.take(now, who, q.seq, q.mono_ns)
+        if got == cf50.ORDER_HELD:
+            return HELD
+        if got == cf50.ORDER_DROP:
+            self.waiting += who != followed
+            return self._reject(now, ORDER)
+        self.restarts += got == cf50.ORDER_RESTART
+        self.others, self.waiting = self.others + (self.waiting if who == followed else 0), 0
+        self.last, self.last_ms, self.last_seq = q, now, q.seq
+        self.accepted += 1
+        self._view()
+        return 0
+
+
+def played(driver, sent):
+    """(ms, sender, datagram)s, in the order they came, through the C and the model, which must agree on each: the results by sender and
+    the model."""
+    m, want, results = Live(), [], {}
+    for now, who, buf in sent:
+        r = m.live(now, who, buf)
+        results.setdefault(who, []).append((now, r))
+        want.append("%d %d %s" % (m.others, r, m.snapshot()))
+    got = run(driver, ["init"] + ["live %d %d %s" % (now, who, hx(buf)) for now, who, buf in sent])[1:]
+    bad = [(i, sent[i][:2], w, g) for i, (w, g) in enumerate(zip(want, got)) if w != g]
+    assert len(got) == len(want) and not bad, bad[:1]
+    return results, m
+
+
+def stream(who, t0, t1, seq=1, every=50, up=UP, x=0):
+    """One sender's datagrams from t0 to t1, one per `every` ms: the seq counts from `seq`, the clock is its host's."""
+    return [(t, who, cq.encode(seq + k, (up + t) * MS, pose=dict(POSE, x=x), limit=50 if x == 0 else 120, map_id=1))
+            for k, t in enumerate(range(t0, t1, every))]
+
+
+def merged(*streams):
+    return sorted((d for s in streams for d in s), key=lambda d: d[0])
+
+
+def taken(results, who):
+    return [t for t, r in results.get(who, []) if r == 0]
+
+
+def test_a_second_sender_with_a_far_higher_seq_never_reaches_the_view(driver):
+    """The Orin's sender every 50 ms, another one every 500 ms with a seq from 2^40, for 30 s."""
+    right, second = stream(1, 0, 30000), stream(2, 10, 30010, seq=1 << 40, every=500, x=999)
+    assert (len(right), len(second)) == (600, 60)
+    results, m = played(driver, merged(right, second))
+    assert taken(results, 2) == [] and len(taken(results, 1)) == 599, "the first one is held until the second"
+    assert m.view.x == 0 and m.view.limit == 50 and m.restarts == 0
+    assert m.others == 59 == m.drops[ORDER], "all but the one that came while the first was held"
+
+
+@pytest.mark.parametrize("every", [1, 20, 50, 200, 249])
+def test_a_second_sender_at_any_pace_stays_out(driver, every):
+    results, m = played(driver, merged(stream(1, 0, 3000), stream(2, 501, 3000, seq=1 << 40, every=every, x=999)))
+    assert taken(results, 2) == [] and len(taken(results, 1)) == 59 and m.others >= len(results[2]) - 50 // every - 1
+
+
+@pytest.mark.parametrize("gap", [0, 50, 200, 700, 3000])
+def test_a_sender_that_starts_again_on_its_host_comes_in_after_a_quarter_second(driver, gap):
+    """Its seq is 1 again, its clock goes on, its port is another. No second sender is counted."""
+    last = 2000
+    start = last + 50 + gap
+    results, m = played(driver, merged(stream(1, 0, last + 1, seq=500), stream(2, start, start + 2000)))
+    first = taken(results, 2)[0]
+    assert first - last <= max(250, gap + 50 + (100 if gap >= 950 else 0)) + 50 and first - last < 1000 + gap
+    assert m.restarts == 1 and m.others == 0 and taken(results, 2) == list(range(first, start + 2000, 50))
+
+
+def test_a_sender_whose_host_started_again_comes_in_after_the_restart_time(driver):
+    results, m = played(driver, merged(stream(1, 0, 2001, seq=500), stream(1, 2100, 5000, up=-2000)))
+    back = [t for t in taken(results, 1) if t > 2000]
+    assert back[0] == 3050 and m.restarts == 1, "1000 ms after the last one, once it has lasted 50 ms"
+    results, m = played(driver, merged(stream(1, 0, 2001, seq=500), stream(1, 9000, 11000, up=-8000)))
+    assert [t for t in taken(results, 1) if t > 2000][0] == 9050 and m.others == 0
+
+
+def test_after_datagrams_that_were_lost_the_sender_goes_on(driver):
+    """At this feed's tick: with the vehicle feed's, a burst of five lost would shut the sender out for a second."""
+    for lost in range(30):
+        results, m = played(driver, [d for k, d in enumerate(stream(1, 0, 4000)) if not 20 <= k < 20 + lost])
+        back = [t for t in taken(results, 1) if t >= 1000]
+        assert back[0] == (20 + lost) * 50 + (50 if lost >= 19 else 0) and m.others == 0 and m.drops[ORDER] == 0, lost
+
+
+def test_a_late_read_keeps_the_sender_that_was_followed(driver):
+    """The program stood for `stall` ms, and both senders' datagrams wait: whichever is read first, the one followed holds the view."""
+    for stall in (100, 300, 600, 900):
+        both_wait = merged(stream(1, 1000, 1000 + stall), stream(2, 1000, 1000 + stall, seq=1 << 40, x=999))
+        for order in (both_wait, sorted(both_wait, key=lambda d: -d[1])):
+            sent = stream(1, 0, 1000) + [(1000 + stall, who, d) for _t, who, d in order] + stream(1, 1050 + stall, 3000, seq=22 + stall // 50)
+            _results, m = played(driver, sent)
+            assert m.run.now[0] == 1 and m.view.x == 0, stall
+
+
+def test_a_forger_of_the_senders_own_port_has_to_follow_its_clock_and_its_seq(driver):
+    """What the rule leaves open, and what it does not: from the right address and port a seq far on is dropped, the next one is taken."""
+    right = stream(1, 0, 1000)
+    results, _m = played(driver, right + [(1001, 1, cq.encode(1 << 40, (UP + 1001) * MS))])
+    assert results[1][-1] == (1001, ORDER)
+    results, m = played(driver, right + [(1001, 1, cq.encode(21, (UP + 1001) * MS, pose=dict(POSE, x=999)))])
+    assert results[1][-1] == (1001, 0) and m.view.x == 999
+
+
+def test_the_live_step_agrees_with_the_model_on_seeded_streams_of_three_senders(driver):
+    rng, seen = random.Random(7194), set()
+    for _ in range(40):
+        runs, now, sent = [Runs(rng, rng.choice((UP, UP, 5))) for _ in range(3)], 0, []
+        for _ in range(150):
+            now += rng.choice((0, 1, 10, 49, 50, 50, 50, 51, 100, 249, 250, 251, 400, 999, 1000, 1001))
+            who = rng.choice((0, 0, 0, 1, 2))
+            seq, mono = runs[who].place(now)
+            buf = cq.encode(max(1, seq), mono, pose=dict(POSE))
+            sent.append((now, who + 1, damage(rng, buf) if rng.random() < 0.05 else buf))
+        results, m = played(driver, sent)
+        seen |= {r for rs in results.values() for _t, r in rs} | ({"others"} if m.others else set()) | ({"restart"} if m.restarts else set())
+    assert {0, HELD, ORDER, "others", "restart"} <= seen
+
+
 def test_the_play_file_is_parsed_encoded_and_makes_the_timeline_it_describes():
     states = cq.parse_play(PLAY.read_text(encoding="utf-8"))
     dgs = cq.play_datagrams(states)
@@ -993,7 +1189,7 @@ def test_the_c_sources_take_the_standard_headers_only_no_float_no_allocation_lf_
         assert b"\r" not in raw and raw.isascii(), name
         text = raw.decode("ascii")
         incs = set(re.findall(r'^\s*#\s*include\s+(\S+)', text, re.M))
-        assert incs <= {"<stdint.h>", "<stddef.h>", "<string.h>", '"cl_qm.h"', '"cl_map.h"'}, (name, incs)
+        assert incs <= {"<stdint.h>", "<stddef.h>", "<string.h>", '"cl_step.h"', '"cl_qm.h"', '"cl_map.h"'}, (name, incs)
         code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
         assert not re.search(r"\b(float|double|long double)\b|\b\d+\.\d+f?\b", code), name
         assert not re.search(r"\b(malloc|calloc|realloc|free|socket|clock|time|printf|fopen|abort|exit)\s*\(", code), name

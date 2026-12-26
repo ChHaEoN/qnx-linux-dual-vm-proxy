@@ -13,7 +13,8 @@ What is held here, by number (each numbered test is named test_<number>_...)
      pull steps, so a teardown removes them before the app's repository; with TWIN_ECR=0 and only the app's steps standing, nothing
      of them is in any output
   3  ota-repositories makes sdv-twin/releases and sdv-twin/pi5-payload: IMMUTABLE, AES256 given explicitly, the twin's tag, no
-     scanning configuration and no repository policy; ota-lifecycle one rule, the newest 10 kept; status reads each as rendered
+     scanning configuration and no repository policy; ota-lifecycle one rule each, the newest 10 payloads
+     and the newest 10 test statements kept, a release's never expired; status reads each as rendered
   4  a repository read back otherwise (MUTABLE, KMS, a policy, another lifecycle) is said by its name; one that is there and not
      ours is refused and not touched
   5  their tag is the twin's, and the budget's one tag filter selects exactly that tag
@@ -32,8 +33,8 @@ What is held here, by number (each numbered test is named test_<number>_...)
   12 every call of the OTA steps and of the statement's push is one `plan` lists and the operator policy lets through
 
 Does not demonstrate: anything of the account (what ECR answers, whether the lifecycle rule or the tag filter does what is read
-here), that the board finds a statement under rel-NNNN (ota-lite still looks under sha256-<hex>: the notes' follow-up), that a
-statement verifies, or any timing.
+here), that the board finds a statement under its tag (tests/test_sdv_ota_lite_release.py holds ota-lite's side), that a statement
+verifies, or any timing.
 """
 import base64
 import fnmatch
@@ -60,6 +61,7 @@ RELEASES = "sdv-twin/releases"
 PAYLOAD = "sdv-twin/pi5-payload"
 OTA_STEPS = ["ota-repositories", "ota-lifecycle"]
 ECR_STEPS = ["ecr-repository", "ecr-lifecycle"]
+COST_STEPS = ["cost-alarms"] + ["alarm-test-" + k for k in tc.COST]
 FIXTURES = tc.REPO / "tests" / "fixtures" / "ota" / "release"
 RELEASE = json.loads((FIXTURES / "statement.canonical.json").read_bytes())       # a fixture: a release, sequence 7
 TEST_STATEMENT = json.loads((FIXTURES / "statement-test.json").read_bytes())       # a fixture: a test statement, sequence 1
@@ -235,25 +237,25 @@ def renders6(rig: Rig, tmp: Path, env: Dict[str, str]) -> Dict[str, str]:
     return out
 
 
-# What renders6() gave on the base before the release repositories with TWIN_ECR=1 and the pull role's keys, on a started rig: every
-# step of that table, `other` aside (it moves: the two repositories' image listings and the statement's read-back join it).
+# What renders6() gives with TWIN_ECR=1 and the pull role's keys, on a started rig: every step that stood before the release
+# repositories and the cost cuts did, and `other`, the calls outside the table.
 HELD_ECR_RENDERS: Dict[str, str] = {
     "alarm-notice": "761e5d5930bab9754cb12256", "alarm-test-bytes": "2f5d0dc5cf6d61453481db07",
     "alarm-test-failure": "93e7ae2359259c7290d73ab2", "alarm-test-publish": "a2b8e6c7eb821fe1a88016c5",
     "alarm-test-records": "c26ad12baa9d98cddea65e43", "alarm-test-shadow": "ea123ebba523f6b55df1f505",
     "alarms": "be0985d920d1306dfcd7da38", "attachments": "6a545eb26a4bdfab2ed65be6", "breaker-log": "50eb8be37d3c93c17356b001",
-    "breaker-role": "ff8750e242bbac07a51911ea", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
+    "breaker-role": "a0018166bcaebf311146ef9b", "bucket": "c2468954899ef2576b0f819f", "bucket-objects": "d29dbbf789c7a4024184ef16",
     "certificate": "69f5d958b0d287178e31fc70", "dry-trip": "20f1349f6f72f05e3b80d57d", "ecr-lifecycle": "3a102d5a401b50ac5aa32826",
-    "ecr-repository": "98158d26f08d40325469251e", "firehose-log": "b27f58761077a8d69bd380aa", "firehose-role": "52b4063fc0dd410031a14239",
-    "function": "6c542199ccba5afb28732d6e", "function-concurrency": "5c23891335a46ae6c96b0cde",
+    "ecr-repository": "98158d26f08d40325469251e", "firehose-log": "b27f58761077a8d69bd380aa", "firehose-role": "2c9cea9573f7218e566687bc",
+    "function": "9ae0330fbb0ce64a7e8f8c5b", "function-concurrency": "5c23891335a46ae6c96b0cde",
     "function-policy": "fc64402f0278e78b65efad7a", "function-status": "542638ef90824ac0721e569d", "glue": "6005f8206c1392f53b3b31ba",
     "go-live-certificate": "d622ea0bf70d89506c99f298", "go-live-rule": "ca6a41e0ac33922663fad61d",
     "iot-log-group": "7c657ecb8e9fc8cb54d8573f", "iot-logging": "3ada0c1842f191f933141c45", "iot-logging-role": "f15be7e6fa3727af9ed8f862",
-    "notice-topic": "f1a77942eab9f85824f72197", "operator-role": "e6ed3534b9c25d62dd95754b", "other": "0f2e9e51f70adee08fbfb2fe",
-    "policy": "cbd15c00f093ec54281e9765", "pull-active": "0a55ab680e870c6e984ac9fb", "pull-attachment": "d4f8601bfa101b0099116004",
+    "notice-topic": "f1a77942eab9f85824f72197", "operator-role": "e52afa28d46ea4fa3580a98a", "other": "f9945d81f7a3bb5d5f0e3d2b",
+    "policy": "7004ab5b19a7918eec89a424", "pull-active": "0a55ab680e870c6e984ac9fb", "pull-attachment": "d4f8601bfa101b0099116004",
     "pull-certificate": "c7762caacece78401cae1152", "pull-inactive": "b50643cf24dbf060804cfc18", "pull-policy": "ac74825a332542b775f5a8a1",
     "pull-role": "13870c2e10864d3736bd4c14", "reattach-policy": "03b961fcdaf32b7dc2ee4eee", "role-alias": "ec328c8a93365a4fa7106747",
-    "rule": "c910f1ebb26414851eb2fc59", "rule-role": "229917c50254bed294f75b4b", "shadows": "12b38ae2867afda5da7ad58a",
+    "rule": "391250798ea08fa0c66fad3c", "rule-role": "229917c50254bed294f75b4b", "shadows": "12b38ae2867afda5da7ad58a",
     "stream": "5f2a2097042db0dce2a4fcac", "thing": "afbe91b8071a55990ed6394d", "workgroup": "d148bafc807d43dacc045878"}
 
 
@@ -266,8 +268,9 @@ def ecr_env(rig: Rig) -> Dict[str, str]:
 def test_1_with_twin_ecr_every_step_that_stood_before_renders_as_it_did(rig: Rig, tmp_path: Path) -> None:
     tc.with_keys(rig)
     got = renders6(rig, tmp_path / "copy", ecr_env(rig))
-    assert {k: v for k, v in got.items() if k in HELD_ECR_RENDERS and v != HELD_ECR_RENDERS[k]} == {"other": got["other"]}
-    assert sorted(set(got) - set(HELD_ECR_RENDERS)) == sorted(OTA_STEPS) and set(HELD_ECR_RENDERS) <= set(got)
+    assert {k: v for k, v in got.items() if k in HELD_ECR_RENDERS and v != HELD_ECR_RENDERS[k]} == {}
+    assert sorted(set(got) - set(HELD_ECR_RENDERS)) == sorted(OTA_STEPS + COST_STEPS + list(TW.PULL_ALARM_STEPS))
+    assert set(HELD_ECR_RENDERS) <= set(got)
 
 
 def test_2_the_ota_steps_stand_only_with_twin_ecr_right_after_ecr_lifecycle_and_before_the_pull_steps(rig: Rig) -> None:
@@ -278,9 +281,10 @@ def test_2_the_ota_steps_stand_only_with_twin_ecr_right_after_ecr_lifecycle_and_
     assert tc.step_ids(rig) == before + ECR_STEPS + OTA_STEPS
     tc.with_keys(rig)
     ids = tc.step_ids(rig)
-    assert ids[-len(ECR_STEPS + OTA_STEPS + tc.PULL_STEPS):] == ECR_STEPS + OTA_STEPS + tc.PULL_STEPS
-    assert tc.teardown_ids(rig)[:8] == ["pull-attachment", "pull-certificate", "pull-policy", "role-alias", "ota-lifecycle",
-                                        "ota-repositories", "ecr-lifecycle", "ecr-repository"]
+    last = ECR_STEPS + OTA_STEPS + tc.PULL_STEPS
+    assert ids[-len(last):] == last
+    assert tc.teardown_ids(rig)[:9] == ["pull-alarm", "pull-attachment", "pull-certificate", "pull-policy", "role-alias",
+                                        "ota-lifecycle", "ota-repositories", "ecr-lifecycle", "ecr-repository"]
 
 
 # ================================================================================================= 3, 4, 5: the two repositories
@@ -292,6 +296,15 @@ def test_2_plan_takes_the_clis_sample_of_the_lifecycle_calls_for_what_it_is(rig:
     rig.edit(lambda a: a.update(skeleton_says={"ecr %s-lifecycle-policy" % op: says for op in ("put", "get", "delete")}))
     ran = rig.run("plan", expect=0)
     assert "0 refused by the CLI" in ran.out and "REFUSED BY THE CLI" not in ran.out and "the CLI refuses" not in ran.text
+
+
+def test_3_release_statements_that_never_expire_stay_far_under_the_twins_monthly_bound() -> None:
+    """What a statement's image holds is bounded: the statement, its signature, a tar's blocks and the image's two JSON files,
+    at most 32 KiB together. A release a day for ten years, at the provider's list price a GB-month for a private repository
+    (a design input, 0.10 USD), costs a hundredth of the twin's bound of 10 USD a month at most."""
+    most = 32 * 1024
+    assert TW.STATEMENT_MAX_BYTES + TW.SIGNATURE_BYTES + 10240 < most
+    assert 10 * 366 * most / 1e9 * 0.10 <= 10.0 / 100
 
 
 def test_3_the_two_repositories_are_immutable_aes256_tagged_have_no_policy_and_keep_ten(rig: Rig) -> None:
@@ -309,9 +322,14 @@ def test_3_the_two_repositories_are_immutable_aes256_tagged_have_no_policy_and_k
     assert rig.doc("ota-lifecycle", "repository-lifecycle") == {"rules": [{
         "rulePriority": 1, "description": "keep the newest 10 images of the repository", "action": {"type": "expire"},
         "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10}}]}
+    # the statements' own: no rule names rel-, so a release's statement stays for a board that was off
+    assert rig.doc("ota-lifecycle", "releases-lifecycle") == {"rules": [{
+        "rulePriority": 1, "description": "keep the newest 10 test statements; a release statement never expires", "action": {"type": "expire"},
+        "selection": {"tagStatus": "tagged", "tagPrefixList": ["test-"], "countType": "imageCountMoreThan", "countNumber": 10}}]}
     assert plan["ota-lifecycle"]["creates"] == [
         ["ecr", "put-lifecycle-policy", "--repository-name", repo, "--lifecycle-policy-text",
-         "file://" + (rig.render / "ota-lifecycle" / "repository-lifecycle.json").as_posix()] for repo in (RELEASES, PAYLOAD)]
+         "file://" + (rig.render / "ota-lifecycle" / doc).as_posix()]
+        for repo, doc in ((RELEASES, "releases-lifecycle.json"), (PAYLOAD, "repository-lifecycle.json"))]
     text = json.dumps(tc.every_call(rig))
     assert "set-repository-policy" not in text and "put-registry-policy" not in text and "image-scanning" not in text
     assert "MUTABLE\"" not in text.replace("IMMUTABLE\"", "")
@@ -322,7 +340,7 @@ def test_3_the_two_repositories_are_immutable_aes256_tagged_have_no_policy_and_k
     for repo in (RELEASES, PAYLOAD):
         r = rig.account()["repositories"][repo]
         assert (r["mutability"], r["encryption"], r["policy"], r["tags"]) == ("IMMUTABLE", {"encryptionType": "AES256"}, None, True)
-        assert json.loads(r["lifecycle"]) == rig.doc("ota-lifecycle", "repository-lifecycle")
+        assert json.loads(r["lifecycle"]) == rig.doc("ota-lifecycle", "releases-lifecycle" if repo == RELEASES else "repository-lifecycle")
     assert tc.REPOSITORY not in rig.account()["repositories"]                          # the app's repository is its own step's
     lines = {line.split()[0]: line for line in rig.run("status", expect=0).out.split("\n") if line.startswith("  ")}
     assert "as rendered" in lines["ota-repositories"] and "as rendered" in lines["ota-lifecycle"]
@@ -382,7 +400,7 @@ def test_6_the_operator_policy_does_not_move_and_its_repository_statements_hold_
     tc.with_keys(rig)
     doc = tc.operator_doc(rig)
     assert renders6(rig, tmp_path / "copy", ecr_env(rig))["operator-role"] == HELD_ECR_RENDERS["operator-role"]
-    ecr, = [s for s in doc["Statement"] if s["Sid"] == "EcrRepositories"]
+    ecr, = [s for s in doc["Statement"] if s["Sid"] == "Ecr"]
     for repo in (RELEASES, PAYLOAD):
         arn = "arn:aws:ecr:%s:%s:repository/%s" % (tc.REGION, tc.ACCOUNT, repo)
         assert fnmatch.fnmatchcase(arn, ecr["Resource"]), repo
@@ -420,7 +438,7 @@ def test_7_twin_ecr_0_takes_effect_only_once_no_ota_step_stands(rig: Rig) -> Non
     ran = rig.run("plan", "--no-cli", expect=0)
     assert "0 gap(s) in the operator role's policy" in ran.out
     assert [s["id"] for s in rig.plan()][-4:] == ECR_STEPS + OTA_STEPS
-    assert "EcrRepositories" in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
+    assert "Ecr" in {s["Sid"] for s in rig.doc("operator-role", "operator-role-policy")["Statement"]}
     rig.go("teardown", "ota-repositories")
     rig.run("plan", "--no-cli", expect=0)
     assert not [s for s in rig.plan() if s["id"] in ECR_STEPS + OTA_STEPS]
@@ -987,6 +1005,7 @@ def test_12_the_docstring_and_the_readme_say_what_ota3_added() -> None:
         assert said in doc, said
     for said in ("## The release repositories", "Each tag is used once and never moved",
                  "a rollback is a newer statement naming the older image", "The operator role's policy does not move",
-                 "test and release statements share the 10", "A push that never ended is taken up again",
+                 "keeps the newest 10 test statements of `sdv-twin/releases` and every release statement",
+                 "A push that never ended is taken up again",
                  "Nothing else may lie in the image", "is held byte for byte to the statement.sig beside the file"):
         assert fold(said) in readme, said

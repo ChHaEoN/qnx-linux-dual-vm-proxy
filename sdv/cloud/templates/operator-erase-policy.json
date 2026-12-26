@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EraseCar",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "@@BUCKET_ARN@@/telemetry/*",
+        "@@BUCKET_ARN@@/errors/*"
+      ]
+    }
+  ]
+}

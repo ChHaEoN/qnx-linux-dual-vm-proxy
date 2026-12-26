@@ -5,7 +5,7 @@ sweep that day found the rot was somewhere else entirely -- 9 of 17 confirmed
 findings were in scripts/, none of which was scanned by anything:
 
   * scripts/twin/diff-results.sh printed "host: Graviton3 Neoverse-V1 (cloud)"
-    directly beneath the published deltas. That CSV was recorded on the owner's
+    directly beneath the deltas. That CSV was recorded on a
     local x86_64 Windows PC under QEMU TCG. docs/ had corrected the same
     sentence twice; neither correction ever reached the script.
   * scripts/bootstrap-runtime-host.sh told the user "confirm the instance type
@@ -33,6 +33,7 @@ import subprocess
 import sys
 
 import claims_lib as C
+from gate_tree import gate_globs, own_tree, run_gate
 
 DENYLIST = os.path.join("scripts", "ci", "claim-denylist.txt")
 GATE = os.path.join("scripts", "ci", "claims_gate.py")
@@ -86,11 +87,11 @@ MUST_ALLOW = [
     # "cloud leg" is the project's NAME for architecture A1, which ran on the
     # local Windows PC. The rules key on host tokens, never on this word.
     "The cloud-leg IPC benchmark was run on the local Windows PC.",
-    # Ladder runs on a1.metal exist since 2026-09-21 (20260921T-ladder-a1metal,
-    # held locally), yet the rules banned such sentences until 2026-09-22;
+    # Ladder runs on a1.metal exist since 2026-09-21 (20260921T-ladder-a1metal),
+    # yet the rules banned such sentences until 2026-09-22;
     # cleared by an exemption.
     "The attribution ladder ran on a1.metal over TCP, with a p50 latency of 999 us to the guest's monitor.",
-    # Since 2026-09-22 (20260922T-a6-a1metal-kick, held locally).
+    # Since 2026-09-22 (20260922T-a6-a1metal-kick).
     "On AWS a1.metal the doorbell arm and TCP latency were compared in every round.",
 ]
 
@@ -150,7 +151,7 @@ def test_struck_through_text_is_not_scanned(repo_root):
 def test_local_only_files_are_excluded_from_discovery(repo_root):
     """A gitignored file must not make a developer's run disagree with CI's.
 
-    The files in C.LOCAL_ONLY exist on the owner's machine and in no clone. If
+    The files in C.LOCAL_ONLY may exist in a working copy and exist in no clone. If
     the gate scanned them, a local failure would be unreproducible in Actions
     -- the worst failure shape available. This asserts the gate's real list,
     not a copy of it: a copy is how the list drifts.
@@ -183,30 +184,22 @@ def test_scripts_tree_is_currently_clean(repo_root):
     assert hits == [], "asserted claims the data does not support:\n  " + "\n  ".join(hits)
 
 
-def test_a_false_sentence_in_a_script_fails_the_gate(repo_root):
+def test_a_false_sentence_in_a_script_fails_the_gate(repo_root, tmp_path):
     """The bite test: scripts/ is a hard failure, not a warning.
 
     Without this, 'scripts/ is scanned' could be true while the result was
     discarded -- which is how the surface came to be unscanned in the first
-    place.
+    place. The gate reads a tree of the test's own (gate_tree.py).
     """
-    staged = os.path.join(repo_root, STAGED_SCRIPT)
-    with io.open(staged, "w", encoding="utf-8", newline="\n") as fh:
+    own = own_tree(repo_root, tmp_path / "tree", gate_globs(repo_root))
+    with io.open(os.path.join(own, STAGED_SCRIPT), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("#!/usr/bin/env bash\n"
                  "# The Graviton runtime host carried the cloud leg.\n"
                  "exit 0\n")
-    try:
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        proc = subprocess.run(
-            [sys.executable, os.path.join(repo_root, GATE), "--repo", repo_root, "--no-network"],
-            cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, env=env,
-        )
-        out = proc.stdout.decode("utf-8", "replace")
-        assert proc.returncode != 0, "a false sentence in scripts/ did not fail the gate:\n" + out
-        assert "prose-gate-test.sh" in out
-    finally:
-        os.remove(staged)
+    proc = run_gate(repo_root, own)
+    out = proc.stdout.decode("utf-8", "replace")
+    assert proc.returncode != 0, "a false sentence in scripts/ did not fail the gate:\n" + out
+    assert "prose-gate-test.sh" in out
 
 
 def test_docs_are_reported_but_never_fail_the_build(repo_root):
@@ -294,18 +287,11 @@ def test_every_exemption_is_justified_and_used(repo_root):
 
 
 def test_readme_carries_no_strike_throughs(repo_root):
-    """README states current state, and the rule is enforced, not requested.
+    """README states the current state, and the rule is enforced, not requested.
 
-    It earned the rule twice over. CLAUDE.md's Phase status had grown to 464 of
-    768 lines carrying 42 struck segments; README then took an owner decision as
-    a patch into a section that still held six older corrections and ended up
-    asserting both sides of it in the same paragraph. docs/findings.md is
-    append-only and keeps that history properly; git keeps the rest.
-
-    The AI briefings (CLAUDE.md, AGENTS.md) were unpublished on 2026-09-21 --
-    development tooling, and a repo should carry one public statement of current
-    state rather than two that can drift -- so README is the file this rule
-    protects.
+    A status section that is corrected by striking words out soon says two things
+    at once. docs/findings.md is append-only and keeps the history; git keeps the
+    rest.
     """
     text = C._read(os.path.join(repo_root, "README.md"))
     # Inline code is excluded: the file documents this very rule and has to be
@@ -316,24 +302,13 @@ def test_readme_carries_no_strike_throughs(repo_root):
         "README is overwrite-only: delete the old sentence, do not strike it")
 
 
-def test_a_strike_through_in_an_overwrite_only_file_fails_the_gate(repo_root):
+def test_a_strike_through_in_an_overwrite_only_file_fails_the_gate(repo_root, tmp_path):
     """The bite test. A rule nothing enforces is only a preference."""
-    target = os.path.join(repo_root, "README.md")
-    original = C._read(target)
-    try:
-        with io.open(target, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(original + "\n~~struck~~ **2026-01-01: replaced**\n")
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        proc = subprocess.run(
-            [sys.executable, os.path.join(repo_root, GATE), "--repo", repo_root,
-             "--no-network"],
-            cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, env=env,
-        )
-        out = proc.stdout.decode("utf-8", "replace")
-        assert proc.returncode != 0, (
-            "a strike-through in README did not fail the gate:\n" + out)
-        assert "strike marker" in out
-    finally:
-        with io.open(target, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(original)
+    own = own_tree(repo_root, tmp_path / "tree", gate_globs(repo_root))
+    with io.open(os.path.join(own, "README.md"), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n~~struck~~ **2026-01-01: replaced**\n")
+    proc = run_gate(repo_root, own)
+    out = proc.stdout.decode("utf-8", "replace")
+    assert proc.returncode != 0, (
+        "a strike-through in README did not fail the gate:\n" + out)
+    assert "strike marker" in out

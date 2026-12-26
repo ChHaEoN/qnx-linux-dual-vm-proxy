@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 LOOP_S = 120.0
-FIELDS = ("speed_kmh", "gear", "mode", "estop", "battery_pct", "steering_deg", "steering_target_deg", "orin_c")
-BOARDS = ("orin", "pi5", "pi4")
+FIELDS = ("speed_kmh", "gear", "mode", "estop", "hazard", "battery_pct", "steering_deg", "steering_target_deg", "orin_c")
+BOARDS = ("orin", "pi5", "pi4", "cluster")
 TAU = 2 * math.pi
 WRITE_WAIT_S = 0.25   # how long one record may wait for Windows to allow its rename
 MALFORMED = b'{"schema_version": 2, "seq": '     # the --malformed-at record: cut off mid-object
@@ -55,15 +55,15 @@ def drive(seed: int, t: float) -> Dict[str, Any]:
     rng = mulberry32(seed)
     p0, p1, p2 = rng() * TAU, rng() * TAU, rng() * TAU
     u = t % LOOP_S
-    v: Dict[str, Any] = {"estop": "released", "battery_pct": _r2(82 - 0.02 * u), "orin_c": _r2(47 + 3 * math.sin(TAU * u / 60 + p2))}
+    v: Dict[str, Any] = {"estop": "released", "hazard": "off", "battery_pct": _r2(82 - 0.02 * u), "orin_c": _r2(47 + 3 * math.sin(TAU * u / 60 + p2))}
     boards = list(BOARDS)
     if u < 10:
         v.update(gear="P", mode="manual", speed_kmh=0.0, steering_deg=0.0, steering_target_deg=0.0)
     elif u < 55:
-        v.update(gear="D", mode="autonomous", speed_kmh=_r2(6 + 3 * math.sin(TAU * u / 20 + p0)),
+        v.update(gear="D", mode="autonomous" if u < 50 else "takeover", speed_kmh=_r2(6 + 3 * math.sin(TAU * u / 20 + p0)),
                  steering_deg=_r2(12 * math.sin(TAU * u / 9 + p1)), steering_target_deg=_r2(12 * math.sin(TAU * (u + 0.4) / 9 + p1)))
     elif u < 65:
-        v.update(gear="D", mode="manual", estop="engaged", speed_kmh=_r2(max(0.0, 6 * (1 - (u - 55) / 4))),
+        v.update(gear="D", mode="manual", estop="engaged", hazard="on", speed_kmh=_r2(max(0.0, 6 * (1 - (u - 55) / 4))),
                  steering_deg=0.0, steering_target_deg=0.0)
     elif u < 75:
         v.update(gear="R", mode="manual", speed_kmh=2.0, steering_deg=-8.0, steering_target_deg=-8.0)
@@ -73,7 +73,7 @@ def drive(seed: int, t: float) -> Dict[str, Any]:
                  steering_target_deg=steer)
         if u >= 110:
             del v["battery_pct"]
-            boards.remove("pi4")
+            boards = ["orin", "pi5"]
     return {"values": v, "boards": boards}
 
 

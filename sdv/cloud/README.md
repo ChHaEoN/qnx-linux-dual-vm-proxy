@@ -17,6 +17,11 @@ The redactor, the driver and the breaker function:
 | `breaker/requirements-dev.lock` | here | The SDK for the function's second test tier, pinned by hash, for one dev venv outside every work tree. Never CI's venv, an image or the zip. |
 | `burst/burst.py`, `burst/burst_link.py`, `burst/Dockerfile` | here | The breaker's burst tool, test only: its own image, never pinned; `burst/README.md` says what it does and is bounded by. |
 | `twinctl.py` (the ECR and pull steps, `push`, `ecr-config`), `ecrlogin.py` | here | The account side of the image transport: the twin's private repositories, the Orin's pull identity through the IoT credential provider, the push by digest, and the pulling host's login. Below, "The image transport". |
+| `car_data.py` | here | Everything held about one car, given out or erased: `twinctl export-car` and `erase-car`. |
+| `twin_view.py` | here | The twin view: one static HTML page of what the twin holds of one car, written on this PC from a read-only collect. It shows the simulated vehicle values and the wheelbase, the hazard app's own state, the `config` shadow's settings, the last security event of each kind that the car reported, the release tags, and a fixed list of what the twin holds nothing of. Above the shadows' tables it says when the car reported the newest and the oldest value shown and how old they were at the read. Every field is on the view's own allowlist. `render --series FILE` adds the last drive's speed, gear and hazard lights as a chart and in words, from a stored series; the page says when its last sample is from, how old that was, and that a short event between two samples can be missing. Nothing here fetches a series from the account. |
+| `twin_series.py` | here | From the reply pages of one stored-telemetry query, kept in the state directory, to the series the view's `--series` takes. Offline: it sends no query. The query gives `rx_ms`, the arrival, as its last column: a sample stamped later than it arrived, by more than `CLOCK_MS`, is left out and counted in the last line. A result that is cut, lacks a page or a column, or holds a row of another car is refused whole. The tests' pages are written by hand from the service's documentation. |
+| `local_twin.py` | here | Folds the shadow updates a connector sent to a local test broker into the two documents the view reads, and its telemetry batches into `series.json` for the view's `--series`, so that a run with no account can be shown in the same page. It writes into an empty directory only and leaves a mark there, and the page then says LOCAL RUN, NOT THE ACCOUNT. It opens no socket. The opt-in run is `tests/test_sdv_local_twin_broker.py`. It does not show the service's own merge. |
+| `twin_display.py` | here | Turns the collected `vss` document into the Display's telemetry record (`sdv/display`), so the dashboard shows what the twin held: speed, gear, steering angle and the hazard lights. The record's `source` says it is a snapshot (or a local run) and its UTC minute: when the car reported the oldest value shown, or when a local run was folded. A reply that does not say when is refused; the values are written again while it runs so the Display keeps them, and they do not change. The mark of a local run and a fleet car's `car.json` are held to their forms, and a fleet car is named in the `source`. A file that is there and is not a record of its own is never written over. It reaches no account and imports nothing of the Display. It does not show a live view. |
 
 The CI recipe type-checks this directory.
 
@@ -24,8 +29,8 @@ The CI recipe type-checks this directory.
 
 Every call is an argv list handed to the AWS CLI with no shell. Every JSON document a call needs is a file
 of `templates/` with `@@NAME@@` placeholders: rendered, parsed back, checked, written to the render
-directory and passed as `file://`. **One step table** drives every command: per step its id and its row of
-the plan, the create calls, the reads that prove it, the delete calls, what it stands on, its listing, and
+directory and passed as `file://`. **One step table** drives every command: per step its id and its row
+number, the create calls, the reads that prove it, the delete calls, what it stands on, its listing, and
 whether the owner makes it by hand (the five roles). One step can be adopted instead of made: IoT's own
 log group, which the service makes itself once logging was ever on in the region. If it is there before the
 twin, `apply` refuses it as not ours and names the owner's choice: delete it by hand, or keep it and set
@@ -37,12 +42,15 @@ twin, `apply` refuses it as not ours and names the owner's choice: delete it by 
 | `build-breaker` | Builds the function's zip from `breaker/breaker.py` into the file `TWIN_BREAKER_ZIP` names, outside every work tree: one entry under the name the handler asks for, stored, with a fixed time and mode, so two builds give the same bytes under any Python. Prints its sha256, in hex and in the form the service reports a function's code in. Refuses a source with a carriage return, one with no handler and one that holds a literal of the state. Sends no call. The zip is held to the source: `apply function` refuses one that is not this build of the source as it stands. |
 | `baseline` | Stores what every listing returns, before the first create. |
 | `plan [--no-cli]` | Renders every call of every step and every call a command sends outside the table, checks every document, and gives each call to the CLI to read offline. Holds the operator role's rendered policy to every call it lists; with `--rehearsal`, whose table holds no role, the twin's policy is rendered from the same names, written nowhere, and held to the rehearsal's calls, which are sent under that role too. For a call whose sample reply fails the CLI's own validation only the options' names, the required options and each value's form were read, and `plan` names such calls by service and operation. Executes nothing. A step whose zip is not the build of the source as it stands is refused by the name `zip-not-the-source`, as apply refuses it. |
-| `apply STEP` | Prints the step's calls and documents, redacted, with the render's sha256, and stops. With `--approve STEP:HASH`: the caller must be an assumed session of the operator role; read (what exists and is not ours is refused); create; read back and compare; record. One printing lets one run of the calls through. A step recorded as being deleted is not made again before `verify-gone STEP`, or its teardown run again, recorded it as deleted. Before a certificate is created its listing is read: a name there that neither the baseline nor a state knows, and nothing is created. |
+| `apply STEP` | Prints the step's calls and documents, redacted, with the render's sha256, and stops. With `--approve STEP:HASH`: the caller must be an assumed session of the operator role; read (what exists and is not ours is refused); create; read back and compare; record. One printing lets one run of the calls through. A step recorded as being deleted is not made again before `verify-gone STEP`, or its teardown run again, recorded it as deleted. Before a certificate is created its listing is read: a name there that neither the baseline nor a state knows, and nothing is created. A rule with an error action, or a stream with a backup bucket, a processor or dynamic partitioning, is not as rendered. |
 | `update-code function` | Replaces the function's code in place with the zip at `TWIN_BREAKER_ZIP`, for a source change of `breaker/breaker.py` alone: printed, and run by its own approval (`--approve function-code:HASH`). Below, "Replacing the function's code in place". |
 | `update-config function` | Replaces the function's time-out and environment in place with its render for the breaker's set (the fleet): printed, and run by its own approval (`--approve function-config:HASH`). Below, "The fleet". |
-| `status` | The proving reads of every step as states, never values; each alarm's state, whether its actions are enabled and what they target; the function's reserved concurrency. Fails when the function's certificates are not exactly the twin's, or an ACTIVE certificate of the account is outside the twin's set. A read that is denied is said in its place and stops neither assertion; a read an assertion stands on, denied, fails it. A step that has no read at all (no id in the state) is said so, never "not found". A go-live step whose rule or certificate is read and is not live says `not live (tripped, or not made live)`: what a trip leaves is there. The function's code is held to the sha256 the state recorded when it was made. Says beside the function's line when the breaker's source has changed since the build the function was made from, or cannot be built: a word, no failure (the account runs what was approved). After the alarms' lines it prints the sha256 of the thresholds file the alarms are rendered from (`TWIN_THRESHOLDS`, as it stands): the burst tool is given that hash as `--thresholds-sha256` and refuses any other file (`burst/README.md`). A hash of the file's bytes, never a count of it. |
+| `update-policy STEP` | Gives a device policy (`policy`, `fleet-policy-k`, `wish-policy`, `wish-policy-k`) its render as a new default version, with the twin up: printed, and run by its own approval (`--approve STEP:HASH`). The version before is kept until `--done` deletes it; `--back` makes it the default again. Below, "Bringing the cost cuts to a twin that stands". |
+| `update-rule [--back]` | Gives the storage rule its render's SQL in place, inside a planned cut: printed with the SQL as read and the SQL to come, and run by its own approval (`--approve rule:HASH`). Refused on a twin that is not read as cut, without a dry trip on record, while a breaker alarm is in ALARM, and for a rule that differs in more than its SQL. `--back` puts the former SQL back. Below, "Bringing the cost cuts to a twin that stands". |
+| `update-alarms [STEP]` | Gives a step's alarms their render's numbers in place: `alarms` (the default: the five breaker alarms, and row 19's `rule-count` while its step stands, from the thresholds file, under one approval), `cost-alarms` or `pull-alarm`. Printed, and run by its own approval (`--approve STEP:HASH`). Refused when an alarm is missing, is in ALARM, or differs in more than its threshold. |
+| `status` | The proving reads of every step as states, never values; each alarm's state, whether its actions are enabled and what they target; the function's reserved concurrency. Fails when the function's certificates are not exactly the twin's, or an ACTIVE certificate of the account is outside the twin's set; when the twin was made live and `cost-alarms` do not stand; when a device policy is not its render; and when the pull certificate is ACTIVE without a cut that reaches it. A read that is denied is said in its place and stops neither assertion; a read an assertion stands on, denied, fails it. A step that has no read at all (no id in the state) is said so, never "not found". A go-live step whose rule or certificate is read and is not live says `not live (tripped, or not made live)`: what a trip leaves is there. The function's code is held to the sha256 the state recorded when it was made. Says beside the function's line when the breaker's source has changed since the build the function was made from, or cannot be built: a word, no failure (the account runs what was approved). After the alarms' lines it prints the sha256 of the thresholds file the alarms are rendered from (`TWIN_THRESHOLDS`, as it stands): the burst tool is given that hash as `--thresholds-sha256` and refuses any other file (`burst/README.md`). A hash of the file's bytes, never a count of it. |
 | `trip` | Invokes the function with the manual trip, then `status`. No approval: stopping is the safe direction. Its first act is the file of the four calls by hand, `<state>/trip-by-hand.txt`, written before anything of the trip can be refused: for this twin, as far as the names file and the state give them. With a fleet car's certificate on record, the file also holds three calls for each fleet car (its certificate INACTIVE, its connection deleted, its own policy detached), by the same rule. Where the state's names cannot be compared with the names file's, or the state cannot be read, each car's certificate is a slot there, as the twin's is. A call that lacks a value is a comment there, each open slot is said by the key its value comes from, and the certificate's id is taken from the state only when the state was made under the account, region, prefix and thing the names file gives now (a state that records no names yet, one made before its first write or one whose entry `names` was taken out on the salt-missing advice, gives its certificate with no comparison). The file's place is printed; its content, which is unredacted, never is. It is not stopped by a literals file that is missing or behind, by a state that cannot be read, by an identity that cannot be read, or by another operator role or profile than the state was made under: it is held to the account only, and a caller of another account is refused. Nor is it stopped by another bucket suffix or notice's switch: no call of a stop is made of either. No ending of a trip is only a refusal: one that ends before its invoke holds the file already, the four calls are named once more after the refusal, and where no file could be written they are printed with their slots and the keys the slots are made of. A trip that ran prints what its record says each write was answered (below). `status` follows also when the invoke failed or ended in a function error: it is the proof for the calls by hand. An invoke that was throttled is said to have met a run of the function, which runs one invoke at a time: `status` is read first. An invoke that was sent and whose answer is not known (a reply that is no JSON, a CLI cut off) is said so: the function may have run, `status` follows, and the trip is not called refused before its invoke. The caller is read once more before a trip's status: when the profile now answers for another account, no status is printed (it would be that account's all-clear) and the trip ends as a refusal. The stop needs no operator role: a names file that lost `TWIN_OPERATOR_ROLE`, or gives it in a form the driver does not take, is said by the key and the trip goes on. In the file a call is written without `--profile` where the names file gives none in its form (the profile is then the shell's, as in the plan's own four calls), a comment gives the read that finds the certificate's id where the state does not give it, and a rehearsal's trip says in the file's head and on the terminal that the file is the rehearsal's set's (one file name serves both: a trip of the twin writes the twin's again). When the write could not take the file's place, the file it got as far as (`trip-by-hand.txt.tmp`) is named if it holds this run's calls whole. A command line that names `trip` and cannot be read gets the file too, in the state directory it names by `--state` or by `TWIN_STATE`; of the words it could not read only the options' names are printed, each as typed up to its `=`. With no CLI that runs, the plan's console way is named after the calls. |
-| `restore` | Renders the three reverse calls and their proofs for the owner to run. Refused while a breaker alarm is missing, in ALARM, or has its actions disabled. With a fleet car's certificate on record, it also gives one call for each fleet car of the set, its policy attached again; it never makes a fleet certificate ACTIVE (below, "The fleet"). |
+| `restore` | Renders the reverse calls and their proofs for the owner to run. Refused while a breaker alarm is missing, in ALARM, or has its actions disabled; an alarm over an hour that stands in ALARM is judged by the data since the cut (below, "Coming back after a cut"). With a fleet car's certificate on record, it also gives one call for each fleet car of the set, its policy attached again; it never makes a fleet certificate ACTIVE (below, "The fleet"). |
 | `teardown [STEP]` | The table in reverse, one approved step at a time, each with its precondition. Emptying the bucket is the step `bucket-objects`, approved for exactly what is listed at that moment. No file a create took its content from has to be there still. A render that stands on a value the state has lost (the certificate's id) is refused whatever it holds, and a step with nothing to read is never called "read back, not found". A create call whose reply was lost, or was an error, is not taken for one that never went through (below). |
 | `recover STEP` | Puts the certificate's id back into a state that lost it, from a reply file the driver itself wrote under the state directory: never a typed id. Printed and approved like a step; it sends reads only. |
 | `verify-gone [STEP]` | Read-only: nothing recorded is found by name, no listing holds a name the baseline lacks, the tag query is empty. A listing that says there is more of it is refused, here as in every read. A step that has no read at all is said so, never "not found". |
@@ -182,6 +190,11 @@ bound, since they are given while the twin stands: once its alarm is recorded as
 the table whatever the names file says. With the state directory's `salt` gone, every command is refused as
 `salt-missing`; the driver's docstring says the way back.
 
+**Two runs on one state directory.** A run reads `state.json` once, at its start, and each write reads it again and
+changes only the entries that run changed: a `trip` beside a long `push` keeps its record. A step whose record another
+run changed meanwhile is refused as `state-busy` before its first call. `state.json.bak` is the version before the last
+write; twinctl never reads it, and the owner decides whether it takes the file's place.
+
 **A record does not outlive what it stood on.** An action's `done` and an owner-made step's `verified` are
 records of the function, the certificate and the alarms as they were then. When a step is deleted or made
 anew, every such record that stands on it, directly or through other steps, becomes `stale`, and a step
@@ -264,14 +277,15 @@ takes most of the cloud tests' time.
 ## The breaker (`breaker/breaker.py`)
 
 On a rate alarm the function disables the topic rule, sets every twin certificate
-INACTIVE, deletes the client's connection and detaches the device policy, and it never restores. No call
+INACTIVE, deletes the client's connection and detaches every policy the certificate carries, and it never restores. No call
 that enables, attaches or activates exists in the file. Its role allows no enabling and no attaching; it
 must hold iot:UpdateCertificate to deactivate, which IAM cannot narrow to INACTIVE, so that the function
 never activates is held by this code (the one literal INACTIVE) and by a test. Restoring is the owner's,
 by hand, with `twinctl restore`.
 
 - **What it acts on** comes from four environment variables the driver sets when it creates the function
-  (`TWIN_CERTIFICATE_ARNS`, `TWIN_CLIENT_IDS`, `TWIN_RULE`, `TWIN_POLICY`) and from nowhere else. IAM scopes
+  (`TWIN_CERTIFICATE_ARNS`, `TWIN_CLIENT_IDS`, `TWIN_RULE`, `TWIN_POLICY`), a fifth where the pull steps stand
+  (`TWIN_PULL_CERTIFICATE_ARN`), and from nowhere else. IAM scopes
   the detach to the certificate, never to the policy, so the code selects the policy, by the environment's
   name alone. A test holds the operations the file calls to exactly the role's actions, each on the
   resource its call names.
@@ -283,6 +297,11 @@ by hand, with `twinctl restore`.
   an empty entry, or one certificate given with two policies is a failure, and no detach is attempted: a pairing is
   never guessed at. The record gains `counts.policies` when there is more than one policy; with one it is the
   one-car twin's byte for byte.
+- **A certificate with a second policy** (the orders' shadow's, below) has both names in its entry, joined by a colon. Each is
+  detached and each is read back. A further policy that is not found counts as detached; a first one does not.
+- **The image pulls have a cut of their own.** The alarm `pulls`, known by the end of its name, and the event
+  `{"manual": "trip-pull"}` set the pull certificate INACTIVE and read it back, and touch no car: a car in operation goes on
+  driving and reporting. Every other trip cuts the pull certificate too.
 - **When it acts.** On the manual trip, on an alarm in ALARM in either documented shape, and on any event it
   cannot parse: it fails closed. That includes an event its own rules stop on: whatever error reading the
   event ends in, it is the trip, never an error before the first call. A cleanly parsed OK or
@@ -292,6 +311,45 @@ by hand, with `twinctl restore`.
   The function logs its own record rather than retaining the event. The templates connect the breaker
   alarms directly to the function; nothing leads from the notice topic to the function.
 
+- **What stands under none of the five has alarms of its own** (`MATH_ALARMS` in `twinctl.py`; the thresholds file prices each of
+  their metrics). The step `cost-alarms`, before the dry trip, makes two, each over an hour. `publish-rest` counts the MQTT
+  publishes that neither the rule took nor a shadow accepted as an update: rejected and oversized ones, and the gets. `connects`
+  counts MQTT connects and subscribe requests. `tests/test_sdv_cloud_cost.py` holds both over the worst hour of three cars that the
+  connector's own limits let through. For `publish-rest` that is 26 a car (`rest_per_hour()` in `sdv/connector/limits.py`: 20
+  gets, 5 rejected updates and one on its way), however often the car starts, and one minute whose accepted updates come late
+  into the metrics. For `connects` it is one car restarted without end on a link that drops at once, beside two with the worst pattern of drops.
+  Three cars that all restart without end on links that drop at once pass `connects`, and the twin is cut.
+- **`publish-rest` goes with the connector.** A connector from before the hour's caps sends up to 310 gets in an hour when it is
+  restarted without end, and three cars with an open wish on it pass the threshold by themselves. So each car runs the connector image
+  that has them before the alarm is made, and a car that joins has it too. Runs of the bench stack each have a spool
+  directory of their own, so the hour's caps do not go from one to the next: runs started one after the other for an hour can pass the threshold.
+- **The step `pull-alarm`** counts a day's pulls of the two repositories that hold images (a release statement is small and is not
+  counted), and cuts the pull certificate alone. It is no alarm of the breaker's set: a pull cut that was a mistake holds back no
+  `restore`, no `select` and no go-live.
+- **A device publishes by MQTT only, and connects with no last will.** The Publish statement of every policy a device's
+  certificate can carry asks for the thing's name as an MQTT connection gives it, which a publish by HTTPS does not have; a test
+  walks the templates for it. The Connect statement refuses a last will, whose payload is metered with the connect, and a
+  persistent session.
+- **What remains.** The alarms bound the cost of a misused device key. They do not hold it under the monthly cap in every case, and
+  not every metered event is counted. The connector's own caps bind an honest car only.
+
+### Coming back after a cut
+
+An alarm over an hour or a day keeps ALARM long after its cause is gone, because with the traffic cut no new data point
+replaces the old one. `restore` therefore judges `publish-rest` and `connects`, and only them, by data newer than the cut:
+
+- It reads the alarm's own metrics by the minute, from two minutes after the alarm changed to two minutes before now. Ten
+  minutes at least are needed, so the earliest restore is about a quarter of an hour after the cut.
+- It passes when what was counted since is under the share of the threshold that this time is of the hour, the reply is complete,
+  and the twin reads as cut. The reason is printed and kept in the state (`passed_alarms`).
+- It sets no alarm's state, and nobody should: a state set by hand returns at the next evaluation, which is a change into ALARM,
+  and cuts again.
+- **The price:** an alarm acts when it changes. Until the one that was let pass reads OK again, within about an hour, it cuts
+  nothing, and the other alarms stand alone. `status` shows its state.
+
+`select` and `cockpit-desired` go by the same reading. Go-live does not: a first go-live waits for every alarm in OK. An alarm that
+ends in five minutes is never judged this way. `pull-active` reads `pulls` the same way, and its window is a day: a pull certificate
+made ACTIVE over it has no working count until that day is over, so pull what the board day needs and set it INACTIVE again.
 - **Every step is attempted whatever happened to the others,** and the function raises at the end when
   anything failed. A missing environment value stops no step whose own inputs are there.
 - **The read-backs give the verdict, not a call's error code.** What each call answers when its work is
@@ -309,10 +367,9 @@ by hand, with `twinctl restore`.
   state is written, and the function's `Errors` metric is the sign that is left (with the notice topic, its
   alarm notifies the owner). How many addresses the two names resolve to is recorded by the function-status reading,
   and the function's time-out is the owner's to raise for it (the file, and the driver's create call and
-  read-back). A trip makes 3C + K + P + 2 calls (C certificates, K client ids, P distinct policies): the one-car
-  twin's 7 fit its 30 s; the largest set, three cars, makes 17, counted at 42 s, and two or three cars are given
-  45 s; `twinctl status` fails when the function's time-out is under the count
-  of its own lists. These are design values; nothing was measured.
+  read-back). A trip makes seven calls for a car with two policies, two for the rule and two for the pull certificate.
+  One car's 11 fit 30 s, two cars' 18 fit 45 s, three cars' 25 fit 60 s, and each set is given that time;
+  `twinctl status` fails when the function's time-out is under the count of its own lists. These are design values; nothing was measured.
 - **What it returns and raises holds states and counts,** never a value of its environment, of the event
   or of the request: the payload lands in the driver's state directory and `trip --capture` copies it. Its
   log record, inside the account, names what was acted on, what invoked the function and the request.
@@ -418,6 +475,7 @@ render to the baseline recorded without it). The keys (`.env.example` has them):
 | `TWIN_ECR=1` | the steps `ecr-repository` and `ecr-lifecycle`, the operator policy's ECR grants, `push`, and the exit's ECR rows. `TWIN_ECR=0` takes effect only once no ECR step stands: while one does, the steps that stand keep all four |
 | `TWIN_PULL_ROLE` | the pull steps, the operator policy's grants on the alias and the pull role, `ecr-config`, the exit's pull rows; bound once a pull step is recorded and held while any pull step is on record: once `apply pull-role` has read the role, for good (twinctl never deletes it) |
 | `TWIN_ORIN_CSR`, `TWIN_ORIN_CERTIFICATE_OUT` | the Orin's signing request (made on the board, where its key stays) and where the pull certificate's PEM is written |
+
 | `TWIN_PULL_THING` | only if a certificate attached to no thing gets no credentials: the thing it is attached to; bound once `pull-thing` is recorded, while that step is on record |
 
 A key that is bound (the pull role, the pull thing) refuses every command but `trip` under another value, or none, while its steps
@@ -442,12 +500,19 @@ its table whatever the names file says, as row 19's.
   alone, for this account and the role alias (the IoT developer guide's confused-deputy example for the credential provider). Its
   policy is `ecr:GetAuthorizationToken` on `*` and `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer` on the twin's
   repositories, and nothing else: not the `ecr:BatchImportUpstreamImage` of AWS's pull-only managed policy (no pull-through cache).
-- `role-alias`: `sdv-twin-ecr-pull`, the pull role, credentials of 3600 s.
-- `pull-policy`: `<prefix>-ecr-pull`, `iot:AssumeRoleWithCertificate` on that alias and nothing else; no IoT data permission, so
-  the pull certificate is outside the breaker by design.
-- `pull-thing` (only with `TWIN_PULL_THING`), `pull-certificate` (from the Orin's request, INACTIVE), `pull-attachment`.
+- `role-alias`: `sdv-twin-ecr-pull`, the pull role, credentials of an hour.
+- `pull-policy`: `<prefix>-ecr-pull`, `iot:AssumeRoleWithCertificate` on that alias and nothing else; no IoT data permission.
+- `pull-thing` (only with `TWIN_PULL_THING`), `pull-certificate` (from the Orin's request, INACTIVE), `pull-attachment`. The
+  attachment changes the breaker's set, as a car's does: the breaker role's render and the function's environment then name the
+  pull certificate (`TWIN_PULL_CERTIFICATE_ARN`), the owner makes the role from the render, `twinctl update-config function` gives
+  the function the environment, and the dry trip and the alarm tests run again. Its teardown changes the set back, and
+  `update-config function` runs before the certificate's own teardown.
+- `pull-alarm`, `pull-trip`, `alarm-test-pulls`: the alarm, the pull cut run once, and the alarm's own action seen once. None of
+  them touches a car. A cut leaves the pull policy attached, and no restore makes the certificate ACTIVE. The credentials the role
+  alias issued before it stay valid for their session, an hour at most, and a registry token for twelve hours.
 - `pull-active` and `pull-inactive`: actions that set the pull certificate ACTIVE for a board day and INACTIVE after it, each run
-  by its own printed hash, every time.
+  by its own printed hash, every time. `pull-active` is refused unless the alarm is armed, the function's environment and its role
+  name the certificate, both as read, and the last pull cut's record shows it INACTIVE.
 
 **The operator role's policy** gains, only with `TWIN_ECR=1`, the reads with no resource type on `*` (the token, the
 registry's description, policy, pull-through cache rules and scanning, the repositories' listing, and ECR Public's
@@ -461,9 +526,9 @@ no repository, so no repository's ARN can hold it. A narrower `repository/*` of 
 wildcard exception of its own; the driver permits `repository/sdv-twin/*` and nothing broader. Whether ECR answers
 that listing to this policy is first seen at the repository step, under the remade policy (`exit-checks` and `verify-gone` read it).
 
-**`status`** knows two certificate sets: the function's environment is held to the twin's data certificate alone, as before; an
-ACTIVE certificate outside the data set and the pull certificate fails; the pull certificate ACTIVE is said ("active: a board
-day") and is no failure. **`exit-checks`** adds, with `TWIN_ECR=1`, no repository policy on a `sdv-twin/` repository, no registry
+**`status`** knows two certificate sets: the function's lists are held to the cars' certificates and its pull variable to the
+pull certificate; an ACTIVE certificate outside the two fails; the pull certificate ACTIVE is said ("active: a board
+day") and is no failure while its cut stands. **`exit-checks`** adds, with `TWIN_ECR=1`, no repository policy on a `sdv-twin/` repository, no registry
 policy, no replication rule and no pull-through cache rule (the registry's scan type as a shape), nothing in ECR Public (read
 through `us-east-1`), and the repositories exactly the expected ones, `IMMUTABLE`, `AES256`; with `TWIN_PULL_ROLE`, the pull role,
 the alias and the pull policy as rendered, and the pull certificate carrying the pull policy and no other.
@@ -493,10 +558,14 @@ to the host, root-only; it is the updater's `--registry-file` and `ecrlogin.py`'
 
 **`ecrlogin.py login --config FILE --device DIR [--docker-config DIR] [--docker PREFIX]`** (the standard library only, for the
 board's own Python) fetches the role alias's credentials over mutual TLS with the device directory's `device.crt` and `device.key`
-(the connector's file names), the server held to its `ca.pem` and named by SNI; signs one SigV4 call of ECR's
+(the connector's file names), the server held to its `ca.pem`, whose sha256 must be the one of
+`sdv/connector/ca.json` (`ca-refused` otherwise), and named by SNI; signs one SigV4 call of ECR's
 `GetAuthorizationToken` with them, the session token signed as `x-amz-security-token`; refuses a token whose proxy endpoint is not
 the file's registry; and logs docker in by stdin under `--docker-config` (default `/run/sdv-local/ota/docker`, the updater's,
-which must be mode 0700). It prints one line, the token's expiry, and no host, key id, token or path. `ecrlogin.py logout
+which must be mode 0700). It refuses a device
+directory that group or others can write, and a `device.key` that is not a plain file of this user's alone, or of any user's for
+root (`chmod 600`), before it reads the key. It prints one line, the token's expiry, and no host, key id, token or path. The
+refusal of an open device directory gives the `chmod go-w` line with the path `--device` named. `ecrlogin.py logout
 [--docker-config DIR]` runs docker's logout for each registry docker's file names and removes the file whatever docker answered: a
 logout that docker refused is said (exit 1), and the file with the token is gone all the same. Its signature is held to
 botocore 1.43.111's for the same request (`tests/test_sdv_ecrlogin.py`).
@@ -523,7 +592,10 @@ as long as neither OTA step does.
   and `sdv-twin/pi5-payload`, for the Pi 5's payload. Each is made as `ecr-repository` makes the app's: tags
   `IMMUTABLE`, encryption `AES256` given explicitly, the twin's tag, no scanning configuration, never a repository policy; one
   that is there and not ours is refused, and the teardown is refused while one holds an image.
-- `ota-lifecycle`: the same one rule on each, the newest 10 images kept.
+- `ota-lifecycle`: `pi5-payload` gets the same one rule, the newest 10 images kept. `releases` gets one rule on the tags `test-`,
+  the newest 10 of them kept; no rule names `rel-`, so a release statement never expires, and a board that was off takes the later
+  ones in order. A statement image holds under 32 KiB, so a release a day for ten years stays under a hundredth of the twin's monthly
+  bound (a design calculation, held by a test).
 
 They are steps of their own, right after `ecr-lifecycle` and before the pull steps (a teardown removes them before the app's
 repository), so that `ecr-repository` and `ecr-lifecycle` keep the renders they were made from. `TWIN_ECR=0` takes effect only
@@ -579,11 +651,10 @@ otherwise), its tag the one the push gives in `sdv-twin/releases`. It prints the
 the local name and the statement's and the signature's sha256, and touches no key and no ledger. It does not repeat the push's
 proof: the push proves the image before anything leaves the PC.
 
-The lifecycle rule keeps the newest 10 images of `sdv-twin/releases` whatever their tag, so **test and release statements share
-the 10**: ten test statements pushed after a release statement expire it, though the board may not have taken it yet. Push the
-release statement the board is to take next after the day's test statements, or check it with the repository's image listing
-before the board takes it. A rule per tag prefix (`rel-`, `test-`) would be the owner's change, not this one. An expired statement's
-tag stays used: the state's record still holds it.
+The lifecycle rule keeps the newest 10 test statements of `sdv-twin/releases` and every release statement. A board that is more than
+10 test statements behind takes its next one by the `dir` source (`sdv/ota/README.md`). An expired statement's
+tag stays used: the state's record still holds it. A twin whose `ota-lifecycle` was applied with the earlier rule reads `DIFFERS` in
+`status` until the owner applies the step's new render.
 
 What this does **not** demonstrate: the account; that the board finds a statement under `rel-NNNN` (ota-lite looks it up by
 sequence, `sdv-twin/releases:rel-NNNN` or a test statement's `test-NNNN`, NNNN its kind's spent sequence + 1, and
@@ -620,9 +691,9 @@ no pull, ECR or twin step can be torn down before it (the table's order).
 
 **The breaker's set** is car A and every car whose `fleet-attachments-k` stands: a certificate carries traffic only
 when ACTIVE with its policy attached, so the attachment is the boundary, and a car can leave the set before its
-certificate is deleted. The set takes the function's environment (the certificates, the client ids, and one policy
-per certificate in their order: the breaker's pairs), its time-out (30 s for car A alone, 45 s for two or three
-cars), the breaker role's statements `Certificate`, `Connection` and `PolicyTargets` (a list for two or three cars, a
+certificate is deleted. The set takes the function's environment (the certificates, the client ids, and each certificate's
+policies in their order: the breaker's pairs), its time-out (30 s for car A alone, 45 s for two cars, 60 s for
+three), the breaker role's statements `Certificate`, `Connection` and `PolicyTargets` (a list for two or three cars, a
 string for one, as before), `reattach-policy` (one attach for each set car after the twin's), `restore` and the stop's
 file. **A car joining or leaving** the set takes back every record that stood on it: the breaker role's `verified`,
 `function-status`, the dry trip, every alarm test, `reattach-policy` and every `fleet-active-j`. Only the highest car
@@ -649,7 +720,8 @@ account and the things), and never retried. `status`, `update-code` and `update-
 against the recorded hashes (`InProgress` refused; the update's `to`, updated, and `function-status` and the dry trip
 run again with what stood on the function; its `from`, not updated; neither, `update-unsettled`, read by hand;
 `Failed` adds a word and overrides nothing). The operator role's policy holds `lambda:UpdateFunctionConfiguration`
-on the function only while a fleet car's steps are in the table or such an update is on record; `plan` then gives its
+on the function only while a fleet car's steps, the pull steps or the orders' shadow's are in the table or such an update is on
+record; `plan` then gives its
 calls to the CLI and holds the policy to them.
 
 **`fleet-active-k`** stands on its car's attachments and `reattach-policy`, and its checks are read before its call,
@@ -674,7 +746,9 @@ fails: that window is expected, and no fleet certificate is ACTIVE in it. With n
 on a failure.
 
 **`restore`** gives the twin's three calls and, with a fleet car's certificate on record, one call for each fleet car of
-the set (its policy attached again). It never makes a fleet certificate ACTIVE: after a restore each
+the set (its policy attached again). A second policy a car carries has one more. The twin's rule is enabled before its certificate is
+ACTIVE. It never makes a fleet certificate
+ACTIVE: after a restore each
 `fleet-active-k` runs again by its own approval and checks. The stop's file holds
 the four calls and, with a fleet car's certificate on record, three calls for each fleet car. A fleet car's
 policy or certificate that the function's environment names is not torn down (`fleet-still-covered`) unless the twin
@@ -694,6 +768,90 @@ the account (IAM's reading of either role, of a list in the breaker role or of a
 three exclusive attachments and three policies); what the service answers to `update-function-configuration` or its
 wait, or reports while an update is in progress or after one fails; that the breaker's counted time holds in the
 runtime; the fleet's traffic, or whether the shadow alarm trips under it; any cost or any timing.
+
+## The link-lost notice
+
+The owner gets an e-mail when the vehicle's link to the cloud was lost, and none when a drive ends. It says that a link
+**was lost**, not that the vehicle is offline now: it may be back a second later. **Nothing of it is there until its key is
+given**: without `TWIN_LINK_LOST`, or with 0, every render, hash and the table's order are as before. `TWIN_LINK_LOST=1`
+needs `TWIN_NOTICE=1` and adds two steps at the end of the table, so that they can be taken away alone:
+
+| step | what |
+|---|---|
+| `link-lost-rule` | A second topic rule, `<TWIN_PREFIX>_link_lost`, on the event AWS IoT itself publishes when the thing's client is disconnected. It takes a lost link only and writes one line of it (the reason, the thing, two times) into the twin's stream, with the rule role. It is made enabled. |
+| `link-lost-alarms` | `<TWIN_PREFIX>-link-lost`: one or more successful actions of that rule in five minutes. `<TWIN_PREFIX>-link-lost-failed`: one or more failed ones, so a link was lost and its line was refused. Both go to the notice topic and never to the breaker. |
+
+**Why this source.** The connector sets no last will and publishes no status of its own, and a silent telemetry stream
+looks the same after a drive's end and after a lost link. The service's event says which it was:
+
+| what happened | the event | the e-mail |
+|---|---|---|
+| the connector was stopped and said goodbye | `clientInitiatedDisconnect` true | no |
+| the vehicle lost power, network or its connector (the service notices within one and a half keep-alive intervals) | `CONNECTION_LOST`, `MQTT_KEEP_ALIVE_TIMEOUT` | yes |
+| the service closed the connection for another reason (an error, a throttle, a refused certificate) | its own word | yes |
+| the vehicle came back before the service noticed the loss | `DUPLICATE_CLIENTID` | no |
+| the breaker deleted the connection | `API_INITIATED_DISCONNECT` | no, but see the trip below |
+
+**It cannot fire all night.** It counts losses, not silence: with no car running there is no event and no data, and
+missing data is not breaching. After a loss it returns to OK by itself. So OK means "no link was lost just now", not
+"the vehicle is online". While it is in ALARM, `status` says so on the alarm's line and still reads the step as rendered.
+
+**One role changes.** The trust of the rule role names the topic rules that may take it, each by its exact ARN. With the
+key its render names both rules, and the owner puts it in place by hand. No role's permissions change. Until the role, as
+read, admits the new rule, `apply link-lost-rule` is refused (`rule-role-short`): the service would refuse the rule's
+action, and the notice would stay silent.
+
+**Two alarms more are priced.** The thresholds file has to say so (`alarms_priced` 14: the six of the breaker, the notice
+alarm, the five metrics of `cost-alarms` and these two; 16 with the pull steps, whose alarm has two metrics), so it is derived
+anew, and the breaker alarms take its numbers: the five, and row 19's `rule-count` while its step stands (its three keys must
+be in the names file then). `twinctl update-alarms` does that in place: printed, run by its own approval, and only for an alarm
+that differs in its threshold and in nothing else.
+Until they stand as rendered, `apply link-lost-alarms` is refused (`alarms-not-rendered`). Each lost link also costs one
+rule execution and one line in the stream. A client that connects and is lost without end makes many: the stream's own
+alarms do not hold such a loop, only the count `connects` does, so `link-lost-rule` needs `cost-alarms`.
+
+**To switch it on**, in this order (a twin that still takes the cost cuts has these steps in the rows of "Bringing the cost cuts to
+a twin that stands"):
+
+1. `derive.py` with `--alarms 14` (16 with the pull steps) and the owner's shares and N, into a new thresholds file.
+2. In the names file: `TWIN_LINK_LOST=1`, and `TWIN_THRESHOLDS` on the new file.
+3. `twinctl build-breaker`, then `twinctl plan`. From step 2 until steps 4 and 5 are done, `status` shows `rule-role` as not the
+   render, and `alarms` (and `rule-count-alarm`, where it stands) as `DIFFERS`. That is expected: the account still has the
+   former trust and numbers, and the breaker works on with them.
+4. `twinctl apply rule-role`: it prints the trust, names the directory of the unredacted document and says that the role is
+   not the render. The owner replaces the role's trust policy with `rule-role-trust.json`. `twinctl apply rule-role` again
+   reads and records it.
+5. `twinctl update-alarms`, and again with the `--approve alarms:HASH` it prints.
+6. `twinctl apply link-lost-rule`, and again with its `--approve`.
+7. `twinctl apply link-lost-alarms`, and again with its `--approve`.
+8. `twinctl status`.
+9. One link cut on purpose: the e-mail has to come. Only this shows that the notice works.
+
+To take it away: `teardown link-lost-alarms`, `teardown link-lost-rule`, the key and the former thresholds file back,
+`update-alarms`, and the trust of the role's render put back.
+
+**After a trip the rule stays enabled**: the breaker acts on the telemetry rule alone. Its path into the stream is closed
+all the same, because it hears of one client only, and with its certificate INACTIVE and its policy detached that client
+does not connect again. The trip's own cut may be one last event: the reason of a deleted connection is left out, but the
+certificate is set INACTIVE before that, and whether this already closes the connection, with another reason, is not known.
+**So a trip may send this e-mail too.**
+
+Its limits:
+
+- It watches the twin's own thing (car A), not the fleet's cars.
+- A connector that ends on an error of its own still says goodbye and reads as a normal end.
+- There is no wait: a loss the service noticed sends the e-mail even when the car is back at once. An event the service
+  sends twice, or late, can send a second one. A later step can add the wait: an alarm that also needs the telemetry rule
+  to have been silent in the time after the loss.
+- Two clients that use the thing's client id push each other out without end, and every time the reason is
+  `DUPLICATE_CLIENTID`: the notice stays silent.
+- Its lines lie among the telemetry in the stream and the bucket. In the table such a line is a row with the thing and the
+  time and no `paths` and no `rows`: a query over the samples skips it, a `count(*)` counts it. Each also counts toward
+  the breaker's counts of records and of rule executions.
+
+What its tests (`tests/test_sdv_link_lost.py`) do **not** demonstrate: anything of the account. The event's fields and
+the metrics are as AWS documents them. That the service sends them so, how late, that it presents the rule's ARN to the
+role, and that the metrics carry these dimensions is seen only once a link was cut on purpose there.
 
 ## The twin-only budget
 
@@ -725,16 +883,23 @@ and cuts nothing.
 
 The cockpit's settings ride the `config` shadow the connector already reads and reports: no new topic, no change to the device policy's grants, no IAM change.
 
+- **The rule names the payload's fields** (`v`, `batch`, `paths`, `rows`, `appstate`) and adds `thing` from the topic and
+  `rx_ms`: a payload that carries those two names cannot set them. A new telemetry field needs a new rule.
+- **Known limit.** For a car that is not changed over to the orders' shadow (below), the cloud side does not fully assure where an
+  order came from; the car's own checks (the cockpit table's allowed values, the release statement's signature, the anti-rollback) hold all the same.
 - **The device policy's size.** Every render of a device policy, the twin's and each fleet car's, is held to AWS's IoT
   policy quota: at most `IOT_POLICY_MAX_CHARS` (2048) characters without white space, else
   `document-refused:<id>`. The count is the compact JSON's: white space inside a string would be counted (the device
   policy holds none). No length is printed.
-- **S11 in `exit-checks`.** The keys of `config` reported other than the rate, the paths and the status record's three
+- **The rule on `config`'s reported keys in `exit-checks`.** The keys of `config` reported other than the rate, the paths, the
+  status record's three and the Pi 5's two (`pi5_image_id`, `pi5_result`)
   must be among the twelve cockpit keys and `cockpit_link`, for the twin and each fleet car
-  (`config_keys_outside_the_cockpit`, a count; no key is printed). It also admits `cockpit_last`, the reasons the
+  (`config_keys_outside_the_cockpit`, a count; no key is printed). `security` (the last security events) and `consent` are admitted, and the row says the car's word for
+  the drive data (`consent_to_the_drive_data`): without that consent the car sends no drive value and the row fails for want
+  of keys, not for a fault of the link. It also admits `cockpit_last`, the reasons the
   car's connector reports when it clears an operator's write: an object (an empty one too) whose keys are among the
-  eight settable keys and whose values are among the six reasons (`superseded_local`, `not_allowed`, `out_of_range`,
-  `expired`, `apply_failed`, `busy_scenario`; twinctl's own copy, `COCKPIT_REASONS`, held to the agent's words by a
+  eight settable keys and whose values are among the seven reasons (`superseded_local`, `not_allowed`, `out_of_range`,
+  `expired`, `apply_failed`, `busy_scenario`, `not_standing`; twinctl's own copy, `COCKPIT_REASONS`, held to the agent's words by a
   test). Each other entry counts one into the same counter, and a `cockpit_last` that is no object counts one.
 - **`cockpit-desired`** writes one cockpit key into `config` desired:
 
@@ -748,11 +913,15 @@ The cockpit's settings ride the `config` shadow the connector already reads and 
   bool `true` or `false`, a temperature a decimal on the grid, never rounded). It is refused under `--rehearsal`
   (`cockpit-desired-rehearsal`: the rehearsal's thing has no `config` shadow) and when the thing's step is not on record
   as made, `thing` or `fleet-thing-K` (`cockpit-needs-thing`); go-live need not be. Then it prints, like a push, the thing,
-  a line saying that a first write makes the `config` shadow (deleted by the teardown of `shadows` or `fleet-shadows-K`),
+  a line saying which shadow holds the car's orders (`config`, which a first write makes and the teardown of `shadows` or `fleet-shadows-K` deletes; `wish` once the car's `wish-shadow` step is made, below),
   the payload `{"state":{"desired":{KEY:value}}}` (null with `--clear`), the one `iot-data update-thing-shadow
-  --shadow-name config` call and its render hash. With `--approve` it reads the operator role's identity, records the
+  --shadow-name config|wish` call and its render hash. With `--approve` it reads the operator role's identity, records the
   write in the state (`cockpit_desired`: key, value, car, time, status), sends it and prints the reply through the
-  redactor. One printing, one write; one key per call. `cockpit_last` is no key of the table:
+  redactor. `written` is said and recorded only when the reply holds the approved desired state (for `--clear`, the key
+  null or left out); else the record is
+  `unverified` (`cockpit-desired-unverified`): read the shadow before any other write. The payload's and the reply's
+  files under `replies/` are named by a salted hash of the thing and the payload, so two runs never share one for two
+  cars or two payloads. One printing, one write; one key per call. `cockpit_last` is no key of the table:
   `cockpit-key-unknown`.
 - **What the connector clears.** With its downlink switch on, once the car's cockpit agent decided a write, the
   connector's next `config` report nulls that key in desired and writes the agent's reason in reported
@@ -764,10 +933,44 @@ The cockpit's settings ride the `config` shadow the connector already reads and 
 Not shown here: the connector taking the key (`sdv/connector`, its own tests), the cockpit agent or the Pi 5 setting it
 (not part of these tests), or any of it on the account. What the clear leans on is unverified on the account: the service
 merging a nested `cockpit_last` key by key with null removing a member (it may remove the attribute when its last
-member goes, which S11 admits either way), a device's update allowed to null a desired key, and no delta for a key
+member goes, which the check admits either way), a device's update allowed to null a desired key, and no delta for a key
 removed from desired. The reasons are not on the twin's page.
 
 ## Select: the image a car installs
+
+### One car's data: `export-car` and `erase-car`
+
+```
+twinctl export-car [--car K] [--thing NAME] [--until T] [--approve export-car:HASH]
+twinctl erase-car  [--car K] [--thing NAME] [--until T] [--approve erase-car:HASH]
+```
+
+- The first call reads, prints what it found and a hash, and changes nothing. The second needs that hash and the printed
+  `--until`: what came to the bucket later is in neither the plan nor the run, so a car that goes on sending changes no approval.
+- **A row is a car's by its `thing`**, which the service writes from the topic. A line that cannot be read is left and counted,
+  unless it holds the car's name.
+- **Export**: `<state>/exports/car-K/<hash>/` with the shadows and rows as they are held (JSON), the samples as a table (CSV),
+  `fields.json`, which says what each is, and `manifest.json` with every file's sha256. It is personal data: delete it here once
+  it was handed over.
+- **Erase**: an object with only this car's rows is deleted; one that mixes cars is written back without them, every other byte
+  as it was. All query results go, since they do not say whose rows they copy. Then its shadows, the orders' (`wish`) included, the raw replies on
+  this PC, and the values of the orders in `state.json`. The account's part is read back. The state keeps when it was done and how
+  many objects it took, and no data.
+- **A car that is torn down**, or that the names file no longer gives, is named: `--thing NAME`, with the number it had. The name
+  is held to the ones this state recorded (`car-name-not-on-record`), also after its number went to another car.
+- **Writing back needs `TWIN_ERASE=1`** in the names file: `plan` and `apply operator-role` then render `operator-erase-policy.json`, a
+  managed policy of its own (one statement, `EraseCar`). The owner makes it as `<operator role>-erase`, attaches it, and takes it
+  off again after the run. The role's inline policy does not change. Without the key a mixed object ends the plan
+  (`erase-needs-grant`); with the key and nothing attached the first write is refused, before anything was deleted. Nothing reads
+  this policy back; `apply operator-budget-policy` names it as one too many once the key is out again.
+- **Bounds**: 5000 objects and 1 GiB of rows a call (`car-too-much`), so its reads stay cheap. An object written back starts
+  its days of storage again.
+- **Not reached**, and printed each time: the service's logs that name the car until they expire, rows still on their way
+  through the stream (run it again after a while), exports on this PC, and what `twin_view.py` collected or rendered into the state
+  directory, each by its place: a person put it there, so a person deletes it. Copies elsewhere are not known. A connected car makes its shadow again: withdraw its
+  consent first (`sdv/vehicle/vehicle.py consent withdraw`). `status` says that a shadow is missing until then.
+
+Not shown here: the account. The tests run both over a stand-in of the CLI.
 
 `select` writes the one `config` key `cockpit-desired` never writes, `image_id`, beside it and in its form:
 
@@ -783,21 +986,152 @@ twinctl select --image-id sha256:<64 hex> [--car K] [--approve select:HASH]
   recorded with no such note, and the statement image's own digests never match: the board would refuse such an
   image at the statement anyway.
 - Then it prints, like `cockpit-desired`, the thing, the image_id, each statement record naming it (its key, kind and
-  sequence), the payload `{"state":{"desired":{"image_id":ID}}}`, image_id and no other key of `config` (`scenario` and the rest
-  stay the connector's and the stack's), the one `iot-data update-thing-shadow --shadow-name config` call and its render hash,
+  sequence), the payload `{"state":{"desired":{"image_id":ID}}}`, image_id and no other key of the shadow (`scenario` and the rest
+  stay the connector's and the stack's), the one `iot-data update-thing-shadow --shadow-name config|wish` call and its render hash,
   which covers the ID, the car and the statement records it stands on.
 - With `--approve` it reads the operator role's identity and the breaker's alarms: one missing, in ALARM or with its actions
   disabled refuses the write (`select-breaker-not-armed`; the approval is not spent). It then records the write in the state
   (`select`: image_id, car, time, status) before it is sent, sends it and prints the reply through the redactor; a write the
-  service refused is recorded `failed` (`select-failed`). One printing, one write.
+  service refused is recorded `failed` (`select-failed`), and one whose reply does not hold the approved image_id
+  `unverified` (`select-unverified`), as `cockpit-desired`'s. One printing, one write.
 - There is no `--clear`: a release is withdrawn by a newer statement.
-- When a pushed statement of the same kind with a higher sequence names another image, the printing says so: ota-lite looks a
-  statement up at its kind's spent sequence + 1 only, so a board past this statement's sequence takes the image only by a newer
+- When a pushed statement of the same kind with a higher sequence names another image, the printing says so: ota-lite looks
+  statements up from its kind's spent sequence + 1 on, never back, so a board past this statement's sequence takes the image only by a newer
   statement naming it.
 
 Not shown here: the account (no write is made by the tests), that the connector takes the selection on the Orin, that the board
 verifies the statement, or any timing. select stands on the state's record of the push, not on the registry: a statement the
 lifecycle rule expired, or a repository torn down since, still reads as pushed.
+
+## Bringing the cost cuts to a twin that stands
+
+A twin made before `cost-alarms`, before the conditions in the device policy, before the pulls' own cut, before the roles' trusts
+named their source or before the rule named its fields takes them **in this one order**. Each apply and each update prints first and
+runs with its `--approve`. The twin is up all the time but for rows 11 to 14, which are one planned cut.
+
+**Before the visit**, with no call that changes the account:
+
+- All keys that are wanted go into the names file now (`TWIN_PULL_ROLE`, `TWIN_WISH`, `TWIN_LINK_LOST`, the fleet's): the operator
+  role is made once for all of them.
+- `derive.py` with `--alarms 12`: 2 more with the link-lost notice, 2 more with the pull steps, and 1 fewer without the notice topic.
+  `TWIN_THRESHOLDS` on the new file.
+- `twinctl build-breaker`, then `twinctl plan`. The owner reads the renders here: the operator role, the breaker role's policy and
+  trust, the Firehose role's trust, the rule role's trust, the rule's payload.
+- Until the new thresholds file is in the names, the former one is refused (`alarms_priced`): `trip` and `restore` go on working,
+  `status` is red at the alarms' line, `plan` and `update-alarms` are refused.
+- The trust documents that stand now are kept in files. Each is the way back of its row.
+
+| # | do | until it is done, or if it fails |
+|---|---|---|
+| 1 | `twinctl plan` with the new names; `status`, read and kept | |
+| 2 | the owner makes the operator role from its render, then `apply operator-role` | no `update-policy`, no `update-config`, no `update-rule` |
+| 3 | the owner puts the Firehose role's trust in place, then `apply firehose-role`. With a car publishing, wait one buffer interval: a new object is in the bucket and the Firehose error log has no new line | it needs traffic, so it cannot wait for the cut. A trust that refuses the service ends the storing: on the first error line the former trust goes back |
+| 4 | `update-code function` | the function knows no second policy and no pull cut |
+| 5 | `update-alarms`, then `apply cost-alarms`, only while the last hour's sums are under half of both thresholds (a car with an open wish has about 11 of `publish-rest` in an hour, so three have a third of it), and only once each car runs the connector image with the hour's caps | **gets, rejected publishes, connects and subscribes are counted only by the alarm on all publishes, or by nothing; `status` is red.** An alarm made over an hour that is already over cuts at once |
+| 6 | a rehearsal set made from the new policy: one connector's connect, publish and order pass, an HTTPS publish and a last will are refused. Then `update-policy policy` for car A | **a publish by HTTPS and a last will are taken by the service; `status` is red.** If the rehearsal fails, leave this row out: no row below needs it. If car A's publishes are refused after it, `update-policy policy --back` |
+| 7 | with `TWIN_LINK_LOST=1`: the owner puts the rule role's trust in place, `apply rule-role`, `apply link-lost-rule`, `apply link-lost-alarms` | a lost link sends no notice |
+| 8 | the steps that change the breaker's set, each fleet car first `apply fleet-inactive-k`: `apply wish-policy`, `wish-shadow`; the pull steps up to `pull-attachment` | a trip leaves the second policy attached and does not reach the pull certificate, until row 10 |
+| 9 | the owner makes the breaker role from its render, **the policy and the trust together**, then `apply breaker-role` | it is refused while either is not the render. The former two are kept in files |
+| 10 | `update-config function`, right after row 9 | the function starts afresh with the new environment, and takes its role under the new trust |
+| 11 | `apply function-status`, then `apply dry-trip`: **the planned cut begins** | `function-status` is the first proof of row 9's trust. If the function cannot take its role there, the former trust goes back and the visit stops: a breaker that cannot run is none |
+| 12 | inside the cut: `update-rule`; `status` then reads `rule` as its render but for "disabled" | a payload's key can stand as a column's name. The call leaves the rule disabled, so outside the cut it is refused |
+| 13 | every alarm test, the cost alarms' too, then `reattach-policy` | the new code and the new alarms are not seen to cut |
+| 14 | `restore`, about a quarter of an hour after the last alarm's cut, and its calls by hand | the twin is cut |
+| 15 | car A connects under the new policy, publishes and takes an order. A new object holds `v`, `batch`, `paths`, `rows`, `appstate`, `thing` and `rx_ms` | this shows rows 3, 6 and 12 together. No connect: `update-policy policy --back` first. A field that is missing: `trip`, `update-rule --back`, `restore` |
+| 16 | `apply pull-alarm`, `pull-trip`, `alarm-test-pulls`; `pull-active` on a board day only | the pull certificate cannot be made ACTIVE |
+| 17 | each fleet car: `update-policy fleet-policy-k`, then `apply fleet-active-k` again | the car stays cut |
+| 18 | `update-policy policy --done`, and each other policy's; `status` has no FAIL, and no "not the render" at the roles and the rule | the version before can still be made the default again |
+
+A changed policy holds after some minutes, and its Connect statement is judged when the device connects the next time: row 6 keeps
+car A's connection, and row 15 is what shows the new Connect condition on it. A standing `wish-policy` takes its new text as `policy`
+does.
+
+**The Connect condition** is the form the developer guide gives for a policy that "only allows connect using default features"
+(AWS IoT Core developer guide, "Connect policy examples"): `ForAllValues:StringEquals` on `iot:ConnectAttributes` with an empty
+list. A connect with a last will or a persistent session names an attribute, and is refused. No `Null` condition stands beside it:
+an ordinary connect names no attribute, and such a condition would refuse it.
+
+**Pulls.** `pull-active` over a `pulls` alarm that still stands in ALARM only when the cause of the pull cut is known: the alarm
+acts on a change.
+
+**`update-rule`** prints the SQL as read and the SQL to come at any time, and runs only in the cut: a dry trip on record, the rule
+read disabled, the certificates read INACTIVE, and no breaker alarm in ALARM. So row 12 stands before the alarm tests. It refuses a
+rule that differs in more than its SQL. The former SQL stays in the state for `--back`, which needs a cut too.
+
+Not shown here: any row of this on the account, that IoT reads the conditions as they are meant, or that Firehose and Lambda take
+their roles under the new trusts. Rows 3, 6, 11 and 15 are where each is first seen.
+
+## The orders in a shadow the device only reads
+
+The operator's orders and the device's reports have a shadow each, with rights of their own. `TWIN_WISH=1` moves the operator's orders to the named shadow `wish`: the device may
+get it and receive its deltas, and no policy lets it write it. Without the key every render, hash and output is as before.
+
+| step | what it makes |
+|---|---|
+| `wish-policy`, `wish-policy-<k>` | a second policy on the car's certificate (`templates/device-wish-policy.json`): publish to the shadow's `get`, subscribe to and receive its two answers and its delta. No connect, no update, no delete. The first policy is not touched: with one policy for all, the longest names would pass the quota |
+| `wish-shadow`, `wish-shadow-<k>` | the shadow, with the connector's default rate as its one order |
+
+- **The order commands follow the step.** Once a car's `wish-shadow` is on record as made, `cockpit-desired` and `select`
+  write its `wish`; before it, and after its teardown, its `config`. While the step is on record as anything between, they
+  are refused (`orders-shadow-unsettled`).
+- **Nothing is copied from `config`.** Every order is given anew. A narrowed rate or path list, a
+  chosen image or an open cockpit wish is given again: `select` and `cockpit-desired` by their commands, `rate_hz`,
+  `paths` and `scenario` by hand with the operator's role, into `wish` instead of `config`.
+- **A decided cockpit wish stays in `wish`** until `cockpit-desired --clear`; the car reports its stamp and a digest of its value
+  (`cockpit_decided`) and does not take it again. **Clear a wish once the page shows it decided.** The mark is the car's
+  report. A cleared wish cannot come back.
+- **Two writes of a key in one second** carry one stamp, since the service stamps in whole seconds. The car tells them apart by the
+  value. The same value written twice in one second is one wish.
+- **`exit-checks`** adds two rows per car. In the first, only the operator's keys stand in `wish`, and no reported part,
+  which would mean that something but the operator wrote it. The second passes when the car is changed over: its connector
+  reports `orders`: `"wish"`, and `config` desired holds nothing. The car's report is its own word. An order in
+  `config` desired that nobody of yours wrote is to be looked into.
+- **The page** (`twin_view.py`) takes the desired column from `wish` and says so in the heading. Beside each cockpit wish it
+  says `open` or `decided`, with the car's reason. It says when `wish` could not be read, and when the car does not report
+  that it reads `wish`.
+- **The breaker's set changes.** A trip detaches the second policy too, so the step changes the function's environment and the
+  breaker role, as a car that joins does: the owner makes the role from its render, `twinctl update-config function` runs, and the
+  dry trip and the alarm tests run again, which is one cut and one `restore`. In a twin that is being built, apply `wish-policy`
+  before the dry trip.
+- **Cost.** No new resource is charged by the hour. A get is two messages instead of one, inside the connector's window of
+  ten shadow messages in five minutes, which the thresholds and the cost bound are made of; neither moves. A new
+  connection makes seven SUBSCRIBE instead of five, which are no publishes and are held by the reconnect back-off.
+
+### The change-over, car by car
+
+`<k>` is empty for the twin's own thing. Every apply prints first and runs with `--approve STEP:HASH`. A twin that still takes the cost
+cuts has steps 1 to 3 in the rows of "Bringing the cost cuts to a twin that stands", and starts here at step 4 after row 15.
+
+1. `TWIN_WISH=1` in the names file, then `twinctl plan`. It must name no gap in the operator role's policy.
+2. `twinctl apply wish-policy<k>`. The running connector notices nothing. AWS documents six to eight minutes until a
+   changed policy holds: wait for them. Then the breaker role, `update-config function` and the runs again, as above.
+3. `twinctl apply wish-shadow<k>`. From here on new orders go to `wish`. A connector that is not changed yet does not see
+   them; they stand there until step 5.
+4. Give the standing orders again, into `wish`, where they wait: `rate_hz`, `paths` and `scenario` by hand, the image by
+   `twinctl select`, open cockpit wishes by `twinctl cockpit-desired`. A setting left out here goes back to its default at
+   step 5: 1 Hz, and every allowlisted path.
+5. On the car: the connector image with `wish.py`, and `SDV_TWIN_ORDERS=wish` in the device directory's `connector.env`.
+   Restart the connector. Its `start` line says `"orders":"wish"`, then `config-get` says `accepted`. It removes the spool
+   record at its start, so an update asked for through `config` and not begun yet is dropped. **From this step on the car takes its orders from `wish` alone.**
+6. Null what stands in `config` desired, by hand with the operator's role: the payload is `{"state":{"desired":null}}`. Not
+   before step 5: the old connector would go back to its defaults.
+7. See one order through: `twinctl cockpit-desired --key ... --value ...`, then the reported value on the page.
+8. `twinctl exit-checks`: both rows of the car's orders pass. While the second fails, the car is not changed over.
+
+**When a `wish` shadow is deleted and made again**, restart the car's connector. The service forgets a deleted shadow's
+version after 48 hours; the new one then starts low, and a connector that stayed connected drops its orders as older than
+what it knows, until its next connection.
+
+**Back:** first read what stands in `config` desired and null every key that is not wanted now: what stands there
+holds again. Then take `SDV_TWIN_ORDERS` out
+of `connector.env` and restart, then `twinctl teardown wish-shadow<k>`, then
+`twinctl teardown wish-policy<k>`. The order matters: a connector set to `wish` cannot subscribe without the policy.
+
+**A car that is not changed over** goes on as before while its `wish-shadow` step is not applied: its orders stand in
+`config`. With the step applied and the connector not changed, its telemetry and reports go
+on and it receives no new order. Step 5 is what changes a car over, not step 3. `exit-checks` and the page say so.
+
+Not shown here: IoT's evaluation of the two policies together, the time a policy takes, or any step on the account.
 
 ## What it is not
 
@@ -807,6 +1141,9 @@ lifecycle rule expired, or a repository torn down since, still reads as pushed.
 - **Not `scripts/aws/`.** That is the bare-metal session tooling (self-terminating instances). The twin's
   resources are always-on and are created one by one, each approved by the owner. The leak scanner lives
   there and is shared: its twin shapes apply to a bare-metal session's capture too.
+- **Not an archive of replies.** A run that sends a call first removes from `replies/` the raw records of calls
+  and the files of `cockpit-desired` and `select` last written more than 30 days ago. A create's record and every
+  other file stay.
 - **Not a store of identifiers.** Chosen names, ARNs, the endpoint, the certificate id, thresholds, approvals,
   raw replies, renders and the literals file live in a state directory outside every repo. Files here hold
   placeholders and documentation values only: `123456789012`, `example-thing`, `example_rule`, RFC 5737

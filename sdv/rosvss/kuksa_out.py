@@ -22,17 +22,32 @@ from typing import Any, Dict, Sequence, Tuple
 
 START_TIMEOUT_S = 10.0
 WRITE_RPC_TIMEOUT_S = 2.0
+RECONNECT_MAX_MS = 2000          # design: the longest wait between two tries of a channel; gRPC's own grows to two minutes
 
 
 class KuksaOutError(RuntimeError):
     """The databroker did not give what the start needs."""
 
 
+def bound_reconnect(grpc: Any) -> None:
+    """kuksa-client gives its channel no options, so they are added where it is made. gRPC's own wait grows to two minutes."""
+    plain = grpc.insecure_channel
+    if getattr(plain, "bounded", False):
+        return
+
+    def insecure_channel(target: str, options: Any = None, compression: Any = None) -> Any:
+        return plain(target, [*(options or ()), ("grpc.max_reconnect_backoff_ms", RECONNECT_MAX_MS)], compression)
+    insecure_channel.bounded = True  # type: ignore[attr-defined]
+    grpc.insecure_channel = insecure_channel
+
+
 class KuksaOut:
     """The writer's sink over kuksa-client's VSSClient: publish([(path, value, datatype)]) and close()."""
 
     def __init__(self, host: str, port: int, timeout_s: float = START_TIMEOUT_S) -> None:
+        import grpc
         from kuksa_client.grpc import VSSClient
+        bound_reconnect(grpc)
         self._timeout = timeout_s
         self._client = VSSClient("[%s]" % host if ":" in host else host, int(port), ensure_startup_connection=False)
         self._client.connect()

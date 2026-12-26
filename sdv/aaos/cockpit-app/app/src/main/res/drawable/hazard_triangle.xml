@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The hazard warning's symbol, a triangle in a triangle, in red (UN R121, Table 1, item 6). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+    <path
+        android:pathData="M28,6 L52,48 L4,48 Z M28,22 L38,40 L18,40 Z"
+        android:strokeWidth="4"
+        android:strokeColor="@color/hazard"
+        android:strokeLineJoin="round" />
+</vector>

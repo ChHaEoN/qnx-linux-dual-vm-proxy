@@ -1,0 +1,21 @@
+[Unit]
+Description=sdv-clock-floor: a clock behind chronyd's drift file starts from that file's date
+# The Orin only. With no clock battery and no network a cold board starts from the system image's date, months back.
+# chronyd writes its drift file while it follows a source and when it ends. Before chronyd, once a boot, a clock behind
+# the file's date is set to it; the network's answer then steps the rest (the gate). Its limits:
+# - After a power cut the date is the file's last write, not the end of the run: the clock can start earlier than the
+#   records of the last boot.
+# - The updater allows for that in its list of container starts only (`starts`), in no other record.
+# - It never moves the clock back.
+# - A drift file's date that is ahead of the real time stays in force until a boot whose gate ends in `network`.
+RequiresMountsFor=/var/lib/chrony
+ConditionPathExists=/var/lib/chrony/chrony.drift
+Before=chrony.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sdv-time-gate.sh --floor /var/lib/chrony/chrony.drift
+
+[Install]
+WantedBy=chrony.service

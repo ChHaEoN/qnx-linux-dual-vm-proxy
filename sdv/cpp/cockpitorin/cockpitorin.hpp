@@ -24,7 +24,8 @@ struct Host {
     std::string root;                                    // before every path opened or run; "" on a real host
     std::string system, machine;                         // uname's
     long long uid = -1, gid = -1;
-    std::string deploy;                                  // <deploy>, from the binary's own place, <deploy>/bin/
+    std::string installed;                               // the directory above the binary's own bin/
+    std::string deploy;                                  // <deploy>, whose sdv/aaos is read: `installed`, or --tree's
     std::string at(const std::string& path) const { return root + path; }
 };
 

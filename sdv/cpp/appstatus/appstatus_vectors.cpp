@@ -1,4 +1,4 @@
-// appstatus_vectors.cpp -- the vector driver of sdv-app-status's core (sdv/cpp/appstatus; the cpp-rewrite plan's CPP-A).
+// appstatus_vectors.cpp -- the vector driver of sdv-app-status's core (sdv/cpp/appstatus).
 //
 // One JSON object per line on stdin, one JSON reply per line on stdout, in order: tests/test_sdv_aaos_app_status.py runs
 // AP3's cases of app_status.py's functions through it and holds each reply to the Python's (a value, or the Refused text).
@@ -7,6 +7,8 @@
 //   value-ok {key, value}                      -> {ok}
 //   device-word {word}                         -> {word} | {refused}
 //   read-status {path}                         -> {status: [[key, value], ...]} | {none: true} | {refused}
+//   read-app {path}                            -> {app: [[key, value], ...]} | {refused}
+//   read-wish {path}                           -> {wish: [[key, value], ...]} | {none: true}      path: the report's
 //   read-link {path}                           -> {link} | {none: true} | {refused}
 //   broadcast-argv {adb, serial, pairs}        -> {argv} | {refused}      pairs: [[key, value or null], ...]
 //   completion-code {out_hex}                  -> {code}: the first completion line's code, null when none
@@ -68,6 +70,19 @@ Value constants() {
     r.set("KEYS", strings(as::KEYS));
     r.set("RESULTS", strings(as::RESULTS));
     r.set("LINKS", strings(as::LINKS));
+    r.set("APP_KEYS", strings(as::APP_KEYS));
+    r.set("APP_STATES", strings(as::APP_STATES));
+    r.set("APP_NOT_KNOWN", Value::string(as::APP_NOT_KNOWN));
+    r.set("WISH_KEYS", strings(as::WISH_KEYS));
+    r.set("WISH_FILE", Value::string(as::WISH_FILE));
+    r.set("WISH_SETTINGS", strings(as::WISH_SETTINGS));
+    r.set("WISH_REASONS", strings(as::WISH_REASONS));
+    r.set("WISH_MAX_BYTES", Value::integer(static_cast<std::int64_t>(as::WISH_MAX_BYTES)));
+    r.set("WISH_MAX_AGE_S", Value::number(as::WISH_MAX_AGE_S));
+    r.set("WISH_AHEAD_S", Value::number(as::WISH_AHEAD_S));
+    r.set("APP_NAME_RE", Value::string(as::APP_NAME_PATTERN));
+    r.set("APP_STATE_MAX_BYTES", Value::integer(static_cast<std::int64_t>(as::APP_STATE_MAX_BYTES)));
+    r.set("APP_STATE_MAX_AGE_S", Value::number(as::APP_STATE_MAX_AGE_S));
     r.set("IMAGE_ID_RE", Value::string(as::IMAGE_ID_PATTERN));
     r.set("SCENARIO_RE", Value::string(as::SCENARIO_PATTERN));
     r.set("WORD_RE", Value::string(as::WORD_PATTERN));
@@ -75,6 +90,7 @@ Value constants() {
     r.set("STATUS_PATH", Value::string(as::STATUS_PATH));
     r.set("STATUS_MAX_BYTES", Value::integer(static_cast<std::int64_t>(as::STATUS_MAX_BYTES)));
     r.set("REPORT_MAX_BYTES", Value::integer(static_cast<std::int64_t>(as::REPORT_MAX_BYTES)));
+    r.set("REPORT_MAX_AGE_S", Value::number(as::REPORT_MAX_AGE_S));
     r.set("ADB_TIMEOUT_S", Value::number(as::ADB_TIMEOUT_S));
     r.set("TAKEN", Value::integer(as::TAKEN));
     r.set("REFUSED", Value::integer(as::REFUSED));
@@ -95,8 +111,11 @@ std::optional<Value> one(const Value& c) {
             r.set("word", Value::string(as::device_word(str(c, "word"))));
             return r;
         }
-        if (op == "read-status") {
-            std::optional<as::Pairs> got = as::read_status(str(c, "path"));
+        if (op == "read-status" || op == "read-app" || op == "read-wish") {
+            const std::string& path = str(c, "path");
+            std::optional<as::Pairs> got = op == "read-app"    ? std::optional<as::Pairs>(as::read_app(path))
+                                           : op == "read-wish" ? as::read_wish(path)
+                                                               : as::read_status(path);
             if (!got) {
                 r.set("none", Value::boolean(true));
                 return r;
@@ -108,7 +127,7 @@ std::optional<Value> one(const Value& c) {
                 p.push(text(kv.second));
                 pairs.push(p);
             }
-            r.set("status", pairs);
+            r.set(op.substr(5), pairs);
             return r;
         }
         if (op == "read-link") {

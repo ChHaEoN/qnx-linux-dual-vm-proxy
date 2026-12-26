@@ -1,7 +1,12 @@
 package sdv.cockpit
 
 import android.app.Activity
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -12,8 +17,10 @@ import android.widget.TextView
  * a set point, which step by the area's grid from the VHAL's config (none: NOT IN TABLE, and a tap is refused). A tap
  * asks WriteModel for the write and hands what it returns to CarWriter, or shows why there is none; nothing is written
  * when the screen is created, started or resumed. The value shown is always the one read back, never the one asked
- * for. Not marked distraction optimised, so CarService is expected to keep it closed while the car moves (not read on
- * an image).
+ * for. Not marked distraction optimised: it closes itself as soon as the car requires a screen that is, so the main
+ * screen is back before CarService stops this one, and when the car's state is not known for a short time; until it is
+ * known nothing is written. Until the board's pass over the saved settings has ended it says so (RestoreModel), and it
+ * follows that while it is open.
  */
 class SettingsActivity : Activity() {
 
@@ -21,6 +28,10 @@ class SettingsActivity : Activity() {
     private lateinit var writer: CarWriter
     private lateinit var status: TextView
     private val values = HashMap<String, TextView>()
+    private lateinit var notRestored: TextView
+    private val restore = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = showRestore()
+    }
     private var readings: Map<PropKey, Reading> = emptyMap()
     private var grids: Map<Int, TempGrid> = emptyMap()
 
@@ -28,25 +39,30 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         status = findViewById(R.id.write_status)
+        notRestored = findViewById(R.id.not_restored)
         val rows: LinearLayout = findViewById(R.id.settings_rows)
         for (e in WriteModel.SETTABLE) rows.addView(row(e))
-        reader = CarReader(this) { r, marker ->
+        reader = CarReader(this) { r ->
             readings = r
             grids = reader.grids
-            show(CockpitModel.screen(r, marker, grids))
+            show(CockpitModel.screen(r, grids))
         }
-        writer = CarWriter({ reader.propertyManager }) { ok ->
+        reader.onLocked = { finish() }
+        writer = CarWriter({ reader.propertyManagerToWrite }) { ok ->
             if (!isDestroyed) status.setText(if (ok) R.string.write_taken else R.string.write_failed)
         }
-        show(CockpitModel.screen(emptyMap(), null, emptyMap()))
+        show(CockpitModel.screen(emptyMap(), emptyMap()))
     }
 
     override fun onStart() {
         super.onStart()
         reader.start()
+        contentResolver.registerContentObserver(Settings.Global.getUriFor(RestoreModel.SETTING), false, restore)
+        showRestore()
     }
 
     override fun onStop() {
+        contentResolver.unregisterContentObserver(restore)
         reader.stop()
         super.onStop()
     }
@@ -105,6 +121,11 @@ class SettingsActivity : Activity() {
         Refusal.NO_RANGE -> R.string.refused_no_range
     }
 
+    private fun showRestore() {
+        val ended = RestoreModel.ended(Settings.Global.getString(contentResolver, RestoreModel.SETTING), StatusStore.session(this))
+        notRestored.visibility = if (ended) View.GONE else View.VISIBLE
+    }
+
     private fun show(s: Screen) {
         for ((key, view) in values) view.text = FIELDS.getValue(key)(s)
     }
@@ -127,8 +148,8 @@ class SettingsActivity : Activity() {
 
     private fun weighted() = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
 
-    private companion object {
-        const val TEXT_SP = 20f
+    companion object {
+        private const val TEXT_SP = 24f
 
         /** Each settable row's label. */
         val LABELS: Map<String, Int> = mapOf(
@@ -143,7 +164,7 @@ class SettingsActivity : Activity() {
         )
 
         /** Each settable row's value as the model shows it from the readings. */
-        val FIELDS: Map<String, (Screen) -> String> = mapOf(
+        private val FIELDS: Map<String, (Screen) -> String> = mapOf(
             "0x1140050e" to Screen::temperatureUnits,
             "0x11400600" to Screen::distanceUnits,
             "0x11400601" to Screen::fuelVolumeUnits,

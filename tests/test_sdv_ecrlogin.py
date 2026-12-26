@@ -31,6 +31,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import ssl
@@ -198,6 +199,10 @@ def ecr_answer(proxy: str = "https://" + REGISTRY, token: str = "") -> Callable[
                                                                  "proxyEndpoint": proxy}]}).encode())
 
 
+def pin(site: "Site") -> None:
+    Path(EL.CA_PIN_FILE).write_text(json.dumps({"sha256": hashlib.sha256((site.device / "ca.pem").read_bytes()).hexdigest()}), encoding="ascii")
+
+
 class Site:
     """A test's directory: the device directory (the connector's file names), the host's file of ecr-config's keys, docker's
     directory (mode 0700) and the docker stand-in; and the two stand-ins once started."""
@@ -208,6 +213,8 @@ class Site:
         self.device.mkdir()
         for name, src in (("device.crt", "device.pem"), ("device.key", "device.key"), ("ca.pem", "ca.pem")):
             shutil.copyfile(str(pki / src), str(self.device / name))
+            os.chmod(str(self.device / name), 0o600)
+        os.chmod(str(self.device), 0o700)
         self.config = base / "ecr.json"
         self.config.write_text(json.dumps({"credential_endpoint": ENDPOINT, "role_alias": "sdv-twin-ecr-pull", "region": REGION,
                                            "registry": REGISTRY}), encoding="ascii")
@@ -261,8 +268,11 @@ def run(argv: List[str], hooks: Optional[Dict[str, Any]] = None) -> Tuple[int, s
 
 
 @pytest.fixture
-def site(tmp_path: Path, pki: Path) -> Any:
+def site(tmp_path: Path, pki: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     s = Site(tmp_path, pki)
+    assert Path(EL.CA_PIN_FILE).resolve() == REPO / "sdv" / "connector" / "ca.json"
+    monkeypatch.setattr(EL, "CA_PIN_FILE", str(s.stand_in / "ca.json"))          # the test's CA is the root here
+    pin(s)
     yield s
     s.close()
 
@@ -386,12 +396,17 @@ def test_a_connect_hook_that_names_no_stand_in_for_a_host_is_refused_before_any_
 
 @POSIX
 def test_a_server_the_device_directorys_ca_does_not_sign_is_refused(site: Site, tmp_path: Path) -> None:
+    """Whether the pin is held to that CA (the server is then refused) or not (the CA is, and nothing is connected)."""
     other = tmp_path / "other-ca"
     other.mkdir()
     openssl(other, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=other CA",
             "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     shutil.copyfile(str(other / "ca.pem"), str(site.device / "ca.pem"))
     site.start()
+    rc, out, err = site.login()
+    assert rc == 1 and "ecrlogin: refused: ca-refused:" in err and "sdv/connector/ca.json" in err and site.docker_log() == []
+    assert site.creds is not None and site.creds.requests == []
+    pin(site)
     rc, out, err = site.login()
     assert rc == 1 and "ecrlogin: refused: credentials-unreachable:" in err and site.docker_log() == []
     assert site.ecr is not None and site.ecr.requests == []
@@ -461,7 +476,8 @@ def test_the_credential_providers_server_is_held_to_the_device_directorys_ca_alo
     """verify#26 and #27 (the settings): the context is made from that CA file and from nothing else (no system store, loaded at
     creation or after it), requires a verified certificate and checks the host name."""
     events, context = credentials_made(site, monkeypatch)
-    assert [e for e in events if e[0] != "minimum_version"] == [("create_default_context", (), {"cafile": str(site.device / "ca.pem")})]
+    root = (site.device / "ca.pem").read_text(encoding="ascii")
+    assert [e for e in events if e[0] != "minimum_version"] == [("create_default_context", (), {"cadata": root})]
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
 
 
@@ -554,3 +570,39 @@ def test_the_default_docker_directory_is_the_updaters_and_an_error_no_check_name
     rc, out, err = run(["login", "--config", "c.json", "--device", "d"])
     assert seen == {"config": "c.json", "docker_config": "/run/sdv-local/ota/docker", "docker": ["docker"]}
     assert rc == 1 and out == "" and err == "ecrlogin: stopped on an error no check names (RuntimeError); nothing was written but what docker wrote\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX owners and modes")
+def test_a_key_or_a_device_directory_open_to_others_is_refused_before_it_is_read(tmp_path, monkeypatch):
+    device = tmp_path / "device"
+    device.mkdir()
+    device.chmod(0o700)
+    for name in EL.DEVICE_FILES:
+        (device / name).write_text("a placeholder\n", encoding="utf-8")
+    key = device / "device.key"
+    key.chmod(0o600)
+    assert set(EL.device_files(str(device))) == set(EL.DEVICE_FILES)
+
+    def refused(name):
+        with pytest.raises(EL.LoginError) as e:
+            EL.device_files(str(device))
+        assert e.value.name == name and str(tmp_path) not in str(e.value)
+    for mode in (0o644, 0o640, 0o602):
+        key.chmod(mode)
+        refused("device-key-open")
+    key.chmod(0o600)
+    for mode in (0o777, 0o770, 0o702):
+        device.chmod(mode)
+        with pytest.raises(EL.LoginError) as e:
+            EL.device_files(str(device))
+        assert e.value.name == "device-directory-open" and str(e.value).endswith(": chmod go-w %s" % shlex.quote(str(device)))
+    device.chmod(0o755)
+    assert EL.device_files(str(device))["device.key"] == str(key)
+    owner = key.stat().st_uid
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    refused("device-key-open")                                             # another user's key
+    monkeypatch.setattr(os, "getuid", lambda: 0)                            # root takes the login's
+    assert EL.device_files(str(device))["device.key"] == str(key)
+    key.rename(device / "elsewhere")
+    key.symlink_to(device / "elsewhere")
+    refused("device-key-open")

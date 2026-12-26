@@ -6,12 +6,15 @@ checks the bytes it finds there and `Telemetry.snapshot` says what the pages may
 Two forms are read. v1 is the prototype's record: `timestamp` (Unix seconds, the sample time of every value in it),
 `speed_kmh`, `battery_pct`, `steering_deg`, `orin_c` and `mode` (free text). v2 (`schema_version` 2) adds `seq`,
 `source`, `gear`, `steering_target_deg`, `estop`, a sample time per field (`sampled_at`), a source label per field
-(`origin`) and the boards' last-seen times (`heartbeat`); in v2 `mode` is "manual" or "autonomous", and in both
+(`origin`), the hazard lights (`hazard`) and the boards' last-seen times (`heartbeat`); in v2 `mode` is "manual",
+"autonomous" or "takeover" (the driver is asked to take over now), and in both
 forms `speed_kmh` is the magnitude, reverse being `gear` "R". schema/telemetry-v2.schema.json states the same table.
 
 The ages. A field's sample time is the writer's wall clock; at acceptance its age is the reader's wall clock minus
 that time, and from then on the age grows by the reader's monotonic clock, so a wall-clock step on either side
-never makes a value look newer. A value whose age reaches `MAX_AGE_S` is cleared. Writer and reader share one wall
+never makes a value look newer. A value whose age reaches `MAX_AGE_S` is cleared, but for a takeover (README.md, The
+driving mode): it stays, and is named under `stale` too, until a newer mode comes. `mode_of` is the rule that makes the
+mode of the vehicle's two drive-state values; the Orin's egress has its port. Writer and reader share one wall
 clock (the same host) or keep their skew well under `FUTURE_TOLERANCE_S`.
 """
 from __future__ import annotations
@@ -41,13 +44,15 @@ NUMBERS: Dict[str, Tuple[float, float]] = {
     "orin_c": (-40.0, 150.0),
 }
 ENUMS: Dict[str, Tuple[str, ...]] = {
-    "mode": ("manual", "autonomous"),
+    "mode": ("manual", "autonomous", "takeover"),
     "gear": ("P", "R", "N", "D"),
     "estop": ("engaged", "released"),
+    "hazard": ("on", "off"),
 }
+TAKEOVER = "takeover"
 V1_FIELDS = ("speed_kmh", "battery_pct", "steering_deg", "orin_c", "mode")
-V2_FIELDS = ("speed_kmh", "gear", "mode", "estop", "battery_pct", "steering_deg", "steering_target_deg", "orin_c")
-BOARDS = ("orin", "pi5", "pi4")
+V2_FIELDS = ("speed_kmh", "gear", "mode", "estop", "hazard", "battery_pct", "steering_deg", "steering_target_deg", "orin_c")
+BOARDS = ("orin", "pi5", "pi4", "cluster")  # who gives a sign of life: the boards, and the Pi 4's cluster
 V1_MODE_MAX = 24
 SOURCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:=/+-]{0,47}")
 ORIGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:=/+-]{0,63}")
@@ -143,6 +148,33 @@ def check_value(name: str, value: Any, version: int) -> bool:
     if name in ENUMS:
         return isinstance(value, str) and value in ENUMS[name]
     return False
+
+
+Stated = Tuple[int, Optional[float]]     # a drive-state value and its time stamp
+
+
+def mode_of(engagement: Optional[Stated], level: Optional[Stated], now: float,
+            max_age: float = MAX_AGE_S) -> Optional[Tuple[str, float]]:
+    """The mode and its sample time from Vehicle.DualVm.DriveState's Engagement (0 manual, 1 engaged, 2 ending) and
+    TakeoverLevel (0 no request, 2 take over now), each None where it has no value of its own type. The rules M1 to M4 are
+    README.md's (The driving mode). Times are in one unit, `max_age` in the same."""
+    def fresh(v: Optional[Stated]) -> bool:
+        return v is not None and v[1] is not None and 0 <= now - v[1] < max_age
+
+    def at(v: Optional[Stated]) -> float:                      # a stamp that is missing or ahead counts as now
+        return now if v is None or v[1] is None or v[1] > now else v[1]
+
+    known = [v for v in (engagement, level) if v is not None]
+    ended = (engagement is not None and level is not None and engagement[0] == 0 and engagement[1] is not None
+             and engagement[1] <= now and engagement[1] > at(level))
+    if (engagement is not None and engagement[0] == 2) or (level is not None and level[0] == 2 and not ended):
+        return TAKEOVER, max(at(v) for v in known)             # M1
+    if engagement is None or engagement[0] not in (0, 1) or not fresh(engagement):
+        return None                                            # M4
+    if engagement[0] == 0:
+        return "manual", max(at(v) for v in known)             # M3
+    asked = level is None or level[0] != 0 or not fresh(level)
+    return (TAKEOVER if asked else "autonomous"), max(at(v) for v in known)     # M2
 
 
 @dataclass
@@ -263,8 +295,8 @@ class Telemetry:
     def _keep(store: Dict[str, _Held], name: str, value: Any, t: float, label: Optional[str], now: float,
               mono: float) -> None:
         held = store.get(name)
-        if held is not None and t <= held.sample_t:
-            return  # the same sample again, or an older one: nothing is refreshed
+        if held is not None and (t < held.sample_t or (t == held.sample_t and (value != TAKEOVER or held.value == TAKEOVER))):
+            return  # the same sample again, or an older one: nothing is refreshed; of two modes at one time a takeover holds
         store[name] = _Held(value, t, max(0.0, now - t), mono, label)
 
     def snapshot(self, mono: float, now: Optional[float] = None) -> Tuple[int, Dict[str, Any]]:
@@ -281,7 +313,8 @@ class Telemetry:
             age = held.age(mono, now)
             if age >= self.max_age_s:
                 stale.append(name)
-                continue
+                if self._version == 1 or held.value != TAKEOVER:
+                    continue                                   # a takeover stands until a newer mode ends it
             values[name] = held.value
             ages[name] = math.ceil(age * 1000)
             if held.origin is not None:

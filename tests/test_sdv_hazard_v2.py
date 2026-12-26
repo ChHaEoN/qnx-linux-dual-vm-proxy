@@ -106,11 +106,11 @@ def _window(label: str) -> Tuple[int, int]:
     return rows[0][1], rows[0][2]
 
 
-def _replay(core: Any) -> Dict[str, Any]:
+def _replay(core: Any, after_stop: str = "end") -> Dict[str, Any]:
     """Feed the replay to one version's App as app.py does: subscribed, then each dynamics frame's velocity then
     acceleration (float32), a heartbeat at every whole second, every Actuate answered ok. Returns the actuations
     (t_ms, value) and the heartbeats' IsHazardRequested leaf (t_s, value)."""
-    app = core.App(image_id=IMG)
+    app = core.App(image_id=IMG, after_stop=after_stop)
     app.on_subscribed(0.0)
     acts: List[Tuple[int, bool]] = []
     leaf: List[Tuple[float, Any]] = []

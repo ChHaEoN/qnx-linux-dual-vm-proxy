@@ -1,0 +1,6 @@
+{
+  "app": "overspeed-warning",
+  "app_version": "1.1.0",
+  "limit_kmh": 30,
+  "margin_kmh": 3
+}

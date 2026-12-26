@@ -9,6 +9,7 @@ python-can, sdv/sim/requirements.lock), from the repo root:
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py exit-test            # 3 x dumpfile, 3 x vcan0, S2
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed dumpfile   # start and leave running
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed vcan --app external   # every container but the app (APP)
+    ... up --feed vcan --app external --standing          # the same for days: the witness's log is bounded, the recorder ends (up())
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py down
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py loadcheck            # which catalogues databroker 0.7.1 loads
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py ageprobe             # who stamps a datapoint, on which clock
@@ -141,7 +142,7 @@ LIVE (SDV Phase 7 WP3c; spec-2 2.4)  `live` plays no recording: the stack's up p
 WHAT RUNS (every container: --cap-drop ALL, no-new-privileges, a memory cap equal to its swap cap,
 a bounded json log; never --privileged; no docker.sock; upstream images by repo@index-digest, local
 images by image ID)
-  kuksa-databroker 0.7.1  --vss <the generated vss-databroker.json> --address 127.0.0.1 --insecure,
+  kuksa-databroker 0.7.1  --vss <the generated vss-databroker.json>,<sdv/vss/drive-state.json> --address 127.0.0.1 --insecure,
                           and KUKSA_DATABROKER_ADDR=127.0.0.1 over the image's 0.0.0.0 default.
   kuksa-mock-provider     serves Vehicle.Body.Lights.Hazard.IsSignaling only (sdv/stack/mock/mock.py
                           mounted over the image's sample behaviour file).
@@ -158,8 +159,8 @@ images by image ID)
                           digest (IMAGE IDS); with up --app external not started here at all (APP).
   vss-claim-bridge        only with --bridge broker (Phase 2 WP8): the claim bridge image (sdv/bridge, by the
                           image ID SDV_BRIDGE_IMAGE names, its labels checked against the generated contract),
-                          in broker mode with the run header as its configuration, the run's scenario lock file
-                          bind-mounted, writing back to Monitor.VssClaim; started after the app, before the feed.
+                          in broker mode with the run header as its configuration, the host's scenario lock file
+                          bind-mounted (SCENARIO LOCK), writing back to Monitor.VssClaim; started after the app, before the feed.
                           Never while the twin-control marker exists (TWIN CONTROL).
                           step3.py (WP10) starts it here in its can and replay modes too (start_bridge), always in
                           the host's namespace, with a run's script mounted when its replay directory holds one.
@@ -313,6 +314,8 @@ LISTENERS  Before a stack starts, and three times while it runs (once it is up, 
   one allowance is by PID: the native vss monitor's INADDR_ANY listener on its port (the PID the stack
   started); the same port under any other PID, or with no owners known, is not allowed. Guest mode has none:
   the stack starts no listener of its own.
+  up fails by the same rule, on a listener that also stands LISTENER_AGAIN_S later: it takes the stack down and names
+  the listener (refuse_listeners). Not with --feed ros: the feeder's DDS opens sockets of its own, which are recorded only.
 
 OUTPUT  ~/sdv-runs/<date>-<name>/ (SDV_RUNS overrides the root; never inside the repo): the staged
   inputs (in/), the run manifest (manifest.json: components with image IDs, catalogue, recording
@@ -321,8 +324,8 @@ OUTPUT  ~/sdv-runs/<date>-<name>/ (SDV_RUNS overrides the root; never inside the
   witness's and the app's logs, the listener record and result.json. With --bridge broker also the
   monitor's build (bin/) and per replay its console (monitor.log; in guest mode no build, and step3.py's
   guest-console.log, the guest's console with NUL and CR removed), the bridge's run directory (bridge/:
-  bridge.jsonl, replies.jsonl, summary.json, source.json), the header it ran with and the scenario lock
-  file it held. `ageprobe` writes ageprobe/ageclock.json and the throwaway databroker's log, `wheelbaseprobe`
+  bridge.jsonl, replies.jsonl, summary.json, source.json), and the header it ran with. `ageprobe` writes
+  ageprobe/ageclock.json and the throwaway databroker's log, `wheelbaseprobe`
   wheelbaseprobe/wheelbase.json, the stripped catalogue and the two databrokers' logs. The run
   manifest stands in for the design's per-host manifest (~/.local/share/sdv-local/manifest.json), which
   Phase 1 does not write: sdv/stack/README.md says why.
@@ -367,7 +370,10 @@ IMAGE IDS (SDV Phase 6 WP2; Phase 6 spec 2.1)  The image ID a Phase 6 record car
   app component records config_digest beside its store image_id; a start with none is refused before docker is asked.
   Every other container's argument vector is as it was.
 
-APP (up --app; SDV Phase 6 WP2)  `stack`, the default: this run starts the app. `external`: up starts every container
+APP (up --app)  `none`, the default: every container but the app, on either feed, and no CAN provider:
+  the hazard app is an example for updates and is not installed by default, since UN R48 (6.6.7) lets no application switch
+  the hazard lights on for a hard braking (sdv/apps/hard-brake-hazard/README.md). `stack`: this run starts the app, for a
+  test. A replay and the exit test judge the app and always start it. `external`: up starts every container
   but the app, the CAN provider included, which comes last, once up() has returned, started as live starts it with the
   run's <run>/up label and waited for until it logs its ready line (live's pattern, START_TIMEOUT_S); one that does not
   start or never logs its ready line takes the stack down (down's teardown), and up fails with the reason;
@@ -378,7 +384,8 @@ APP (up --app; SDV Phase 6 WP2)  `stack`, the default: this run starts the app. 
 
 HOST SPOOL AND STATUS (SDV Phase 6 WP2)  SDV_SPOOL_DIR and SDV_STATUS_DIR, both or neither (one alone is refused): host
   directories the connector mounts at its spool and status paths in place of the replay's spool/ and status/. Each must
-  be named by an absolute path, exist, be a directory and lie outside the repo; the stack never makes either, and a
+  be named by an absolute path, exist, be a directory, lie outside the repo and hold no comma, quote or line break
+  (docker's --mount splits its value at them; the device directory's path is held to this too); the stack never makes either, and a
   connector start with either gone is refused before the stamp. Read when a context with a connector is made, and by no
   other run: a run without a connector (exit-test, step3.py, a replay or an up without one) does not look, so an
   exported pair whose directories are not made yet refuses nothing there. Taken only by up --app external --connector:
@@ -386,6 +393,10 @@ HOST SPOOL AND STATUS (SDV Phase 6 WP2)  SDV_SPOOL_DIR and SDV_STATUS_DIR, both 
   app with a connector (replay --connector, up --connector) is refused while either is set, before anything is written.
   A refusal names the variable, never its value. The run manifest's twin.spool_status says which pair a run had and
   holds no path.
+
+A STAND'S ROOT  The connector compares the device directory's root certificate with the sha256 in its image's ca.json and
+  ends when they differ. A stand with a broker and a CA of its own sets SDV_CA_PIN to the absolute path of a ca.json of its
+  own, outside the repo and outside the device directory; it is mounted read-only over the image's. A car never sets it.
 
 COCKPIT (the cockpit agent's hand-off directories)  SDV_COCKPIT_REPORT_DIR, SDV_COCKPIT_DESIRED_DIR and
   SDV_COCKPIT_DOWNLINK give the connector the host directories the cockpit agent (sdv/aaos) shares with it. The report
@@ -400,7 +411,31 @@ COCKPIT (the cockpit agent's hand-off directories)  SDV_COCKPIT_REPORT_DIR, SDV_
   A run without a connector does not look at them. A refusal names the variable, never its value; the run manifest's
   twin.cockpit says which parts a run had (booleans) and holds no path.
 
-TWIN CONTROL (SDV Phase 6 WP2; owner decision D11)  While the twin-control marker exists no bridge starts, so that the
+SCENARIO LOCK  /run/lock/sdv-scenario.lock on the host is one file for every run: a bridge holds it while it is connected, and the
+  updater (sdv/ota) takes it for a scenario or a switch. up and a step-3 run make it when it is not there, with or without a
+  bridge, since the updater never makes it and refuses without it; it is never removed (a file made anew is another lock), and
+  /run is empty after a boot. A bridge is refused when the file cannot be opened for writing by this user or is no regular
+  file. A run without a bridge says so and goes on. A fleet car's run makes none. The file is the starting user's, 0600: the
+  bridge runs as that user and the updater as root, and no other account can hold the lock. One bridge of the host is connected
+  at a time: a second one waits, and its run goes on with a bridge that sends nothing. Only its bridge.jsonl says so, by `lock-busy`.
+
+CONSENT (the user's consent record)  SDV_CONSENT_DIR gives the connector the vehicle's consent directory (sdv/connector/
+  consent.py; sdv/vehicle/vehicle.py writes the record): held to the spool's rules, mounted read-only at
+  /run/sdv-local/consent/v1 with -e SDV_TWIN_CONSENT naming that path. An image without the label sdv.twin.consent=1 is
+  refused beside it: an older connector would not read the record and would send whatever it says. Every run with a
+  connector needs it, a replay and a fleet's cars too, and is refused without it: a recording is somebody's drive, with
+  nobody asked nothing may be sent, and the record is what says so. A replay whose record gives no consent runs and passes
+  its gates; its connector sends no drive data. A run with neither a connector nor an external app refuses it.
+
+RECORDER (up --app external)  With SDV_CONSENT_DIR the record's purpose `recorder` decides, and goes on deciding while the
+  stack runs: the recorder starts only when that consent is given at the start, and the witness, which keeps the values after
+  it (--standing ends the recorder), asks the record at each delivery. sdv/vehicle deletes both files at a withdrawal.
+  Without it --recorder on|off, RECORDER_DEFAULT when not given: on keeps the drive's values in the run directory, as in every other
+  run; off starts no recorder. A witness that may not
+  store only touches its log's time, which is what sdv/vehicle/vehicle.py judges freshness by. Only there: a replay is
+  judged by its recorder and its witness, so nothing else has the switch.
+
+TWIN CONTROL  While the twin-control marker exists no bridge starts, so that the
   updater may take scenario requests. SDV_TWIN_CONTROL_MARKER names it (an absolute path; unset,
   /run/sdv-local/twin-control); any entry at that path is the marker (a file, a directory, a link to nothing), and one
   that cannot be looked for counts as one. replay --bridge and prepare --bridge are refused before anything is written,
@@ -421,7 +456,8 @@ INSTANCE (video 3's fleet, package P1; sdv/stack/fleet.py starts one replay a ca
   fleet's included. SDV_STACK_FEED_GATE, taken only with an instance (alone it is refused), is the fleet's gate: the
   absolute path of an existing directory outside the repo. Once the start checks pass and before the CAN provider starts,
   the replay writes <gate>/ready-<k> ({"instance": k, "ready_ms": the host's wall clock in ms}, by write-then-rename) and
-  starts the feed only once <gate>/go exists. <gate>/abort, or GATE_WAIT_S (600 s, a design value) with no go, is a
+  starts the feed only once <gate>/go exists. <gate>/abort, or three times GATE_WAIT_S (600 s, a design value: what
+  the fleet gives each of its at most three cars, started one after another, to be ready) with no go, is a
   StackError naming the gate, which ends the replay through its finally: collect, and this instance's containers removed
   by docker rm -f (nothing is stopped first, so a ready car's connector ends without its stop document). An instance run's
   result.json carries gate: {ready_ms, go_seen_ms}, go_seen_ms null when no gate was given (the feed then starts at once).
@@ -431,12 +467,26 @@ INSTANCE (video 3's fleet, package P1; sdv/stack/fleet.py starts one replay a ca
   leftover one in the environment of a module that imports stack.py (sdv/stack/step3.py, sdv/arm64/arm64.py) gives it an
   instance's names, its vcanf<k> and a remove_stack() of that instance alone.
 
+VSS AUTH (sdv/vssauth)  SDV_VSS_AUTH names a deployment directory that sdv/vssauth/vss_auth.py made. Unset, nothing below
+  happens: the databroker takes every call from anyone who reaches it; with
+  SDV_VSS_AUTH_REQUIRED=1 such a start is refused. Set, every token of the deployment is checked before
+  the first container starts (there, signed by its key, good for VSS_AUTH_MARGIN_S more, the table's rights, this
+  feed's), the databroker is given
+  the deployment's public key (--jwt-public-key) and certificate (--tls-cert) and its log must say it checks tokens and
+  speaks TLS, and each client gets its own token's directory, read-only, and no other's. That directory holds the databroker's
+  certificate, the one a client takes: whoever else has the port is handed no token.
+  The Python clients start under the deployment's token_run.py; the CAN provider reads
+  its token once, at its start. The replay directory's vss-auth.json says which deployment ran and when it ends, no secret.
+  The probes (loadcheck, ageprobe, wheelbaseprobe) keep their own throwaway databroker without tokens, in a namespace of its
+  own. sdv/vssauth/README.md has the table and what this does not protect against.
+
 Does not demonstrate: any timing (the replays are paced by wall clock and every window carries a
 mapping allowance), CAN arbitration, error frames or bus timing (vcan has none; --dumpfile never
 touches a bus), anything about the QNX guest in native mode (the bridge mode's monitor is the native build of the
-same source, not the guest), or that the table's one-writer rule held while a run went (the databroker runs
-without authorization). For a CARLA recording: anything about CARLA, the drive or vehicle dynamics (the stack replays a
-recorded file as it replays sigsim's), or that a guest image lists profile 3 (C12b reads that at record close). For a
+same source, not the guest), or that the table's one-writer rule held while a run went (without
+SDV_VSS_AUTH the databroker runs without authorization). For a CARLA recording: anything about CARLA, the drive or
+vehicle dynamics (the stack replays a recorded
+file as it replays sigsim's), or that a guest image lists profile 3 (C12b reads that at record close). For a
 carla-autoware or carla10-autoware recording also: that the app switched the light when it should have on that drive (no hazard window is
 judged), nor that the mock provider's writes or the app's actuations succeeded (the mock log's clean check was part of
 the light gate, which is not read), anything about Autoware or the drive, or that the ROS->VSS feeder wrote only the
@@ -459,6 +509,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import errno
 import hashlib
 import ipaddress
 import json
@@ -467,6 +518,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -519,6 +571,7 @@ SUFFIX = "" if INSTANCE is None else "-f%d" % INSTANCE      # on every container
 # Recording kinds (module docstring, RECORDING KINDS AND RUN TYPES; spec-2 2.1): a recording's log by its line's
 # source.generator, read from bundle.py (sdv/inject/inject.py's LOG_NAMES, held equal by tests/test_sdv_stack.py).
 LOG_NAMES = bd.LOG_NAMES
+DRIVE_CATALOGUE = REPO / "sdv" / "vss" / "drive-state.json"    # staged beside the run type's: sdv-drive-state's paths, sdv-hold's
 SIGSIM_CATALOGUE = "vss-databroker.json"      # a sigsim run's catalogue; every run stages its run type's under this name
 # The modules that encode a CARLA recording, whose sha256 its trip records (sdv/carla/encode.py's ENCODER_MODULES, held
 # equal by tests/test_sdv_stack.py): the CARLA provenance, reported as sigsim's is (carla_provenance).
@@ -526,7 +579,8 @@ CARLA_ENCODER_MODULES = ("sdv/carla/encode.py", "sdv/carla/sendpolicy.py", "sdv/
                          "sdv/sim/carla_iso.py")
 # A carla-autoware recording (module docstring, A CARLA-AUTOWARE RECORDING; SDV Phase 8 WP9 P4): the run type, the modules
 # that encode one (sdv/carla/encode010.py's ENCODER_MODULES, held equal by tests/test_sdv_stack.py), the standard signals
-# its oracle holds to the CAN path (sdv/rosvss/mapping.py's STANDARD, held equal by the same file) and that check's name.
+# its oracle holds to the CAN path (sdv/rosvss/mapping.py's STANDARD without the park lock, which the DBC has no signal for;
+# held equal by the same file) and that check's name.
 CARLA_AUTOWARE = "carla-autoware"
 CARLA010_ENCODER_MODULES = ("sdv/carla/encode010.py", "sdv/carla/encode.py", "sdv/carla/follow010.py", "sdv/carla/sendpolicy.py",
                             "sdv/carla/worldtie.py", "sdv/sim/carla010_iso.py")
@@ -582,6 +636,7 @@ ADAS_CLOUD_NO_CONNECTOR = ("SDV_HOST_ROLE=g5g-vm takes no twin connector: the cl
 GUEST_OPTION_KEYS = ("guest_host", "guest_console", "guest_image")    # up's guest options, as argparse names them
 # Placement (module docstring, PLACEMENT; SDV Phase 5 WP1, plan 3.7).
 CPUSET_ENV = "SDV_CONTAINER_CPUSET"           # a CPU list N[,N...]: --cpuset-cpus on every container; required on orin
+APP_SIGNALS_ENV = "SDV_APP_SIGNALS"           # apps, by name and comma, whose own signal file the databroker loads too
 AFTER_START_ENV = "SDV_AFTER_START"           # a command line (shlex, never a shell) run after each container start
 CPUSET_FORBIDDEN = (0, 1, 2, 4)               # on the Orin QEMU's cores (0-2) and the probe's (4): no container runs there
 AFTER_START_KEY = "after_start"               # a replay's and a step-3 run's result: the hook's records, in start order
@@ -595,6 +650,11 @@ FEEDS = ("dumpfile", "vcan")
 LABEL = "sdv.stack.run"
 INSTANCE_LABEL = "sdv.stack.instance"         # INSTANCE: on every container of an instance run, beside LABEL
 WITNESS = "vss-witness"      # a reader, not a writer: it has no row in the attribution table
+APP_AFTER_STOP = "end"                 # what the stack's own hazard app does after a hard stop (component_args)
+# up --standing with tokens: a second CAN provider, made and not started. The provider reads its token once, at its start; the keeper
+# (sdv/cpp/keeper) starts the one beside the other when the tokens were renewed, so that nobody is without values meanwhile
+SPARE = "-next"
+WITNESS_KEEP_BYTES = 32 << 20          # up --standing: the size at which the witness's log is begun anew (a design value; witness.py)
 NAMES = {
     attr.DATABROKER: "sdv-stack-databroker" + SUFFIX,
     attr.MOCK_PROVIDER: "sdv-stack-mock-provider" + SUFFIX,
@@ -603,11 +663,14 @@ NAMES = {
     attr.APP: "sdv-stack-app" + SUFFIX,
     attr.CAN_PROVIDER: "sdv-stack-can-provider" + SUFFIX,
 }
+BROKER_NET = NAMES[attr.DATABROKER] + "-net"          # up --standing: the databroker's own network (own_net)
+LOOK_S, REMOVE_S = 15, 10          # the longest that a look at Docker's drops takes, and a removal after it
+NO_ANSWER = "Docker or sudo did not answer in time"
 WITNESS_LOG = "vss-witness.jsonl"
 WITNESS_CAPACITY = rc.WITNESS_CAPACITY      # witness.py's BUFFER_SIZE + 1: how the databroker names its lags ('capacity 1001')
 MOCK_OFFENDING_KEPT = 50      # lines of the mock's log that are not INFO, kept in result.json (offending_total counts them all)
 COMMON =["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m",
-          "--memory", "512m", "--memory-swap", "512m"]
+          "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "512"]     # 512 processes and threads: design, with room
 HAZARD = "Vehicle.Body.Lights.Hazard.IsSignaling"
 MONITOR_DISPLAY = ("Vehicle.DualVm.Monitor.VssClaim.Verdict", "Vehicle.DualVm.Monitor.VssClaim.Reason")
 
@@ -644,15 +707,20 @@ CONNECTOR_CONTAINER = "sdv-stack-connector" + SUFFIX
 CONTAINERS = dict(NAMES, **{attr.BRIDGE: BRIDGE_CONTAINER, CONNECTOR: CONNECTOR_CONTAINER})      # every container a run may start
 CONNECTOR_IMAGE_ENV = "SDV_CONNECTOR_IMAGE"   # the connector image's ID (sdv/connector/build_image.py prints it)
 DEVICE_DIR_ENV = "SDV_DEVICE_DIR"             # the device directory: the key, the certificate, the CA file, connector.env
+TWIN_KEY_ENV = "SDV_TWIN_KEY"                 # the connector's name for the key's path (uplink_aws.py ENV_KEY)
+DEVICE_KEY_FILE = "device.key"                # in the device directory: the private key (sdv/connector/uplink_aws.py DEFAULT_FILES)
 CONNECTOR_ENV_FILE = "connector.env"          # in the device directory: the endpoint and the two names, for --env-file
 # The connector's three mounts and no other: where each lies in the container.
 CONNECTOR_MOUNTS = {"spool": "/run/sdv-local/spool/v1", "status": "/run/sdv-local/status/v1", "device": "/run/sdv-local/device"}
 # The cockpit agent's two hand-off directories (module docstring, COCKPIT): optional, beside the three, never one of them.
+CONSENT_FILE = REPO / "sdv" / "connector" / "consent.py"
+CONSENT_MOUNT = "/run/sdv-local/consent/v1"
+CONSENT_LABEL = "sdv.twin.consent"             # the image's word that its connector honours the record
 COCKPIT_MOUNTS = {"report": "/run/sdv-local/cockpit/report", "desired": "/run/sdv-local/cockpit/desired"}
 CONNECTOR_LABELS = ("sdv.twin.allowlist_version", "sdv.twin.allowlist_digest", "sdv.twin.catalogue_sha256")
 CONNECTOR_STOP_S = 30      # its stop's grace (a design value): the last flush is two publishes, each waited for (sdv/connector/limits.py)
 CONNECTOR_EXITS: Dict[Optional[int], str] = {          # read with the exit code or None (a state that holds no number)
-    0: "stopped", 1: "the uplink could not be opened", 2: "it could not be put together (a setting, a file, a part of the build)",
+    0: "stopped", 1: "the uplink was not opened before it ended", 2: "it could not be put together (a setting, a file, a part of the build)",
     3: "an error nobody expected", 4: "its start was refused by its own start stamp"}
 STATE_ENV = "SDV_STATE"                       # the host's state directory: what must outlive a run directory
 STATE = Path(os.environ.get(STATE_ENV, "~/.local/state/sdv-local")).expanduser()
@@ -668,17 +736,20 @@ CONNECTOR_NOT_LOADED = ("--connector with --images loaded is the Orin's alone (S
 CONNECTOR_LOADED_NEEDS_NO_BRIDGE = ("--connector with --images loaded runs with --bridge none alone: the Orin's connector run (for the cloud "
                                     "twin) starts no bridge and no monitor beside the connector")
 # SDV Phase 6 WP2 (module docstring, APP, HOST SPOOL AND STATUS, TWIN CONTROL; Phase 6 spec 2.2 and 2.7).
-APP_MODES = ("stack", "external")             # up --app: this run starts the app (Phase 1's way), or something outside the stack does
+APP_MODES = ("none", "stack", "external")     # up --app: no app, this run starts it (Phase 1's way), or something outside the stack does
 APP_NOTES = {
+    "none": "no app: the hazard app is an update example, not installed by default (UN R48, 6.6.7)",
     "stack": "the app is one of this run's containers: this run starts it by its store ID, with APP_IMAGE_ID its config digest",
     "external": "the app is not this run's: up --app external starts every container but the app, the CAN provider included, "
                 "and waits for no app; the updater (sdv/ota) or whoever starts the app starts it outside the stack, with its own "
-                "flags (Phase 6 spec 2.6)",
+                "flags",
 }
 APP_EXTERNAL_NEEDS_VCAN = ("--app external needs --feed vcan: an app started outside the stack runs in the host's network namespace "
                            "and reaches the databroker on 127.0.0.1, which only the vcan feed puts in that namespace")
+STANDING_NEEDS_EXTERNAL = ("--standing goes with --app external only: the stack's own app and a replay's gates read the whole record, "
+                           "which a standing stack does not keep")
 APP_EXTERNAL_NOT_REPLAYED = ("a replay judges the app it starts itself: --app external is up's alone, never a replay's or the exit "
-                             "test's (Phase 6 spec section 4 item 5)")
+                             "test's")
 SPOOL_DIR_ENV = "SDV_SPOOL_DIR"               # the host's spool directory for the connector, with SDV_STATUS_DIR or not at all
 STATUS_DIR_ENV = "SDV_STATUS_DIR"             # the host's status directory (the updater's record), read-only in the connector
 HOST_DIRS_NEED_EXTERNAL_APP = ("%s and %s are taken only by up --app external --connector: the host's spool hands the twin's requests "
@@ -690,14 +761,34 @@ COCKPIT_DESIRED_ENV = "SDV_COCKPIT_DESIRED_DIR"   # the directory the connector 
 COCKPIT_DOWNLINK_ENV = "SDV_COCKPIT_DOWNLINK"     # "1": the connector's own downlink switch on; unset, empty or "0": off
 COCKPIT_NEEDS_EXTERNAL_APP = ("%s, %s and %s are taken only by up --app external --connector, as %s is: unset them for this run"
                               % (COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV, COCKPIT_DOWNLINK_ENV, SPOOL_DIR_ENV))
-TWIN_CONTROL_ENV = "SDV_TWIN_CONTROL_MARKER"  # the twin-control marker's path: while it exists no bridge starts (owner decision D11)
+CONSENT_DIR_ENV = "SDV_CONSENT_DIR"           # the vehicle's consent record's directory, read-only in the connector
+CA_PIN_ENV = "SDV_CA_PIN"                     # a stand's own ca.json for the connector (its CA is not the real endpoint's)
+CA_PIN_MOUNT = "/app/ca.json"                 # where the image has the real one
+CONSENT_NOT_TAKEN = "%s is taken only by a run with --connector and by up --app external: unset it for this run" % CONSENT_DIR_ENV
+CONSENT_NEEDED = ("--connector needs %s, the directory of the user's consent record (sdv/vehicle/vehicle.py consent): "
+                  "without it nobody was asked, and nothing may be sent" % CONSENT_DIR_ENV)
+RECORDER_MODES = ("on", "off")
+RECORDER_ASKS = "consent"                     # not an option: the record decides (SDV_CONSENT_DIR)
+RECORDER_DEFAULT = "off"                      # THE ONE DEFAULT: whether up --app external keeps the drive's values
+RECORDER_AND_CONSENT = "--recorder and %s: the record decides, so leave the option out" % CONSENT_DIR_ENV
+RECORDER_NEEDS_EXTERNAL_APP = "--recorder off needs --app external: a run that is judged is judged by its recorder and its witness"
+TWIN_CONTROL_ENV = "SDV_TWIN_CONTROL_MARKER"  # the twin-control marker's path: while it exists no bridge starts
 TWIN_CONTROL_MARKER = "/run/sdv-local/twin-control"
 TWIN_CONTROL_REFUSAL = ("a run with a bridge is refused while the twin-control marker exists (%s, by default %s): in that mode no "
-                        "bridge starts, so the updater may take scenario requests (owner decision D11, Phase 6); remove the marker to "
+                        "bridge starts, so the updater may take scenario requests; remove the marker to "
                         "run a bridge" % (TWIN_CONTROL_ENV, TWIN_CONTROL_MARKER))
 _SHA256_ID = re.compile(r"sha256:[0-9a-f]{64}")
 SAVE_BLOB_LIMIT = 4 << 20                     # a save stream's blobs kept to read a manifest and its config (sdv/arm64/arm64.py's bound)
 A64SCAN_FILE = REPO / "sdv" / "arm64" / "a64scan.py"     # the save stream's manifest and config reader (standard library only)
+# VSS AUTH: the one switch. The program each image's own Python entry point runs, by component (their Dockerfiles; a test holds
+# the local ones); the CAN provider is told its token in its configuration file, the C++ bridge reads the variable itself.
+VSS_AUTH_ENV = "SDV_VSS_AUTH"
+VSS_AUTH_REQUIRED_ENV = "SDV_VSS_AUTH_REQUIRED"   # 1: no start without VSS_AUTH_ENV; 0 or unset: as before
+VSS_AUTH_FORM = re.compile(r"(?:/[A-Za-z0-9_.@-]+)+")      # no comma, colon or space: it goes into `--mount` words
+VSS_AUTH_MARGIN_S = 7200                      # design: longer than a run (LIVE_TAKE_WAIT_S and its closing are the longest wait)
+VSS_AUTH_CODE = REPO / "sdv" / "vssauth"
+VSS_AUTH_PROGRAMS = {attr.MOCK_PROVIDER: "/mockprovider.py", attr.RECORDER: "/app/recorder.py", attr.APP: "/app/app.py",
+                     attr.BRIDGE: "/app/sdv/bridge/bridge_sources.py", CONNECTOR: "/app/connector.py"}
 BRIDGE_IMAGE_ENV = "SDV_BRIDGE_IMAGE"         # the bridge image's ID (sdv/bridge/build_image.py prints it)
 # BRIDGE IMPL: which claim bridge a broker run starts. py, the default, is the Python bridge
 # (SDV_BRIDGE_IMAGE, images.json bridge); cpp is the C++ bridge sdv-claim-bridge (sdv/cpp/bridge), broker mode only, its image
@@ -715,6 +806,7 @@ BRIDGE_IMPL_BROKER_ONLY = ("--bridge-impl cpp runs broker mode only: bridge mode
                            "(--bridge-impl py)")
 BRIDGE_SCRIPT = "bridge-script.json"          # a step-3 run's script of control calls (step3.py), in its replay directory
 LOCK_IN_CONTAINER = "/run/lock/sdv-scenario.lock"     # the bridge image's designated lock path (sdv/bridge/Dockerfile)
+SCENARIO_LOCK = Path(LOCK_IN_CONTAINER)               # SCENARIO LOCK: the host's file, the same path; sdv/ota's default --lock
 # The kind 4 svc monitor (:7160, deadline 500 ms; :7161 is the stamp port, never the stack's).
 MONITOR_PORT = 7160
 MONITOR_DEADLINE_MS = 500
@@ -774,6 +866,7 @@ START_TIMEOUT_S = 60.0
 QUIET_S = 5.0          # the recorder's CAN rows unchanged this long after the feed ended: the replay is over
 SETTLE_S = 2.0         # after the app's stop, for its final heartbeat to reach the recorder
 VCAN_READY_S = 3.0     # after the provider opened vcan0, before the player starts
+LISTENER_AGAIN_S = 1.0       # design: between the two looks at a listener beyond loopback (refuse_listeners)
 AFTER_START_TIMEOUT_S = 30.0    # SDV_AFTER_START's bound per container (the board's re-pin reads and pins a few threads)
 AFTER_START_KEPT = 5            # the last lines of the hook's stdout, and of its stderr, kept in each record
 PLAYER_HEADROOM_S = 30          # past the log's own span (player_bound_s): python-can's start before its first frame, its own tail
@@ -822,6 +915,7 @@ ROS_IN = "/sdv-in"                            # in/, read-only in the feeder: in
 ROS_LOG_IN = "/sdv-ros-log"                   # the feeder's ROS_LOG_DIR: <run>/up/ros-log, never captured
 CYCLONEDDS_FILE = "cyclonedds.xml"            # ros-env.json's cyclonedds_single_host, staged in in/
 ROS_LOG_DIR_NAME = "ros-log"
+NET_SYSFS = Path("/sys/class/net")            # the interfaces' flags (link_is_up); the tests replace it
 MONITOR_RECORD = "monitor.json"               # up/: the native monitor a ros up left running, which down stops
 MONITOR_STOP_S = 10.0                         # down's wait for it after SIGTERM, before SIGKILL (a design value)
 # The publishers of the feeder's planning-sim topics, READ (W4 G6, G7: `ros2 topic info -v` of the planning simulator) and,
@@ -904,6 +998,16 @@ def write_json(path: Path, obj: Any) -> str:
     text = json.dumps(obj, indent=1, sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def write_json_atomic(path: Path, obj: Any) -> None:
+    """write_json by write-then-rename, on disk before the rename: a reader finds the whole record or none."""
+    tmp = path.with_name(".%s.tmp" % path.name)
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(obj, indent=1, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(str(tmp), str(path))
 
 
 def load_images() -> Dict[str, Any]:
@@ -1166,7 +1270,7 @@ def app_config_digest(ctx: Any) -> str:
     digest = comp.get("config_digest")
     if not isinstance(digest, str) or not _SHA256_ID.fullmatch(digest):
         raise StackError("the app image has no proved config digest (sha256:<64 hex>), which its start passes as APP_IMAGE_ID "
-                         "(Phase 6 spec 2.1): prepare proves it after a build and takes the arm64 pin's when the images are loaded")
+                         ": prepare proves it after a build and takes the arm64 pin's when the images are loaded")
     return digest
 
 
@@ -1194,14 +1298,25 @@ def fetch_recorder_source(images: Dict[str, Any]) -> Path:
     ctx = CACHE / "csv-recorder-0.4.6"
     ctx.mkdir(parents=True, exist_ok=True)
     dest = ctx / src["path"]
-    if not dest.exists():
-        req = urllib.request.Request(src["url"], headers={"User-Agent": "sdv-stack"})
+
+    def pinned(data: bytes) -> bool:
+        return hashlib.sha256(data).hexdigest() == src["sha256"] and git_blob_sha1(data) == src["git_blob"]
+    if dest.exists() and pinned(dest.read_bytes()):
+        return ctx
+    # not cached, or a cached file that is not the pinned one (a cut-off write): fetched, and cached only once it matches
+    req = urllib.request.Request(src["url"], headers={"User-Agent": "sdv-stack"})
+    try:
         with urllib.request.urlopen(req, timeout=60) as r:
             data = r.read()
-        dest.write_bytes(data)
-    data = dest.read_bytes()
-    if hashlib.sha256(data).hexdigest() != src["sha256"] or git_blob_sha1(data) != src["git_blob"]:
-        raise StackError("%s does not match its pins (sha256 %s, blob %s)" % (dest, hashlib.sha256(data).hexdigest(), git_blob_sha1(data)))
+    except OSError as exc:
+        raise StackError("%s is %s, and %s could not be fetched: %s" % (
+            dest, "not the pinned file" if dest.exists() else "not cached", src["url"], exc)) from exc
+    if not pinned(data):
+        raise StackError("%s: what %s gave does not match its pins (sha256 %s, blob %s); nothing is cached"
+                         % (dest, src["url"], hashlib.sha256(data).hexdigest(), git_blob_sha1(data)))
+    tmp = CACHE / (".%s.tmp" % dest.name)          # beside the build context, never in it
+    tmp.write_bytes(data)
+    os.replace(str(tmp), str(dest))
     return ctx
 
 
@@ -1810,7 +1925,8 @@ def load_contract() -> Any:
 def time_sync() -> Dict[str, Any]:
     """The host's time-sync state (attribution-table 3.1 time_sync, without age_clock: that one is the bridge
     mode's, age_clock())."""
-    p = run(["timedatectl", "show", "-p", "NTPSynchronized", "-p", "NTP", "--value"], check=False, timeout=20)
+    # one property alone: timedatectl prints several in its own order (NTP, the service's switch, first), whatever the -p order
+    p = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], check=False, timeout=20)
     daemon = "unknown"
     for unit in ("systemd-timesyncd", "chrony", "ntpsec", "ntp"):
         q = run(["systemctl", "is-active", unit], check=False, timeout=20)
@@ -1819,8 +1935,8 @@ def time_sync() -> Dict[str, Any]:
             break
     else:
         daemon = "none"
-    vals = p.stdout.split() if p.returncode == 0 else []
-    return {"daemon": daemon, "synchronised": (vals[0] == "yes") if vals else None}
+    value = p.stdout.strip() if p.returncode == 0 else ""
+    return {"daemon": daemon, "synchronised": (value == "yes") if value else None}
 
 
 def age_clock(bridge_mode: str) -> Optional[str]:
@@ -1861,7 +1977,7 @@ def container_cpuset(role: str) -> Optional[str]:
     if raw is None:
         if role == "orin":
             raise StackError("%s=orin needs %s, the CPU list every container runs on (on the board cores 0-2 are QEMU's and core 4 "
-                             "the probe's, plan 3.7)" % (HOST_ROLE_ENV, CPUSET_ENV))
+                             "the probe's)" % (HOST_ROLE_ENV, CPUSET_ENV))
         return None
     if not raw:
         raise StackError("%s is set but empty: give a CPU list N[,N...], or leave it unset off the Orin" % CPUSET_ENV)
@@ -1873,9 +1989,47 @@ def container_cpuset(role: str) -> Optional[str]:
         raise StackError("%s names a CPU twice" % CPUSET_ENV)
     bad = sorted(set(cpus) & set(CPUSET_FORBIDDEN))
     if bad:
-        raise StackError("%s holds CPU %s: on the Orin cores 0-2 are QEMU's and core 4 the probe's (plan 3.7), and no container "
+        raise StackError("%s holds CPU %s: on the Orin cores 0-2 are QEMU's and core 4 the probe's, and no container "
                          "runs there" % (CPUSET_ENV, ", ".join(str(c) for c in bad)))
     return raw
+
+
+def vss_leaves(node: Dict[str, Any], prefix: str = "") -> List[str]:
+    """The leaf paths of a VSS JSON tree."""
+    out: List[str] = []
+    for name, child in node.items():
+        path = prefix + name
+        out += vss_leaves(child["children"], path + ".") if child.get("type") == "branch" else [path]
+    return out
+
+
+def stage_app_signals(in_dir: Path) -> List[str]:
+    """Copies the signal file of each app SDV_APP_SIGNALS names (sdv/apps/<name>/appstate.vss.json) into in/ as
+    app-<name>.vss.json, beside the staged catalogue; the databroker loads them after it. Unset: none, and the databroker's
+    argv is unchanged. Refused: a name off the apps' form or without the file, a name given twice, and a leaf the catalogue or
+    an earlier file already has, so no app's file can redefine a signal."""
+    raw = os.environ.get(APP_SIGNALS_ENV)
+    if raw is None:
+        return []
+    names = raw.split(",")
+    if not all(re.fullmatch(r"[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*", n) for n in names) or len(set(names)) != len(names):
+        raise StackError("%s is not a comma-separated list of app names, each once" % APP_SIGNALS_ENV)
+    have = {leaf for f in (in_dir / SIGSIM_CATALOGUE, DRIVE_CATALOGUE) for leaf in vss_leaves(json.loads(f.read_text(encoding="utf-8")))}
+    for name in names:
+        src = REPO / "sdv" / "apps" / name / "appstate.vss.json"
+        if not src.is_file():
+            raise StackError("%s names %s, which has no signal file (%s)" % (APP_SIGNALS_ENV, name, src.relative_to(REPO)))
+        leaves = set(vss_leaves(json.loads(src.read_text(encoding="utf-8"))))
+        if leaves & have:
+            raise StackError("%s: %s redefines %s" % (APP_SIGNALS_ENV, name, ", ".join(sorted(leaves & have))))
+        have |= leaves
+        shutil.copyfile(src, in_dir / ("app-%s.vss.json" % name))
+    return names
+
+
+def databroker_vss(in_dir: Path) -> str:
+    """The databroker's --vss: the staged catalogue, the drive state's, then each staged app signal file."""
+    return ",".join(["/in/" + SIGSIM_CATALOGUE, "/in/" + DRIVE_CATALOGUE.name] + sorted("/in/" + p.name for p in in_dir.glob("app-*.vss.json")))
 
 
 def after_start_argv(role: str) -> Optional[List[str]]:
@@ -1887,7 +2041,7 @@ def after_start_argv(role: str) -> Optional[List[str]]:
     if raw is None:
         if role == "orin":
             raise StackError("%s=orin needs %s beside either monitor, the command run after each container start that re-pins "
-                             "QEMU's threads and reads them back (plan 3.7)" % (HOST_ROLE_ENV, AFTER_START_ENV))
+                             "QEMU's threads and reads them back" % (HOST_ROLE_ENV, AFTER_START_ENV))
         return None
     if role == CLOUD_GATE_ROLE:            # set at all, a value of any form: the cloud gate's host runs no QEMU
         raise StackError(CLOUD_GATE_NO_HOOK)
@@ -2222,7 +2376,7 @@ def served_wheelbase(catalogue_tree: Any, l_mm: Optional[int], vehicle: Dict[str
                 "from": "the staged catalogue has no default for it"}
     if isinstance(served, bool) or served != l_mm:
         raise StackError("--bridge broker: the generated catalogue serves %s = %r (vehicle layer %s), not the profile's L %r mm "
-                         "(source vehicle %s, %r mm): the bridge would refuse to start (spec 5.6). Regenerate with "
+                         "(source vehicle %s, %r mm): the bridge would refuse to start. Regenerate with "
                          "sdv/vss/generate.py" % (attr.WHEELBASE, served, layer["file"] if layer else "none", l_mm,
                                                   vehicle.get("name"), vehicle.get("wheelbase_mm")))
     return {"path": attr.WHEELBASE, "served": True, "value_mm": served, "l_mm": l_mm,
@@ -2368,7 +2522,8 @@ def connector_part(name: str) -> Any:
 
 def device_dir() -> Path:
     """The device directory SDV_DEVICE_DIR names: an absolute path outside the repo, holding connector.env. Its path
-    and its files' names go onto the connector's argument vector and nowhere else: never into a run directory."""
+    and its files' names go onto the connector's argument vector, never into a run directory; the one refusal that a
+    chmod of the directory mends prints its path, on the terminal, in the line to give."""
     raw = os.environ.get(DEVICE_DIR_ENV, "")
     d = Path(raw).expanduser() if raw else None
     if d is None or not d.is_absolute() or not d.is_dir():
@@ -2376,10 +2531,58 @@ def device_dir() -> Path:
                          "key, certificate and CA file and %s" % (DEVICE_DIR_ENV, CONNECTOR_ENV_FILE))
     if inside_repo(d):
         raise StackError("the device directory %s names is inside the repo: a key, a certificate and an endpoint stay outside it" % DEVICE_DIR_ENV)
+    refuse_mount_splitters(DEVICE_DIR_ENV, str(d))
     if not (d / CONNECTOR_ENV_FILE).is_file():
         raise StackError("the device directory %s names holds no %s (the endpoint and the thing's and the rule's names, one NAME=value a "
                          "line, for --env-file)" % (DEVICE_DIR_ENV, CONNECTOR_ENV_FILE))
+    try:
+        named = env_file(d / CONNECTOR_ENV_FILE)
+    except OSError as exc:
+        raise StackError("the %s of the directory %s names cannot be read (%s)"
+                         % (CONNECTOR_ENV_FILE, DEVICE_DIR_ENV, exc.strerror or type(exc).__name__)) from None
+    if TWIN_KEY_ENV in named and named[TWIN_KEY_ENV] != CONNECTOR_MOUNTS["device"] + "/" + DEVICE_KEY_FILE:
+        raise StackError("the %s of the directory %s names sets %s to another file than the %s whose owner and mode are checked: "
+                         "take the line out" % (CONNECTOR_ENV_FILE, DEVICE_DIR_ENV, TWIN_KEY_ENV, DEVICE_KEY_FILE))
+    if hasattr(os, "getuid") and d.stat().st_mode & 0o022:
+        raise StackError("the directory %s names can be written by group or others, who could put another key there: chmod go-w %s"
+                         % (DEVICE_DIR_ENV, shlex.quote(str(d))))
+    problem = device_key_problem(d / DEVICE_KEY_FILE)
+    if problem:
+        raise StackError("the device's private key in the directory %s names %s" % (DEVICE_DIR_ENV, problem))
     return d
+
+
+def env_file(path: Path) -> Dict[str, Optional[str]]:
+    """An --env-file's names and values as docker reads them: a line's leading blanks dropped, empty and # lines skipped,
+    NAME=value (the value as written), or NAME alone (passed through from the caller: None). The last line of a name wins."""
+    out: Dict[str, Optional[str]] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.lstrip()
+        if not s or s.startswith("#"):
+            continue
+        name, sep, value = s.partition("=")
+        out[name] = value if sep else None
+    return out
+
+
+def device_key_problem(key: Path) -> Optional[str]:
+    """Why the device's key file may not be used, from its metadata alone (it is never opened), or None. One that is not
+    there is the connector's to refuse; without POSIX owners and modes nothing is said."""
+    if not hasattr(os, "getuid"):
+        return None
+    try:
+        st = os.lstat(str(key))
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return "cannot be looked at (%s)" % (exc.strerror or type(exc).__name__)
+    if not stat.S_ISREG(st.st_mode):
+        return "is not a regular file"
+    if st.st_uid != os.getuid():
+        return "is not this user's own file"
+    if st.st_mode & 0o077:
+        return "is open to group or others (chmod 600 it, on a file system that keeps modes)"
+    return None
 
 
 def connector_image(pin: Optional[Dict[str, str]] = None, pin_labels: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -2420,6 +2623,9 @@ def connector_image(pin: Optional[Dict[str, str]] = None, pin_labels: Optional[D
     if wrong:
         raise StackError("the connector image %s was built from another generation (rebuild it with sdv/connector/build_image.py): %s"
                          % (ref, wrong))
+    if os.environ.get(CONSENT_DIR_ENV) is not None and labels.get(CONSENT_LABEL) != "1":
+        raise StackError("the connector image %s does not say that it honours the consent record (label %s): with %s set it would send "
+                         "what the user may have refused; rebuild it with sdv/connector/build_image.py" % (ref, CONSENT_LABEL, CONSENT_DIR_ENV))
     user = str(config.get("User") or "")
     if user.split(":")[0] in ("", "0", "root"):
         raise StackError("the connector image %s runs as root by itself (its User is %r): the connector's image names a user of its own"
@@ -2486,7 +2692,7 @@ def mark_connector_start() -> None:
 # --- SDV Phase 6 WP2: the app outside the stack, the host's spool and status, the twin-control marker -----------------
 
 def app_mode(ctx: Any) -> str:
-    """Who starts the app (APP_MODES): `stack`, this run; `external`, something outside it. A context that names none
+    """Who starts the app (APP_MODES): `none`, nobody; `stack`, this run; `external`, something outside it. A context that names none
     (Phase 1's, step3.py's own, a test's) is the stack's."""
     return str(getattr(ctx, "app", "stack"))
 
@@ -2510,6 +2716,7 @@ def host_spool_status() -> Optional[Tuple[Path, Path]]:
             raise StackError("%s must be the absolute path of an existing directory: the stack never makes it" % name)
         if inside_repo(d):
             raise StackError("%s names a directory inside the repo: the host's spool and status stay outside it" % name)
+        refuse_mount_splitters(name, value)
         out.append(d)
     return out[0], out[1]
 
@@ -2519,6 +2726,12 @@ class Cockpit(NamedTuple):
     report: Path
     desired: Optional[Path]
     downlink: bool
+
+
+def refuse_mount_splitters(name: str, value: str) -> None:
+    """Refuse a directory whose path docker's --mount would read as more than a path; its value is not named."""
+    if any(c in value for c in ',"\r\n'):
+        raise StackError("%s holds a comma, a quote or a line break: docker's --mount reads it as more than a path" % name)
 
 
 def host_cockpit(host_dirs: Optional[Tuple[Path, Path]]) -> Optional[Cockpit]:
@@ -2544,12 +2757,43 @@ def host_cockpit(host_dirs: Optional[Tuple[Path, Path]]) -> Optional[Cockpit]:
             raise StackError("%s must be the absolute path of an existing directory: the stack never makes it" % name)
         if inside_repo(d):
             raise StackError("%s names a directory inside the repo: the cockpit's hand-off directories stay outside it" % name)
-        if any(c in value for c in ',"\r\n'):
-            raise StackError("%s holds a comma, a quote or a line break: docker's --mount reads it as more than a path" % name)
+        refuse_mount_splitters(name, value)
         dirs[name] = d
     out = Cockpit(dirs[COCKPIT_REPORT_ENV], dirs.get(COCKPIT_DESIRED_ENV), switch == "1")
     refuse_cockpit_overlap(out, host_dirs)
     return out
+
+
+def host_consent() -> Optional[Path]:
+    """SDV_CONSENT_DIR (module docstring, CONSENT): None when unset, else an existing directory held to the spool's rules."""
+    value = os.environ.get(CONSENT_DIR_ENV)
+    if value is None:
+        return None
+    d = Path(value)
+    if not value or not d.is_absolute() or not d.is_dir():
+        raise StackError("%s must be the absolute path of an existing directory: the stack never makes it" % CONSENT_DIR_ENV)
+    if inside_repo(d):
+        raise StackError("%s names a directory inside the repo: the consent record stays outside it" % CONSENT_DIR_ENV)
+    refuse_mount_splitters(CONSENT_DIR_ENV, value)
+    return d
+
+
+def stand_ca_pin() -> Optional[Path]:
+    """SDV_CA_PIN (module docstring, A STAND'S ROOT): None when unset, else an absolute path of a file outside the repo and
+    outside the device directory, whose writer would else choose the root and its pin at once."""
+    value = os.environ.get(CA_PIN_ENV)
+    if value is None:
+        return None
+    f = Path(value)
+    if not value or not f.is_absolute() or not f.is_file():
+        raise StackError("%s must be the absolute path of an existing file, a ca.json with the sha256 of the stand's root certificate" % CA_PIN_ENV)
+    if inside_repo(f):
+        raise StackError("%s names a file inside the repo: a stand's pin stays outside it" % CA_PIN_ENV)
+    refuse_mount_splitters(CA_PIN_ENV, value)
+    device = os.environ.get(DEVICE_DIR_ENV)
+    if device and Path(device).expanduser().resolve() in f.resolve().parents:
+        raise StackError("%s names a file in the device directory: the pin does not come from where the root certificate comes from" % CA_PIN_ENV)
+    return f
 
 
 def refuse_cockpit_overlap(cockpit: Cockpit, spool_status: Optional[Tuple[Path, Path]]) -> None:
@@ -2602,21 +2846,25 @@ def refuse_bridge_in_twin_control(bridge: str) -> None:
 
 def connector_checks(ctx: Any, feed: str) -> None:
     """What refuses a run with a connector before anything is started, removed or made: a feed other than vcan, the
-    guest monitor mode, and a start inside the start spacing."""
+    guest monitor mode, no consent record (CONSENT), and a start inside the start spacing."""
     if feed != "vcan":
         raise StackError(CONNECTOR_NEEDS_VCAN)
     if monitor_mode(ctx) == "guest":
         raise StackError(CONNECTOR_NOT_WITH_GUEST)
     if monitor_mode(ctx) == "remote":
         raise StackError(CONNECTOR_NOT_WITH_REMOTE)
+    if getattr(ctx, "consent", None) is None:
+        raise StackError(CONSENT_NEEDED)
     left = connector_spacing_left(wall_ms())
-    if left > 0:
+    if left > 0 and not getattr(ctx, "standing", False):          # connector_beside() does without it
         raise spacing_refusal(left)
 
 
 # --- INSTANCE: one car of a fleet (module docstring, INSTANCE; video 3's fleet, sdv/stack/fleet.py) -------------------------
 
-GATE_WAIT_S = 600.0           # how long a car waits at the fleet's gate for go once it is ready (a design value; fleet.py's too)
+GATE_WAIT_S = 600.0           # how long the fleet gives each car from its start to its ready (a design value; fleet.py's too)
+FLEET_CARS_MAX = 3            # fleet.py's most cars. They start one after another, each within GATE_WAIT_S, so a ready car waits
+                              # FLEET_CARS_MAX * GATE_WAIT_S for go: never less than the fleet still allows the cars after it
 GATE_POLL_S = 0.2             # how often it looks
 GATE_READY, GATE_GO, GATE_ABORT = "ready-%d", "go", "abort"      # the gate's files: this car's, and the fleet's two
 
@@ -2679,7 +2927,7 @@ def instance_refusals(a: argparse.Namespace) -> None:
 def gate_wait(gate: Optional[Path], k: int) -> Dict[str, Optional[int]]:
     """INSTANCE's gate, once the start checks passed and before the CAN provider starts: the moment this car is ready (the
     host's wall clock, ms) and, with a gate, ready-<k> written there by write-then-rename and the feed held until the
-    fleet's go is there. abort, or GATE_WAIT_S with no go, is a StackError naming the gate, which ends the replay through its
+    fleet's go is there. abort, or FLEET_CARS_MAX * GATE_WAIT_S with no go, is a StackError naming the gate, which ends the replay through its
     finally (collect, and this instance's containers removed by docker rm -f; nothing is stopped first). Without a gate the
     feed starts at once (go_seen_ms null)."""
     ready = wall_ms()
@@ -2689,7 +2937,8 @@ def gate_wait(gate: Optional[Path], k: int) -> Dict[str, Optional[int]]:
     tmp = gate / (".%s.tmp" % (GATE_READY % k))
     tmp.write_text(json.dumps({"instance": k, "ready_ms": ready}, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(str(tmp), str(gate / (GATE_READY % k)))
-    end = time.monotonic() + GATE_WAIT_S
+    wait_s = FLEET_CARS_MAX * GATE_WAIT_S
+    end = time.monotonic() + wait_s
     while True:
         if (gate / GATE_ABORT).exists():
             raise StackError("the fleet's gate %s (%s) holds %s: this car's feed is not started" % (gate, FEED_GATE_ENV, GATE_ABORT))
@@ -2698,7 +2947,7 @@ def gate_wait(gate: Optional[Path], k: int) -> Dict[str, Optional[int]]:
             return rec
         if time.monotonic() >= end:
             raise StackError("no %s in the fleet's gate %s (%s) within %d s: this car's feed is not started"
-                             % (GATE_GO, gate, FEED_GATE_ENV, GATE_WAIT_S))
+                             % (GATE_GO, gate, FEED_GATE_ENV, wait_s))
         time.sleep(GATE_POLL_S)
 
 
@@ -2725,7 +2974,7 @@ class Context:
     def __init__(self, run_dir: Path, cli_seed: Optional[int] = None, bridge: str = "none", monitor: str = "native",
                  guest_host: Optional[str] = None, guest_console: Optional[Any] = None, guest_image: Optional[Any] = None,
                  connector: bool = False, app: str = "stack", remote_image_name: Optional[str] = None,
-                 remote_image_sha256: Optional[str] = None, bridge_impl: str = "py") -> None:
+                 remote_image_sha256: Optional[str] = None, bridge_impl: str = "py", recorder: str = "on") -> None:
         """monitor (SDV Phase 3 WP2): "native", the native vss monitor built and started here, or "guest", the QNX guest's,
         which needs a bridge mode, the guest's IPv4 host (never loopback; off the PC never this host's own), its console
         file and its image file; or "remote", a monitor on another machine (remote_setup: broker only, the address
@@ -2769,6 +3018,7 @@ class Context:
             raise StackError(CONNECTOR_NOT_WITH_GUEST)
         self.connector = bool(connector)
         self.app = app
+        self.standing = False          # up --standing sets it
         # HOST SPOOL AND STATUS: None, or (spool, status), each checked here; only the connector mounts them, so a run without
         # one does not read them, and only an external app may sit beside them (the updater's, which their spool feeds)
         self.host_dirs = host_spool_status() if self.connector else None
@@ -2778,6 +3028,14 @@ class Context:
         self.cockpit = host_cockpit(self.host_dirs) if self.connector else None
         if self.cockpit is not None and app != "external":
             raise StackError(COCKPIT_NEEDS_EXTERNAL_APP)
+        self.consent = host_consent()                    # CONSENT, by the same rule
+        if self.consent is not None and app != "external" and not self.connector:
+            raise StackError(CONSENT_NOT_TAKEN)
+        if recorder not in RECORDER_MODES + ((RECORDER_ASKS,) if self.consent is not None else ()):
+            raise StackError("--recorder %r: one of %s" % (recorder, ", ".join(RECORDER_MODES)))
+        if recorder == "off" and app != "external":
+            raise StackError(RECORDER_NEEDS_EXTERNAL_APP)
+        self.recorder = recorder
         self.guest: Optional[Dict[str, Any]] = None
         if monitor == "guest":
             if bridge == "none":
@@ -2918,14 +3176,14 @@ class Context:
         # stage the exact inputs the containers read
         self.in_dir.mkdir(exist_ok=True)
         # the run type's catalogue under the one name the databroker's argv reads, the log under its own name
-        staged = {SIGSIM_CATALOGUE: GEN / pair["catalogue"], "vss-can-mapping.json": GEN / "vss-can-mapping.json",
+        staged = {SIGSIM_CATALOGUE: GEN / pair["catalogue"], DRIVE_CATALOGUE.name: DRIVE_CATALOGUE,
+                  "vss-can-mapping.json": GEN / "vss-can-mapping.json",
                   "slice.dbc": Path(dbc["path"]), self.log_name: Path(rec["log"])}
         for dest, src in staged.items():
             shutil.copyfile(src, self.in_dir / dest)
         self.dbc = attr.parse_dbc((self.in_dir / "slice.dbc").read_text(encoding="utf-8"))
-        (self.in_dir / "can-provider.ini").write_text(
-            "# the CAN provider's configuration file for the slice (written by sdv/stack/stack.py)\n"
-            "[general]\ndbc2val = True\nval2dbc = False\n[can]\nj1939 = False\ninfinite = False\n", encoding="ascii")
+        (self.in_dir / "can-provider.ini").write_text(can_provider_ini(), encoding="ascii")
+        stage_app_signals(self.in_dir)
         self.staged = {k: sha256_file(self.in_dir / k) for k in sorted(os.listdir(self.in_dir))}
         if self.staged[self.log_name] != rec["sha256"]:
             raise StackError("the staged recording differs from the recording")
@@ -3040,6 +3298,8 @@ class Context:
             "scenario_checks": [list(c) for c in checks],
             "time_sync": dict(time_sync(), age_clock=age_clock(self.bridge)),
         }
+        if self.recorder != "on":
+            self.manifest["recorder"] = self.recorder
         if self.connector:
             self.manifest["twin"] = {
                 "connector": True, "allowlist_version": attr.ALLOWLIST_VERSION, "start_spacing_s": connector_part("limits").START_SPACING_S,
@@ -3049,6 +3309,7 @@ class Context:
                                  "the replay's own spool/ and status/, made in each replay directory"),
                 "cockpit": {"report": self.cockpit is not None, "desired": self.cockpit is not None and self.cockpit.desired is not None,
                             "downlink": self.cockpit is not None and self.cockpit.downlink},
+                "consent": self.consent is not None,
                 "note": "the twin connector runs in this run's replays (vcan feed): a reader of the databroker with an uplink out of "
                         "the host. Its endpoint, its thing's and rule's names and its device directory are read from the "
                         "environment at the start and are recorded nowhere in this directory; what reached the far end is the far "
@@ -3160,14 +3421,14 @@ class LiveContext(Context):
             self.components[attr.BRIDGE] = bridge_image(c, dbc_sha)
             self.components[VSS_MONITOR] = build_native_monitor(self.run_dir / "bin" / MONITOR_BIN)
         self.in_dir.mkdir(exist_ok=True)
-        staged = {SIGSIM_CATALOGUE: GEN / pair["catalogue"], "vss-can-mapping.json": GEN / "vss-can-mapping.json",
+        staged = {SIGSIM_CATALOGUE: GEN / pair["catalogue"], DRIVE_CATALOGUE.name: DRIVE_CATALOGUE,
+                  "vss-can-mapping.json": GEN / "vss-can-mapping.json",
                   "slice.dbc": Path(dbc["path"])}
         for dest, src in staged.items():
             shutil.copyfile(src, self.in_dir / dest)
         self.dbc = attr.parse_dbc((self.in_dir / "slice.dbc").read_text(encoding="utf-8"))
-        (self.in_dir / "can-provider.ini").write_text(
-            "# the CAN provider's configuration file for the slice (written by sdv/stack/stack.py)\n"
-            "[general]\ndbc2val = True\nval2dbc = False\n[can]\nj1939 = False\ninfinite = False\n", encoding="ascii")
+        (self.in_dir / "can-provider.ini").write_text(can_provider_ini(), encoding="ascii")
+        stage_app_signals(self.in_dir)
         self.staged = {k: sha256_file(self.in_dir / k) for k in sorted(os.listdir(self.in_dir))}
         self.bridge_writes = bridge_writes(c) if self.bridge == "broker" else []
         rows = attr.scenario_rows(self.catalogue, self.mapping, self.dbc, self.mock_writes, attr.APP, self.hz.WRITES, list(MONITOR_DISPLAY),
@@ -3251,6 +3512,7 @@ def remove_stack() -> None:
     ids = docker("ps", "-aq", "--filter", "label=" + (LABEL if INSTANCE is None else "%s=%d" % (INSTANCE_LABEL, INSTANCE))).stdout.split()
     if ids:
         docker("rm", "-f", *ids, timeout=120)
+        docker("network", "rm", BROKER_NET, check=False)          # there with a standing stack only (own_net)
 
 
 def stop_bridge_and_witness(runs: Sequence[Path]) -> None:
@@ -3340,14 +3602,180 @@ class NativeMonitor:
         return self.exit_code
 
 
-def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: str) -> str:
-    name = CONTAINERS[component]
+def vss_auth_dir() -> Optional[Path]:
+    """The deployment SDV_VSS_AUTH names (module docstring, VSS AUTH), or None when it is unset: the present behaviour. Set
+    but empty is refused: a run meant to check tokens never starts without. With SDV_VSS_AUTH_REQUIRED=1 unset is refused too."""
+    raw, required = os.environ.get(VSS_AUTH_ENV), os.environ.get(VSS_AUTH_REQUIRED_ENV, "0")
+    if required not in ("0", "1"):
+        raise StackError("%s is 1 or 0" % VSS_AUTH_REQUIRED_ENV)
+    if raw is None and required == "1":
+        raise StackError("the databroker's token checks are required (%s) and %s names no deployment: make one with sdv/vssauth/vss_auth.py"
+                         % (VSS_AUTH_REQUIRED_ENV, VSS_AUTH_ENV))
+    if raw is None:
+        return None
+    if not VSS_AUTH_FORM.fullmatch(raw):
+        raise StackError("%s is set but is no plain absolute path: name a deployment of sdv/vssauth/vss_auth.py, or unset it" % VSS_AUTH_ENV)
+    return Path(raw)
+
+
+def vss_auth_module() -> Any:
+    """sdv/vssauth/vss_auth.py, imported only when the switch is on."""
+    if str(VSS_AUTH_CODE) not in sys.path:
+        sys.path.append(str(VSS_AUTH_CODE))
+    import vss_auth  # type: ignore[import-not-found]
+    return vss_auth
+
+
+def vss_auth_checked(directory: Path, feed: str) -> Dict[str, Any]:
+    """The deployment's record once every token in it may be used on this feed; StackError with the reason otherwise."""
+    va = vss_auth_module()
+    want = "ros" if feed == ROS_FEED else "vcan"
+    try:
+        got: Dict[str, Any] = va.check(directory)
+    except (va.Refused, va.release.ReleaseRefused) as exc:
+        raise StackError("%s: %s" % (VSS_AUTH_ENV, exc)) from None
+    if got["feed"] != want:
+        raise StackError("%s: the deployment is for the %s feed, and this run's writers are the %s feed's" % (VSS_AUTH_ENV, got["feed"], want))
+    if got["ends"] < time.time() + VSS_AUTH_MARGIN_S:       # the CAN provider reads its token once, and a stream ends with its token
+        raise StackError("%s: the tokens end in less than %d minutes, too near for a run: renew the deployment (vss_auth.py renew)"
+                         % (VSS_AUTH_ENV, VSS_AUTH_MARGIN_S // 60))
+    return got
+
+
+def with_vss_auth(args: List[str], component: str, image: str, bridge_impl: str = "py") -> List[str]:
+    """A container's `docker run` with the token check (VSS AUTH), or args as they are when the switch is off."""
+    directory = vss_auth_dir()
+    if directory is None:
+        return args
+    va = vss_auth_module()
+    if component == attr.DATABROKER:
+        return list(va.broker_args(args, image, directory))
+    if component == WITNESS:                  # its command is already `python /witness.py`
+        i = args.index("--entrypoint")
+        return list(va.client_args(args[:i] + args[i + 2:i + 3] + args[i + 4:], image, component, directory, program=args[i + 3]))
+    if component == FEEDER:
+        return list(va.client_args(args, image, component, directory, python=FEEDER_PYTHON))
+    native = component == attr.CAN_PROVIDER or (component == attr.BRIDGE and bridge_impl == "cpp")
+    return list(va.client_args(args, image, component, directory, program=None if native else VSS_AUTH_PROGRAMS[component]))
+
+
+def vss_auth_confirm() -> None:
+    """With the switch on, the databroker's own log must say it checks tokens: 0.7.1 only warns when it was given no key,
+    and then answers everyone."""
+    if vss_auth_dir() is None:
+        return
+    text = container_logs(NAMES[attr.DATABROKER])
+    if "to authenticate access tokens" not in text or "Authorization is not enabled" in text:
+        raise StackError("%s is set, and the databroker's log does not say it checks tokens" % VSS_AUTH_ENV)
+    if "Using TLS" not in text:
+        raise StackError("%s is set, and the databroker's log does not say it uses its certificate" % VSS_AUTH_ENV)
+
+
+def can_provider_ini() -> str:
+    """The CAN provider's configuration file; with the switch on it also names the provider's token and the databroker's
+    certificate (its own options)."""
+    token = ""
+    if vss_auth_dir() is not None:
+        va = vss_auth_module()
+        token = "token = %s\nroot_ca_path = %s\n" % (va.IN_TOKEN, va.IN_CERT_COPY)
+    return ("# the CAN provider's configuration file for the slice (written by sdv/stack/stack.py)\n"
+            "[general]\ndbc2val = True\nval2dbc = False\n" + token + "[can]\nj1939 = False\ninfinite = False\n")
+
+
+def left(end: float) -> float:
+    """The time to `end`; TimeoutExpired once it is over."""
+    t = end - time.monotonic()
+    if t <= 0:
+        raise subprocess.TimeoutExpired("the look at Docker", 0)
+    return t
+
+
+def own_net(args: Sequence[str], run_label: str, image: str) -> Tuple[List[str], str]:
+    """The databroker's `docker run` line in a network of its own, its port published on this host's loopback; [] and why where that cannot be.
+
+    For a stack that sdv-stack-keeper looks after. The databroker sets no SO_REUSEADDR: in the host's namespace its closed connections
+    keep the port from the next one for a minute. A namespace of its own goes with it, and each start gets a new one.
+
+    Nobody more may reach the port. No other container is in that network, and Docker drops what another machine sends to a port published
+    on loopback, or straight to the container's address, since 28 only: an older one is refused here. Docker makes those drops at a container's
+    start, so one that only sleeps (of `image`, which has a python) is started so first, looked at (only_here) and removed. Without masquerading
+    the databroker reaches no other machine. It sees the network's gateway as the peer of every client.
+
+    It takes LOOK_S and one REMOVE_S at the longest. The container that sleeps ends by itself and goes with its end, whatever becomes of
+    this program; it has no run label, so that end is no fault on record."""
+    end, look = time.monotonic() + LOOK_S, NAMES[attr.DATABROKER] + "-look"
+    port = ["--network", BROKER_NET, "-p", "%s:%d:%d" % (BROKER_HOST, BROKER_PORT, BROKER_PORT)]
+    try:
+        version = (docker("version", "--format", "{{.Server.Version}}", check=False, timeout=left(end)).stdout or "").strip()
+        major = version.partition(".")[0]
+        if not major.isdigit():
+            return [], "Docker does not tell its version"
+        if int(major) < 28:
+            return [], "Docker %s is older than 28" % version
+        docker("rm", "-f", look, check=False, timeout=left(end))                     # of a start that was killed: it would hold the network
+        docker("network", "rm", BROKER_NET, check=False, timeout=left(end))          # an earlier run's
+        p = docker("network", "create", "--label", "%s=%s" % (LABEL, run_label), "-o", "com.docker.network.bridge.enable_ip_masquerade=false",
+                   BROKER_NET, check=False, timeout=left(end))
+        if p.returncode != 0:
+            return [], "its network could not be made: " + first_line(p)
+        t = left(end)
+        try:
+            p = docker("run", "-d", "--rm", "--pull", "never", "--name", look, *instance_labels(), "--read-only",
+                       "--cap-drop", "ALL", *port, "--entrypoint", "python", image, "-c",
+                       "import time; time.sleep(%d)" % (LOOK_S + 5), check=False, timeout=t)
+            why = only_here(look, end) if p.returncode == 0 else "the container to look at did not start: " + first_line(p)
+        finally:
+            docker("rm", "-f", look, check=False, timeout=REMOVE_S)
+        if why:
+            return [], why
+    except subprocess.TimeoutExpired:
+        return [], NO_ANSWER
+    out = ["KUKSA_DATABROKER_ADDR=0.0.0.0" if w == "KUKSA_DATABROKER_ADDR=" + BROKER_HOST else w for w in args]
+    out[out.index("--address") + 1] = "0.0.0.0"
+    i = out.index("--network")
+    return out[:i] + port + out[i + 2:], ""
+
+
+def first_line(p: "subprocess.CompletedProcess[str]") -> str:
+    return ((p.stderr or "").strip().splitlines() or ["exit %d" % p.returncode])[0][:200]
+
+
+def only_here(name: str, end: float) -> str:
+    """Why the container's port may be open to another machine, "" when it is not: published on loopback alone, and with Docker's two rules that drop
+    what another machine sends to it or to the container's own address. Docker's settings can take these away (iptables, allow-direct-routing,
+    DOCKER_INSECURE_NO_IPTABLES_RAW)."""
+    try:
+        there = docker("port", name, check=False, timeout=left(end)).stdout.split("\n")[:-1]
+        if there != ["%d/tcp -> %s:%d" % (BROKER_PORT, BROKER_HOST, BROKER_PORT)]:
+            return "its port is not on loopback alone"
+        at = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name, check=False, timeout=left(end)).stdout.strip()
+        p = run(["sudo", "-n", "iptables", "-t", "raw", "-S", "PREROUTING"], check=False, timeout=left(end))
+        if p.returncode != 0:
+            return "Docker's rules could not be read: " + first_line(p)
+        if at and all(re.search(r"^-A PREROUTING -d %s/32 ! -i %s -j DROP$" % (re.escape(to), rest), p.stdout, re.M)
+                      for to, rest in ((at, r"\S+"), (BROKER_HOST, r"lo -p tcp -m tcp --dport %d" % BROKER_PORT))):
+            return ""
+        if "nftables" in docker("info", "--format", "{{json .FirewallBackend}}", check=False, timeout=left(end)).stdout:
+            return "Docker's rules could not be read: Docker keeps them in nftables"
+        return "Docker's rules that drop it are missing"
+    except subprocess.TimeoutExpired:
+        return NO_ANSWER
+
+
+def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: str, spare: bool = False, later: bool = False) -> str:
+    """spare: made and not started, under a name of its own (SPARE). later: made and not started."""
+    name = CONTAINERS[component] + (SPARE if spare else "")
     ids = ctx.image_ids()
     base = ["run", "-d", "--name", name, "--label", "%s=%s" % (LABEL, run_label)] + instance_labels() + common_flags(ctx) + net_of(feed, component)
     uid = "%d:%d" % (os.getuid(), os.getgid())
     if component == attr.DATABROKER:
+        auth = vss_auth_dir()
+        if auth is not None:                    # VSS AUTH: every token checked before the first container
+            write_json(replay_dir / "vss-auth.json", vss_auth_checked(auth, feed))
+            # so that it logs a call without a token (sdv/cpp/faultlog); its finer level would log the tokens themselves
+            base = base + ["-e", "RUST_LOG=info,databroker::grpc::server=debug"]
         args = base + ["--read-only", "-e", "KUKSA_DATABROKER_ADDR=" + BROKER_HOST, "-v", "%s:/in:ro" % ctx.in_dir,
-                       upstream_ref(ctx.images, component), "--vss", "/in/vss-databroker.json",
+                       upstream_ref(ctx.images, component), "--vss", databroker_vss(ctx.in_dir),
                        "--address", BROKER_HOST, "--port", str(BROKER_PORT), "--insecure"]
     elif component == attr.MOCK_PROVIDER:
         args = base + ["-e", "VDB_ADDRESS=" + BROKER, "-e", "MOCK_ADDR=%s:%d" % (BROKER_HOST, MOCK_PORT),
@@ -3356,27 +3784,37 @@ def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: 
         args = base + ["--read-only", "--user", uid, "-v", "%s:/out" % replay_dir, ids[component],
                        "-a", BROKER_HOST, "-p", str(BROKER_PORT), "-f", "/out/vss-recorder.csv", "-l", "INFO", "-s"] + ctx.recorded
     elif component == WITNESS:
+        keep = ["--keep-bytes", str(WITNESS_KEEP_BYTES)] if getattr(ctx, "standing", False) else []
         args = base + ["--read-only", "--user", uid, "-v", "%s:/out" % replay_dir, "-v", "%s:/witness.py:ro" % WITNESS_FILE,
-                       "--entrypoint", "python", ids[attr.RECORDER], "/witness.py", BROKER, "/out/" + WITNESS_LOG] + list(ctx.witness_paths)
+                       "--entrypoint", "python", ids[attr.RECORDER], "/witness.py"] + (["--no-values"] if recorder_off(ctx) else []) + keep + [
+                           BROKER, "/out/" + WITNESS_LOG] + list(ctx.witness_paths)
+        if recorder_asks(ctx):
+            i = args.index("--entrypoint")
+            args[i:i] = ["--mount", "type=bind,src=%s,dst=%s,readonly" % (ctx.consent, CONSENT_MOUNT), "-v", "%s:/consent.py:ro" % CONSENT_FILE]
+            i = args.index("/witness.py", i)
+            args[i + 1:i + 1] = ["--consent", CONSENT_MOUNT]
     elif component == attr.APP:
-        # IMAGE IDS: run by its store ID, APP_IMAGE_ID its config digest (Phase 6 spec 2.1; the one argument Phase 6 changed)
+        # IMAGE IDS: run by its store ID, APP_IMAGE_ID its config digest (Phase 6 spec 2.1; the one argument Phase 6 changed).
+        # HBH_AFTER_STOP=end: rc.predict and the windows judge the braking alone; the image's own default holds the request on
         args = base + ["--read-only", "--user", uid, "-v", "%s:/out" % replay_dir, "-e", "APP_IMAGE_ID=" + app_config_digest(ctx),
-                       "-e", "KUKSA_ADDRESS=" + BROKER, "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", ids[component]]
+                       "-e", "KUKSA_ADDRESS=" + BROKER, "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", "-e", "HBH_LOG_INPUTS=1",
+                       "-e", "HBH_AFTER_STOP=" + APP_AFTER_STOP, ids[component]]
     elif component == attr.CAN_PROVIDER:
         feed_args = (["--dumpfile", "/in/" + log_of(ctx), "--canport", VCAN] if feed == "dumpfile"
                      else ["--use-socketcan", "--canport", VCAN])
         args = base + ["--read-only", "--tmpfs", "/tmp:rw,exec,size=256m", "-v", "%s:/in:ro" % ctx.in_dir, upstream_ref(ctx.images, component),
-                       "grpc://" + BROKER, "--config", "/in/can-provider.ini", "--dbcfile", "/in/slice.dbc",
+                       ("grpc://" if vss_auth_dir() is None else "grpcs://") + BROKER,
+                       "--config", "/in/can-provider.ini", "--dbcfile", "/in/slice.dbc",
                        "--mapping", "/in/vss-can-mapping.json", "--dbc2val", "--no-val2dbc", "--no-infinite"] + feed_args
     elif component == attr.BRIDGE:
-        # sdv/bridge/Dockerfile's way: the run's lock file bind-mounted at the designated path with --mount (a missing
+        # sdv/bridge/Dockerfile's way: the host's lock file (SCENARIO LOCK) bind-mounted at the designated path with --mount (a missing
         # source is refused, never made a directory), the container as the host user so the flock is the file's,
         # a read-only root with the run's bridge directory as --out, the run header as its configuration. The host's
         # namespace reaches the native monitor's :7160 (or the guest's over br0: --host is monitor_host's), the
         # databroker on 127.0.0.1 (broker, over the vcan feed) and vcan0 (can). can and replay read the staged inputs
         # (the recording's slice.dbc, and in replay its staged log) mounted read-only; a run's script (step3.py, WP10), when
         # the replay directory holds one, likewise.
-        out, lock, hdr = replay_dir / "bridge", replay_dir / "scenario.lock", replay_dir / "bridge-header.json"
+        out, lock, hdr = replay_dir / "bridge", SCENARIO_LOCK, replay_dir / "bridge-header.json"
         script = replay_dir / BRIDGE_SCRIPT
         if not (lock.is_file() and hdr.is_file() and out.is_dir()):
             raise StackError("the bridge needs %s, %s and %s before it starts" % (lock, hdr, out))
@@ -3425,12 +3863,40 @@ def start(ctx: Context, component: str, feed: str, replay_dir: Path, run_label: 
                          "-e", "SDV_TWIN_COCKPIT_DESIRED=" + COCKPIT_MOUNTS["desired"]]
             if cockpit.downlink:
                 args += ["-e", "SDV_TWIN_COCKPIT_DOWNLINK=1"]
+        consent_dir: Optional[Path] = getattr(ctx, "consent", None)
+        if consent_dir is not None:       # CONSENT
+            args += ["--mount", "type=bind,src=%s,dst=%s,readonly" % (consent_dir, CONSENT_MOUNT), "-e", "SDV_TWIN_CONSENT=" + CONSENT_MOUNT]
+        pin = stand_ca_pin()
+        if pin is not None:               # A STAND'S ROOT
+            args += ["--mount", "type=bind,src=%s,dst=%s,readonly" % (pin, CA_PIN_MOUNT)]
         if INSTANCE is not None:          # INSTANCE: its own databroker, not the image's default 127.0.0.1:55555
             args += ["-e", "SDV_TWIN_DATABROKER=" + BROKER]
         args += ["--env-file", str(device / CONNECTOR_ENV_FILE), ids[component]]
     else:
         raise StackError("unknown component %s" % component)
-    docker(*args)
+    image = (upstream_ref(ctx.images, component) if component in (attr.DATABROKER, attr.MOCK_PROVIDER, attr.CAN_PROVIDER)
+             else ids[attr.RECORDER if component == WITNESS else component])
+    args = with_vss_auth(args, component, image, getattr(ctx, "bridge_impl", "py"))
+    if spare or later:
+        docker("create", *args[2:])         # in the place of `run -d`
+        return name
+    if component == attr.DATABROKER and getattr(ctx, "standing", False) and feed in ("vcan", ROS_FEED):
+        own, why_not = own_net(args, run_label, ids[attr.RECORDER])
+        if own:
+            p = docker(*own, check=False)
+            why_not = only_here(name, time.monotonic() + LOOK_S) if p.returncode == 0 else "it did not start in its own: " + first_line(p)
+            if why_not:
+                docker("rm", "-f", name, check=False)
+        if not why_not:
+            args = []
+        else:
+            print("the databroker takes the host's network (%s): after an end its port is held for a minute" % why_not, flush=True)
+            try:
+                docker("network", "rm", BROKER_NET, check=False, timeout=REMOVE_S)
+            except subprocess.TimeoutExpired:
+                pass                          # the next `up` removes it
+    if args:
+        docker(*args)
     run_after_start(ctx, name)          # PLACEMENT: after the start, never before it, and only once it succeeded
     return name
 
@@ -3445,9 +3911,20 @@ def csv_rows(replay_dir: Path) -> List[Dict[str, Any]]:
         return []          # a line being written
 
 
+def link_is_up(name: str) -> bool:
+    """Whether the interface has IFF_UP set (/sys/class/net/<name>/flags); one whose flags cannot be read has not."""
+    try:
+        return bool(int((NET_SYSFS / name / "flags").read_text(encoding="ascii"), 16) & 0x1)
+    except (OSError, ValueError):
+        return False
+
+
 def ensure_vcan() -> Dict[str, Any]:
     if run(["ip", "link", "show", VCAN], check=False).returncode == 0:
-        return {"created": False}
+        if link_is_up(VCAN):
+            return {"created": False}
+        run(["sudo", "-n", "ip", "link", "set", "up", VCAN])          # it is there but down: a start was cut off, or someone set it down
+        return {"created": False, "set_up": "sudo -n ip link set up %s" % VCAN}
     run(["sudo", "-n", "modprobe", "vcan"])
     run(["sudo", "-n", "ip", "link", "add", "dev", VCAN, "type", "vcan"])
     run(["sudo", "-n", "ip", "link", "set", "up", VCAN])
@@ -3519,18 +3996,39 @@ def player_bound_s(log: Path) -> int:
     return bound
 
 
+def recorder_off(ctx: Any) -> bool:
+    """RECORDER: this run stores no value of the drive."""
+    return getattr(ctx, "recorder", "on") == "off"
+
+
+def recorder_asks(ctx: Any) -> bool:
+    """RECORDER: the consent record decides, now and while the stack runs."""
+    return getattr(ctx, "recorder", "on") == RECORDER_ASKS
+
+
+def recorder_given(ctx: Any) -> bool:
+    """Whether the record says now that the drive's values may be kept, by the reader witness.py has too."""
+    space: Dict[str, Any] = {"__name__": "sdv_consent"}
+    exec(compile(CONSENT_FILE.read_text(encoding="utf-8"), str(CONSENT_FILE), "exec"), space)
+    return "recorder" in space["read"](ctx.consent).allowed
+
+
 def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Start the stack without its feed and wait until each component is serving. With a bridge (vcan only): the
     native vss monitor right after the first listener snapshot (in guest mode none: the guest's runs already, and
     nothing is allowed), and the bridge, configured by `header`, after the app; ctx.monitor holds the monitor until
     the replay stops it. With a connector (vcan only, never beside the guest monitor mode, never inside the start
     spacing: connector_checks, before anything is started or made): the twin connector after the app and the bridge,
-    before the listener snapshot, which then covers it. With an external app (APP; vcan only, refused before anything is
-    started or made): every container but the app, and nothing waits for the app."""
+    before the listener snapshot, which then covers it; a standing stack comes up without one that may not start yet
+    (connector_beside). With an external app (APP; vcan only, refused before anything is
+    started or made) or none: every container but the app, and nothing waits for the app.
+
+    A standing stack (up --standing) runs for days with nobody reading its record, so no file of it grows without a bound:
+    the witness keeps two files of WITNESS_KEEP_BYTES at most, and the recorder, which has no such option, is removed once
+    its first rows showed that the databroker serves. Its short CSV stays."""
     if ctx.bridge != "none" and feed != "vcan":
         raise StackError(BROKER_NEEDS_VCAN)
-    external = app_mode(ctx) == "external"
-    if external and feed != "vcan":
+    if app_mode(ctx) == "external" and feed != "vcan":
         raise StackError(APP_EXTERNAL_NEEDS_VCAN)
     if has_connector(ctx):
         connector_checks(ctx, feed)
@@ -3539,6 +4037,7 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
     info: Dict[str, Any] = {"feed": feed, "listeners_before": host_listeners()}
     if feed == "vcan":
         info["vcan"] = ensure_vcan()
+        lock_for_an_updater(ctx)
     if ctx.bridge != "none":
         if header is None:
             raise StackError("a bridge run needs its run header")
@@ -3549,15 +4048,19 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
         else:
             start_monitor(ctx, replay_dir, info)
     start(ctx, attr.DATABROKER, feed, replay_dir, run_label)
-    wait_log(NAMES[attr.DATABROKER], r"Listening on 127\.0\.0\.1:%d" % BROKER_PORT, START_TIMEOUT_S)
+    wait_log(NAMES[attr.DATABROKER], r"Listening on (127\.0\.0\.1|0\.0\.0\.0):%d" % BROKER_PORT, START_TIMEOUT_S)
+    vss_auth_confirm()
     start(ctx, attr.MOCK_PROVIDER, feed, replay_dir, run_label)
     wait_log(NAMES[attr.MOCK_PROVIDER], r"Feeding 'Vehicle\.Body\.Lights\.Hazard\.IsSignaling' with value False", START_TIMEOUT_S)
-    start(ctx, attr.RECORDER, feed, replay_dir, run_label)
+    if not recorder_off(ctx) and (not recorder_asks(ctx) or recorder_given(ctx)):
+        start(ctx, attr.RECORDER, feed, replay_dir, run_label)
 
-    def recorder_ready() -> bool:
-        rows = csv_rows(replay_dir)
-        return bool(rc.series(rows, HAZARD)) and bool(rc.series(rows, attr.WHEELBASE))
-    wait_for(recorder_ready, START_TIMEOUT_S, "the recorder's first rows (the hazard light's initial value, the wheelbase)")
+        def recorder_ready() -> bool:
+            rows = csv_rows(replay_dir)
+            return bool(rc.series(rows, HAZARD)) and bool(rc.series(rows, attr.WHEELBASE))
+        wait_for(recorder_ready, START_TIMEOUT_S, "the recorder's first rows (the hazard light's initial value, the wheelbase)")
+        if getattr(ctx, "standing", False):
+            docker("rm", "-f", NAMES[attr.RECORDER])
     start(ctx, WITNESS, feed, replay_dir, run_label)
     wlog = replay_dir / WITNESS_LOG
 
@@ -3567,7 +4070,7 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
             raise StackError("the witness stopped before it subscribed:\n%s" % container_logs(NAMES[WITNESS])[-1500:])
         return wlog.exists() and any(r.get("event") == "subscribed" for r in rc.read_witness(wlog, strict=False)["records"])
     wait_for(witness_ready, START_TIMEOUT_S, "the witness's subscription")
-    if not external:
+    if app_mode(ctx) == "stack":
         start(ctx, attr.APP, feed, replay_dir, run_label)
         log = replay_dir / "hard-brake-hazard.jsonl"
 
@@ -3583,30 +4086,84 @@ def up(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Option
             ctx.remote_route_before = route_check(ctx.remote["addr"], ctx.host_role)
         start_bridge(ctx, feed, replay_dir, run_label, header)
     if has_connector(ctx):
-        start_connector(ctx, feed, replay_dir, run_label)
+        connector_beside(ctx, feed, replay_dir, run_label)
     listeners_now(info, feed, "", allowances(ctx))
     return info
 
 
+def keep_monitor_record(monitor: Any, up_dir: Path) -> None:
+    """up/monitor.json: the native monitor of a ros up, for down to stop (stop_left_monitor)."""
+    write_json_atomic(up_dir / MONITOR_RECORD, {"pid": monitor.pid, "binary": monitor.argv[0],
+                                                "argv": [Path(monitor.argv[0]).name] + list(monitor.argv[1:]), "log": str(monitor.log)})
+
+
 def start_monitor(ctx: Context, replay_dir: Path, info: Dict[str, Any]) -> None:
     """The native vss monitor prepare built (its sha256 checked again), `<bin> 7160 svc 500`, its console capture the replay
-    directory's monitor.log; ctx.monitor holds it until the replay stops it."""
+    directory's monitor.log; ctx.monitor holds it until the replay stops it. A ros up's is recorded as soon as it runs."""
     binary = Path(ctx.components[VSS_MONITOR]["path"])
     if sha256_file(binary) != ctx.components[VSS_MONITOR]["sha256"]:
         raise StackError("%s is not the binary prepare built" % binary)
     ctx.monitor = NativeMonitor(binary, replay_dir / "monitor.log")
+    if info.get("feed") == ROS_FEED:
+        keep_monitor_record(ctx.monitor, replay_dir)          # at once: an up that is killed from here on leaves down its pid
     ctx.monitor.wait_listening(START_TIMEOUT_S)
     info["monitor"] = {"pid": ctx.monitor.pid, "argv": [binary.name] + ctx.monitor.argv[1:]}
 
 
+def _foreign_lock() -> str:
+    """The way out when the file is another account's; "" when it is not."""
+    try:
+        st = os.lstat(SCENARIO_LOCK)
+    except OSError:
+        return ""
+    if not stat.S_ISREG(st.st_mode) or st.st_uid == os.geteuid():
+        return ""
+    return ": it belongs to uid %d. Remove it as root while no bridge and no updater runs; the next start makes it" % st.st_uid
+
+
+def make_scenario_lock() -> str:
+    """SCENARIO LOCK: the host's file, made when it is not there and else only closed to other accounts; "" or why this user
+    cannot hold it."""
+    fd, flags = -1, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    # O_CREAT never on a file that is there: in a sticky directory the kernel then denies another owner's file even to root
+    for more, go_on in ((0, errno.ENOENT), (os.O_CREAT | os.O_EXCL, errno.EEXIST), (0, 0)):
+        try:
+            fd = os.open(SCENARIO_LOCK, flags | more, 0o600)
+            break
+        except OSError as exc:
+            if exc.errno != go_on:
+                return "%s cannot be opened for writing (%s)%s" % (SCENARIO_LOCK, exc.strerror or type(exc).__name__, _foreign_lock())
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "%s is not a regular file" % SCENARIO_LOCK
+        if st.st_uid == os.geteuid() and st.st_mode & 0o077:          # an earlier version's, or a person's: others could hold it
+            os.fchmod(fd, 0o600)
+        return ""
+    finally:
+        os.close(fd)
+
+
+def lock_for_an_updater(ctx: Any) -> None:
+    """SCENARIO LOCK for a run without a bridge (start_bridge makes it for the others): one that cannot be made is said, and the run
+    goes on. A file that is there and not this user's serves an updater, which runs as root."""
+    if ctx.bridge != "none" or INSTANCE is not None:
+        return
+    problem = make_scenario_lock()
+    if problem and (SCENARIO_LOCK.is_symlink() or not SCENARIO_LOCK.is_file()):
+        print("the scenario lock is not made: %s; an updater refuses its switches without it" % problem, file=sys.stderr, flush=True)
+
+
 def start_bridge(ctx: Context, feed: str, replay_dir: Path, run_label: str, header: Dict[str, Any]) -> None:
-    """The bridge container in ctx.bridge's mode, configured by the run header (bridge-header.json), holding the replay's own
-    scenario.lock, writing into bridge/; started once its start record is logged (its start checks passed). Refused while
+    """The bridge container in ctx.bridge's mode, configured by the run header (bridge-header.json), holding the host's
+    scenario lock (SCENARIO LOCK), writing into bridge/; started once its start record is logged (its start checks passed). Refused while
     the twin-control marker exists (TWIN CONTROL), before anything is made: the last moment before a bridge container, so a
     marker set after a run's context was made still keeps the bridge from starting."""
     refuse_twin_control()
     (replay_dir / "bridge").mkdir(exist_ok=True)
-    (replay_dir / "scenario.lock").touch()
+    problem = make_scenario_lock()
+    if problem:
+        raise StackError("the bridge cannot hold the scenario lock: " + problem)
     write_json(replay_dir / "bridge-header.json", header)
     start(ctx, attr.BRIDGE, feed, replay_dir, run_label)
     blog = replay_dir / "bridge" / "bridge.jsonl"
@@ -3620,12 +4177,23 @@ def start_bridge(ctx: Context, feed: str, replay_dir: Path, run_label: str, head
     wait_for(bridge_started, START_TIMEOUT_S, "the bridge's start record (its start checks passed)")
 
 
+def connector_beside(ctx: Context, feed: str, replay_dir: Path, run_label: str) -> None:
+    """start_connector, which a standing stack does not hang on: a vehicle's screens never wait for the cloud. What keeps the connector from
+    its start is said, and its container stays, made or ended, for whoever watches the stack (sdv/vehicle)."""
+    try:
+        start_connector(ctx, feed, replay_dir, run_label)
+    except StackError as exc:
+        if not getattr(ctx, "standing", False):
+            raise
+        print("the stack comes up without the connector: %s" % exc, flush=True)
+
+
 def start_connector(ctx: Context, feed: str, replay_dir: Path, run_label: str) -> None:
     """The twin connector's container on the replay's own spool/ and status/ directories (made here), or the host's
     (HOST SPOOL AND STATUS: never made, and refused when either is gone), and the device directory. First the stack's start
     stamp, which refuses a start inside the start spacing (nothing is made or started then); then the container; it counts
-    as started once its log holds its start line. One that ended before that is an error here, named by its exit status,
-    and the feed is not started."""
+    as started once it runs and its log holds its start line (its uplink may still be tried then: `connect-failed`). One that
+    has ended is an error here whatever its log holds, named by its exit status, and the feed is not started."""
     host_dirs = getattr(ctx, "host_dirs", None)
     if host_dirs is not None and not all(d.is_dir() for d in host_dirs):
         raise StackError("the connector needs the host's spool and status directories (%s, %s), and the stack never makes them"
@@ -3636,20 +4204,26 @@ def start_connector(ctx: Context, feed: str, replay_dir: Path, run_label: str) -
             raise StackError("the connector needs the cockpit agent's directories (%s, and %s when set), and the stack never makes them"
                              % (COCKPIT_REPORT_ENV, COCKPIT_DESIRED_ENV))
         refuse_cockpit_overlap(cockpit, host_dirs if host_dirs is not None else (replay_dir / "spool", replay_dir / "status"))
-    mark_connector_start()
-    if host_dirs is None:
-        (replay_dir / "spool").mkdir(exist_ok=True)
-        (replay_dir / "status").mkdir(exist_ok=True)
+
+    def own_dirs() -> None:
+        for name in ("spool", "status") if host_dirs is None else ():
+            (replay_dir / name).mkdir(exist_ok=True)
+    try:
+        mark_connector_start()
+    except StackError:
+        if getattr(ctx, "standing", False):
+            own_dirs()
+            start(ctx, CONNECTOR, feed, replay_dir, run_label, later=True)
+        raise
+    own_dirs()
     start(ctx, CONNECTOR, feed, replay_dir, run_label)
 
     def started() -> bool:
         st = docker("inspect", "-f", "{{.State.Running}} {{.State.ExitCode}}", CONNECTOR_CONTAINER, check=False).stdout.split()
-        if '"event":"start"' in container_logs(CONNECTOR_CONTAINER):
-            return True
         if st[:1] != ["true"]:
             code = int(st[1]) if len(st) > 1 and st[1].lstrip("-").isdigit() else None
-            raise StackError("the connector stopped before its start line: exit %s (%s)" % (code, CONNECTOR_EXITS.get(code, "unknown")))
-        return False
+            raise StackError("the connector stopped as it started: exit %s (%s)" % (code, CONNECTOR_EXITS.get(code, "unknown")))
+        return '"event":"start"' in container_logs(CONNECTOR_CONTAINER)
     wait_for(started, START_TIMEOUT_S, "the connector's start line")
 
 
@@ -3747,6 +4321,29 @@ def listeners_now(info: Dict[str, Any], feed: str, suffix: str, allowed: Sequenc
                                                   stack_pids([a["pid"] for a in allowed]), allowed)
 
 
+def refuse_listeners(ctx: Any, info: Dict[str, Any], feed: str, suffix: str, up_dir: Path) -> None:
+    """up's end when the stack has a listener beyond loopback: the stack is taken down and the listener named, by its protocol,
+    port and owner, never by its address. A second look must see one too, so that a socket open for a moment ends no start."""
+    if info["listeners" + suffix]["ok"]:
+        return
+    time.sleep(LISTENER_AGAIN_S)
+    listeners_now(info, feed, suffix, allowances(ctx))
+    write_json(up_dir / "listeners.json", info)
+    v = info["listeners" + suffix]
+    if v["ok"]:
+        return
+    said = ["%s port %s %s" % (s["proto"], local_port(s["local"]), s["process"] or "of an owner that is not known (sudo -n ss was refused)")
+            for s in v["added_not_loopback"]]
+    said += ["port %s in the databroker's namespace" % local_port(a) for a in v["namespace_not_loopback"]]
+    why = "a listener of the stack stands beyond loopback: %s" % "; ".join(said)
+    try:
+        remove_stack()
+    except Exception as exc:
+        raise StackError("%s; and taking the stack down failed (%s): containers of the stack may still be running; `docker ps "
+                         "--filter label=%s` lists them and stack.py down removes them" % (why, exc, LABEL)) from exc
+    raise StackError("%s; the stack was taken down" % why)
+
+
 def running_images() -> Dict[str, str]:
     out = {}
     for comp, name in CONTAINERS.items():
@@ -3756,16 +4353,34 @@ def running_images() -> Dict[str, str]:
     return out
 
 
+LOG_NOT_KEPT = "its log was not kept"
+
+
 def collect(replay_dir: Path) -> Dict[str, Any]:
+    """Every container's last state, and its log written beside it. A container whose state or log cannot be had (a docker
+    call that ran out of time, a full disk) says so in its state (LOG_NOT_KEPT) and the others are still collected;
+    refuse_logs_not_kept() then ends the run once the containers are removed."""
     states = {}
     for comp, name in CONTAINERS.items():
-        p = docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", name, check=False)
-        if p.returncode != 0:
-            continue
-        states[comp] = p.stdout.strip()
-        q = docker("logs", "-t", name, check=False, timeout=60)     # -t: dockerd's receive time on every line
-        (replay_dir / ("%s.log" % comp)).write_text((q.stdout or "") + (q.stderr or ""), encoding="utf-8")
+        state = "unknown"
+        try:
+            p = docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", name, check=False)
+            if p.returncode != 0:
+                continue
+            state = p.stdout.strip()
+            q = docker("logs", "-t", name, check=False, timeout=60)     # -t: dockerd's receive time on every line
+            (replay_dir / ("%s.log" % comp)).write_text((q.stdout or "") + (q.stderr or ""), encoding="utf-8")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            state = "%s; %s: %s" % (state, LOG_NOT_KEPT, exc)
+        states[comp] = state
     return states
+
+
+def refuse_logs_not_kept(states: Dict[str, Any]) -> None:
+    """A run whose containers' logs collect() could not all keep is not judged: a StackError naming them."""
+    bad = ["%s %s" % (comp, state) for comp, state in sorted(states.items()) if LOG_NOT_KEPT in str(state)]
+    if bad:
+        raise StackError("the run's containers were removed, and it is not judged: %s" % "; ".join(bad))
 
 
 _DOCKER_TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z\s+(.*)$")
@@ -3892,16 +4507,19 @@ def replay_once(ctx: Context, feed: str, replay_id: str) -> Dict[str, Any]:
             result["remote_route"] = remote_route(getattr(ctx, "remote_route_before", None), route_after,
                                                   bridge_connects(replay_dir))
     finally:
-        if capture is not None:
-            capture.close()
-        if ctx.monitor is not None:
-            result["monitor_exit"] = ctx.monitor.stop()        # after the bridge, so its drain was answered
-            ctx.monitor = None
-        result["containers"] = collect(replay_dir) if replay_dir.exists() else {}
-        hooks = hook_records(ctx)
-        if hooks is not None:
-            result[AFTER_START_KEY] = hooks
-        remove_stack()
+        try:
+            if capture is not None:
+                capture.close()
+            if ctx.monitor is not None:
+                result["monitor_exit"] = ctx.monitor.stop()        # after the bridge, so its drain was answered
+                ctx.monitor = None
+            result["containers"] = collect(replay_dir) if replay_dir.exists() else {}
+            hooks = hook_records(ctx)
+            if hooks is not None:
+                result[AFTER_START_KEY] = hooks
+        finally:
+            remove_stack()          # whatever the clean-up before it raised: no container is left running
+    refuse_logs_not_kept(result["containers"])
     result.update(analyse(ctx, replay_dir))
     close = record_close_remote(header, replay_dir) if remote else record_close(header, replay_dir)
     checks.append(close)
@@ -3944,6 +4562,7 @@ def replay_gates(r: Dict[str, Any]) -> Dict[str, bool]:
         gates["bus_frames_identical"] = bool(r.get("vcan_capture", {}).get("identical", False))
     if r.get("bridge_mode", "none") != "none":
         gates["bridge"] = bool(r.get("bridge", {}).get("ok", False))
+        gates["bridge_exit"] = (r.get("containers") or {}).get(attr.BRIDGE) == "exited 0"          # step3.py's gate
     if r.get("connector") is not None:          # a replay with the twin connector: it stopped cleanly, its last flush run to its end
         gates["connector"] = bool(r["connector"].get("ok", False))
     if ((r.get("setup") or {}).get("monitor") or {}).get("form") == "remote":     # remote mode: its two gates
@@ -4094,6 +4713,12 @@ def wheelbase_agrees(predicted: Optional[Dict[str, Any]], records: List[Dict[str
     return out
 
 
+def books_hold(summary: Dict[str, Any]) -> bool:
+    """The bridge summary's three accounting terms, as the bridge's own exit status takes them: the frames' identity, the
+    ticks', and the sent seqs a partition of 1..packed. step3.py's identity gate too."""
+    return all(bool((summary.get(k) or {}).get("holds")) for k in ("identity", "ticks_identity", "seq_partition"))
+
+
 def bridge_result(replay_dir: Path, clock: Dict[str, Optional[int]], wheelbase: Optional[Dict[str, Any]] = None,
                   remote: bool = False) -> Dict[str, Any]:
     """What a bridge run's own files say: the bridge's summary (its counters, the accounting identity), its replies
@@ -4109,7 +4734,7 @@ def bridge_result(replay_dir: Path, clock: Dict[str, Optional[int]], wheelbase: 
     n = s.get("counters", {})
     out["counters"] = {k: n.get(k) for k in ("ticks", "ticks_empty", "packed", "replied", "accepted", "rejected", "drop",
                                               "lost_on_reconnect", "connects", "age_over_max", "age_negative", "r21")}
-    out["identity_holds"] = bool(s.get("identity", {}).get("holds")) and bool(s.get("ticks_identity", {}).get("holds"))
+    out["identity_holds"] = books_hold(s)
     out["fatal"] = s.get("fatal")
     out["writeback"] = s.get("writeback")
     end = clock.get("player_end_realtime_ns")
@@ -4206,8 +4831,8 @@ def live_close(header: Dict[str, Any], replay_dir: Path, feeder_out: Path) -> at
 def live_gates(r: Dict[str, Any]) -> Dict[str, bool]:
     """`stack.py live`'s exit status, gate by gate, from its result: C12a and C8 at the start, the three listener snapshots, the
     take completed within the wait, cleaned up with no error (as carla_capture.take's own exit 0 and encode.check_take want: its
-    capture.json reads completed before its cleanup runs) and in the declared vehicle, C12b at record close, and the bridge's
-    own result."""
+    capture.json reads completed before its cleanup runs) and in the declared vehicle, C12b at record close, the bridge's
+    own result and its container's exit 0."""
     take = r.get("take") or {}
     return {
         "c12a": bool(r.get("c12a") and r["c12a"][1]),
@@ -4218,6 +4843,7 @@ def live_gates(r: Dict[str, Any]) -> Dict[str, bool]:
         "take_vehicle": take.get("vehicle_agrees") is True,
         "c12b": bool(r.get("c12b") and r["c12b"][1]),
         "bridge": bool((r.get("bridge") or {}).get("ok", False)),
+        "bridge_exit": (r.get("containers") or {}).get(attr.BRIDGE) == "exited 0",
     }
 
 
@@ -4282,16 +4908,19 @@ def live_once(ctx: LiveContext) -> Dict[str, Any]:
             "frames": [[t, cid, data.hex()] for t, (cid, data) in zip(times, frames)]})
         stop_containers(ctx)
     finally:
-        if capture is not None:
-            capture.close()
-        if ctx.monitor is not None:
-            result["monitor_exit"] = ctx.monitor.stop()        # after the bridge, so its drain was answered
-            ctx.monitor = None
-        result["containers"] = collect(replay_dir) if replay_dir.exists() else {}
-        hooks = hook_records(ctx)
-        if hooks is not None:
-            result[AFTER_START_KEY] = hooks
-        remove_stack()
+        try:
+            if capture is not None:
+                capture.close()
+            if ctx.monitor is not None:
+                result["monitor_exit"] = ctx.monitor.stop()        # after the bridge, so its drain was answered
+                ctx.monitor = None
+            result["containers"] = collect(replay_dir) if replay_dir.exists() else {}
+            hooks = hook_records(ctx)
+            if hooks is not None:
+                result[AFTER_START_KEY] = hooks
+        finally:
+            remove_stack()          # whatever the clean-up before it raised: no container is left running
+    refuse_logs_not_kept(result["containers"])
     result["take"] = dict(take_state(ctx.feeder_out, vehicle), timed_out=take.get("timed_out"), waited_s=take.get("waited_s"),
                           seen_end_realtime_ns=take.get("seen_end_realtime_ns"))
     close = live_close(header, replay_dir, ctx.feeder_out)
@@ -4379,12 +5008,12 @@ def analyse(ctx: Context, replay_dir: Path) -> Dict[str, Any]:
     decisions = rc.window_verdict(app["decisions"], ctx.windows)
     appstate = rc.collapse(app["heartbeats"], ("state", "hazard_requested", "actuate_result"))
     # the app's decisions recomputed from the inputs it logged
-    offline = ctx.hz.App(image_id=ctx.image_ids()[attr.APP])
+    offline = ctx.hz.App(image_id=ctx.image_ids()[attr.APP], after_stop=APP_AFTER_STOP)
     offline.on_subscribed(0.0)
     re_dec = []
     for r in recs:
         if r.get("event") == "input":
-            for act in offline.on_input(r["path"], r["value"], r["t"]):
+            for act in offline.on_input(r["path"], r["value"], r["t"], r.get("age", 0.0)):
                 if isinstance(act, ctx.hz.Note) and act.record.get("event") == "decision":
                     re_dec.append((act.record["hazard"], act.record["trigger"], act.record["v"], act.record["a"]))
     logged_dec = [(d["hazard"], d["trigger"], d["v"], d["a"]) for d in app["decisions"]]
@@ -4475,7 +5104,7 @@ def load_catalogue(ctx: Context, name: str, path: Path, probe_paths: Sequence[st
            "--vss", "/in/catalogue.json", "--address", BROKER_HOST, "--insecure")
     try:
         try:
-            wait_log(dbn, r"Listening on 127\.0\.0\.1:%d" % BROKER_PORT, 30)
+            wait_log(dbn, r"Listening on (127\.0\.0\.1|0\.0\.0\.0):%d" % BROKER_PORT, 30)
             res["loads"] = True
         except StackError as exc:
             res["loads"] = False
@@ -4516,7 +5145,7 @@ def age_probe(ctx: Context, out_dir: Path) -> Dict[str, Any]:
            "-e", "KUKSA_DATABROKER_ADDR=" + BROKER_HOST, "-v", "%s:/in:ro" % ctx.in_dir, upstream_ref(ctx.images, attr.DATABROKER),
            "--vss", "/in/vss-databroker.json", "--address", BROKER_HOST, "--port", str(BROKER_PORT), "--insecure")
     try:
-        wait_log(dbn, r"Listening on 127\.0\.0\.1:%d" % BROKER_PORT, 30)
+        wait_log(dbn, r"Listening on (127\.0\.0\.1|0\.0\.0\.0):%d" % BROKER_PORT, 30)
         args = ageprobe_args(ctx.contract)
         p = docker("run", "--rm", "--network", "container:" + dbn, *common_flags(ctx), "--read-only", "-v", "%s:/probe.py:ro" % AGEPROBE_FILE,
                    "--entrypoint", "python", ctx.image_ids()[attr.RECORDER], "/probe.py", BROKER, *args, check=False, timeout=300)
@@ -4624,7 +5253,7 @@ def loadcheck(ctx: Context, out_dir: Path) -> Dict[str, Any]:
         gen60.append(("6.0-databroker-%s" % ctx.run_type, GEN / staged))
     gen60.append(("6.0-mapping", GEN / "vss-can-mapping.json"))
     res = {
-        "note": ("VSS 6.1 + overlay generated by the stage-1 S2 check (vss-tools 6.1.0) under ~/sdv-cache/s2-check; "
+        "note": ("VSS 6.1 + overlay generated by the VSS 6.1 check (vss-tools 6.1.0) under ~/sdv-cache/s2-check; "
                  "its overlay copy's body equals sdv/vss/overlay.vspec"),
         "enum_nodes_in_6.1_file": enum_nodes,
         "probe_args": probe,
@@ -4638,8 +5267,19 @@ def loadcheck(ctx: Context, out_dir: Path) -> Dict[str, Any]:
         ],
         "s2_overlay_copy_sha256": sha256_file(s2 / "overlay.vspec"),
     }
+    res["ok"] = all(c.get("loads") is True and "error" not in (c.get("probe") or {}) for c in res["catalogues"])
     write_json(out_dir / "loadcheck.json", res)
     return res
+
+
+def loadcheck_lines(res: Dict[str, Any]) -> List[str]:
+    """One line a catalogue: whether the databroker served it and, when it did not or its probe failed, the error's last line."""
+    out = []
+    for c in res.get("catalogues") or []:
+        error = str(c.get("error") or (c.get("probe") or {}).get("error") or "").strip()
+        out.append("loadcheck: %s: %s%s" % (c.get("name"), "loads" if c.get("loads") is True else "does not load",
+                                            ": " + error.splitlines()[-1] if error else ""))
+    return out
 
 
 def attr_strip(obj: Any, key: str) -> Any:
@@ -4677,6 +5317,8 @@ def up_can_provider(ctx: Context, feed: str, up_dir: Path, run_label: str, info:
     try:
         start(ctx, attr.CAN_PROVIDER, feed, up_dir, run_label)
         wait_log(name, r"Starting to receive CAN messages|Using DBC reader", START_TIMEOUT_S)
+        if vss_auth_dir() is not None and getattr(ctx, "standing", False):
+            start(ctx, attr.CAN_PROVIDER, feed, up_dir, run_label, spare=True)
     except BaseException as exc:
         try:
             remove_stack()
@@ -4694,6 +5336,7 @@ def up_can_provider(ctx: Context, feed: str, up_dir: Path, run_label: str, info:
     write_json(up_dir / "listeners.json", info)
     print("CAN provider started: %s reads %s (its ready line logged); the listener snapshot with it running: ok %s (%s)"
           % (name, VCAN, info["listeners_feed"]["ok"], up_dir / "listeners.json"), flush=True)
+    refuse_listeners(ctx, info, feed, "_feed", up_dir)
 
 
 # --- the ros feed (module docstring, ROS FEED; SDV Phase 8 WP3d, spec-2 2.5, 2.6, 2.7, 2.12) ---------------------------------
@@ -4932,7 +5575,7 @@ def start_feeder(ctx: Any, up_dir: Path, run_label: str) -> str:
     """The feeder's container (feeder_argv), refused before docker runs when aw_argv_problems finds anything; the hook after
     it (PLACEMENT); started once it logs its start record (its start checks passed: the databroker serves its write set)
     and still runs after it (feeder_settled)."""
-    argv = feeder_argv(ctx, up_dir, run_label)
+    argv = with_vss_auth(feeder_argv(ctx, up_dir, run_label), FEEDER, ctx.components[FEEDER]["image_id"])
     bad = aw_argv_problems(argv)
     if bad:
         raise StackError("the feeder's docker run is refused: %s" % "; ".join(bad))
@@ -5011,7 +5654,7 @@ class RosContext(Context):
             raise StackError("the host user's uid %d is not the feeder image's aw (uid %d): the run's up/ros-log, the host user's "
                              "directory, would not be aw's to write (never mode 777)" % (host_uid(), AW_UID))
         feeder = rosvss_image(self.images)
-        feeder_writes = sorted(rosvss_mapping().write_set(ROS_RUN_TYPE))
+        feeder_writes = sorted(rosvss_mapping().write_set(ROS_RUN_TYPE) - set(rosvss_mapping().BESIDE))
         self.bridge_writes = bridge_writes(c) if self.bridge == "broker" else []
         self.witness_paths = sorted(set(feeder_writes) | set(self.bridge_writes))     # what the configured writers write
         self.rows = attr.planning_sim_rows(self.catalogue, layer["file"], bridge_writes=self.bridge_writes, witnessed=self.witness_paths)
@@ -5039,7 +5682,9 @@ class RosContext(Context):
         self.components[FEEDER] = feeder
         self.in_dir.mkdir(exist_ok=True)
         shutil.copyfile(GEN / pair["catalogue"], self.in_dir / SIGSIM_CATALOGUE)
+        shutil.copyfile(DRIVE_CATALOGUE, self.in_dir / DRIVE_CATALOGUE.name)
         (self.in_dir / CYCLONEDDS_FILE).write_text(self.ros_env["cyclonedds_single_host"], encoding="utf-8")
+        stage_app_signals(self.in_dir)
         self.staged = {k: sha256_file(self.in_dir / k) for k in sorted(os.listdir(self.in_dir))}
         failed = [ch for ch in checks if not ch[1]]
         self.scenario = {"format": 1, "scenario": ROS_RUN_TYPE, "recording": None, "feed": ROS_FEED, "dbc_sha256": "sha256:" + dbc_sha,
@@ -5133,6 +5778,7 @@ def ros_sweep(ctx: Any) -> str:
     if getattr(ctx, "monitor", None) is not None:
         ctx.monitor.stop()
         ctx.monitor = None
+        (ctx.run_dir / "up" / MONITOR_RECORD).unlink(missing_ok=True)          # stopped: nothing is left for down
     remove_stack()
     return host_check_words(host_check_after(ctx.run_dir))
 
@@ -5153,6 +5799,7 @@ def up_ros(ctx: Any, up_dir: Path, run_label: str) -> Dict[str, Any]:
     up_dir.mkdir(parents=True, exist_ok=True)
     host_check_read(ctx.run_dir, HOST_BEFORE)
     remove_stack()
+    lock_for_an_updater(ctx)
     info: Dict[str, Any] = {"feed": ROS_FEED, "listeners_before": host_listeners()}
     try:
         if ctx.bridge != "none":
@@ -5161,7 +5808,8 @@ def up_ros(ctx: Any, up_dir: Path, run_label: str) -> Dict[str, Any]:
             else:
                 start_monitor(ctx, up_dir, info)
         start(ctx, attr.DATABROKER, ROS_FEED, up_dir, run_label)
-        wait_log(NAMES[attr.DATABROKER], r"Listening on 127\.0\.0\.1:%d" % BROKER_PORT, START_TIMEOUT_S)
+        wait_log(NAMES[attr.DATABROKER], r"Listening on (127\.0\.0\.1|0\.0\.0\.0):%d" % BROKER_PORT, START_TIMEOUT_S)
+        vss_auth_confirm()
         start(ctx, WITNESS, ROS_FEED, up_dir, run_label)
         wlog = up_dir / WITNESS_LOG
 
@@ -5188,11 +5836,7 @@ def up_ros(ctx: Any, up_dir: Path, run_label: str) -> Dict[str, Any]:
             raise StackError("C8 failed: %s" % checks[-1][2])
         ros_listeners_now(info, ctx)
         write_json(up_dir / "listeners.json", info)
-        if ctx.monitor is not None:
-            write_json(up_dir / MONITOR_RECORD, {"pid": ctx.monitor.pid, "binary": ctx.monitor.argv[0],
-                                                 "argv": [Path(ctx.monitor.argv[0]).name] + list(ctx.monitor.argv[1:]),
-                                                 "log": str(ctx.monitor.log)})
-            ctx.monitor = None              # left running: down stops it (stop_left_monitor)
+        ctx.monitor = None              # a native one is left running: down stops it (stop_left_monitor) by its record
         return info
     except BaseException as exc:
         def said(e: BaseException) -> str:
@@ -5228,12 +5872,16 @@ def signal_process(pid: int, sig: int) -> None:
 def stop_left_monitor(up_dir: Path) -> Optional[Dict[str, Any]]:
     """The native monitor a ros up left running (up/monitor.json), stopped by down: SIGTERM only while /proc says its pid
     runs the monitor's binary (any other process holding the pid is left alone), SIGKILL after MONITOR_STOP_S. Its record
-    goes to up/monitor-stop.json; None when the run left none."""
+    goes to up/monitor-stop.json; None when the run left none. A record that cannot be read is a StackError."""
     path = up_dir / MONITOR_RECORD
     if not path.is_file():
         return None
-    rec = json.loads(path.read_text(encoding="utf-8"))
-    pid, binary = int(rec["pid"]), str(rec["binary"])
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        pid, binary = int(rec["pid"]), str(rec["binary"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StackError("%s cannot be read (%s: %s): the native monitor it named was not stopped and may still hold :%d; find "
+                         "it by hand" % (path, type(exc).__name__, exc, MONITOR_PORT)) from exc
     out: Dict[str, Any] = {"pid": pid, "binary": binary}
     if proc_argv0(pid) != binary:
         out["stopped"] = "not running it any more (the process ended, or another holds its pid): left alone"
@@ -5298,13 +5946,28 @@ def refuse_ros_runs_left() -> None:
                          "check after the sweep; this up's sweep would do neither" % ", ".join(str(p) for p in left))
 
 
+def native_monitor_expected(run_dir: Path) -> bool:
+    """Whether a ros run's manifest names a native monitor (broker mode without the guest's)."""
+    try:
+        return VSS_MONITOR in json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))["components"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def down_ros(runs: Sequence[Path]) -> None:
     """down's part for the ros runs it found (ros_runs_left, read before remove_stack): each run's native monitor stopped
-    (stop_left_monitor) and its host check read after the sweep and compared; any difference, or an after-reading that
-    cannot be compared, fails down with the setting named. Nothing is reverted."""
+    (stop_left_monitor) and its host check read after the sweep and compared; any difference, an after-reading that cannot
+    be compared, or a monitor that could not be stopped, fails down with the setting or the record named, each run's host
+    check read first. Nothing is reverted. A broker run that left no monitor record (its up ended before it started one) is
+    said so."""
     problems = []
+    unstopped = []
     for run_dir in runs:
-        stop_left_monitor(run_dir / "up")
+        try:
+            if stop_left_monitor(run_dir / "up") is None and native_monitor_expected(run_dir):
+                print("%s: a broker run that left no up/%s: no native monitor was stopped" % (run_dir.name, MONITOR_RECORD), flush=True)
+        except (StackError, OSError) as exc:
+            unstopped.append("%s: %s" % (run_dir.name, exc))
         if not (run_dir / HOST_BEFORE).is_file():
             problems.append("%s: no %s to compare with" % (run_dir, HOST_BEFORE))
             continue
@@ -5313,8 +5976,10 @@ def down_ros(runs: Sequence[Path]) -> None:
             print("%s: %s" % (run_dir.name, host_check_words(rec)), flush=True)
         else:
             problems.append("%s: %s" % (run_dir.name, host_check_words(rec)))
-    if problems:
-        raise StackError("the ros run's host check failed: %s" % "; ".join(problems))
+    said = (["the ros run's native monitor was not stopped: %s" % "; ".join(unstopped)] if unstopped else []) + (
+        ["the ros run's host check failed: %s" % "; ".join(problems)] if problems else [])
+    if said:
+        raise StackError("; ".join(said))
 
 
 def ros_cli_refusals(a: argparse.Namespace) -> None:
@@ -5339,6 +6004,8 @@ def ros_cli_refusals(a: argparse.Namespace) -> None:
         raise StackError(ROS_NEEDS_PLANNING_SIM)
     if a.app is not None:
         raise StackError(ROS_NO_APP)
+    if getattr(a, "recorder", None) == "off":
+        raise StackError(RECORDER_NEEDS_EXTERNAL_APP)
     if a.connector:
         raise StackError(ROS_NO_CONNECTOR)
     if a.seed is not None:
@@ -5392,8 +6059,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                            help="the twin connector runs too (SDV_CONNECTOR_IMAGE, SDV_DEVICE_DIR); needs --feed vcan")
         if cmd == "up":
             s.add_argument("--app", choices=APP_MODES, default=None,
-                           help="stack (default): this run starts the app; external: every container but the app, which something "
+                           help="none (default): every container but the app, the hazard example, which UN R48 does not let run in "
+                                "a vehicle; stack: this run starts it, for a test; external: every container but the app, which something "
                                 "outside the stack starts (the updater, sdv/ota); needs --feed vcan")
+            s.add_argument("--recorder", choices=RECORDER_MODES, default=None,
+                           help="--app external only, and without SDV_CONSENT_DIR: off keeps no value of the drive (default %s; RECORDER)"
+                                % RECORDER_DEFAULT)
+            s.add_argument("--standing", action="store_true",
+                           help="with --app external: the stack stays up for days, so its files are bounded (the witness's log is "
+                                "begun anew at a size, the recorder ends after the start)")
             s.add_argument("--run-type", choices=RUN_TYPE_CHOICES, default=None,
                            help="the ros feed's run type: planning-sim, the one it takes (--feed ros only)")
             s.add_argument("--bridge", choices=REPLAY_BRIDGE_MODES, default=None,
@@ -5454,14 +6128,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     connector = bool(getattr(a, "connector", False))
     if connector and a.feed != "vcan":
         raise StackError(CONNECTOR_NEEDS_VCAN)
-    app = getattr(a, "app", None) or "stack"
+    app = getattr(a, "app", None) or ("none" if a.cmd == "up" else "stack")
     if app == "external" and a.feed != "vcan":
         raise StackError(APP_EXTERNAL_NEEDS_VCAN)
+    standing = bool(getattr(a, "standing", False))
+    if standing and app != "external":
+        raise StackError(STANDING_NEEDS_EXTERNAL)
     kw: Dict[str, Any] = {}
     if connector:
         kw["connector"] = True
     if app != "stack":
         kw["app"] = app
+    recorder = getattr(a, "recorder", None)
+    if a.cmd == "up" and app == "external" and os.environ.get(CONSENT_DIR_ENV) is not None:
+        if recorder is not None:
+            raise StackError(RECORDER_AND_CONSENT)
+        recorder = RECORDER_ASKS
+    recorder = recorder or (RECORDER_DEFAULT if a.cmd == "up" and app == "external" else "on")
+    if recorder == "off" and app != "external":
+        raise StackError(RECORDER_NEEDS_EXTERNAL_APP)
+    if recorder != "on":
+        kw["recorder"] = recorder
     # REMOTE MONITOR: replay and prepare's --monitor and the declared image, handed to the context only when given
     # (native, the default, adds nothing); replay refuses guest mode in replay_once's words, before anything is written
     monitor = getattr(a, "monitor", None) if a.cmd in ("prepare", "replay") else None
@@ -5480,20 +6167,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         kw["bridge_impl"] = impl
     run_dir = new_run_dir(a.name)
     ctx = Context(run_dir, a.seed, bridge, **kw)
+    if connector and os.environ.get(CONSENT_DIR_ENV) is None:          # CONSENT: up() refuses too, but only after the preparation
+        raise StackError(CONSENT_NEEDED)
+    ctx.standing = standing
     ctx.prepare(images=a.images)
     print("prepared %s" % run_dir, flush=True)
     if a.cmd == "prepare":
         return 0
     if a.cmd == "up":
         info = up(ctx, a.feed, run_dir / "up", "%s/up" % run_dir.name)
+        refuse_listeners(ctx, info, a.feed, "", run_dir / "up")
         if app == "external":          # every container but the app: the CAN provider too, once up() has returned
             up_can_provider(ctx, a.feed, run_dir / "up", "%s/up" % run_dir.name, info)
         print(json.dumps(info["listeners"], indent=1))
         print("stack running; stop it with: stack.py down")
         return 0
     if a.cmd == "loadcheck":
-        print(json.dumps(loadcheck(ctx, run_dir / "loadcheck"), indent=1)[:4000])
-        return 0
+        res = loadcheck(ctx, run_dir / "loadcheck")
+        print("\n".join(loadcheck_lines(res)))
+        print("loadcheck: ok %s (%s)" % (res["ok"], run_dir / "loadcheck" / "loadcheck.json"))
+        return 0 if res["ok"] else 1
     if a.cmd == "ageprobe":
         res = age_probe(ctx, run_dir / "ageprobe")
         print(json.dumps({"server": res["server"], "verdict": res["verdict"]}, indent=1))
@@ -5538,7 +6231,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     summary["loadcheck"] = loadcheck(ctx, run_dir / "loadcheck")
     write_json(run_dir / "exit-test.json", summary)
     print(json.dumps(summary["verdicts"], indent=1))
-    return 0 if all(v["ok"] for v in summary["verdicts"]) else 1
+    print("\n".join(loadcheck_lines(summary["loadcheck"]) + ["loadcheck: ok %s" % summary["loadcheck"]["ok"]]))
+    return 0 if all(v["ok"] for v in summary["verdicts"]) and summary["loadcheck"]["ok"] else 1
 
 
 if __name__ == "__main__":

@@ -1,24 +1,22 @@
 """The tooling that handles AWS identifiers may only contain FAKE ones.
 
-On 2026-09-22 the selftest of `redact-aws.sh` -- the redactor itself -- asserted
-against the real account id, instance id, volume id and public address of the
-session it was written in, and went public for a day. The redactor worked; its
-fixture was the leak, because a redaction test reads as test code rather than as
-captured data. It is captured data.
+A test of a redactor is captured data too: the account id, the instance id, the
+volume id and the address it asserts against are committed with it. It reads as
+test code, so that is where a real one is easiest to miss.
 
 So this is an allowlist, not a pattern match: every AWS-shaped identifier in the
 directories that handle them has to be a value someone deliberately put on the
-list below. A new placeholder fails here until it is added, which is the point --
-adding it is a line of code, and getting it wrong is a history rewrite.
+list below. A new placeholder fails here until it is added, which is the point:
+adding it is a line of code.
 
 Scope is the five places a session's identifiers pass through: the bare-metal
-session tooling, the harnesses, the tests, and (plan Phase 4 WP4) the
+session tooling, the harnesses, the tests, and the
 twin's device side and its account side, sdv/connector and sdv/cloud. The rest
 of the repo is not covered: run records under results/ carry 12-digit KVM
 counters that look exactly like account ids, which is why leakscan.py reads JSON
 numbers as numbers and why a tree-wide version of this check would be noise.
 
-The twin adds three shapes (WP4). A data endpoint, with or without -ats: its
+The twin adds three shapes. A data endpoint, with or without -ats: its
 first label is the account's own prefix, read from where the run of letters,
 digits and hyphens in front of .iot begins (a hyphen may begin it, so a host
 glued to an option or to a diff's minus is found). `cert/` and 64 hex characters, as a
@@ -28,6 +26,10 @@ with a body: no certificate and no key is ever on the list, so a fixture builds
 its block when the test runs. A registry host that starts with an account id
 needs no shape of its own: its twelve digits are an account id to the rule
 above. An e-mail address and an IAM unique id have a shape in leakscan.py only.
+
+A MAC and a private LAN address have a check of their own at the end of this file, over every
+tracked file: the address of somebody's machine at home leaks from any document or harness, and
+the repo holds few enough of both to list each with its reason.
 
 What this does not see: a name. A thing's, a rule's or a bucket's name has no
 shape, and neither has a certificate id or a canonical user id standing alone;
@@ -39,6 +41,7 @@ configuration, and no timing claim attaches to the boot.
 """
 import os
 import re
+import subprocess
 
 import pytest
 
@@ -68,9 +71,9 @@ ALLOWED = {
     # not a resource belonging to this account.
     "ami-0d9429f78b33241cd",
     # the public Ubuntu arm64 AMI it launched until 2026-10-08, kept while a fixture
-    # names it (leakscan must go on passing a held record's image id).
+    # names it (leakscan must go on passing a record's image id).
     "ami-02153ae97d7504246",
-    # the twin's documentation values (WP4). A real endpoint prefix is 14
+    # the twin's documentation values. A real endpoint prefix is 14
     # characters nobody chose; this one spells "example" and ends in zeros. The
     # three hosts are one prefix in the endpoint's three forms.
     "aexample000000-ats.iot.us-east-1.amazonaws.com",
@@ -144,12 +147,12 @@ def test_only_allowlisted_identifiers(path):
     bad = unlisted(_read(path))
     rel = os.path.relpath(path, REPO).replace(os.sep, "/")
     # Report the shape, never the value: the value may be the leak, and this
-    # message ends up in a public CI log.
+    # message ends up in the CI log.
     assert not bad, "%s carries %d identifier(s) not on the allowlist: %s" % (
         rel, len(bad), ", ".join(sorted({"%s[%d chars]" % (shown, len(v)) for shown, v in bad})))
 
 
-# --- the check itself (WP4). Every value below is put together when the test runs: written out, it would be a
+# --- the check itself. Every value below is put together when the test runs: written out, it would be a
 # --- finding of the test above in this very file.
 
 HEX = "0123456789abcdef"
@@ -236,3 +239,92 @@ def test_every_listed_image_id_is_still_named_by_something():
     texts = [_read(p) for p in _files() if os.path.abspath(p) != here]
     unused = sorted(v for v in ALLOWED if v.startswith("ami-") and not any(v in t for t in texts))
     assert not unused, "on the allowlist, and named by nothing: %s" % ", ".join("%s[%d chars]" % (v[:4], len(v)) for v in unused)
+
+
+# --- MACs and private LAN addresses, in every tracked file.
+
+# What the repo may hold, each with its reason. A new one fails until it is listed; a value read off a device, a
+# router or a capture never belongs here.
+KNOWN_MACS = {
+    "00:00:00:00:00:00": "the loopback's, all zeros",
+    "00:1b:44:11:3a:b7": "the textbook example of a MAC; the redaction self-tests of the board scripts",
+    "02:00:5e:00:53:01": "locally administered, made up for the board-day tests",
+    "02:00:5e:10:00:01": "locally administered, made up for parse-s1.py's self-test",
+    "0a:1b:2c:3d:4e:5f": "locally administered, digits in order; the redactor's self-test",
+    "52:54:00:11:11:11": "QEMU's prefix, the QNX guest's configured address",
+    "52:54:00:22:22:22": "QEMU's prefix, the Linux VM's configured address",
+    "aa:bb:cc:dd:ee:ff": "letters in order, typed by hand",
+}
+DOC_MAC = re.compile(r"00:00:5e:00:53:")                          # RFC 7042, for documentation
+KNOWN_LAN = {
+    # RFC 1918's three blocks, their edges and Docker's default: what the address checks are written and tested with
+    "10.0.0.0": "the block", "10.255.255.255": "its last address", "172.16.0.0": "the block",
+    "172.31.255.254": "near its end", "172.31.255.255": "its last address", "192.168.0.0": "the block",
+    "192.168.255.254": "near its end", "192.168.255.255": "its last address", "172.17.0.0": "Docker's default bridge",
+    # QEMU's user network
+    "10.0.2.2": "the gateway of QEMU's user network, its fixed default",
+    # made up for the tests of address checks, redaction and route answers
+    "10.0.0.1": "test value", "10.0.0.2": "test value", "10.0.0.5": "test value", "10.0.10.1": "test value",
+    "10.0.16.0": "test value", "10.0.16.10": "test value", "10.1.2.3": "test value", "10.9.8.7": "test value",
+    "172.16.0.1": "test value", "172.16.0.2": "test value", "172.16.255.255": "test value", "172.20.1.1": "test value",
+    "172.31.0.2": "test value", "172.31.254.0": "test value", "172.31.254.1": "test value", "172.31.254.2": "test value",
+    "172.31.254.3": "test value", "172.31.254.255": "test value", "192.168.0.1": "test value", "192.168.1.1": "test value",
+    "192.168.1.10": "test value",
+}
+DESIGN_NET = "192.168.100."          # br0, the bridge between the QNX guest and L4T (docs/architecture.md): no LAN's
+
+MAC = re.compile(r"(?<![0-9A-Za-z:.-])[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Za-z]|[:-][0-9A-Fa-f])")
+LAN = re.compile(r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?!\d|\.\d)")
+
+
+def unlisted_lan(text, macs=None, lan=None):
+    """[(line number, shape, value)] of every MAC and private address in `text` that is not listed."""
+    macs, lan = KNOWN_MACS if macs is None else macs, KNOWN_LAN if lan is None else lan
+    bad = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in MAC.finditer(line):
+            v = m.group(0).lower().replace("-", ":")
+            if v not in macs and not DOC_MAC.match(v):
+                bad.append((n, "MAC", v))
+        for m in LAN.finditer(line):
+            v = m.group(0)
+            if v not in lan and not v.startswith(DESIGN_NET) and all(int(o) <= 255 for o in v.split(".")):
+                bad.append((n, "LAN address", v))
+    return bad
+
+
+def _tracked():
+    """{path: text} of every tracked file. Hosted CI must be able to list them; WSL's git cannot read a Windows
+    worktree, so there the test is skipped."""
+    r = subprocess.run(["git", "-C", REPO, "ls-files", "-z"], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        assert not os.environ.get("GITHUB_ACTIONS"), "git ls-files failed on a hosted runner"
+        pytest.skip("git cannot list this checkout's files")
+    paths = [p for p in r.stdout.decode("utf-8").split("\0") if p]
+    return {p: _read(os.path.join(REPO, p)) for p in paths if os.path.isfile(os.path.join(REPO, p))}
+
+
+def test_no_tracked_file_holds_an_unlisted_mac_or_lan_address():
+    texts = _tracked()
+    assert "tests/test_no_real_identifiers.py" in texts
+    # The place and the shape, never the value: this message ends up in a CI log.
+    bad = ["%s:%d (%s)" % (p, n, shape) for p, text in sorted(texts.items()) for n, shape, _v in unlisted_lan(text)]
+    assert not bad, "not on the list of this file: %s" % ", ".join(bad)
+    # The lists hold only what something still names, so a real value cannot hide behind a dead entry.
+    del texts["tests/test_no_real_identifiers.py"]
+    used = {v for text in texts.values() for _n, _shape, v in unlisted_lan(text, macs=(), lan=())}
+    assert sorted(v for v in (*KNOWN_MACS, *KNOWN_LAN) if v not in used) == []
+
+
+def test_an_unlisted_mac_or_lan_address_is_found():
+    """Put together here: written out, each would be a finding in this very file."""
+    octets = ["3c", "11", "22", "33", "44", "5d"]
+    for text in (":".join(octets), "-".join(octets).upper(), "link/ether %s brd" % ":".join(octets)):
+        assert unlisted_lan(text) == [(1, "MAC", ":".join(octets))], text
+    for net in ("192.168.%d", "10.%d.4", "172.%d.4"):
+        value = net % 23 + ".57"
+        for text in (value, "x\nssh u@%s:~/f" % value, "%s/24" % value, "at %s." % value):
+            assert [(shape, v) for _n, shape, v in unlisted_lan(text)] == [("LAN address", value)], text
+    for text in ("00:00:5e:00:53:2a", "aa-bb-cc-dd-ee-ff", "192.168.100.10", "10.0.2.2/24", "172.32.%d.1" % 0,
+                 "192.168.1.300", "sha 3c:11:22:33:44:5d:66:77", "12:30:45", "version 10.2.3"):
+        assert unlisted_lan(text) == [], text

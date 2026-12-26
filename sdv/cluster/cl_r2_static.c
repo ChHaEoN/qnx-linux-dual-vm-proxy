@@ -787,6 +787,7 @@ typedef struct look {
 	int pool_x, pool_y, pool_rx, pool_ry;
 	uint32_t horizon, glow;
 	int dials;			/* 1: the soft light under the gauge and the G-ball */
+	int lines;			/* 1: the road's lines; 0: the road without them, beside the scene's */
 } look;
 
 static void bake_init(bake *b, const look *l)
@@ -824,8 +825,9 @@ typedef struct ground_row {
 	int32_t grain;		/* the asphalt's, Q12 */
 } ground_row;
 
-static void ground_at(const bake *b, const r2_cam *c, int y, ground_row *g)
+static void ground_at(const bake *b, const look *l, int y, ground_row *g)
 {
+	const r2_cam *c = &l->cam;
 	int64_t n2 = 2 * (int64_t)(y - c->hor) + 1, z, zp;
 
 	g->kx = (int64_t)c->h * 16384 * 256 / (n2 * c->ct);
@@ -835,7 +837,8 @@ static void ground_at(const bake *b, const r2_cam *c, int y, ground_row *g)
 	g->zp = (int32_t)(zp < 4000000 ? zp : 4000000);
 	g->lamp = bell2(b, z - 8000, 26000) / 2;
 	g->flat = Q12 * 55 / 100 + bell(b, zp * 32768 / 45000) * 45 / 100;
-	g->lane = (int32_t)((int64_t)bell(b, zp * 32768 / 60000) * (Q12 - step(LANE_CUT0_MM, LANE_CUT1_MM, z)) / Q12 *
+	g->lane = !l->lines ? 0 :
+		  (int32_t)((int64_t)bell(b, zp * 32768 / 60000) * (Q12 - step(LANE_CUT0_MM, LANE_CUT1_MM, z)) / Q12 *
 			    85 / 100);
 	g->dash = ((z % 9000) + 9000) % 9000 < 3000 ? g->lane * 3 / 4 : 0;
 	g->cut = step(LANE_CUT0_MM - 4000, LANE_CUT1_MM + 6000, z);
@@ -921,7 +924,7 @@ static void background(const r2_dc *dc, const r2_dc *dim, const bake *b, const l
 
 			towards(&sky, &sky_top, (int32_t)((r2_isqrt(t) * 8 * 1000 + 2 * t) * Q12 / 10000000));
 		} else {
-			ground_at(b, &l->cam, y, &g);
+			ground_at(b, l, y, &g);
 		}
 		for (x = dc->x0; x < dc->x1; x++) {
 			const uint32_t h = hash2((uint32_t)x, (uint32_t)y);
@@ -1067,20 +1070,13 @@ void r2_triangle(const r2_dc *dc, uint32_t col, int a)
 	r2_stroke(dc, in, 3, 1, 4 * 16, col, a);
 }
 
-/* The cluster-fault telltale: a display with an exclamation mark, an outline while it is dark. */
-void r2_fault(const r2_dc *dc, int lit, uint32_t col)
+/* The cluster-fault telltale: a display with an exclamation mark. */
+void r2_fault(const r2_dc *dc, uint32_t col)
 {
-	uint32_t ink = lit ? C_INK : col;
-
-	if (lit) {
-		r2_rrect(dc, TT_FAULT_X - 28, TT_Y - 20, TT_FAULT_X + 28, TT_Y + 20, 6, col, 256);
-		r2_rrect(dc, TT_FAULT_X - 18, TT_Y + 20, TT_FAULT_X + 18, TT_Y + 25, 2, col, 256);
-	} else {
-		r2_rrect_line(dc, TT_FAULT_X - 28, TT_Y - 20, TT_FAULT_X + 28, TT_Y + 20, 6, 2, col, 256);
-		r2_rrect(dc, TT_FAULT_X - 18, TT_Y + 22, TT_FAULT_X + 18, TT_Y + 25, 1, col, 256);
-	}
-	r2_line(dc, TT_FAULT_X * 16, (TT_Y - 13) * 16, TT_FAULT_X * 16, (TT_Y + 5) * 16, 74, ink, 256);
-	r2_disc(dc, TT_FAULT_X * 16, (TT_Y + 11) * 16, 45, ink, 256);
+	r2_rrect(dc, TT_FAULT_X - 28, TT_Y - 20, TT_FAULT_X + 28, TT_Y + 20, 6, col, 256);
+	r2_rrect(dc, TT_FAULT_X - 18, TT_Y + 20, TT_FAULT_X + 18, TT_Y + 25, 2, col, 256);
+	r2_line(dc, TT_FAULT_X * 16, (TT_Y - 13) * 16, TT_FAULT_X * 16, (TT_Y + 5) * 16, 74, C_INK, 256);
+	r2_disc(dc, TT_FAULT_X * 16, (TT_Y + 11) * 16, 45, C_INK, 256);
 }
 
 /* The amber faults' telltale: an i in a square. */
@@ -1090,24 +1086,43 @@ void r2_info(const r2_dc *dc, uint32_t col)
 	text_draw(dc, F_B24, TT_AMBER_X, TT_Y + 9, "i", col, 256, TX_CENTRE);
 }
 
-void r2_lamps(const r2_dc *dc, uint32_t beam, uint32_t fog)
+/* A shape's n points, in pixels from (cx, TT_Y), as one line of w16. */
+static void shape(const r2_dc *dc, int cx, const int8_t (*xy)[2], int n, int closed, int32_t w16, uint32_t col)
 {
+	int32_t p[2 * 12];
 	int i;
 
-	r2_ring(dc, TT_BEAM_X * 16, TT_Y * 16, 14 * 16, 17 * 16, beam, 256);
-	for (i = -1; i <= 1; i++)
-		r2_line(dc, (TT_BEAM_X - 40) * 16, (TT_Y + 10 * i) * 16, (TT_BEAM_X - 22) * 16, (TT_Y + 10 * i) * 16,
-			48, beam, 256);
-	r2_ring(dc, TT_FOG_X * 16, TT_Y * 16, 14 * 16, 17 * 16, fog, 256);
-	r2_line(dc, (TT_FOG_X + 22) * 16, (TT_Y - 14) * 16, (TT_FOG_X + 22) * 16, (TT_Y + 14) * 16, 48, fog, 256);
+	for (i = 0; i < n; i++) {
+		p[2 * i] = (cx + xy[i][0]) * 16;
+		p[2 * i + 1] = (TT_Y + xy[i][1]) * 16;
+	}
+	r2_stroke(dc, p, n, closed, w16, col, 256);
 }
 
-/* Every telltale's place, dark, and the SIM pill. */
-static void telltale_places(const r2_dc *dc)
+/* The high beam (UN R121, Table 1, item 3): the lamp and five level lines. The front fog lamps (item 7): the lamp and
+ * three lines falling to the left, a wavy line across them. */
+void r2_lamps(const r2_dc *dc, uint32_t beam, uint32_t fog)
 {
-	r2_arrow(dc, -1, 100, 0, C_TT_OFF, 256);
-	r2_arrow(dc, 1, 100, 0, C_TT_OFF, 256);
-	r2_lamps(dc, C_TT_DARK, C_TT_DARK);
+	static const int8_t lamp[12][2] = { { -4, -18 }, { 6, -18 }, { 16, -15 }, { 23, -9 }, { 26, 0 }, { 23, 9 }, { 16, 15 },
+					    { 6, 18 }, { -4, 18 }, { -7, 9 }, { -8, 0 }, { -7, -9 } };
+	static const int8_t wave[9][2] = { { -23, -20 }, { -21, -15 }, { -23, -10 }, { -26, -5 }, { -26, 0 }, { -23, 5 },
+					   { -22, 10 }, { -24, 15 }, { -26, 20 } };
+	int i;
+
+	shape(dc, TT_BEAM_X, lamp, 12, 1, 60, beam);
+	for (i = -2; i <= 2; i++)
+		r2_line(dc, (TT_BEAM_X - 38) * 16, (TT_Y + 8 * i) * 16, (TT_BEAM_X - 14) * 16, (TT_Y + 8 * i) * 16, 48,
+			beam, 256);
+	shape(dc, TT_FOG_X, lamp, 12, 1, 60, fog);
+	for (i = -1; i <= 1; i++)
+		r2_line(dc, (TT_FOG_X - 36) * 16, (TT_Y + 11 * i + 5) * 16, (TT_FOG_X - 13) * 16, (TT_Y + 11 * i - 5) * 16,
+			48, fog, 256);
+	shape(dc, TT_FOG_X, wave, 9, 0, 48, fog);
+}
+
+/* The SIM pill. A telltale that is off has no place drawn: it gives no light (UN R121, 5.3.5). */
+static void sim_pill(const r2_dc *dc)
+{
 	r2_rrect_line(dc, SIM_X0, TT_Y - 22, SIM_X1, TT_Y + 22, 22, 2, C_ACCENT, 190);
 	text_draw(dc, F_L18, (SIM_X0 + SIM_X1) / 2, TT_Y + 7, "SIM", C_ACCENT, 190, TX_CENTRE);
 }
@@ -1138,7 +1153,7 @@ static void static_parts(const r2_dc *dc, int a)
 {
 	hairline(dc, TT_HAIR, 150);
 	hairline(dc, STATUS_HAIR, 110);
-	telltale_places(dc);
+	sim_pill(dc);
 	if (a) {
 		strip_face(dc);
 	} else {
@@ -1147,7 +1162,7 @@ static void static_parts(const r2_dc *dc, int a)
 	}
 }
 
-void r2_static_draw(const r2_dc *dc, const r2_dc *dim, int a)
+void r2_static_draw(const r2_dc *dc, const r2_dc *dim, int a, int lines)
 {
 	look l;
 	bake b;
@@ -1167,6 +1182,7 @@ void r2_static_draw(const r2_dc *dc, const r2_dc *dim, int a)
 	l.horizon = a ? C_HORIZON_A : C_HORIZON;
 	l.glow = a ? C_AUTO : C_ACCENT;
 	l.dials = !a;
+	l.lines = lines;
 	bake_init(&b, &l);
 	background(dc, dim, &b, &l);
 	static_parts(dc, a);

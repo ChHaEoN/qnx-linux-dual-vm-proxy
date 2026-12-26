@@ -34,7 +34,7 @@ compiling under -Werror and agreeing with the Python module bit for bit (gcc, sk
 generation test may rewrite the committed uid-baseline.txt: each run that accepts a change is given a
 copy.
 
-Phase 7 WP2 (the freeze of profile 3, the CARLA ego's; local notes, the profile-freeze rules) adds, pure: profile 3
+Phase 7 WP2 (the freeze of profile 3, the CARLA ego's; design notes, the profile-freeze rules) adds, pure: profile 3
 compiled on the values WP0's CARLA probes read, each held once in profiles.toml under a `# PROBED (` line and once here
 in PROBED, so a re-read changes those two places; its a_y bound the owner's D8 value, narrowed in the spec's quarter
 steps only as far as the joint-grid budget would need, tol and the window unchanged; the generator refusing a rule-26
@@ -53,7 +53,7 @@ holds the kind 2 contract that WP1b generates beside these files), and vss_contr
 what the generation of Phase 8's WP3b writes (BASE_KIND4_SHA256: the two files of WP1b's unchanged set that a kind 4
 profile change moves, so they live in this file).
 
-Phase 8 WP3b (the two run types, profiles 4 and 5; local notes, the per-run-type contract rules) adds, pure: the
+Phase 8 WP3b (the two run types, profiles 4 and 5; design notes, the per-run-type contract rules) adds, pure: the
 run types planning-sim and carla-autoware, each with its vehicle layer (the L of its live-default profile) and its
 databroker catalogue; profile 4 (the planning simulator's sample vehicle) compiled on values WP4a read in the running
 simulator, each held once in profiles.toml under a `# READ (` line and once here in READ, with the planning-sim
@@ -67,7 +67,7 @@ one); the margin refusal for both new profiles. Against a generation: every sigs
 byte for byte what this package's base tree generated (BASE_P8_SHA256), the two new layers and catalogues, and profile 4
 in the generated tables (profile 5 joined them at the freeze).
 
-Phase 8 WP3c F-c (the freeze of profile 5; local notes, the envelope read and the owner's reading of it) adds, pure: the
+Phase 8 WP3c F-c (the freeze of profile 5; design notes, the envelope read and the reading of its rule) adds, pure: the
 carla010 envelope's four rows PROBED, each by the carla rows' rule on WP9's first honest drives through spec-2 2.9's law,
 held once in profiles.toml under a `# PROBED (Phase 8 WP3c F-c)` line and once here in PROBED, the envelope with no
 stand_in key and no `# STAND-IN (` line left in the file; profile 5 compiled, its own values unchanged and its a_y bound
@@ -75,7 +75,7 @@ D8's narrowed by Phase 7's rule only as far as the budget on the frozen rows nee
 stand-in list the test sets. Against a generation: profiles 1-5 in both tables, and vss_contract.py and vss_profiles.h
 re-recorded in BASE_KIND4_SHA256 as the freeze's generation writes them.
 
-Phase 9's CARLA 1.0 switch (kind 4 on CARLA 1.0: profile 6, its stand-in envelope and the generation; local notes) adds,
+Phase 9's CARLA 1.0 switch (kind 4 on CARLA 1.0: profile 6, its stand-in envelope and the generation; design notes) adds,
 pure: the run type carla10-autoware after the WP3b two, with its vehicle layer (profile 6's L) and its databroker
 catalogue; profile 6 (the CARLA 1.0 taxi) uncompiled on the carla10 envelope, its L and delta_max in PROBED, its limit
 set profile 5's design values, the envelope's four rows stand-ins at the carla envelope's values, each marked
@@ -84,7 +84,7 @@ D8's bound, and profiles 1-5's budgets unchanged beside it. Against a generation
 in vss_contract.py only (no row in vss_profiles.h), and vss_contract.py re-recorded in BASE_KIND4_SHA256 as that
 generation writes it.
 
-Profile 6's freeze (Phase 9; local notes, the envelope read on the CARLA 1.0 takes) adds, pure: the carla10 envelope's
+Profile 6's freeze (Phase 9; design notes, the envelope read on the CARLA 1.0 takes) adds, pure: the carla10 envelope's
 four rows PROBED, each by the carla rows' rule on the CARLA 1.0 takes through carla10_iso.py's delta source, held once
 in profiles.toml under a `# PROBED (Phase 9 C5c, its read envelope.json, ` line that names the read file and once here
 in PROBED, the envelope with no stand_in key and no `# STAND-IN (` line left in the file; profile 6 compiled, its L,
@@ -93,11 +93,13 @@ frozen rows needs; the stand-in refusal still shown on profile 6, on a stand-in 
 frozen" section. Against a generation: profiles 1-6 in both tables, and vss_contract.py and vss_profiles.h re-recorded
 in BASE_KIND4_SHA256 as the freeze's generation writes them.
 
-The confidentiality check reads its literals from a local file (SDV_CONFIDENTIAL_LITERALS, default
-~/sdv-cache/confidential-literals.txt) that never enters the repo, and skips when there is none.
+The confidentiality check reads its literals from a file (SDV_CONFIDENTIAL_LITERALS, default
+~/sdv-cache/confidential-literals.txt) and skips when there is none.
 
 The assertions distinguish design values and derived arithmetic from READ configuration values and PROBED source
 parameters. The latter retain their provenance; this test does not independently establish them.
+
+"Phase 7", "WP3b", "spec 2.4" and "spec-2 2.4" name phases, packages and sections of the project's design notes.
 """
 import copy
 import hashlib
@@ -144,7 +146,7 @@ MAPPED = ("Vehicle.DualVm.Motion.LongitudinalVelocity", "Vehicle.Speed", "Vehicl
           "Vehicle.Powertrain.Transmission.CurrentGear")
 
 # PROBED: profile 3's values, with the provenance markers F7, F4 and F8, and profile 5's with its envelope's (Phase 8 WP9a,
-# WP3c F-c). The envelope rows were fitted locally; the readings are not published. This dict is the tests' one copy, and
+# WP3c F-c). The envelope rows were fitted. This dict is the tests' one copy, and
 # profiles.toml marks each key with a line starting `# PROBED (` right above it: a re-read changes this dict and those
 # lines, and the generation is made again; no other test holds them (each reads the profile file or the generation).
 PROBED = {
@@ -163,11 +165,11 @@ PROBED = {
     ("envelopes.carla010", "accel_while_steering"): 2.3,    # F-c, the v-skew row (|a_x| while steering): inside the window
     ("envelopes.carla010", "launch_accel"): 0.8,            # F-c, the launch from rest: without the interface's first steps
     ("envelopes.carla010", "understeer_gradient"): 4.8,     # F-c, the understeer row: the absolute residual against a_y
-    # Phase 9's reads for profile 6 (its read L.json, in the project's local design notes, not in this tree): its two
+    # Phase 9's reads for profile 6 (its read L.json, in the project's design notes): its two
     # vehicle values, the CARLA 1.0 taxi's.
     ("profiles.6", "l_mm"): 2916,                       # the front-axle midpoint to the rear-axle midpoint, mm
     ("profiles.6", "delta_max"): 57.0,                  # the same rule on the 1.0 taxi's front wheels; the cap binds
-    # Phase 9's envelope read (its read envelope.json, in the project's local design notes, not in this tree), frozen at
+    # Phase 9's envelope read (its read envelope.json, in the project's design notes), frozen at
     # profile 6's freeze: the carla rows' rule over the CARLA 1.0 takes through carla10_iso.py's delta source, the two
     # skew rows read inside rule 26's window and the launch without the steps under v26_lo (the reading chosen before the
     # reads).
@@ -208,7 +210,7 @@ C5_RUN_TYPES = ("carla10-autoware",)
 C5_CATALOGUES = {"carla10-autoware": "vss-databroker-carla10-autoware.json"}
 C5_LAYERS = ("vehicle-carla10-autoware.vspec",)
 CARLA10_FROZEN = ("steer_rate", "accel_while_steering", "launch_accel", "understeer_gradient")
-# The first line of each frozen carla10 row's comment block: it names the read file, which is local, and no reading.
+# The first line of each frozen carla10 row's comment block: it names the read file and no reading.
 C5C_PROBED_LINE = "# PROBED (Phase 9 C5c, its read envelope.json, in the project's local design notes, not in this tree)."
 # The planning-sim envelope's margin over its summed rows (spec-2 2.4, sigsim's), and tol26's step (one decimal).
 PLANNING_SIM_MARGIN = 1.5
@@ -1491,7 +1493,7 @@ def test_profile_4_is_compiled_on_the_read_values():
     single-track maximum + 5)) whole degrees, on the simulator's looser steer_lim (the cap binds); v26_hi the smallest whole
     m/s above the planner's max_vel. v_max and a_max are profile 1's, v26_lo and v_tol every profile's. No a_y bound: the
     simulator's DELAY_STEER_ACC_GEARED model is a kinematic bicycle with no slip (its source at 1.0.0, read by the WP3b
-    stage; local notes). Run type planning-sim's live default; id 4, which is no longer reserved (0 alone is)."""
+    stage). Run type planning-sim's live default; id 4, which is no longer reserved (0 alone is)."""
     doc = _profiles()
     p = _p(doc, 4)
     assert (p["source_vehicle"], p["limit_set"], p["envelope"]) == ("autoware-sample-vehicle", "nominal", "planning-sim")
@@ -1635,7 +1637,7 @@ def test_the_skew_row_is_tied_to_the_run_types_whose_triple_comes_from_one_timer
 @NEEDS_TOML
 @pytest.mark.parametrize("run_type, owner", [("carla", 3), ("sigsim", 1), ("carla-autoware", 5)])
 def test_a_profile_on_a_planning_sim_envelope_is_refused_as_the_live_default_of_another_run_type(run_type, owner):
-    """The hard review's C5: profile 4 made carla's live default too (profile 3 nobody's). Without this refusal the carla
+    """Profile 4 made carla's live default too (profile 3 nobody's). Without this refusal the carla
     layer would carry profile 4's L and a CAN run type's live default would be budgeted at the simulator's 25 ms skew, not
     slice.dbc's period; likewise for sigsim and carla-autoware. Refused with the profile, its envelope and the run type
     named, by check_profiles (so before the venv) and by derive."""
@@ -1652,7 +1654,7 @@ def test_a_profile_on_a_planning_sim_envelope_is_refused_as_the_live_default_of_
 @NEEDS_TOML
 @pytest.mark.parametrize("owner", [1, 2, 3, 5])
 def test_a_planning_sim_run_types_live_default_on_another_envelope_is_refused(owner):
-    """The hard review's C7: profile 1 (a CAN vehicle's L, on the sigsim envelope) made planning-sim's live default and
+    """Profile 1 (a CAN vehicle's L, on the sigsim envelope) made planning-sim's live default and
     profile 4 nobody's. Without this refusal the planning-sim layer would carry profile 1's L while profile 4 stayed compiled
     at the skew of a run type it is no live default of; likewise for each other profile. Refused with the run type, the
     profile and its envelope named."""
@@ -1809,8 +1811,8 @@ def test_the_readmes_profile_5_section_carries_no_reading():
     version and the carla rows' factor 1.1 (a reading written without its unit would be a third)."""
     text = (VSSDIR / "README.md").read_text(encoding="utf-8")
     sec = text.split("\n## Profile 5, frozen (Phase 8 WP3c F-c)\n", 1)[1].split("\n## ", 1)[0]
-    assert "fitted locally; the readings are not published." in " ".join(sec.split()), sec
-    # Spec 3a item 4: the one make ctl-p5 sentence (WP9c's fable#7), what the section does not show, the bullet above it.
+    assert "The rows were fitted locally." in " ".join(sec.split()), sec
+    # Spec 3a item 4: the one make ctl-p5 sentence, what the section does not show, the bullet above it.
     assert "`make ctl-p5`" in sec and "`CTL_P5_GEN`" in sec, sec
     assert "\nIt does not show that any row bounds a drive beyond the calibration inputs" in sec, sec
     assert "the `carla010` envelope) was **not compiled** by this package" in " ".join(text.split()), "the Profiles 4 and 5 bullet"
@@ -2216,7 +2218,7 @@ def test_the_readmes_profile_6_frozen_section_carries_no_reading():
                   "`vss_profiles.h` and `COMPILED_PROFILE_IDS` hold it", "answer it with reason 8", "marked `PROBED`",
                   "(the smallest one-decimal value at least 1.1 times the worst read)", "`sdv/sim/carla10_iso.py`'s delta source",
                   "inside rule 26's window only", "without the steps below the window", "chosen before the reads were seen",
-                  "fitted locally; the readings are not published.", "names the local read it comes from",
+                  "The rows were fitted locally.", "names the read it comes from",
                   "`tests/test_sdv_vss.py`'s `PROBED`", "the envelope has no `stand_in` list any more",
                   "narrowed the bound in its quarter steps until the budget kept it, and stopped there",
                   "Tol, the window, `v_max`, `a_max` and `v_tol` did not move", "one CARLA step (two on the stand-ins)",
@@ -2678,6 +2680,75 @@ def test_an_overlay_entry_the_vss_tools_output_does_not_carry_as_written_is_refu
     assert r.returncode == 1, r.stdout + r.stderr
     assert "the generated catalogue fails its checks" in r.stderr and expected in r.stderr
     assert not (tmp_path / "out").exists()
+
+
+@NEEDS_VENV
+@pytest.mark.parametrize("option,label", [("--dbc", "slice.dbc"), ("--profiles-ctl", "profiles-ctl.toml")])
+def test_an_input_saved_during_the_run_is_refused(baseline, tmp_path, option, label):
+    """The manifest names the inputs' bytes: a file saved after it was read would put the new text's hash on outputs made
+    from the old one."""
+    mine = tmp_path / label
+    mine.write_bytes((VSSDIR / label).read_bytes())
+    out = tmp_path / "out"
+    patch = "after('id export', lambda cwd: open(%r, 'ab').write(b'\\n'))" % str(mine)
+    r = _run_patched(patch, "--out", out, "--no-previous", option, mine)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "changed while the run read them: %s;" % label in r.stderr
+    assert not out.exists()
+
+
+def _old_out(tmp_path):
+    out = tmp_path / "gen"
+    out.mkdir()
+    (out / "vss-ids.vspec").write_bytes(b"the previous generation")
+    return out
+
+
+def _failing_renames(monkeypatch, *fails):
+    """os.rename that raises on the calls (counted from 1) in fails."""
+    real, calls = os.rename, []
+
+    def rename(a, b):
+        calls.append((a, b))
+        if len(calls) in fails:
+            raise PermissionError("held open")
+        real(a, b)
+    monkeypatch.setattr(gen.os, "rename", rename)
+
+
+@pytest.mark.parametrize("fails", [(1,), (2,)])
+def test_a_failed_swap_leaves_the_previous_outputs_in_place(tmp_path, monkeypatch, fails):
+    out = _old_out(tmp_path)
+    _failing_renames(monkeypatch, *fails)
+    with pytest.raises(gen.Refusal, match="cannot swap the new outputs"):
+        gen.write_outputs(out, {"vss-ids.vspec": b"new"})
+    assert (out / "vss-ids.vspec").read_bytes() == b"the previous generation"
+    assert [p.name for p in tmp_path.iterdir()] == ["gen"]
+
+
+def test_a_swap_that_cannot_be_undone_names_where_the_previous_outputs_are_and_the_next_run_refuses(tmp_path, monkeypatch):
+    out = _old_out(tmp_path)
+    _failing_renames(monkeypatch, 2, 3)
+    with pytest.raises(gen.Refusal) as e:
+        gen.write_outputs(out, {"vss-ids.vspec": b"new"})
+    (old,) = tmp_path.iterdir()
+    assert old.name == ".gen.old-%d" % os.getpid() and str(old) in str(e.value)
+    assert (old / "vss-ids.vspec").read_bytes() == b"the previous generation"
+    with pytest.raises(gen.Refusal, match="interrupted") as e:
+        gen.generate(gen.parse_args(["--out", str(out), "--archive", str(tmp_path / "none"), "--cache", str(tmp_path / "cache")]))
+    assert str(old) in str(e.value) and not out.exists()
+
+
+def test_a_previous_directory_that_cannot_be_removed_is_a_note_and_no_failure(tmp_path, monkeypatch, capsys):
+    out = _old_out(tmp_path)
+
+    def rmtree(path):
+        raise PermissionError("held open")
+    monkeypatch.setattr(gen.shutil, "rmtree", rmtree)
+    gen.write_outputs(out, {"vss-ids.vspec": b"new"})
+    assert (out / "vss-ids.vspec").read_bytes() == b"new"
+    assert "was not removed" in capsys.readouterr().err
+    gen.refuse_interrupted_swap(out)        # --out is there: the leftover is no interrupted swap
 
 
 @NEEDS_VENV
@@ -3200,10 +3271,10 @@ def test_both_c_headers_compile_under_werror_and_agree_with_python_bit_for_bit(b
 # ============================================================ confidentiality
 
 def test_no_confidential_literal_in_the_sdv_tree_or_its_output():
-    """Third-party names are kept in a local literal file outside the repo and never enter a file of the tree
-    or of its output. They are not written here either: the owner holds the list, and this skips without it."""
+    """No literal of the file that SDV_CONFIDENTIAL_LITERALS names stands in a file of the tree or of its output.
+    A hit is given by its number, never by its text; without the file this skips."""
     if not LITERALS.is_file():
-        pytest.skip("no local literal list at %s (set SDV_CONFIDENTIAL_LITERALS); the owner holds the names" % LITERALS)
+        pytest.skip("no local literal list at %s (set SDV_CONFIDENTIAL_LITERALS)" % LITERALS)
     literals = [ln.strip().lower() for ln in LITERALS.read_text(encoding="utf-8").splitlines()
                 if ln.strip() and not ln.strip().startswith("#")]
     assert literals, "the literal list is empty"

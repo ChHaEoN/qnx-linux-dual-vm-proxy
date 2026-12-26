@@ -103,7 +103,7 @@ Pure tests (standard library; no Docker, no databroker, no bus):
     CARLA trip; the bridge's Wheelbase start check passing profile 3 with the carla catalogue and failing with the sigsim
     one; WP1's fake take encoded against this tree's generation (tests/test_sdv_phase7_contract.py's builders) and its
     injected twin prepared; and a sigsim run's in/, argument vectors and records on the frozen generation equal to the
-    base's (SIGSIM_BASE_GOLDEN, with the publication's simulator source identity only). What the records name: the guest component's
+    base's (SIGSIM_BASE_GOLDEN, with this tree's simulator source identity only). What the records name: the guest component's
     build file by its image's name (ifs-vss.build, ifs-vss-carla.build, generic words for any other image), the table
     held to the build files that start the vss monitor; loadcheck loading a CARLA run's staged catalogue beside the
     generation's sigsim one (a sigsim run's four as before); a CARLA run's CAN provider rows naming the carla feeder
@@ -155,12 +155,18 @@ Ubuntu-24.04's Docker Engine, sudo -n for vcan0, the sim venv and the recording,
 
 Every number here is a design value of the app or the stack, a value of the generated contract, or a
 synthetic fixture; none is a measurement.
+
+"SDV Phase 6", "WP2", "spec 2.7" and "spec-2 2.5" name phases, packages and sections of the project's
+design notes.
 """
 import ast
 import asyncio
 import datetime
+import errno
 import hashlib
+import importlib
 import importlib.util
+import inspect
 import io
 import json
 import math
@@ -168,10 +174,12 @@ import os
 import re
 import shlex
 import shutil
+import signal as os_signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import time
 import types
 from pathlib import Path
@@ -231,6 +239,7 @@ def _no_host_twin_settings(monkeypatch, tmp_path_factory):
     And no test reaches the daemon through the stack's stream seam (docker_stream, the `docker save` of build mode's proof)
     unless it replaced the seam itself: one that does fails here, loudly."""
     monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(tmp_path_factory.getbasetemp() / "no-twin-control-marker-here"))
+    monkeypatch.setattr(stack, "SCENARIO_LOCK", tmp_path_factory.mktemp("lock") / "sdv-scenario.lock")          # never this host's own
     monkeypatch.delenv("SDV_SPOOL_DIR", raising=False)
     monkeypatch.delenv("SDV_STATUS_DIR", raising=False)
     monkeypatch.setattr(stack, "docker_stream", _no_docker_stream, raising=False)
@@ -440,6 +449,72 @@ def test_listener_verdict():
     assert stack.listener_verdict(before, {"with_owners": True, "sockets": before["sockets"]}, ns, [])["ok"]
     ns_bad = {"proc_net": ["tcp 0.0.0.0:55555"], "ss_in_namespace": None}
     assert not stack.listener_verdict(before, {"with_owners": True, "sockets": before["sockets"]}, ns_bad, [])["ok"]
+
+
+OUTSIDE = 'tcp LISTEN 0 5 0.0.0.0:50053 0.0.0.0:* users:(("python",pid=4243,fd=5))'
+
+
+def _up_rig(tmp_path, monkeypatch, looks, app="none"):
+    """stack.main's `up` with a stand-in for the start; `looks` are the listeners each look finds beside the ones before (the
+    last one stands on), 4243 a process of the stack's. Returns main's command line and what was removed."""
+    removed: List[str] = []
+    before = {"with_owners": True, "sockets": stack.parse_ss(SS)[1:]}
+
+    def host_listeners():
+        lines = looks.pop(0) if len(looks) > 1 else looks[0]
+        return {"with_owners": True, "sockets": before["sockets"] + (stack.parse_ss(lines) if lines else [])}
+
+    def up(ctx, feed, rd, label, header=None):
+        rd.mkdir(parents=True)
+        info = {"feed": feed, "listeners_before": before}
+        stack.listeners_now(info, feed, "", stack.allowances(ctx))
+        stack.write_json(rd / "listeners.json", info)
+        return info
+    ctx = types.SimpleNamespace(prepare=lambda images="build": None, monitor=None, monitor_mode="native", bridge="none", rows=[],
+                                connector=False)
+    for name, fn in (("RUNS", tmp_path / "runs"), ("Context", lambda *a, **kw: ctx), ("host_listeners", host_listeners), ("up", up),
+                     ("stack_pids", lambda extra=(): [4243]), ("remove_stack", lambda: removed.append("stack")),
+                     ("start", lambda *a, **kw: None), ("wait_log", lambda *a, **kw: None), ("LISTENER_AGAIN_S", 0.0)):
+        monkeypatch.setattr(stack, name, fn)
+    monkeypatch.delenv(stack.CONSENT_DIR_ENV, raising=False)
+    return ["up", "--feed", "vcan", "--app", app], removed
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_up_with_a_listener_beyond_loopback_takes_the_stack_down_and_names_it(tmp_path, monkeypatch):
+    argv, removed = _up_rig(tmp_path, monkeypatch, [OUTSIDE])
+    with pytest.raises(stack.StackError, match=r"beyond loopback: tcp port 50053 users:.*pid=4243.*the stack was taken down") as e:
+        stack.main(argv)
+    assert removed == ["stack"] and "0.0.0.0" not in str(e.value)
+    (kept,) = (tmp_path / "runs").glob("*/up/listeners.json")
+    assert json.loads(kept.read_text(encoding="utf-8"))["listeners"]["ok"] is False
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_a_listener_that_comes_with_the_can_provider_ends_up_too(tmp_path, monkeypatch):
+    """--app external: the provider is started after up() has looked, and looked at again."""
+    argv, removed = _up_rig(tmp_path, monkeypatch, ["", OUTSIDE], app="external")
+    with pytest.raises(stack.StackError, match="tcp port 50053"):
+        stack.main(argv)
+    assert removed == ["stack"]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+@pytest.mark.parametrize("looks", [[""], [OUTSIDE, ""], [OUTSIDE.replace("4243", "77")]])
+def test_up_goes_on_with_no_such_listener_one_that_was_there_for_a_moment_or_another_programs(tmp_path, monkeypatch, looks):
+    argv, removed = _up_rig(tmp_path, monkeypatch, looks)
+    assert stack.main(argv) == 0 and removed == []
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_up_says_so_when_the_stack_with_the_listener_cannot_be_taken_down(tmp_path, monkeypatch):
+    argv, _removed = _up_rig(tmp_path, monkeypatch, [OUTSIDE])
+
+    def fail():
+        raise stack.StackError("synthetic")
+    monkeypatch.setattr(stack, "remove_stack", fail)
+    with pytest.raises(stack.StackError, match=r"tcp port 50053.*taking the stack down failed \(synthetic\).*may still be running"):
+        stack.main(argv)
 
 
 MONITOR_PID = 5000
@@ -1378,7 +1453,8 @@ def test_main_passes_the_images_mode_to_prepare(tmp_path, monkeypatch, cmd):
         pass
 
     class FakeContext:
-        def __init__(self, run_dir, seed, bridge):
+        def __init__(self, run_dir, seed, bridge, app="stack"):
+            assert app == ("none" if cmd == "up" else "stack")
             self.run_dir = run_dir
 
         def prepare(self, images="build"):
@@ -1764,7 +1840,7 @@ def test_the_app_writes_only_allowlisted_appstate_leaves_and_actuates_only_the_h
 
 
 def test_heartbeat_sequence_and_lifecycle():
-    acts = _run(hazard.App(image_id=IMG), _events([]))
+    acts = _run(hazard.App(image_id=IMG, after_stop=stack.APP_AFTER_STOP), _events([]))
     beats = [a.record["record"] for a in acts if isinstance(a, hazard.Note) and a.record["event"] == "heartbeat"]
     assert [b["seq"] for b in beats] == list(range(1, len(beats) + 1))
     assert beats[0]["state"] == "starting" and beats[-1]["state"] == "stopping"
@@ -1819,6 +1895,9 @@ def test_decisions_in_both_directions_and_at_standstill():
     assert _decide_on(-1.0, -6.0) == []                # accelerating in reverse
     assert _decide_on(0.0, -6.0) == []                 # standing
     assert _decide_on(15.0, math.nan) == [] and _decide_on(math.inf, -6.0) == []
+    for v in (84.0, 327.67, -327.68):                  # over 300 km/h: a frame of the signal's ends, no speed of a car
+        assert _decide_on(v, -6.0 if v > 0 else 6.0) == []
+    assert _decide_on(83.0, -6.0) == [True]
 
 
 def test_no_decision_from_a_stale_input():
@@ -1837,6 +1916,458 @@ def test_no_decision_from_a_stale_input():
     assert app.state(1.0) == "degraded"                # the last Actuate failed
     with pytest.raises(ValueError):
         app.on_actuated(True, "none", 1.0)
+
+
+def test_an_input_is_as_old_as_its_stamp():
+    """On the old core a value was new when it arrived, however long it had waited."""
+    d = hazard.INPUT_DEADLINE_S
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    assert _asks(app.on_input(hazard.INPUT_V, 15.0, 0.0) + app.on_input(hazard.INPUT_A, -6.0, 0.0, d + 0.01)) == []
+    assert app.state(0.0) == "degraded"
+    assert _asks(app.on_input(hazard.INPUT_A, -6.0, 0.0, d)) == [True]
+    assert app.state(0.0) == "running" and app.state(0.01) == "degraded"
+    ahead = hazard.App(image_id=IMG)                                   # a clock that was set back
+    ahead.on_subscribed(0.0)
+    ahead.on_input(hazard.INPUT_V, 15.0, 0.0, -9.0)
+    assert ahead.state(d + 0.01) == "degraded"
+
+
+@pytest.mark.parametrize("held_s, pace", [(1.0, 300), (1.0, 400), (1.0, 3000), (4.0, 300), (4.0, 400), (4.0, 3000), (30.0, 1000), (30.0, 3000)])
+def test_a_queue_that_comes_out_at_once_is_not_judged(held_s, pace):
+    """The writer was held while the car braked and stopped; every value of its queue is stamped as it comes out."""
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    period, t = hazard.INPUT_PERIOD_S, 0.0
+    for _ in range(50):
+        t += period
+        assert _moves(app, t, 0.0) == []
+    t += held_s
+    for i in range(int((held_s - hazard.INPUT_DEADLINE_S) / period)):  # a hard braking, over for longer than the deadline
+        t += 1 / pace
+        assert _moves(app, t, -8.0) == [], i
+    back = t
+    assert app.state(t) == "degraded"
+    while app.state(t) == "degraded":
+        t += period
+        assert _moves(app, t, 0.0) == []
+    assert t - back <= 2 * hazard.INPUT_DEADLINE_S + 2 * period
+    assert _moves(app, t + period, -8.0) == [True]                     # one of now is
+
+
+def _lit_after(before, after, away_s, brake_at, lasts):
+    """Seconds from the begin of a hard braking to the request, or None. The feed comes `before` times a second, stays away, then comes
+    `after` times a second and brakes `brake_at` seconds after its return."""
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    for i in range(3 * before):
+        assert _moves(app, i / before, 0.0) == []
+    back = (3 * before - 1) / before + away_s
+    for i in range(int((brake_at + lasts) * after)):
+        if _moves(app, back + i / after, -6.0 if i / after >= brake_at else 0.0):
+            return i / after - brake_at
+    return None
+
+
+@pytest.mark.parametrize("rate", [10, 20, 50, 74, 76, 80, 100, 140, 200])
+def test_a_hard_braking_after_a_break_asks_for_the_lights_at_every_pace(rate):
+    """Without a break the light is asked for with the first value. A judgement that waits for the input costs no more than what is left of
+    PACE_S after its return, CATCH_UP_S when it comes faster than before; it never costs the light."""
+    for away_s in (0.1, 0.4, 0.6, 1.0, 5.0, 60.0):
+        for brake_at in (0.0, 0.1, 0.3, 1.0, 3.0):
+            for before, wait in ((rate, hazard.PACE_S), (50, hazard.CATCH_UP_S)):
+                late = _lit_after(before, rate, away_s, brake_at, 1.0)
+                assert late is not None, (before, away_s, brake_at)
+                assert late <= (max(0.0, wait - brake_at) if away_s > hazard.INPUT_DEADLINE_S else 0.0) + 2.5 / rate, (before, away_s, brake_at)
+
+
+def test_a_queue_that_comes_out_for_longer_than_the_longest_distrust_is_judged_and_ends_the_lights_with_itself():
+    """The limit that DISTRUST_MAX_S leaves: 30 s of old braking at six times the bus's pace, and a drive with none after it."""
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    for i in range(51):
+        assert _moves(app, i * hazard.INPUT_PERIOD_S, 0.0) == []
+    asked, t = [], 31.0
+    for _ in range(1500):
+        t += 1 / 300
+        asked += [(on, t - 31.0) for on in _moves(app, t, -6.0)]
+    assert [on for on, _ in asked] == [True] and asked[0][1] >= hazard.DISTRUST_MAX_S
+    assert _moves(app, t + hazard.INPUT_PERIOD_S, 0.0) == [False]
+
+
+@pytest.mark.parametrize("on_s, off_s", [(0.1, 0.6), (0.14, 0.6), (0.18, 0.6), (0.1, 1.5), (0.18, 1.5)])
+def test_a_hard_braking_lights_on_a_feed_that_breaks_off_again_and_again(on_s, off_s):
+    """A loose plug: no stretch lasts PACE_S, so the feed never shows its pace. The braking lasts 8 s and begins anywhere in the turn."""
+    turn = on_s + off_s
+    for step in range(9):
+        app, brake_at, lit = hazard.App(image_id=IMG), 11.0 + step * turn / 9, None
+        app.on_subscribed(0.0)
+        for i in range(int(25.0 / hazard.INPUT_PERIOD_S)):
+            t = i * hazard.INPUT_PERIOD_S
+            if t % turn < on_s:
+                asked = _moves(app, t, -6.0 if brake_at <= t < brake_at + 8.0 else 0.0)
+                lit = t if lit is None and asked == [True] else lit
+        assert lit is not None and lit - brake_at <= hazard.DISTRUST_MAX_S + 2 * off_s, (step, lit)
+
+
+def test_a_source_that_is_always_slow_is_judged_as_it_comes():
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    assert [_moves(app, i * 1.5, a) for i, a in enumerate((0.0, -8.0, -8.0, 0.0, -8.0))] == [[], [True], [], [False], [True]]
+
+
+def test_a_request_that_stands_is_made_again_on_a_new_stream_and_the_lights_first_value_is_no_switch_off():
+    app = _requesting()
+    assert _asks(app.on_subscribed(0.1)) == [True]
+    assert _asks(hazard.App(image_id=IMG).on_subscribed(0.0)) == []
+    app.on_input(hazard.INPUT_V, 1.0, 0.2)                             # the car stands: held
+    app.on_light(hazard.HAZARD, True, 0.2)
+    app.on_light_subscribed()
+    app.on_light(hazard.HAZARD, False, 0.3)
+    assert _asks(app.on_input(hazard.INPUT_V, 0.0, 0.4)) == [] and app.hazard_requested
+    app.on_light(hazard.HAZARD, True, 0.4)
+    app.on_light(hazard.HAZARD, False, 0.4)                            # and this is one
+    assert _asks(app.on_input(hazard.INPUT_V, 0.0, 0.45) + app.on_input(hazard.INPUT_A, 0.0, 0.45)) == [False]
+
+
+def _found(value=True, after_stop="hold", **how):
+    """An app that began at 0.0 where the databroker held `value` as the light's target."""
+    app = hazard.App(image_id=IMG, after_stop=after_stop)
+    app.on_subscribed(0.0)
+    assert _asks(app.on_target(value, 0.0, **how)) == []
+    return app
+
+
+@pytest.mark.parametrize("lit", [False, True], ids=["ended", "about-to-be"])
+def test_a_request_that_the_provider_has_ended_is_made_again_where_the_car_still_stands(lit):
+    """The updater looks for an ended app every few seconds, so most of them come back after the provider's limit."""
+    app = _found(lit=lit, silent=hazard.ENDED_S)
+    app.on_light(hazard.HAZARD, lit, 0.0)
+    assert _drive(app, [(0.0, 0.0)] * 3 + [(15.0, 0.0)], 1.0) == [(0, True), (3, False)]
+    assert _drive(_found(lit=False, silent=60.0), [(15.0, 0.0)] * 3, 1.0) == [(0, False)]              # it drives: no light for a moment
+    assert _drive(_found(lit=False, silent=60.0, after_stop="end"), [(0.0, 0.0)] * 3, 1.0) == [(0, False)]
+
+
+@pytest.mark.parametrize("silent", [None, 0.0, -3600.0, 3.9])
+def test_a_light_that_went_off_before_the_provider_ends_a_request_was_switched_off_by_the_driver(silent):
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    assert _asks(app.on_target(True, 0.0, lit=False, silent=silent)) == [False] and not app.hazard_requested
+    app.on_actuated(False, "ok", 0.0)
+    app.on_light(hazard.HAZARD, False, 0.0)
+    assert _drive(app, [(0.0, 0.0)] * 5, 1.0) == [] and _asks(app.on_heartbeat(1.2)) == []
+    assert _drive(app, HARD_STOP[:2], 1.2) == [(1, True)]                                              # the next one is told as ever
+
+
+@pytest.mark.parametrize("silent", [1.0, 60.0])
+def test_a_driver_who_switches_the_light_off_before_the_first_input_is_not_overruled(silent):
+    app = _found(silent=silent)
+    app.on_light(hazard.HAZARD, True, 0.1)
+    app.on_light(hazard.HAZARD, False, 0.5)
+    assert _drive(app, [(0.0, 0.0)] * 5, 1.0) == [(0, False)]
+
+
+@pytest.mark.parametrize("a, asks", [(0.0, [False]), (-1.0, [False]), (-6.0, [True])])
+def test_a_request_that_a_killed_app_left_is_judged_once_by_the_next_ones_first_inputs(a, asks):
+    """Driving on it ends at once, also in a version that would never have asked; where the car brakes hard it is the new app's own."""
+    app = _found()
+    assert app.hazard_requested and _moves(app, 1.0, a) == asks
+    app.on_actuated(asks[0], "ok", 1.0)
+    assert _moves(app, 1.02, a) == [] and _asks(app.on_heartbeat(1.03)) == []
+    assert app.hazard_requested is asks[0] and (asks[0] or _drive(app, [(0.0, 0.0)] * 5, 1.1) == [])
+
+
+@pytest.mark.parametrize("after_stop, asks", [("hold", [(4, False)]), ("end", [(0, False)])])
+def test_a_request_found_where_the_car_stands_is_held_as_after_a_hard_stop(after_stop, asks):
+    assert _drive(_found(after_stop=after_stop), [(0.0, 0.0)] * 3 + [(hazard.HOLD_MPS, 1.0), (15.0, 0.0)], 1.0) == asks
+
+
+def test_a_request_found_where_no_input_comes_is_taken_back_as_one_whose_inputs_are_lost():
+    app = _found()
+    assert _asks(app.on_heartbeat(hazard.INPUTS_LOST_S)) == []
+    app.on_input(hazard.INPUT_V, 0.0, 2.0)            # one alone tells nothing
+    assert _asks(app.on_heartbeat(hazard.INPUTS_LOST_S + 0.1)) == [False] and not app.hazard_requested
+
+
+def test_a_found_target_changes_nothing_where_nobody_asked_or_this_app_has():
+    for value in (None, False):
+        assert not _found(value).hazard_requested
+    app = _requesting()
+    assert _moves(app, 0.5, 0.0) == [False]
+    app.on_actuated(False, "ok", 0.5)
+    assert app.on_target(True, 0.6) == [] and not app.hazard_requested          # its own, on the way out
+
+
+def test_the_shell_reads_the_lights_target_once_at_the_start_and_again_only_after_a_refusal(monkeypatch):
+    appmod = _import_app(monkeypatch)
+    records: List[Dict[str, Any]] = []
+
+    async def scenario():
+        client = _Client({})
+        core = hazard.App(image_id=IMG)
+        shell = appmod.Shell(core, client, types.SimpleNamespace(write=records.append))
+        client.target = appmod.VSSClientError("unavailable")
+        await shell.beat()
+        assert not records or "target-error" not in [r["event"] for r in records]          # no stream yet, so nothing is asked
+        core.on_subscribed(appmod.time.monotonic())
+        await shell.beat()
+        client.target = True
+        assert not core.hazard_requested
+        await shell.beat()
+        assert core.hazard_requested
+        core.hazard_on = core.hazard_requested = False
+        await shell.beat()
+        assert not core.hazard_requested
+    asyncio.run(scenario())
+    said = [r["event"] for r in records]
+    assert said.count("target-error") == 1 and said.count("request-found") == 1
+
+
+@pytest.mark.parametrize("ago, asks", [(7.0, [True]), (2.0, [False]), (None, [False])])
+def test_the_shell_reads_the_last_heartbeat_of_the_app_before_it_writes_its_own(monkeypatch, ago, asks):
+    """A car that stands, a light that is off: the provider put it out, or the driver."""
+    appmod = _import_app(monkeypatch)
+
+    async def scenario():
+        client = _Client({})
+        client.target = True
+        client.current = {hazard.HAZARD: (False, 0.0), hazard.SEQ: None if ago is None else (9, ago)}
+        core = hazard.App(image_id=IMG)
+        shell = appmod.Shell(core, client, types.SimpleNamespace(write=lambda r: None))
+        core.on_subscribed(appmod.time.monotonic())
+        await shell.beat()
+        t = appmod.time.monotonic()
+        for path in (hazard.INPUT_V, hazard.INPUT_A):
+            await shell.run_actions(core.on_input(path, 0.0, t))
+        await shell.beat()
+        return [u.a[0].kw["actuator_target"].a[0] for updates, _v2 in client.sets for u in updates if u.a[0].a[0] == hazard.HAZARD]
+    assert asyncio.run(scenario()) == asks
+
+
+def test_a_stream_that_opens_late_does_not_make_the_app_before_silent_for_longer(monkeypatch):
+    """The driver's "off" 2.5 s after the last heartbeat is the driver's, also when the inputs' stream opens 2 s after the new one."""
+    appmod = _import_app(monkeypatch)
+    clock, late = appmod.time, [0.0]
+    monkeypatch.setattr(appmod, "time", types.SimpleNamespace(monotonic=clock.monotonic, time=lambda: clock.time() + late[0]))
+
+    async def scenario():
+        client = _Client({})
+        client.target = True
+        client.current = {hazard.HAZARD: (False, 0.0), hazard.SEQ: (9, 2.5)}
+        core = hazard.App(image_id=IMG)
+        shell = appmod.Shell(core, client, types.SimpleNamespace(write=lambda r: None))
+        await shell.beat()
+        late[0] = 2.0
+        core.on_subscribed(clock.monotonic())
+        await shell.find_request()
+        assert not core.ended and not core.hazard_requested
+        return [u.a[0].kw["actuator_target"].a[0] for updates, _v2 in client.sets for u in updates if u.a[0].a[0] == hazard.HAZARD]
+    assert asyncio.run(scenario()) == [False]
+
+
+def test_the_apps_channel_waits_no_longer_than_its_bound_between_two_tries(monkeypatch):
+    appmod = _import_app(monkeypatch)
+    appmod.bound_reconnect()
+    assert appmod.grpc.aio.insecure_channel("x:1") == ("x:1", [("grpc.max_reconnect_backoff_ms", 2000)], {})
+
+
+def _asks(acts):
+    return [x.value for x in acts if isinstance(x, hazard.Actuate)]
+
+
+def _moves(app, t, a):
+    return _asks(app.on_input(hazard.INPUT_A, a, t) + app.on_input(hazard.INPUT_V, 15.0, t))
+
+
+def _requesting(result="ok"):
+    """An app that asked for the lights at 0.0 and got this answer."""
+    app = hazard.App(image_id=IMG)
+    app.on_subscribed(0.0)
+    assert _moves(app, 0.0, -6.0) == [True]
+    app.on_actuated(True, result, 0.0)
+    return app
+
+
+@pytest.mark.parametrize("still, ends", [((), 3.0), ((hazard.INPUT_V,), 2.02), ((hazard.INPUT_A,), 2.02)], ids=["none", "v", "a"])
+def test_a_standing_request_is_taken_back_once_an_input_is_lost(still, ends):
+    """`still` comes on: the request ends with the first event past the bound, a heartbeat when no input is left."""
+    app, asked = _requesting(), []
+    for i in range(1, 251):
+        t = i * 0.02
+        acts = [a for path in still for a in app.on_input(path, 15.0 if path == hazard.INPUT_V else -6.0, t)]
+        if i % 50 == 0:
+            acts += app.on_heartbeat(t)
+        asked += [(pytest.approx(t), value) for value in _asks(acts)]
+        if asked:
+            app.on_actuated(False, "ok", t)
+    assert asked == [(ends, False)]
+    assert ends <= hazard.INPUTS_LOST_S + hazard.HEARTBEAT_S and not app.record(5.0)["hazard_requested"]
+    assert _moves(app, 5.1, -6.0) == [True]            # both back, and the car brakes hard: told again
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("paths", [(hazard.INPUT_V,), (hazard.INPUT_A,), hazard.INPUTS], ids=["v", "a", "both"])
+def test_an_input_that_is_not_finite_is_lost(paths, bad):
+    """It goes on arriving, and nothing of it is kept: not the value, and not that it is young."""
+    app, asked = _requesting(), []
+    for i in range(1, 251):
+        t = i * 0.02
+        for path in hazard.INPUTS:
+            good = 15.0 if path == hazard.INPUT_V else -6.0
+            asked += [(pytest.approx(t), x) for x in _asks(app.on_input(path, bad if path in paths else good, t))]
+        if i == 50:
+            assert app.state(t) == "degraded" and app.hazard_requested
+        if asked:
+            app.on_actuated(False, "ok", t)
+    assert asked == [(2.02, False)]
+    assert _moves(app, 5.1, -6.0) == [True]
+
+
+@pytest.mark.parametrize("cause, since", [("braking-ends", 0.5), ("inputs-lost", 0.0)])
+def test_a_refused_off_is_repeated_only_within_the_safety_goals_bound(cause, since):
+    """Later the lights may be a person's own. A request "on" has no such end while the car brakes."""
+    app, asked = _requesting(), []
+    if cause == "braking-ends":
+        assert _moves(app, since, 0.0) == [False]
+        app.on_actuated(False, "error", since)
+    for t in range(1, 60):
+        for value in _asks(app.on_heartbeat(float(t))):
+            asked.append((t, value))
+            app.on_actuated(value, "error", float(t))
+    assert asked == [(t, False) for t in range(1 if since else 3, 6)]
+    assert app.state(60.0) == "degraded" and _asks(app.on_stop(60.0)) == []
+    app = _requesting("error")
+    for t in range(1, 60):
+        _moves(app, float(t), -6.0)
+        assert _asks(app.on_heartbeat(float(t))) == [True]
+        app.on_actuated(True, "error", float(t))
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_refused_request_is_made_again_at_each_heartbeat_until_one_is_taken(value):
+    app = _requesting("error" if value else "ok")
+    if not value:
+        assert _moves(app, 0.5, 0.0) == [False]
+        app.on_actuated(False, "error", 0.5)
+    for t, result in ((1.0, "error"), (2.0, "unavailable"), (3.0, "ok")):
+        assert _moves(app, t, -6.0 if value else 0.0) == []
+        assert _asks(app.on_heartbeat(t)) == [value]
+        app.on_actuated(value, result, t)
+    _moves(app, 4.0, -6.0 if value else 0.0)
+    assert _asks(app.on_heartbeat(4.0)) == []
+
+
+def test_the_app_takes_its_request_back_when_it_is_stopped():
+    """No other program would: the light's target stays as the app left it."""
+    assert _asks(_requesting().on_stop(0.5)) == [False]
+    app = _requesting()
+    assert _moves(app, 0.5, 0.0) == [False]
+    app.on_actuated(False, "ok", 0.5)
+    assert _asks(app.on_stop(1.0)) == []
+    app.on_actuated(False, "error", 0.5)
+    assert _asks(app.on_stop(1.0)) == [False]
+
+
+def test_an_off_refused_at_the_stop_is_asked_for_once_more_before_the_last_heartbeat(monkeypatch):
+    """Through the shell: what the databroker is asked, in order, for each answer to the first "off"."""
+    appmod = _import_app(monkeypatch)
+    naps: List[float] = []
+
+    async def nap(s):
+        naps.append(s)
+
+    async def stopped(refusals):
+        core, calls = _requesting(), []
+
+        async def one_set(updates, try_v2=False):
+            calls.append("beat" if try_v2 else "off")
+            if not try_v2 and calls.count("off") <= refusals:
+                raise appmod.VSSClientError()
+        shell = appmod.Shell(core, types.SimpleNamespace(set=one_set), types.SimpleNamespace(write=lambda r: None))
+        await shell.run_actions(core.on_stop(0.5))
+        return calls
+    monkeypatch.setattr(appmod.asyncio, "sleep", nap)
+    assert asyncio.run(stopped(0)) == ["off", "beat"] and naps == []
+    assert asyncio.run(stopped(1)) == ["off", "off", "beat"] and naps == [hazard.STOP_RETRY_S]
+    assert asyncio.run(stopped(9)) == ["off", "off", "beat"]
+
+
+# A hard stop in seven samples, then the car moves off again; (v, a), HOLD_MPS itself still being a crawl.
+HARD_STOP = [(15.0, 0.0), (15.0, -6.0), (3.0, -6.0), (2.0, -6.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+MOVES_OFF = [(1.0, 2.0), (hazard.HOLD_MPS, 2.0), (math.nextafter(hazard.HOLD_MPS, 9.9), 2.0), (15.0, 0.0)]
+
+
+def _drive(app, samples, t0=0.0):
+    """What the app asks for over the samples, one every 20 ms, each answered ok: (the sample's index, the value)."""
+    out = []
+    for i, (v, a) in enumerate(samples):
+        for path, value in ((hazard.INPUT_A, a), (hazard.INPUT_V, v)):
+            for ask in _asks(app.on_input(path, value, t0 + i * 0.02)):
+                app.on_actuated(ask, "ok", t0 + i * 0.02)
+                out.append((i, ask))
+    return out
+
+
+def _app(after_stop):
+    app = hazard.App(image_id=IMG, after_stop=after_stop)
+    app.on_subscribed(0.0)
+    return app
+
+
+@pytest.mark.parametrize("way", [1.0, -1.0], ids=["forward", "in-reverse"])
+def test_after_a_hard_stop_the_request_ends_or_is_held_until_the_car_drives_on(way):
+    drive = [(way * v, way * a) for v, a in HARD_STOP + MOVES_OFF]
+    assert hazard.App(image_id=IMG).after_stop == "hold"
+    assert _drive(_app("end"), drive) == [(1, True), (4, False)]
+    assert _drive(_app("hold"), drive) == [(1, True), (len(HARD_STOP) + 2, False)]
+    with pytest.raises(ValueError, match="after_stop"):
+        hazard.App(image_id=IMG, after_stop="Hold")
+
+
+@pytest.mark.parametrize("after_stop", hazard.AFTER_STOP)
+def test_a_hard_braking_at_a_crawl_is_no_hard_stop(after_stop):
+    """A sharp stop while parking."""
+    assert _drive(_app(after_stop), [(1.0, 0.0), (1.0, -4.6), (0.0, 0.0)]) == [(1, True), (2, False)]
+
+
+@pytest.mark.parametrize("after_stop, late, back", [("end", 0.0, []), ("hold", 0.0, [(0, True)]), ("hold", 0.001, [])])
+def test_a_braking_that_eased_before_the_stand_was_a_hard_stop_for_a_while(after_stop, late, back):
+    app = _app(after_stop)
+    assert _drive(app, [(15.0, 0.0), (6.0, -6.0), (5.0, -1.0)]) == [(1, True), (2, False)]
+    for i in range(1, 12):                             # it rolls on
+        assert _drive(app, [(5.0, -1.0)], 0.04 + i * 0.25) == []
+    assert _drive(app, [(2.0, -1.0), (0.0, 0.0)], 0.02 + hazard.HARD_STOP_S + late) == back
+
+
+def test_a_held_request_ends_when_the_light_is_reported_off():
+    """The app did not switch it off, so the driver did. Off while the car still brakes hard changes nothing."""
+    app = _app("hold")
+    app.on_light(hazard.HAZARD, False, 0.0)                     # as it was before
+    assert _drive(app, HARD_STOP[:2]) == [(1, True)]
+    app.on_light(hazard.HAZARD, True, 0.03)
+    app.on_light(hazard.HAZARD, False, 0.03)
+    app.on_light(hazard.HAZARD, True, 0.03)
+    assert _drive(app, HARD_STOP[2:], 0.04) == []
+    app.on_light(hazard.HAZARD, False, 0.3)
+    assert _drive(app, HARD_STOP[-1:] * 3, 0.3) == [(0, False)]
+    assert _drive(app, HARD_STOP[:2], 0.4) == [(1, True)]       # the next hard braking is told as ever
+
+
+def test_the_apps_own_switching_off_is_not_the_drivers():
+    """The braking eased and came back at the stand; the report of the light's going off in between arrives late."""
+    app = _app("hold")
+    assert _drive(app, HARD_STOP[:2]) == [(1, True)]
+    app.on_light(hazard.HAZARD, True, 0.03)
+    assert _drive(app, [(5.0, -1.0), (2.0, -1.0)], 0.04) == [(0, False), (1, True)]
+    app.on_light(hazard.HAZARD, False, 0.07)
+    app.on_light(hazard.HAZARD, True, 0.08)
+    assert _drive(app, HARD_STOP[-1:], 0.1) == []
+
+
+def test_a_held_request_ends_with_its_inputs():
+    app = _app("hold")
+    assert _drive(app, HARD_STOP) == [(1, True)]
+    assert _asks(app.on_heartbeat(1.0)) == [] and _asks(app.on_heartbeat(3.0)) == [False]
 
 
 # --- the attribution table ------------------------------------------------------------------------
@@ -2078,7 +2609,7 @@ def test_the_bridge_container_runs_as_its_dockerfile_says_on_the_hosts_namespace
     with pytest.raises(stack.StackError, match="needs .*bridge-header.json"):
         stack.start(ctx, attr.BRIDGE, "vcan", rd, "test/run")
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     stack.start(ctx, attr.BRIDGE, "vcan", rd, "test/run")
     args = calls[-1]
@@ -2087,7 +2618,7 @@ def test_the_bridge_container_runs_as_its_dockerfile_says_on_the_hosts_namespace
     assert args[i] == "sha256:" + "ef" * 32 and args[args.index("--name") + 1] == stack.BRIDGE_CONTAINER
     assert opts[opts.index("--network") + 1] == "host" and "--read-only" in opts and args[args.index("--cap-drop") + 1] == "ALL"
     assert opts[opts.index("--user") + 1] == "%d:%d" % (os.getuid(), os.getgid())
-    assert "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % (rd / "scenario.lock") in opts
+    assert "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % stack.SCENARIO_LOCK in opts
     assert "%s:/out" % (rd / "bridge") in opts and "%s:/header.json:ro" % (rd / "bridge-header.json") in opts
     assert not {"-p", "--publish", "-P", "--privileged"} & set(opts) and "docker.sock" not in " ".join(args)
     assert cmd == ["run", "--host", "127.0.0.1", "--port", "7160", "--header", "/header.json", "--broker", "127.0.0.1:55555", "--out", "/out"]
@@ -2120,6 +2651,7 @@ def _gated_result(feed="vcan", mode="broker", drop=(), **over):
         r["vcan_capture"] = {"identical": True}
     if mode != "none":
         r["bridge"] = {"ok": True}
+        r["containers"] = {attr.BRIDGE: "exited 0"}
     r.update(over)
     for k in drop:
         del r[k]
@@ -2144,7 +2676,7 @@ def _gated_result(feed="vcan", mode="broker", drop=(), **over):
 def test_replay_gates_hold_every_listener_snapshot_the_bus_and_the_bridge(args, failed):
     gates = stack.replay_gates(_gated_result(**args))
     assert sorted(k for k, v in gates.items() if not v) == failed, gates
-    assert set(gates) == {"values", "decisions", "lights", "listeners", "c12b", "bus_frames_identical", "bridge"}
+    assert set(gates) == {"values", "decisions", "lights", "listeners", "c12b", "bus_frames_identical", "bridge", "bridge_exit"}
 
 
 def test_replay_gates_without_a_bridge_on_the_dumpfile_feed_have_no_bus_or_bridge_gate():
@@ -2200,7 +2732,8 @@ def _bridge_dir(tmp_path, records):
     d = tmp_path / "replay"
     (d / "bridge").mkdir(parents=True)
     (d / "bridge" / "summary.json").write_text(json.dumps({"counters": {"packed": 1, "replied": 1}, "identity": {"holds": True},
-                                                           "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+                                                           "ticks_identity": {"holds": True},
+                                                           "seq_partition": {"holds": True}, "fatal": None}), encoding="utf-8")
     (d / "bridge" / "replies.jsonl").write_text(json.dumps({"event": "reply", "reason": 0, "src_now_ns": 5}) + "\n", encoding="utf-8")
     (d / "bridge" / "bridge.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     return d
@@ -2712,9 +3245,9 @@ def _syn_ctx():
 
 def _syn_app_records(results=("ok", "ok")):
     """The app's JSON-lines records over the synthetic trip: the core driven as app.py drives it (every
-    Actuate answered 1 ms later with the next of `results`, a heartbeat every 100 ms), each record with
-    its monotonic t and the wall clock t_wall of the same instant."""
-    app = hazard.App(image_id=IMG)
+    Actuate answered 1 ms later with the next of `results`, and with the last of them after that; a heartbeat every 100 ms),
+    each record with its monotonic t and the wall clock t_wall of the same instant."""
+    app = hazard.App(image_id=IMG, after_stop=stack.APP_AFTER_STOP)
     answers = list(results)
     out = []
 
@@ -2723,7 +3256,7 @@ def _syn_app_records(results=("ok", "ok")):
             if isinstance(a, hazard.Note):
                 out.append(dict(a.record, t_wall=W0 + (a.record["t"] - M0)))
             elif isinstance(a, hazard.Actuate):
-                log(app.on_actuated(a.value, answers.pop(0), t + 0.001), t)
+                log(app.on_actuated(a.value, answers.pop(0) if len(answers) > 1 else answers[0], t + 0.001), t)
     log(app.on_subscribed(M0 - 0.5), M0 - 0.5)
     log(app.on_heartbeat(M0 - 0.4), M0 - 0.4)
     for t_ms, _name, dec in _trip_frames():
@@ -2862,7 +3395,7 @@ def test_the_synthetic_replay_passes_every_check_so_the_variants_below_are_not_v
 @pytest.mark.parametrize("drop, lags", [
     (("target_off",), 1),                    # the case seen once: the recorder lost the last target
     (("target_on",), 1),
-    (("current_on",), 1),                    # a lost current value: the old window gate needed exactly one on and one off
+    (("current_on",), 2),                    # a lost current value: the old window gate needed exactly one on and one off
     (("current_off",), 1),
     (("target_on", "current_on", "target_off", "current_off"), 4),
     (("target_off",), 0),                     # ... and with no lag logged at all
@@ -2878,8 +3411,9 @@ def test_a_recorder_that_dropped_updates_changes_neither_the_key_nor_the_verdict
     assert v["same_behaviour"] and v["lights_in_window"] and v["ok"]
     # what the recorder lost is reported, bounded by the lags the databroker logged
     view = lossy["lights"]["recorder"]
-    assert view["consistent"]["unrecorded_total"] == len(drop) and view["consistent"]["ok"] == (lags >= len(drop))
-    assert v["recorder_lights_consistent_replays"] == 2 + (lags >= len(drop))
+    lost = len(drop) + (drop == ("current_on",))          # the off after a lost on reads as the provider's repeat of the first off
+    assert view["consistent"]["unrecorded_total"] == lost and view["consistent"]["ok"] == (lags >= lost)
+    assert v["recorder_lights_consistent_replays"] == 2 + (lags >= lost)
 
 
 def test_the_recorders_hazard_view_is_reported_with_the_lags_its_can_rows_do_not_use(tmp_path):
@@ -2920,9 +3454,9 @@ def test_a_differing_actuation_or_mock_write_changes_the_key_or_fails_the_gate(t
 
     def verdict_with(variant):
         return stack.verdict(ctx, base + [variant], "dumpfile", 3)
-    # the app's own actuations: an outcome that differs, an actuation missing from its log
+    # the app's own actuations: an outcome that differs (asked again at each heartbeat left, and twice at the stop), one missing from its log
     errored = _syn_result(ctx, _syn_replay(tmp_path, "errored", results=("ok", "error")))
-    assert _key(errored) != _key(base[0]) and errored["behaviour_key"]["targets"] == [[True, "ok"], [False, "error"]]
+    assert _key(errored) != _key(base[0]) and errored["behaviour_key"]["targets"] == [[True, "ok"]] + [[False, "error"]] * 4
     assert not verdict_with(errored)["same_behaviour"]
     no_off = _syn_result(ctx, _syn_replay(tmp_path, "no-off", drop_actuation=False))
     assert no_off["behaviour_key"]["targets"] == [[True, "ok"]] and no_off["behaviour_key"]["decisions"] == base[0]["behaviour_key"]["decisions"]
@@ -3169,9 +3703,10 @@ def test_the_recorders_light_view_is_a_lag_bounded_subsequence_of_the_mock_and_t
     one = view([False, True, False], [True], 1)                      # the last target lost, one lag logged
     assert one["consistent"]["ok"] and not one["consistent"]["exact"] and one["consistent"]["unrecorded_total"] == 1
     assert not view([False, True, False], [True], 0)["consistent"]["ok"]                            # nothing logged for it
-    assert not view([False, False], [True], 1)["consistent"]["ok"]                                   # two lost, one logged
-    assert view([False, False], [True], 2)["consistent"]["ok"]
-    assert not view([False, True, True], [True, False], 3)["consistent"]["ok"]                      # not a subsequence of the mock's writes
+    assert not view([False, True], [True], 1)["consistent"]["ok"]                                    # two lost, one logged
+    assert view([False, True], [True], 2)["consistent"]["ok"]
+    again = view([False, False, True, True, True, False, False], [True, False], 0)                   # the provider's repeats, of which it logs none
+    assert again["consistent"]["exact"] and again["changes"] and again["in_window"] is False         # the rows' times are the fixture's
     assert not view([False, True, False, True], [True, False], 5)["consistent"]["ok"]               # a row the mock never wrote
     assert not view([False, True, False], [False, True], 5)["consistent"]["ok"]                     # targets out of order
     assert not view([], [], 3)["consistent"]["ok"] and view([], [], 5)["consistent"]["ok"]           # a recorder that saw nothing: all five lost
@@ -3247,8 +3782,9 @@ def test_the_load_check_probe_list_holds_every_enum_node_of_the_real_61_file():
 def _import_app(monkeypatch):
     """sdv/apps/hard-brake-hazard/app.py with stand-ins for kuksa-client, which the pure tests do not
     install (the app image does); no bytecode written."""
-    mods = {n: types.ModuleType(n) for n in ("kuksa", "kuksa.val", "kuksa.val.v2", "kuksa.val.v2.val_pb2",
+    mods = {n: types.ModuleType(n) for n in ("grpc", "kuksa", "kuksa.val", "kuksa.val.v2", "kuksa.val.v2.val_pb2",
                                              "kuksa_client", "kuksa_client.grpc", "kuksa_client.grpc.aio")}
+    mods["grpc"].aio = types.SimpleNamespace(insecure_channel=lambda target, options=None, **kw: (target, options, kw))
     mods["kuksa.val.v2.val_pb2"].SubscribeRequest = lambda **kw: types.SimpleNamespace(**kw)
     mods["kuksa.val.v2"].val_pb2 = mods["kuksa.val.v2.val_pb2"]
     mods["kuksa.val"].v2 = mods["kuksa.val.v2"]
@@ -3291,20 +3827,134 @@ class _Value:
 
 
 def _response(entries):
-    return types.SimpleNamespace(entries={p: types.SimpleNamespace(value=_Value(v)) for p, v in entries.items()})
+    return types.SimpleNamespace(entries={p: types.SimpleNamespace(value=_Value(v), HasField=lambda _f: False)
+                                          for p, v in entries.items()})
 
 
 class _Client:
     def __init__(self, streams):
         self.client_stub_v2 = types.SimpleNamespace(Subscribe=lambda req: streams[tuple(req.signal_paths)]())
         self.sets: List[Any] = []
+        self.target: Any = None                      # what the databroker holds as asked for of the light; an exception is raised
+        self.current: Dict[str, Any] = {}            # path: (value, written so many seconds ago)
 
     async def set(self, updates, try_v2=False):
         self.sets.append((updates, try_v2))
+        if hazard.SEQ in [u.a[0].a[0] for u in updates]:
+            self.current[hazard.SEQ] = (1, 0.0)
+
+    async def get_current_values(self, paths):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return {p: types.SimpleNamespace(value=at[0], timestamp=now - datetime.timedelta(seconds=at[1])) if at else None
+                for p, at in ((p, self.current.get(p)) for p in paths)}
+
+    async def get_target_values(self, paths):
+        if isinstance(self.target, Exception):
+            raise self.target
+        return {p: self.target if self.target is None else types.SimpleNamespace(value=self.target) for p in paths}
+
+
+class _FullDisk:
+    """The log's file on a full tmpfs: `room` bytes more go in, then a short write, then ENOSPC."""
+
+    def __init__(self, f, room):
+        self.f, self.room, self.closed = f, room, False
+
+    def tell(self):
+        return self.f.tell()
+
+    def write(self, data):
+        if self.room <= 0:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        n = self.f.write(data[:self.room])
+        self.room -= n
+        return n
+
+
+def test_a_log_that_cannot_be_written_never_stops_the_app_and_the_loss_is_logged(tmp_path, monkeypatch, capsys):
+    """The app's log fills its tmpfs: the heartbeat still goes out and a hard stop still switches the lights on."""
+    appmod = _import_app(monkeypatch)
+    path = tmp_path / "out" / "log.jsonl"
+
+    async def scenario():
+        log = appmod.Log(str(path))
+        good = log._f
+        log._f = _FullDisk(good, 20)
+        client = _Client({tuple(hazard.INPUTS): None})
+        core = hazard.App(image_id=IMG)
+        shell = appmod.Shell(core, client, log)
+        await shell.run_actions(core.on_subscribed(1.0))
+        await shell.beat()
+        await shell.beat()
+        await shell.run_actions(core.on_input(hazard.INPUT_V, 20.0, 2.0))
+        await shell.run_actions(core.on_input(hazard.INPUT_A, -8.0, 2.0))
+        assert core.hazard_on is True and core.actuate_result == "ok"
+        assert log.lost > 2
+        said = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+        assert [(r["event"], r["records"]) for r in said if r["event"] == "log-lost"] == [("log-lost", 1)]      # once
+        lost, log._f = log.lost, good                                     # room again
+        log.write({"event": "after"})
+        log.close()
+        return client, lost
+    client, lost = asyncio.run(scenario())
+    assert len(client.sets) >= 3
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines[0]) == 20 and [json.loads(x)["event"] for x in lines[1:]] == ["after", "log-lost"]
+    assert json.loads(lines[2])["records"] == lost
+
+
+def test_the_shell_asks_again_after_the_databroker_refused(monkeypatch):
+    """The end of a hard stop, while the databroker answers no write: the light goes off once it does."""
+    appmod = _import_app(monkeypatch)
+    refuse: List[bool] = []
+    client = _Client({})
+
+    async def put(updates, try_v2=False):
+        if refuse:
+            raise appmod.VSSClientError("unavailable")
+        client.sets += [u.a[0].kw["actuator_target"].a[0] for u in updates if not try_v2]
+    client.set = put
+
+    async def scenario():
+        core = hazard.App(image_id=IMG)
+        shell = appmod.Shell(core, client, types.SimpleNamespace(write=lambda _r: None))
+        t = appmod.time.monotonic()
+        await shell.run_actions(core.on_subscribed(t))
+        for a, broken in ((-8.0, False), (0.0, True)):
+            refuse[:] = [True] * broken
+            await shell.run_actions(core.on_input(hazard.INPUT_A, a, t) + core.on_input(hazard.INPUT_V, 20.0, t))
+        await shell.beat()
+        assert client.sets == [True] and core.actuate_result == "error"
+        refuse.clear()
+        await shell.beat()
+        await shell.beat()
+        assert client.sets == [True, False] and core.actuate_result == "ok"
+    asyncio.run(scenario())
+
+
+def test_the_apps_log_is_bounded_and_holds_inputs_only_when_asked(tmp_path, monkeypatch, capsys):
+    appmod = _import_app(monkeypatch)
+    monkeypatch.setattr(appmod, "LOG_MAX_BYTES", 2000)
+    for asked in (False, True):
+        path = tmp_path / str(asked) / "log.jsonl"
+        log = appmod.Log(str(path), asked)
+        for i in range(100):
+            log.write({"event": "input", "i": i})
+            log.write({"event": "decision", "i": i})
+        log.close()
+        kept = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        old = path.with_name("log.jsonl.1")
+        assert old.exists() is not asked and kept[-1]["i"] == 99 and log.lost == 0
+        if asked:                                                          # the stack's replays read every input
+            assert len(kept) == 200
+        else:
+            assert max(path.stat().st_size, old.stat().st_size) <= 2000
+            assert {r["event"] for r in kept} == {"decision"}
+    assert '"input"' not in capsys.readouterr().out
 
 
 def test_a_monitor_burst_cannot_degrade_a_heartbeat(monkeypatch):
-    """The review's freshness coupling: the Monitor display must never hold up a heartbeat, and a
+    """The Monitor display must never hold up a heartbeat, and a
     heartbeat held up by an actuation in flight is judged at the time it fell due. On the old shell
     (one lock for everything, the heartbeat's time read after taking it) the burst waits behind the
     actuation and the heartbeat reads its fresh inputs as stale: degraded."""
@@ -3359,6 +4009,111 @@ def test_a_monitor_burst_cannot_degrade_a_heartbeat(monkeypatch):
     assert [r["t"] for r in records if r.get("event") == "heartbeat"][0] == 10.0
 
 
+def test_values_the_databroker_kept_decide_nothing_until_both_inputs_are_updated_on_the_open_stream(monkeypatch):
+    """A feed that ended in a hard stop leaves its last values in the databroker, and
+    a subscription gets them first, stamped on arrival. Each stream (a reconnect too) starts so."""
+    appmod = _import_app(monkeypatch)
+    monkeypatch.setattr(appmod, "RETRY_S", 0.0)
+    records: List[Dict[str, Any]] = []
+    kept = {hazard.INPUT_V: 10.0, hazard.INPUT_A: -6.0}
+    streams = [[kept], [kept, {hazard.INPUT_V: 10.0}], [kept, {hazard.INPUT_V: 10.0}, {hazard.INPUT_A: -6.0}]]
+    seen: List[bool] = []
+    core = hazard.App(image_id=IMG)
+    client = _Client({})
+
+    async def subscribe():
+        if not streams:
+            await asyncio.Event().wait()
+        for entries in streams.pop(0):
+            yield _response(entries)
+        seen.append(core.hazard_on)
+
+    async def scenario():
+        client.client_stub_v2 = types.SimpleNamespace(Subscribe=lambda req: subscribe())
+
+        async def put(updates, try_v2=False):
+            client.sets.append(updates)
+        client.set = put
+        shell = appmod.Shell(core, client, types.SimpleNamespace(write=records.append))
+        task = asyncio.create_task(shell.subscribe(list(hazard.INPUTS), True, "on_input", shell.lock))
+        for _ in range(500):
+            await asyncio.sleep(0)
+            if len(seen) == 3:
+                break
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert seen == [False, False, True] and len(client.sets) == 1
+    assert core.subscribed and [r["event"] for r in records].count("subscribed") == 3
+    assert len([r for r in records if r["event"] == "initial"]) == 6 and [r["event"] for r in records].count("input") == 3
+
+
+def test_the_app_ends_when_one_of_its_tasks_ends_and_not_before(monkeypatch):
+    """A container whose heartbeat has died must not stay running."""
+    appmod = _import_app(monkeypatch)
+
+    async def forever():
+        await asyncio.Event().wait()
+
+    async def dies():
+        raise ValueError("x")
+
+    async def scenario():
+        stop = asyncio.Event()
+        idle = asyncio.create_task(forever())
+        assert await asyncio.wait_for(appmod.until_stopped(stop, [idle, asyncio.create_task(dies())]), 5) == "ValueError"
+        waiting = asyncio.create_task(appmod.until_stopped(stop, [idle]))
+        await asyncio.sleep(0.01)
+        assert not waiting.done()
+        stop.set()
+        assert await asyncio.wait_for(waiting, 5) is None
+        idle.cancel()
+        await asyncio.gather(idle, return_exceptions=True)
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the app ends on SIGTERM through its loop, which Windows has not")
+@pytest.mark.parametrize("value, light", [(None, True), ("end", False), ("hold", True)])
+def test_main_watches_the_light_only_to_hold_a_request(tmp_path, monkeypatch, value, light):
+    appmod = _import_app(monkeypatch)
+    watched: List[Any] = []
+
+    class Client(_Client):
+        def __init__(self, *_a, **_kw):
+            super().__init__({})
+            self.client_stub_v2 = types.SimpleNamespace(Subscribe=self.stream)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return None
+
+        async def stream(self, req):
+            watched.append(tuple(req.signal_paths))
+            if len(watched) == 2 + light:
+                os.kill(os.getpid(), os_signal.SIGTERM)
+            await asyncio.Event().wait()
+            yield None
+
+    monkeypatch.setattr(appmod, "VSSClient", Client)
+    env = {"APP_IMAGE_ID": IMG, "HBH_LOG": str(tmp_path / "log.jsonl"), "HBH_AFTER_STOP": value}
+    monkeypatch.setattr(appmod.os, "environ", {k: v for k, v in env.items() if v is not None})
+    assert asyncio.run(appmod.main()) == 0
+    assert set(watched) == {hazard.INPUTS, hazard.MONITOR_DISPLAY} | ({(hazard.HAZARD,)} if light else set())
+    start = json.loads((tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert start["event"] == "start" and start["after_stop"] == (value or "hold")
+
+
+def test_main_refuses_an_after_stop_it_does_not_know_and_the_image_holds(monkeypatch, capsys):
+    appmod = _import_app(monkeypatch)
+    monkeypatch.setattr(appmod.os, "environ", {"APP_IMAGE_ID": IMG, "HBH_AFTER_STOP": "holdd"})
+    assert asyncio.run(appmod.main()) == 2 and "after_stop must be one of hold, end" in capsys.readouterr().err
+    lines = (APP_DIR / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    assert [x for x in lines if "HBH_AFTER_STOP" in x] == ["ENV HBH_AFTER_STOP=hold"]
+
+
 def test_main_hands_the_monitor_subscription_the_display_lock_and_the_inputs_the_shared_one():
     """The test above passes display_lock to subscribe() itself; this holds main()'s own wiring (the
     tasks it starts), which it cannot see: each stream's lock is the fourth argument of its
@@ -3371,12 +4126,15 @@ def test_main_hands_the_monitor_subscription_the_display_lock_and_the_inputs_the
     for c in calls:
         assert len(c.args) == 4 and isinstance(c.args[2], ast.Constant) and isinstance(c.args[2].value, str), ast.dump(c)
         wired[c.args[2].value] = ast.unparse(c.args[3])
-    assert len(calls) == 2 and wired == {"on_input": "shell.lock", "on_monitor": "shell.display_lock"}
+    assert len(calls) == 3 and wired == {"on_input": "shell.lock", "on_light": "shell.lock", "on_monitor": "shell.display_lock"}
 
 
 # --- running the whole suite in WSL without git on this worktree ----------------------------------
 
 RIG_FILES = ("test_aws_tooling.py", "test_aws_noble.py")     # the second takes the first's fixture, by its name
+
+
+SBOM_GIT_TEST = "tests/test_sdv_sbom.py::test_the_list_holds_every_pin_of_the_tree_and_is_current"
 
 
 def _rig_tests():
@@ -3405,14 +4163,15 @@ def test_the_wsl_argument_file_deselects_every_test_that_runs_git_on_the_repo():
     runs `git -C scripts/aws rev-parse`, and claims_lib.repo_slug_from_git runs `git remote` on the
     repo root -- and (plan Phase 4 WP6) the one test of test_sdv_cloud.py that runs git at all: the
     twin driver's branch-scan, whose command searches this checkout by default (the test gives it a
-    fixture repository). One argument per line (pytest reads @file that way): no blank line, no comment."""
+    fixture repository), and the one test of the software list, whose check runs `git ls-files`.
+    One argument per line (pytest reads @file that way): no blank line, no comment."""
     lines = (STACK_DIR / "wsl-pytest.args").read_text(encoding="ascii").split("\n")
     assert lines[-1] == "" and all(lines[:-1])
     ids = [ln[len("--deselect="):] for ln in lines[:-1]]
     assert all(ln.startswith("--deselect=tests/") for ln in lines[:-1])
     want = _rig_tests() + ["tests/test_claims_lib.py::test_repo_slug_from_git_remote"]
     assert {i.split("::")[0] for i in _rig_tests()} == {"tests/" + f for f in RIG_FILES}
-    want += ["tests/test_sdv_cloud.py::" + n for n in _twinctl_git_tests()]
+    want += ["tests/test_sdv_cloud.py::" + n for n in _twinctl_git_tests()] + [SBOM_GIT_TEST]
     assert sorted(ids) == sorted(want) and len(_rig_tests()) >= 26 and len(_twinctl_git_tests()) == 1
     for i in ids:
         f, name = i.split("::")
@@ -3429,7 +4188,7 @@ def test_the_readme_commands_say_where_the_export_runs_and_print_the_deselected_
     assert "-m pytest -q -o addopts= -p no:cacheprovider @sdv/stack/wsl-pytest.args" in text
     assert ("-m pytest -q -o addopts= -p no:cacheprovider tests/test_aws_tooling.py tests/test_aws_noble.py "
             "tests/test_claims_lib.py::test_repo_slug_from_git_remote "
-            "tests/test_sdv_cloud.py::%s" % _twinctl_git_tests()[0]) in text
+            "tests/test_sdv_cloud.py::%s %s" % (_twinctl_git_tests()[0], SBOM_GIT_TEST)) in text
     assert re.search(r'^addopts\s*=\s*"[^"]*-q', (REPO / "pyproject.toml").read_text(encoding="utf-8"), re.M)   # why the override
 
 
@@ -3458,8 +4217,8 @@ def test_the_readme_and_the_docstring_name_phase_6s_variables_and_modes():
                   "Taken only by `up --app external --connector`", "A run with no connector does not read them"):
         assert words in text, words
     doc = stack.__doc__ or ""
-    for words in ("IMAGE IDS (SDV Phase 6 WP2", "APP (up --app; SDV Phase 6 WP2)", "HOST SPOOL AND STATUS (SDV Phase 6 WP2)",
-                  "TWIN CONTROL (SDV Phase 6 WP2; owner decision D11)"):
+    for words in ("IMAGE IDS (SDV Phase 6 WP2", "APP (up --app)", "HOST SPOOL AND STATUS (SDV Phase 6 WP2)",
+                  "TWIN CONTROL  While the twin-control marker exists"):
         assert words in doc, words
     flat = " ".join(doc.split())
     for words in ("Taken only by up --app external --connector", "Read when a context with a connector is made, and by no other run"):
@@ -3467,7 +4226,7 @@ def test_the_readme_and_the_docstring_name_phase_6s_variables_and_modes():
 
 
 def test_the_docs_claim_no_more_than_the_locks_the_run_directories_and_the_recorder_source_show():
-    """Three corrections of the r3 review, pinned: the two locks have the same pins (not the same
+    """Three corrections, pinned: the two locks have the same pins (not the same
     bytes: their headers differ), the witness's behaviour in a replay is each run's record, and the
     ~= 0.5.2 range is the csv-provider repository's requirements.txt's (recorder.py names no version)."""
     readme = " ".join((STACK_DIR / "README.md").read_text(encoding="utf-8").split())
@@ -3507,9 +4266,11 @@ def _device_dir(tmp_path, monkeypatch):
     image named by ID, and the host's state directory under the test's own."""
     d = tmp_path / "device-directory-of-this-test"
     d.mkdir()
+    d.chmod(0o700)
     (d / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
     for name in ("device.key", "device.crt", "ca.pem"):
         (d / name).write_text("a placeholder: no key and no certificate\n", encoding="utf-8")
+    (d / "device.key").chmod(0o600)
     monkeypatch.setenv("SDV_DEVICE_DIR", str(d))
     monkeypatch.setenv("SDV_CONNECTOR_IMAGE", CONNECTOR_IMG)
     monkeypatch.setattr(stack, "STATE", tmp_path / "state")
@@ -3560,7 +4321,7 @@ def test_the_connector_is_one_more_container_a_run_may_start_and_the_six_of_phas
 
 
 def test_a10_the_connector_container_has_three_mounts_the_hosts_namespace_a_read_only_root_and_no_name_on_its_argv(tmp_path, monkeypatch):
-    """Design twin-allowlist.md A10, in the form of the bridge's argument test: exactly three mounts (the replay's spool
+    """In the form of the bridge's argument test: exactly three mounts (the replay's spool
     read-write, its status read-only, the device directory read-only), the host's namespace, a read-only root, every
     capability dropped, no published port, no docker.sock, the host user (never root), restart policy no; and neither
     the endpoint nor the thing's or the rule's name on the argv: they come in by --env-file from the device directory.
@@ -3664,13 +4425,14 @@ def test_main_hands_the_connector_switch_to_the_context_and_leaves_every_other_c
 
     monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(stack, "Context", FakeContext)
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
     for i, args in enumerate((["replay", "--feed", "vcan", "--connector"], ["up", "--feed", "vcan", "--connector"],
                               ["replay", "--feed", "vcan", "--connector", "--bridge", "broker"], ["replay", "--feed", "vcan"],
                               ["up", "--feed", "vcan"], ["prepare"])):
         with pytest.raises(Stop):
             stack.main(args + ["--name", "n%d" % i])
-    assert seen == [(3, "none", {"connector": True}), (3, "none", {"connector": True}), (3, "broker", {"connector": True}),
-                    (3, "none", {}), (3, "none", {}), (3, "none", {})]
+    assert seen == [(3, "none", {"connector": True}), (3, "none", {"connector": True, "app": "none"}),
+                    (3, "broker", {"connector": True}), (3, "none", {}), (3, "none", {"app": "none"}), (3, "none", {})]
 
 
 def test_a_connector_is_refused_beside_the_guest_monitor_mode(tmp_path, monkeypatch):
@@ -3739,18 +4501,18 @@ def test_start_connector_makes_its_two_directories_keeps_the_stacks_stamp_and_wa
     assert json.loads(stamp.read_text(encoding="utf-8")) == {"started_ms": T_WALL_MS}          # the connector's own stamp, in the host's state
     assert len(fake.runs()) == 1 and [c for c in fake.calls if c[:1] == ["logs"]]
     # a connector that ended before it logged its start: the stack says which exit status that is, and starts no feed
-    for k, (status, why) in enumerate(((2, "could not be put together"), (4, "its own start stamp"), (1, "uplink could not be opened"))):
+    for k, (status, why) in enumerate(((2, "could not be put together"), (4, "its own start stamp"), (1, "uplink was not opened"))):
         monkeypatch.setattr(stack, "wall_ms", lambda k=k: T_WALL_MS + (k + 1) * 200_000)
         early = ConnectorDocker(log="connector: a fixed sentence\n", running="false %d" % status)
         monkeypatch.setattr(stack, "docker", early)
         other = tmp_path / "runs" / ("b%d" % status) / "vcan-1"
         other.mkdir(parents=True)
-        with pytest.raises(stack.StackError, match="the connector stopped before its start line: exit %d.*%s" % (status, why)):
+        with pytest.raises(stack.StackError, match="the connector stopped as it started: exit %d.*%s" % (status, why)):
             stack.start_connector(_connector_ctx(tmp_path), "vcan", other, "b/vcan-1")
 
 
 def test_a_second_connector_start_within_the_spacing_is_refused_by_the_stacks_own_stamp_whatever_the_run_directory(tmp_path, monkeypatch):
-    """Prep gap i. The connector's own stamp lies in its spool directory, and each replay has a new one: twelve starts on
+    """The connector's own stamp lies in its spool directory, and each replay has a new one: twelve starts on
     twelve run directories would be twelve starts. The stack keeps the same stamp (startstamp.py's) in the host's
     state directory, which outlives every run directory, and refuses a start inside the spacing before anything runs."""
     if not hasattr(os, "getuid"):
@@ -3761,6 +4523,7 @@ def test_a_second_connector_start_within_the_spacing_is_refused_by_the_stacks_ow
     monkeypatch.setattr(stack, "wall_ms", lambda: now[0])
     _device_dir(tmp_path, monkeypatch)
     ctx = _connector_ctx(tmp_path)
+    ctx.consent = tmp_path
     spacing = stack.connector_part("limits").START_SPACING_S
     assert spacing == 120
     stack.connector_checks(ctx, "vcan")                                # nothing started yet: nothing to wait for
@@ -3801,6 +4564,41 @@ def test_a_second_connector_start_within_the_spacing_is_refused_by_the_stacks_ow
     assert not (REPO / "sdv-out" / "state-of-a-test").exists()
 
 
+def test_a_standing_stack_comes_up_without_a_connector_that_may_not_start_yet(tmp_path, monkeypatch, capsys):
+    """The driver's screens hang on this start, the cloud does not: the connector is made and not started, and whoever watches the stack starts
+    it later. One that cannot start at all is said, and holds nothing up either."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    now, fake = [T_WALL_MS], ConnectorDocker()
+    monkeypatch.setattr(stack, "docker", fake)
+    monkeypatch.setattr(stack, "wall_ms", lambda: now[0])
+    _device_dir(tmp_path, monkeypatch)
+    ctx = _connector_ctx(tmp_path, standing=True, consent=tmp_path)
+    for name in ("a", "b", "c", "d"):
+        (tmp_path / name).mkdir()
+    stack.connector_beside(ctx, "vcan", tmp_path / "a", "a/up")
+    stamp = tmp_path / "state" / "twin" / "started.json"
+    kept = stamp.read_bytes()
+    assert len(fake.runs()) == 1 and capsys.readouterr().out == ""
+    now[0] += 60_000
+    stack.connector_checks(ctx, "vcan")
+    stack.connector_beside(ctx, "vcan", tmp_path / "b", "b/up")
+    made = [c for c in fake.calls if c[0] == "create"]
+    assert len(fake.runs()) == 1 and len(made) == 1 and stamp.read_bytes() == kept
+    assert made[0][1:] == [a.replace("/a/", "/b/").replace("a/up", "b/up") for a in fake.runs()[0][2:]], "the same container otherwise"
+    assert (tmp_path / "b" / "spool").is_dir() and "without the connector" in capsys.readouterr().out
+    now[0] += 200_000
+    fake.running = "false 1"
+    stack.connector_beside(ctx, "vcan", tmp_path / "c", "c/up")
+    assert "without the connector" in capsys.readouterr().out and not [c for c in fake.calls if c[0] == "rm"]
+    ctx.host_dirs = (tmp_path / "none", tmp_path / "none")
+    stack.connector_beside(ctx, "vcan", tmp_path / "d", "d/up")
+    assert "without the connector" in capsys.readouterr().out
+    ctx.standing = False                                                # a replay is a measurement of it, and is refused as before
+    with pytest.raises(stack.StackError):
+        stack.connector_beside(ctx, "vcan", tmp_path / "d", "d/up")
+
+
 def _connector_labels(gen: Path) -> Dict[str, str]:
     return {"sdv.twin.allowlist_version": str(attr.ALLOWLIST_VERSION), "sdv.twin.allowlist_digest": "0x0BADF00D",
             "sdv.twin.catalogue_sha256": stack.sha256_file(gen / "vss-ids.vspec")}
@@ -3837,6 +4635,46 @@ def test_the_connector_image_is_taken_by_id_and_must_be_this_generations_and_no_
         stack.connector_image()
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX owners and modes")
+def test_a_device_key_others_can_reach_is_refused_without_its_path_and_is_never_opened(tmp_path, monkeypatch):
+    device = _device_dir(tmp_path, monkeypatch)
+    key = device / "device.key"
+    key.chmod(0)                                                           # nobody can open it, and nothing tries to
+    assert stack.device_dir() == device
+
+    def refused(why):
+        with pytest.raises(stack.StackError, match=why) as e:
+            stack.device_dir()
+        assert str(tmp_path) not in str(e.value) and "SDV_DEVICE_DIR" in str(e.value)
+    for mode in (0o640, 0o604, 0o620, 0o602, 0o777):
+        key.chmod(mode)
+        refused("open to group or others")
+    key.chmod(0o600)
+    assert stack.device_dir() == device
+    with monkeypatch.context() as m:
+        m.setattr(os, "getuid", lambda: key.stat().st_uid + 1)
+        refused("not this user's own")
+    for mode in (0o777, 0o770, 0o702, 0o1777):                               # whoever writes the directory can put another key there
+        device.chmod(mode)
+        with pytest.raises(stack.StackError, match="SDV_DEVICE_DIR names can be written by group or others") as e:
+            stack.device_dir()
+        assert str(e.value).endswith(": chmod go-w %s" % shlex.quote(str(device)))    # the line to give, with the directory in it
+    device.chmod(0o755)                                                    # to list the names is not to read the key
+    assert stack.device_dir() == device
+    env = device / "connector.env"
+    before = env.read_text(encoding="utf-8") if env.stat().st_size else ""
+    default = "/run/sdv-local/device/device.key"
+    for lines in ("SDV_TWIN_KEY=/run/sdv-local/device/other.key", "SDV_TWIN_KEY=%s\n  SDV_TWIN_KEY=/run/sdv-local/device/../x" % default,
+                  "SDV_TWIN_KEY", "SDV_TWIN_KEY="):
+        env.write_text(before + "\n" + lines + "\n", encoding="utf-8")          # a key whose mode nothing checks
+        refused("sets SDV_TWIN_KEY to another file")
+    env.write_text(before + "\n#SDV_TWIN_KEY=/x\nSDV_TWIN_KEY=" + default + "\n", encoding="utf-8")
+    assert stack.device_dir() == device
+    key.rename(device / "elsewhere")
+    key.symlink_to(device / "elsewhere")
+    refused("not a regular file")
+
+
 def test_prepare_refuses_a_connector_without_its_device_directory_or_on_loaded_images_before_anything_is_written(tmp_path, monkeypatch):
     rig = _prepare_rig(tmp_path, monkeypatch)
     (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
@@ -3861,6 +4699,11 @@ def test_prepare_refuses_a_connector_without_its_device_directory_or_on_loaded_i
     refused("e", "inside the repo")
     monkeypatch.setenv("SDV_DEVICE_DIR", "relative/device")
     refused("f", "SDV_DEVICE_DIR")
+    comma = tmp_path / "with,comma"                              # docker's --mount would read the path as more than one
+    comma.mkdir()
+    (comma / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
+    monkeypatch.setenv("SDV_DEVICE_DIR", str(comma))
+    refused("f2", "SDV_DEVICE_DIR holds a comma, a quote or a line break")
     # and with everything there it is one more component of the run manifest, and a context without one records none
     (device / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
     monkeypatch.setenv("SDV_DEVICE_DIR", str(device))
@@ -3911,6 +4754,10 @@ def test_a_connector_on_loaded_images_is_refused_on_every_role_but_orin_before_a
     assert asked == [] and not (rig.runs / "a").exists()
 
 
+# What the stack asks for on the Orin: the pin, and of the entry's labels the three it holds an image to.
+ARM64_PIN_AND_LABELS = (IMAGES["connector"]["arm64"], {k: IMAGES["connector"]["labels"][k] for k in stack.CONNECTOR_LABELS})
+
+
 def test_on_the_orin_a_connector_on_loaded_images_takes_the_arm64_pin_with_no_bridge_and_the_guest_mode_stays_refused(tmp_path, monkeypatch):
     """On orin with --images loaded the connector runs by images.json's connector.arm64 pin and its labels
     (connector_image(pin, labels)), with --bridge none alone; a bridge, the guest monitor mode (CONNECTOR_NOT_WITH_GUEST,
@@ -3936,7 +4783,7 @@ def test_on_the_orin_a_connector_on_loaded_images_takes_the_arm64_pin_with_no_br
     (device / "connector.env").write_text(DEVICE_ENV, encoding="utf-8")
     assert asked == []
     man = stack.Context(rig.runs / "e", None, "none", connector=True).prepare(pull=False, build=False, images="loaded")
-    assert asked == [((IMAGES["connector"]["arm64"], IMAGES["connector"]["labels"]), {})]
+    assert asked == [(ARM64_PIN_AND_LABELS, {})]
     assert man["components"][stack.CONNECTOR]["image_id"] == CONNECTOR_IMG and man["host_role"] == "orin"
     for role, name in (("orin", "f"), ("pc", "g")):          # build mode: the PC's call, no pin, whatever the role
         asked.clear()
@@ -4049,6 +4896,7 @@ def test_main_replay_with_a_connector_on_loaded_images_prepares_on_the_orin_and_
     run directory is written."""
     rig, _device, asked = _connector_rig(tmp_path, monkeypatch)
     _role(monkeypatch, role)
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
     monkeypatch.setattr(stack, "RUNS", rig.runs)
     inspected: List[str] = []
     monkeypatch.setattr(stack, "loaded_upstream", lambda images: inspected.append("upstream") or {})
@@ -4076,7 +4924,7 @@ def test_main_replay_with_a_connector_on_loaded_images_prepares_on_the_orin_and_
     with pytest.raises(Reached) as reached:
         stack.main(argv)
     assert reached.value.args[0] == ("vcan", "vcan-1", True, "none")
-    assert asked == [((IMAGES["connector"]["arm64"], IMAGES["connector"]["labels"]), {})] and inspected == ["upstream", "local"]
+    assert asked == [(ARM64_PIN_AND_LABELS, {})] and inspected == ["upstream", "local"]
     (run_dir,) = list(rig.runs.iterdir())
     man = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     assert man["host_role"] == "orin" and man["components"][stack.CONNECTOR]["image_id"] == CONNECTOR_IMG
@@ -4117,9 +4965,10 @@ def test_the_run_directory_of_a_fake_run_holds_no_endpoint_thing_rule_or_certifi
     rig = _prepare_rig(tmp_path, monkeypatch)
     (rig.gen / "vss-ids.vspec").write_text("a synthetic id file\n", encoding="utf-8")
     device = _device_dir(tmp_path, monkeypatch)
-    fake = ConnectorDocker(labels=_connector_labels(rig.gen), running="true 0")
+    fake = ConnectorDocker(labels=dict(_connector_labels(rig.gen), **{"sdv.twin.consent": "1"}), running="true 0")
     monkeypatch.setattr(stack, "docker", fake)
     monkeypatch.setattr(stack, "wall_ms", lambda: T_WALL_MS)
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(_word(tmp_path / "consent", "given")))
     ctx = stack.Context(rig.runs / "c", None, "none", connector=True)
     ctx.prepare(pull=False, build=False)
     rd = rig.runs / "c" / "vcan-1"
@@ -4289,7 +5138,7 @@ def _start_all(ctx, rd, monkeypatch, log, feeds=stack.FEEDS):
     fake = OrderDocker(log)
     monkeypatch.setattr(stack, "docker", fake)
     (rd / "bridge").mkdir(parents=True, exist_ok=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     keys = []
     for feed in feeds:
@@ -4337,7 +5186,7 @@ def test_a_cpuset_reaches_every_container_right_after_the_common_flags_and_no_ot
     assert len(placed) == 2 * len(stack.NAMES) + 1
     for key, args in placed.items():
         base = today[key]
-        i = base.index("--memory-swap") + 2          # the end of the common flags
+        i = base.index("--pids-limit") + 2           # the end of the common flags
         assert base[i - len(stack.COMMON):i] == stack.COMMON, key
         assert args == base[:i] + ["--cpuset-cpus", PLACE_CPUSET] + base[i:], key
     # the connector takes it as every other container does (its start needs its device directory)
@@ -4349,7 +5198,7 @@ def test_a_cpuset_reaches_every_container_right_after_the_common_flags_and_no_ot
     stack.start(_connector_ctx(tmp_path, cpuset=PLACE_CPUSET), stack.CONNECTOR, "vcan", rd, "test/run")
     stack.start(_connector_ctx(tmp_path), stack.CONNECTOR, "vcan", rd, "test/run")
     placed_c, today_c = fake.runs()
-    i = today_c.index("--memory-swap") + 2
+    i = today_c.index("--pids-limit") + 2
     assert placed_c == today_c[:i] + ["--cpuset-cpus", PLACE_CPUSET] + today_c[i:]
 
 
@@ -4595,7 +5444,8 @@ def test_off_the_orin_main_takes_every_command_as_before_and_on_it_the_run_comma
         pass
 
     class FakeContext:
-        def __init__(self, run_dir, seed, bridge):
+        def __init__(self, run_dir, seed, bridge, app="stack"):
+            assert app == ("none" if cmd == "up" else "stack")
             seen.append(run_dir)
 
         def prepare(self, images="build"):
@@ -4681,6 +5531,22 @@ def test_a_replay_carries_its_own_hook_records_in_start_order_and_a_failing_hook
     with pytest.raises(stack.StackError, match=stack.NAMES[attr.DATABROKER]):
         stack.replay_once(ctx, "dumpfile", "dumpfile-3")
     assert seen == ["remove"] and not (ctx.run_dir / "dumpfile-3" / "result.json").exists()
+
+
+def test_a_replay_with_a_listener_beyond_loopback_never_starts_the_feed_and_removes_the_stack(tmp_path, monkeypatch):
+    seen: List[str] = []
+    _replay_fakes(monkeypatch, tmp_path / "log", seen)
+    started: List[str] = []
+
+    def up(ctx, feed, rd, label, header=None):
+        rd.mkdir(parents=True, exist_ok=True)
+        return {"feed": feed, "listeners_before": {}, "listeners": {"ok": False, "added_not_loopback": ["synthetic"]}}
+    monkeypatch.setattr(stack, "up", up)
+    monkeypatch.setattr(stack, "start", lambda ctx, comp, *a: started.append(comp))
+    ctx = _replay_ctx(tmp_path, None)
+    with pytest.raises(stack.StackError, match="refused to start the feed.*synthetic"):
+        stack.replay_once(ctx, "vcan", "vcan-1")
+    assert started == [] and seen == ["remove"] and not (ctx.run_dir / "vcan-1" / "result.json").exists()
 
 
 def _step3():
@@ -4769,7 +5635,7 @@ def test_step3_keeps_the_hook_key_with_no_record_when_a_run_stops_before_its_fir
 # Against a replaced docker and synthetic contexts: nothing here starts a
 # container, writes under /run or reads this host's own marker (the autouse fixture above points the variable elsewhere).
 COMMON_PHASE1 = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m", "--memory", "512m",
-                 "--memory-swap", "512m"]
+                 "--memory-swap", "512m", "--pids-limit", "512"]
 
 
 def _phase6_ctx(tmp_path, **over):
@@ -4805,7 +5671,7 @@ def test_every_containers_argv_is_written_out_and_the_apps_alone_changed_in_phas
     rd = tmp_path / "r"
     for d in ("bridge", "spool", "status"):
         (rd / d).mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     for feed in stack.FEEDS:
         current[0] = feed
@@ -4824,7 +5690,7 @@ def test_every_containers_argv_is_written_out_and_the_apps_alone_changed_in_phas
 
         want[feed + ":sdv-stack-databroker"] = head("sdv-stack-databroker") + [
             "--read-only", "-e", "KUKSA_DATABROKER_ADDR=127.0.0.1", "-v", ins, stack.upstream_ref(IMAGES, attr.DATABROKER),
-            "--vss", "/in/vss-databroker.json", "--address", "127.0.0.1", "--port", "55555", "--insecure"]
+            "--vss", "/in/vss-databroker.json,/in/drive-state.json", "--address", "127.0.0.1", "--port", "55555", "--insecure"]
         want[feed + ":sdv-stack-mock-provider"] = head("sdv-stack-mock-provider") + [
             "-e", "VDB_ADDRESS=127.0.0.1:55555", "-e", "MOCK_ADDR=127.0.0.1:50053", "-v", "%s:/mock/mock.py:ro" % stack.MOCK_FILE,
             stack.upstream_ref(IMAGES, attr.MOCK_PROVIDER)]
@@ -4836,7 +5702,7 @@ def test_every_containers_argv_is_written_out_and_the_apps_alone_changed_in_phas
             "/witness.py", "127.0.0.1:55555", "/out/vss-witness.jsonl"] + sorted(WITNESS_PATHS)
         want[feed + ":sdv-stack-app"] = head("sdv-stack-app") + [
             "--read-only", "--user", uid, "-v", out, "-e", "APP_IMAGE_ID=" + APP_CFG, "-e", "KUKSA_ADDRESS=127.0.0.1:55555",
-            "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", IMG]
+            "-e", "HBH_LOG=/out/hard-brake-hazard.jsonl", "-e", "HBH_LOG_INPUTS=1", "-e", "HBH_AFTER_STOP=end", IMG]
         want[feed + ":sdv-stack-can-provider"] = head("sdv-stack-can-provider") + [
             "--read-only", "--tmpfs", "/tmp:rw,exec,size=256m", "-v", ins, stack.upstream_ref(IMAGES, attr.CAN_PROVIDER),
             "grpc://127.0.0.1:55555", "--config", "/in/can-provider.ini", "--dbcfile", "/in/slice.dbc", "--mapping",
@@ -4844,7 +5710,7 @@ def test_every_containers_argv_is_written_out_and_the_apps_alone_changed_in_phas
             ["--dumpfile", "/in/sigsim.log", "--canport", "vcan0"] if feed == "dumpfile" else ["--use-socketcan", "--canport", "vcan0"])
     host = ["--label", "sdv.stack.run=test/run"] + COMMON_PHASE1 + ["--network", "host"]
     want["vcan:sdv-stack-bridge"] = ["run", "-d", "--name", "sdv-stack-bridge"] + host + [
-        "--read-only", "--user", uid, "--mount", "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % (rd / "scenario.lock"),
+        "--read-only", "--user", uid, "--mount", "type=bind,src=%s,dst=/run/lock/sdv-scenario.lock" % stack.SCENARIO_LOCK,
         "-v", "%s:/out" % (rd / "bridge"), "-v", "%s:/header.json:ro" % (rd / "bridge-header.json"), BRIDGE_IMG, "run", "--host",
         "127.0.0.1", "--port", "7160", "--header", "/header.json", "--broker", "127.0.0.1:55555", "--out", "/out"]
     want["vcan:sdv-stack-connector"] = ["run", "-d", "--name", "sdv-stack-connector"] + host + [
@@ -4853,6 +5719,148 @@ def test_every_containers_argv_is_written_out_and_the_apps_alone_changed_in_phas
         "--mount", "type=bind,src=%s,dst=/run/sdv-local/device,readonly" % device, "--env-file", str(device / "connector.env"), CONNECTOR_IMG]
     assert sorted(runs) == sorted(want)
     assert [k for k in sorted(want) if runs[k] != want[k]] == [], "an argument vector differs from the one written out"
+
+
+DROPS = """-P PREROUTING ACCEPT
+-A PREROUTING -d 192.0.2.2/32 ! -i br-0123456789ab -j DROP
+-A PREROUTING -d 127.0.0.1/32 ! -i lo -p tcp -m tcp --dport 55555 -j DROP
+"""
+
+
+class NetDocker:
+    """Docker and iptables for the databroker's own network. `gone`: calls that name no answer in time; `fails`: words whose call fails."""
+
+    def __init__(self, tmp_path, monkeypatch) -> None:
+        self.calls: List[Any] = []
+        self.version, self.fails, self.gone = "29.1.3", "", ""
+        self.port, self.sudo, self.rules, self.backend = "55555/tcp -> 127.0.0.1:55555", 0, DROPS, '{"Driver":"iptables"}'
+        self.late: Dict[str, str] = {}          # what the container of that name gets in place of `rules`
+        self.at, self.asked, self.waits = 0.0, "", []  # type: ignore[var-annotated]
+        self.ctx, self.dir = _phase6_ctx(tmp_path), tmp_path
+        monkeypatch.setattr(stack, "docker", self.docker)
+        monkeypatch.setattr(stack, "run", self.run)
+        monkeypatch.setattr(stack.time, "monotonic", lambda: self.at)
+
+    def spend(self, a, timeout) -> None:
+        self.waits.append((list(a), timeout))
+        if self.gone and self.gone in a:
+            self.at += timeout
+            raise subprocess.TimeoutExpired(list(a), timeout)
+
+    def docker(self, *a, check=True, timeout=120):
+        self.calls.append(list(a))
+        self.spend(a, timeout)
+        bad = bool(self.fails) and self.fails in a
+        if bad and check:
+            raise stack.StackError("no")
+        if a[0] in ("port", "inspect"):
+            self.asked = a[-1]
+        out = {"version": self.version, "port": self.port, "inspect": "192.0.2.2", "info": self.backend}.get(a[0], "")
+        return subprocess.CompletedProcess(a, int(bad), out + "\n", "it said no\nand more" if bad else "")
+
+    def run(self, cmd, timeout=None, **_kw):
+        assert cmd == ["sudo", "-n", "iptables", "-t", "raw", "-S", "PREROUTING"], cmd
+        self.spend(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, self.sudo, self.late.get(self.asked, self.rules), "sudo: a password is required\n" * self.sudo)
+
+    def start(self, standing: bool, feed: str = "vcan") -> List[str]:
+        del self.calls[:], self.waits[:]
+        self.at, self.ctx.standing = 0.0, standing
+        stack.start(self.ctx, attr.DATABROKER, feed, self.dir, "test/run")
+        return [c for c in self.calls if c[0] == "run"][-1]
+
+
+@pytest.fixture
+def net(tmp_path, monkeypatch):
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    return NetDocker(tmp_path, monkeypatch)
+
+
+def test_a_standing_databroker_has_a_network_of_its_own_and_its_port_on_loopback_alone(net, capsys):
+    """Its ended connections are gone with that network, so the next one has the port at once. No other container is in it, and nothing
+    but this host's loopback leads to it."""
+    plain, own = net.start(False), net.start(True)
+    assert plain[plain.index("--network") + 1] == "host" and "-p" not in plain
+    i = own.index("--network")
+    assert own[i:i + 4] == ["--network", stack.BROKER_NET, "-p", "127.0.0.1:55555:55555"] and own.count("--network") == own.count("-p") == 1
+    assert own[own.index("--address") + 1] == "0.0.0.0" and "KUKSA_DATABROKER_ADDR=0.0.0.0" in own and not {"-P", "host"} & set(own)
+    back = [w.replace("0.0.0.0", "127.0.0.1") for w in own[:i] + ["--network", "host"] + own[i + 4:]]
+    assert back == plain, "nothing else differs"
+    made = next(c for c in net.calls if c[:2] == ["network", "create"])
+    assert made[-1] == stack.BROKER_NET and "com.docker.network.bridge.enable_ip_masquerade=false" in made
+    assert net.calls.index(["network", "rm", stack.BROKER_NET]) < net.calls.index(made) < net.calls.index(own)
+    assert net.start(True, "dumpfile")[i:i + 2] == ["--network", "none"]
+    assert "host's network" not in capsys.readouterr().out
+
+
+def test_a_databroker_without_dockers_drops_takes_the_hosts_network_and_the_reason_is_said(net, capsys):
+    plain, own = net.start(False), net.start(True)
+    capsys.readouterr()
+    one, two = DROPS.splitlines()[1:]
+    elsewhere, missing, unread = "its port is not on loopback alone", "Docker's rules that drop it are missing", "Docker's rules could not be read: "
+    for what, bad, why in (
+            ("version", "27.5.1", "Docker 27.5.1 is older than 28"), ("version", "", "Docker does not tell its version"),
+            ("fails", "create", "its network could not be made: it said no"), ("gone", "version", "Docker or sudo did not answer in time"),
+            ("port", "55555/tcp -> 0.0.0.0:55555", elsewhere), ("port", net.port + "\n55555/tcp -> [::]:55555", elsewhere), ("port", "", elsewhere),
+            ("rules", "", missing), ("rules", one, missing), ("rules", two, missing), ("rules", DROPS.replace("DROP", "ACCEPT"), missing),
+            ("rules", DROPS.replace("192.0.2.2", "192.0.2.3"), missing), ("rules", DROPS.replace("55555", "55556"), missing),
+            ("sudo", 1, unread + "sudo: a password is required")):
+        good = getattr(net, what)
+        setattr(net, what, bad)
+        assert net.start(True) == plain, bad
+        assert "the databroker takes the host's network (%s)" % why in capsys.readouterr().out, bad
+        setattr(net, what, good)
+    net.backend, net.rules = '{"Driver":"nftables"}', ""
+    assert net.start(True) == plain and "(%sDocker keeps them in nftables)" % unread in capsys.readouterr().out
+    net.rules = DROPS
+    assert net.start(True) == own
+
+
+def test_dockers_drops_are_looked_at_with_a_container_that_only_sleeps_before_the_databroker_is_there(net, capsys):
+    plain, own = net.start(False), net.start(True)
+    look, last = [c for c in net.calls if c[0] == "run"]
+    name = look[look.index("--name") + 1]
+    assert last == own and name != stack.NAMES[attr.DATABROKER]
+    assert look[look.index("--network"):][:4] == ["--network", stack.BROKER_NET, "-p", "127.0.0.1:55555:55555"]
+    assert "--rm" in look and look[look.index("--pull") + 1] == "never", "it goes by itself, whatever becomes of this program"
+    nap = float(re.search(r"sleep\((\d+)\)", look[-1]).group(1))  # type: ignore[union-attr]
+    assert stack.LOOK_S < nap <= 2 * stack.LOOK_S and look[-3:-1] == [net.ctx.image_ids()[attr.RECORDER], "-c"]
+    made = net.calls.index(look)
+    order = [made, net.calls.index(["port", name]), net.calls.index(["rm", "-f", name], made), net.calls.index(own),
+             net.calls.index(["port", stack.NAMES[attr.DATABROKER]])]
+    assert order == sorted(order), "made, looked at, removed; then the databroker, and the look at it"
+    # no rule: no databroker is published at all
+    net.rules = ""
+    assert net.start(True) == plain
+    assert not [c for c in net.calls if c[0] == "run" and stack.BROKER_NET in c and name not in c] and ["rm", "-f", name] in net.calls
+    # the rules went between the two looks
+    net.rules, net.late = DROPS, {stack.NAMES[attr.DATABROKER]: ""}
+    assert net.start(True) == plain and own in net.calls and ["rm", "-f", stack.NAMES[attr.DATABROKER]] in net.calls
+
+
+def test_a_container_to_look_at_that_fails_or_is_slow_costs_a_bounded_time_and_is_removed(net, capsys):
+    plain, own = net.start(False), net.start(True)
+    name = stack.NAMES[attr.DATABROKER] + "-look"
+    for what, words in (("fails", (name,)), ("gone", ("version", "create", "--rm", "port", "inspect", "iptables"))):
+        for word in words:
+            setattr(net, what, word)
+            capsys.readouterr()
+            assert net.start(True) == plain, word
+            assert "the databroker takes the host's network (" in capsys.readouterr().out
+            spent = net.waits[:next(i for i, (a, _t) in enumerate(net.waits) if a == plain)]
+            assert all(t is not None and t <= stack.LOOK_S for _a, t in spent) and net.at <= stack.LOOK_S, word
+            assert ["rm", "-f", name] in net.calls or not [c for c in net.calls if name in c]
+        setattr(net, what, "")
+    look = next(c for c in net.calls if c[0] == "run" and name in c)
+    assert not [w for w in look if w.startswith(stack.LABEL + "=")], "no part of the run: its own end is no fault of the stack's"
+    first = net.calls.index(["rm", "-f", name])
+    assert first < net.calls.index(["network", "rm", stack.BROKER_NET]), "one that a killed start left goes first"
+    net.gone = "rm"                                       # and one that cannot be removed: its own end is near
+    net.start(True)
+    assert net.at <= stack.LOOK_S + 2 * stack.REMOVE_S
+    net.gone = ""
+    assert net.start(True) == own
 
 
 @pytest.mark.parametrize("components", [
@@ -5085,7 +6093,7 @@ def test_up_with_an_external_app_starts_every_container_but_the_app_and_waits_fo
         del order[:], waited[:]
         b = bridge != "none"
         header = {"bridge_mode": bridge} if b else None
-        stack.up(_phase6_ctx(tmp_path, bridge=bridge, app="external"), "vcan", tmp_path / ("u-" + bridge), "x/u", header)
+        stack.up(_phase6_ctx(tmp_path, bridge=bridge, app="external", consent=tmp_path), "vcan", tmp_path / ("u-" + bridge), "x/u", header)
         assert order == ["checks"] + ["monitor"] * b + parts + ["bridge"] * b + ["connector", "listeners"]
         assert waited == [stack.NAMES[attr.DATABROKER], stack.NAMES[attr.MOCK_PROVIDER],
                           "the recorder's first rows (the hazard light's initial value, the wheelbase)", "the witness's subscription"], waited
@@ -5121,9 +6129,13 @@ def test_main_hands_app_external_to_the_context_on_up_only_and_only_with_the_vca
 
     monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(stack, "Context", FakeContext)
-    for i, (args, kw) in enumerate(((["up", "--feed", "vcan", "--app", "external"], {"app": "external"}),
-                                    (["up", "--feed", "vcan", "--app", "stack"], {}), (["up", "--feed", "vcan"], {}),
-                                    (["up", "--feed", "vcan", "--app", "external", "--connector"], {"connector": True, "app": "external"}))):
+    for i, (args, kw) in enumerate(((["up", "--feed", "vcan", "--app", "external"], {"app": "external", "recorder": "off"}),
+                                    (["up", "--feed", "vcan", "--app", "stack"], {}), (["up", "--feed", "vcan"], {"app": "none"}),
+                                    (["up"], {"app": "none"}), (["up", "--app", "none"], {"app": "none"}), (["replay"], {}),
+                                    (["up", "--feed", "vcan", "--app", "external", "--connector"],
+                                     {"connector": True, "app": "external", "recorder": "consent"}))):
+        if "--connector" in args:
+            monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
         with pytest.raises(Stop):
             stack.main(args + ["--name", "n%d" % i])
         assert seen[-1] == kw, args
@@ -5226,6 +6238,8 @@ def _up_main(tmp_path, monkeypatch, fake, *extra):
     def context(run_dir, seed, bridge, **kw):
         made.append(_phase6_ctx(tmp_path, bridge=bridge, connector=bool(kw.get("connector")), app=kw.get("app", "stack"),
                                 run_dir=run_dir, prepare=lambda images="build": None))
+        if os.environ.get("SDV_CONSENT_DIR"):
+            made[-1].consent, made[-1].recorder = stack.host_consent(), kw["recorder"]
         return made[-1]
 
     real_wait_for, real_wait_log = stack.wait_for, stack.wait_log
@@ -5243,7 +6257,7 @@ def _up_main(tmp_path, monkeypatch, fake, *extra):
     def listeners_now(info, feed, suffix, allowed=()):
         fake.events.append("listeners" + (suffix or "_up"))
         fake.snapshot_feeds.append(feed)
-        info["listeners" + suffix] = {"ok": suffix != "_feed", "snapshot": suffix or "up"}
+        info["listeners" + suffix] = {"ok": True, "snapshot": suffix or "up"}
 
     def sleep(seconds):
         fake.events.append("sleep %g" % seconds)
@@ -5306,7 +6320,7 @@ def test_up_with_an_external_app_starts_the_can_provider_after_up_with_the_runs_
                 "%s/up" % run_dir.name)
     assert runs[can] == twin.runs()[0] and runs[can][-3:] == ["--use-socketcan", "--canport", "vcan0"]
     record = json.loads((run_dir / "up" / "listeners.json").read_text(encoding="utf-8"))
-    assert record["listeners"] == {"ok": True, "snapshot": "up"} and record["listeners_feed"] == {"ok": False, "snapshot": "_feed"}
+    assert record["listeners"] == {"ok": True, "snapshot": "up"} and record["listeners_feed"] == {"ok": True, "snapshot": "_feed"}
     assert record["feed"] == "vcan" and "listeners_before" in record
     assert fake.snapshot_feeds == ["vcan", "vcan"], fake.snapshot_feeds          # up()'s own and the _feed one
     out = capsys.readouterr().out
@@ -5315,7 +6329,7 @@ def test_up_with_an_external_app_starts_the_can_provider_after_up_with_the_runs_
     assert json.dumps({"ok": True, "snapshot": "up"}, indent=1) in out, "the printed record (info['listeners']) stays"
     started = [ln for ln in lines if "CAN provider" in ln and can in ln and "started" in ln]
     assert len(started) == 1, out
-    assert "ok False" in started[0], out
+    assert "ok True" in started[0], out
     assert out.index(started[0]) < out.index(json.dumps({"ok": True, "snapshot": "up"}, indent=1)), out
     # the contract with drill.py run: its label and its names, its own `docker ps --filter label=<label>=<run>/up` query
     drill = _drill(monkeypatch)
@@ -5324,9 +6338,21 @@ def test_up_with_an_external_app_starts_the_can_provider_after_up_with_the_runs_
     assert stack.NAMES[attr.APP] not in listed, "the app stays the updater's to start"
 
 
-@pytest.mark.parametrize("extra", [[], ["--app", "stack"]])
+@pytest.mark.parametrize("extra", [[], ["--app", "none"]])
+def test_up_starts_no_hazard_app_unless_it_is_asked_for(tmp_path, monkeypatch, capsys, extra):
+    """UN R48, 6.6.7: no application may switch the hazard lights on for a hard braking, so the default set has none that
+    does. The other containers start as before, and nothing waits for the app."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    fake = StackDocker()
+    rc, _run_dir = _up_main(tmp_path, monkeypatch, fake, *extra)
+    assert rc == 0 and [e[4:] for e in fake.events if e.startswith("run ")] == UP_FOUR, fake.events
+    assert not [e for e in fake.events if stack.NAMES[attr.APP] in e or "app's" in e], fake.events
+
+
+@pytest.mark.parametrize("extra", [["--app", "stack"]])
 def test_up_with_the_stacks_own_app_starts_no_can_provider_and_prints_what_it_printed(tmp_path, monkeypatch, capsys, extra):
-    """Spec section 2 item 3: `up` with the stack's own app (the default, or --app stack) is unchanged byte for byte in what
+    """Spec section 2 item 3: `up` with the stack's own app (--app stack) is unchanged byte for byte in what
     it starts and prints; its feed belongs to the run that follows. No CAN provider, no feed snapshot, no listener file."""
     if not hasattr(os, "getuid"):
         pytest.skip("POSIX only (the stack runs in WSL)")
@@ -5368,6 +6394,151 @@ def test_a_can_provider_that_does_not_start_or_never_logs_ready_takes_the_stack_
     out = capsys.readouterr().out
     assert "stack running" not in out and "CAN provider started" not in out, out
     assert '"snapshot": "up"' not in out, out          # a failed up prints no listener record
+
+
+def test_a_standing_stack_bounds_the_witnesss_log_and_ends_the_recorder(tmp_path, monkeypatch):
+    """up --standing: the stack stays up for days, so the witness gets its bound and the recorder, which takes none, ends once
+    its first rows are there. Nothing else differs from up --app external: this stand-in names no
+    version of Docker, so the databroker gets no network of its own here."""
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    plain, fake = StackDocker(), StackDocker()
+    assert _up_main(tmp_path / "a", monkeypatch, plain, "--app", "external", "--recorder", "on")[0] == 0
+    assert _up_main(tmp_path / "b", monkeypatch, fake, "--app", "external", "--recorder", "on", "--standing")[0] == 0
+    witness, recorder = stack.NAMES[stack.WITNESS], stack.NAMES[attr.RECORDER]
+    keep = ["--keep-bytes", str(stack.WITNESS_KEEP_BYTES)]
+
+    def lines(docker, root):
+        return {r[r.index("--name") + 1]: [str(x).replace(str(root), "") for x in r] for r in docker.runs()}
+    before, after = lines(plain, tmp_path / "a"), lines(fake, tmp_path / "b")
+    i = after[witness].index("/witness.py") + 1
+    assert after[witness][i:i + 2] == keep and keep[0] not in before[witness]
+    del after[witness][i:i + 2]
+    assert after == before
+    assert sorted(plain.containers) == sorted(list(fake.containers) + [recorder])
+    waited = [i for i, e in enumerate(fake.events) if e.startswith("waited for the recorder's first rows")]
+    assert waited and waited[0] < fake.events.index("run " + witness)
+
+
+@pytest.mark.parametrize("args", [[], ["--app", "stack"]])
+def test_standing_needs_an_external_app(tmp_path, monkeypatch, args):
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    with pytest.raises(stack.StackError, match="--standing goes with --app external only"):
+        stack.main(["up", "--feed", "vcan", "--standing", "--name", "x"] + args)
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("log, state, why", [
+    ('{"event":"start"}\n{"event":"connect-failed"}\n', "true 0", None),          # it runs and tries its uplink again
+    ('{"event":"start"}\n{"event":"connect-failed"}\n', "false 1", "exit 1"),
+    ("", "false 2", "exit 2")])
+def test_a_connector_that_has_ended_is_not_started_whatever_its_log_holds(tmp_path, monkeypatch, log, state, why):
+    monkeypatch.setattr(stack, "docker", lambda *a, **k: subprocess.CompletedProcess(a, 0, state + "\n", ""))
+    monkeypatch.setattr(stack, "container_logs", lambda name: log)
+    monkeypatch.setattr(stack, "mark_connector_start", lambda: None)
+    monkeypatch.setattr(stack, "start", lambda *a, **k: "connector")
+    ctx = types.SimpleNamespace(host_dirs=None, cockpit=None)
+    if why is None:
+        stack.start_connector(ctx, "vcan", tmp_path, "x/up")
+    else:
+        with pytest.raises(stack.StackError, match=why):
+            stack.start_connector(ctx, "vcan", tmp_path, "x/up")
+
+
+def _witness_run(tmp_path, monkeypatch, frames, *options):
+    """witness.py's main() on stand-ins for grpc and kuksa: each frame is a value on two paths. (status, its directory)."""
+    def module(name, **have):
+        m = types.ModuleType(name)
+        vars(m).update(have)
+        monkeypatch.setitem(sys.modules, name, m)
+        return m
+
+    def point(v):
+        return types.SimpleNamespace(value=types.SimpleNamespace(ListFields=lambda: [(types.SimpleNamespace(name="float"), v)], float=v))
+    call = [types.SimpleNamespace(entries={})] + [types.SimpleNamespace(entries={"A": point(float(i)), "B": point(0.5)}) for i in range(frames)]
+    module("grpc", RpcError=type("RpcError", (Exception,), {}), StatusCode=types.SimpleNamespace(CANCELLED=1),
+           insecure_channel=lambda target, options=None: types.SimpleNamespace(close=lambda: None))
+    module("kuksa")
+    module("kuksa.val")
+    pb2 = module("kuksa.val.v2.val_pb2", SubscribeRequest=lambda **kw: kw)
+    grpc2 = module("kuksa.val.v2.val_pb2_grpc", VALStub=lambda ch: types.SimpleNamespace(Subscribe=lambda req, wait_for_ready: iter(call)))
+    module("kuksa.val.v2", val_pb2=pb2, val_pb2_grpc=grpc2)
+    spec = importlib.util.spec_from_file_location("witness_under_test", stack.WITNESS_FILE)
+    assert spec is not None and spec.loader is not None
+    witness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(witness)
+    monkeypatch.setattr(witness.signal, "signal", lambda *a: None)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    return witness.main(["witness.py", *options, "HOST:1", str(out / stack.WITNESS_LOG), "A", "B"]), out
+
+
+def test_the_witnesss_log_stays_under_its_bound_and_keeps_the_newest_values(tmp_path, monkeypatch):
+    bound = 20000
+    rc_, out = _witness_run(tmp_path, monkeypatch, 5000, "--keep-bytes", str(bound))
+    log, old = out / stack.WITNESS_LOG, out / (stack.WITNESS_LOG + ".1")
+    assert rc_ == 1 and sorted(p.name for p in out.iterdir()) == [log.name, old.name]          # 1: the stand-in's stream ended
+    assert 0 < log.stat().st_size <= bound and bound - 200 < old.stat().st_size <= bound
+    recs = [json.loads(line) for p in (old, log) for line in p.read_text(encoding="utf-8").splitlines()]
+    kept = [r["value"] for r in recs if r.get("path") == "A"]
+    assert kept == [float(i) for i in range(5000 - len(kept), 5000)] and len(kept) > 50          # the newest, with no gap at the change
+    assert recs[-1]["event"] == "stop" and recs[-1]["counts"] == {"A": 5000, "B": 5000}
+
+
+def test_the_witness_takes_its_files_size_from_the_file(tmp_path, monkeypatch):
+    """A withdrawal empties the log from outside: what is written after it is measured from there, and is not renamed too soon."""
+    bound = 20000
+    real, emptied = os.fstat, []
+
+    def fstat(fd):
+        got = real(fd)
+        if not emptied and got.st_size > bound - 400:
+            emptied.append(got.st_size)
+            os.truncate(tmp_path / "out" / stack.WITNESS_LOG, 0)
+            got = real(fd)
+        return got
+    monkeypatch.setattr(os, "fstat", fstat)
+    out = _witness_run(tmp_path, monkeypatch, 150, "--keep-bytes", str(bound))[1]
+    assert emptied and [p.name for p in out.iterdir()] == [stack.WITNESS_LOG]
+    assert (out / stack.WITNESS_LOG).read_text(encoding="utf-8").startswith('{"')
+
+
+@pytest.mark.parametrize("held, status", [([("float", 0.0)], 0), ([], 3), (None, 1)])
+def test_the_question_whether_a_value_is_there_neither_prints_nor_keeps_it(tmp_path, monkeypatch, capsys, held, status):
+    class Refused(Exception):
+        pass
+    asked = []
+
+    def get(req, timeout):
+        asked.append(req)
+        if held is None:
+            raise Refused()
+        return types.SimpleNamespace(data_point=types.SimpleNamespace(value=types.SimpleNamespace(
+            ListFields=lambda: [(types.SimpleNamespace(name=n), v) for n, v in held], **dict(held))))
+    _witness_run(tmp_path, monkeypatch, 0)
+    monkeypatch.setattr(sys.modules["grpc"], "RpcError", Refused)
+    monkeypatch.setitem(sys.modules, "kuksa.val.v2.types_pb2", types.SimpleNamespace(SignalID=lambda path: path))
+    monkeypatch.setattr(sys.modules["kuksa.val.v2"], "types_pb2", sys.modules["kuksa.val.v2.types_pb2"], raising=False)
+    monkeypatch.setattr(sys.modules["kuksa.val.v2"].val_pb2, "GetValueRequest", lambda signal_id: signal_id, raising=False)
+    monkeypatch.setattr(sys.modules["kuksa.val.v2"].val_pb2_grpc, "VALStub", lambda _c: types.SimpleNamespace(GetValue=get))
+    capsys.readouterr()
+    before = sorted(tmp_path.rglob("*"))
+    space = {"__name__": "witness"}
+    exec(compile(stack.WITNESS_FILE.read_text(encoding="utf-8"), "witness.py", "exec"), space)
+    assert space["main"](["witness.py", "--has", "HOST:1", "Vehicle.Speed"]) == status and asked == ["Vehicle.Speed"]
+    assert capsys.readouterr() == ("", "") and sorted(tmp_path.rglob("*")) == before
+    assert space["main"](["witness.py", "--has", "HOST:1"]) == 2
+
+
+def test_without_a_bound_the_witness_keeps_every_value(tmp_path, monkeypatch):
+    out = _witness_run(tmp_path, monkeypatch, 5000)[1]
+    assert [p.name for p in out.iterdir()] == [stack.WITNESS_LOG]
+    assert (out / stack.WITNESS_LOG).read_text(encoding="utf-8").count('"event":"value"') == 10000
+
+
+@pytest.mark.parametrize("options", [["--keep-bytes"], ["--keep-bytes", "x"], ["--keep-bytes", "-1"]])
+def test_a_bound_the_witness_cannot_read_is_refused(tmp_path, monkeypatch, options):
+    assert _witness_run(tmp_path, monkeypatch, 1, *options)[0] == 2
 
 
 def test_down_after_up_with_an_external_app_removes_the_can_provider_too(tmp_path, monkeypatch):
@@ -5427,6 +6598,7 @@ def test_up_with_an_external_app_and_the_connector_starts_the_can_provider_after
     fake = StackDocker(can=can)
     _fake_connector(monkeypatch)
     can_name, conn = stack.NAMES[attr.CAN_PROVIDER], stack.CONNECTOR_CONTAINER
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(_word(tmp_path / "consent", "given")))
     if can == "silent":
         with pytest.raises(stack.StackError, match="timed out after") as e:
             _up_main(tmp_path, monkeypatch, fake, "--app", "external", "--connector")
@@ -5594,6 +6766,10 @@ def test_host_spool_and_status_directories_are_taken_both_or_neither_and_each_mu
              ({"SDV_SPOOL_DIR": str(spool), "SDV_STATUS_DIR": ""}, "SDV_STATUS_DIR"),
              ({"SDV_SPOOL_DIR": str(REPO / "sdv"), "SDV_STATUS_DIR": str(status)}, "inside the repo"),
              ({"SDV_SPOOL_DIR": str(spool), "SDV_STATUS_DIR": str(REPO)}, "inside the repo")]
+    for bad in ("with,comma", 'with"quote', "with\nbreak", "with\rreturn"):    # docker's --mount splits its value at these
+        (tmp_path / bad).mkdir()
+        cases += [({"SDV_SPOOL_DIR": str(tmp_path / bad), "SDV_STATUS_DIR": str(status)}, "SDV_SPOOL_DIR holds a comma, a quote"),
+                  ({"SDV_SPOOL_DIR": str(spool), "SDV_STATUS_DIR": str(tmp_path / bad)}, "SDV_STATUS_DIR holds a comma, a quote")]
     for env, why in cases:
         for name in ("SDV_SPOOL_DIR", "SDV_STATUS_DIR"):
             monkeypatch.delenv(name, raising=False)
@@ -5684,7 +6860,9 @@ def test_host_spool_and_status_are_taken_only_by_up_with_an_external_app_and_ref
         with pytest.raises(stack.StackError, match="taken only by up --app external --connector"):
             stack.main(args + ["--name", "m"])
     for args in (["up", "--feed", "vcan", "--app", "external", "--connector"], ["replay", "--feed", "vcan"], ["up", "--feed", "vcan"]):
-        with pytest.raises(Stop):
+        with monkeypatch.context() as m, pytest.raises(Stop):
+            if "--connector" in args:
+                m.setenv("SDV_CONSENT_DIR", str(tmp_path))
             stack.main(args + ["--name", "m"])
     assert not (tmp_path / "runs-main").exists()
 
@@ -5863,6 +7041,32 @@ def test_cockpit_s3_both_directories_and_the_downlink_are_five_mounts_the_desire
         assert mounts[3:] == want and envs == two, off
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_a_stands_own_root_certificate_pin_is_one_mount_and_never_comes_from_the_device_directory(tmp_path, monkeypatch):
+    """SDV_CA_PIN: without it the connector's argument vector is as before; with it one read-only mount over the image's."""
+    device = _device_dir(tmp_path, monkeypatch)
+    _cockpit_dirs(tmp_path)
+    plain = _connector_run(tmp_path, monkeypatch)
+    pin = tmp_path / "ca.json"
+    pin.write_text("{}", encoding="ascii")
+    monkeypatch.setenv("SDV_CA_PIN", str(pin))
+    args = _connector_run(tmp_path, monkeypatch)
+    added = ["--mount", "type=bind,src=%s,dst=/app/ca.json,readonly" % pin]
+    i = args.index(added[1]) - 1
+    assert args[i:i + 2] == added and args[:i] + args[i + 2:] == plain
+    inside = device / "ca.json"
+    inside.write_text("{}", encoding="ascii")
+    comma = tmp_path / "a,b.json"
+    comma.write_text("{}", encoding="ascii")
+    for value, words in (("", "absolute path"), ("ca.json", "absolute path"), (str(tmp_path / "gone"), "absolute path"),
+                         (str(tmp_path), "absolute path"),
+                         (str(REPO / "sdv" / "connector" / "ca.json"), "inside the repo"), (str(comma), "comma"), (str(inside), "device directory")):
+        monkeypatch.setenv("SDV_CA_PIN", value)
+        with pytest.raises(stack.StackError, match=words) as caught:
+            stack.stand_ca_pin()
+        assert "SDV_CA_PIN" in str(caught.value) and (not value or len(value) < 9 or value not in str(caught.value))
+
+
 def test_cockpit_the_variables_are_the_connectors_own_and_its_three_mounts_stay_three():
     src = (REPO / "sdv" / "connector" / "connector.py").read_text(encoding="utf-8")
     for name in ("SDV_TWIN_COCKPIT_REPORT", "SDV_TWIN_COCKPIT_DESIRED", "SDV_TWIN_COCKPIT_DOWNLINK"):
@@ -5978,6 +7182,7 @@ def test_cockpit_s4_the_settings_are_taken_only_by_up_with_an_external_app(tmp_p
         with pytest.raises(stack.StackError, match="taken only by up --app external --connector") as e:
             stack.main(args + ["--name", "m"])
         assert "SDV_COCKPIT_REPORT_DIR" in str(e.value) and str(tmp_path) not in str(e.value)
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
     with pytest.raises(Stop):
         stack.main(["up", "--feed", "vcan", "--app", "external", "--connector", "--name", "m"])
     # the switch written off is as unset: the stack's own app runs beside it
@@ -6029,6 +7234,7 @@ def test_a_bridge_run_is_refused_while_the_twin_control_marker_exists_before_any
     directory and a link to nothing are each a marker."""
     marker = tmp_path / "twin-control"
     monkeypatch.setenv("SDV_TWIN_CONTROL_MARKER", str(marker))
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
     seen: List[str] = []
 
     class Stop(Exception):
@@ -6065,6 +7271,128 @@ def test_a_bridge_run_is_refused_while_the_twin_control_marker_exists_before_any
         assert len(seen) == n + len(plain), kind
         remove()
     assert not (tmp_path / "runs").exists()
+
+
+OTA_TAKES = ("import sys; sys.path.insert(0, %r); import ota_lite\n"
+             "try:\n    ota_lite.take_lock(sys.argv[1]); print('taken')\nexcept ota_lite.Refused as e:\n    print(e.reason)\n"
+             % str(REPO / "sdv" / "ota"))
+
+
+def _updater(path):
+    p = subprocess.run([sys.executable, "-B", "-c", OTA_TAKES, str(path)], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_the_updater_is_refused_while_a_bridge_that_the_stack_started_is_connected(tmp_path, monkeypatch):
+    """Two runs' bridges and the updater have one file. The bridge is played here: a flock on the file its container was given."""
+    import fcntl
+    calls: List[List[str]] = []
+    monkeypatch.setattr(stack, "docker", lambda *a, **_kw: calls.append(list(a)) or subprocess.CompletedProcess(a, 0, "true", ""))
+    monkeypatch.setattr(stack, "wait_for", lambda *a, **_kw: None)
+    assert _updater(stack.SCENARIO_LOCK) == "the scenario lock cannot be opened (No such file or directory), so it cannot be tested"
+    inodes = set()
+    for name in ("r1", "r2"):
+        rd = tmp_path / name
+        rd.mkdir()
+        stack.start_bridge(_bridge_ctx(tmp_path), "vcan", rd, "test/" + name, {"bridge_mode": "broker"})
+        run = next(c for c in reversed(calls) if c[0] == "run")
+        mount = dict(w.split("=", 1) for w in run[run.index("--mount") + 1].split(","))
+        assert mount == {"type": "bind", "src": str(stack.SCENARIO_LOCK), "dst": "/run/lock/sdv-scenario.lock"}
+        inodes.add(os.stat(mount["src"]).st_ino)
+        assert _updater(stack.SCENARIO_LOCK) == "taken"
+        with open(mount["src"], "r+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert _updater(stack.SCENARIO_LOCK) == "the scenario lock is held"
+    assert len(inodes) == 1, "a file made anew would be another lock"
+    stack.SCENARIO_LOCK.unlink()
+    stack.SCENARIO_LOCK.symlink_to(tmp_path / "elsewhere")
+    n = len(calls)
+    with pytest.raises(stack.StackError, match="the bridge cannot hold the scenario lock: .* cannot be opened for writing"):
+        stack.start_bridge(_bridge_ctx(tmp_path), "vcan", rd, "test/r3", {"bridge_mode": "broker"})
+    stack.SCENARIO_LOCK.unlink()
+    os.mkfifo(stack.SCENARIO_LOCK)
+    with pytest.raises(stack.StackError, match="is not a regular file"):
+        stack.start_bridge(_bridge_ctx(tmp_path), "vcan", rd, "test/r3", {"bridge_mode": "broker"})
+    assert len(calls) == n and not (tmp_path / "elsewhere").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_a_lock_file_that_is_there_is_never_opened_to_be_made_and_another_owners_is_named(monkeypatch):
+    """The kernel's rule for a sticky directory (fs.protected_regular): O_CREAT on another owner's file is denied, to root too."""
+    real, seen = os.open, []
+
+    def kernel(path, flags, *mode, **kw):
+        if str(path) == str(stack.SCENARIO_LOCK):
+            seen.append(flags)
+            if flags & os.O_CREAT and stack.SCENARIO_LOCK.exists() and not flags & os.O_EXCL:
+                raise PermissionError(errno.EACCES, "Permission denied")
+        return real(path, flags, *mode, **kw)
+    monkeypatch.setattr(stack.os, "open", kernel)
+    assert stack.make_scenario_lock() == "" and os.stat(stack.SCENARIO_LOCK).st_mode & 0o777 == 0o600
+    assert stack.make_scenario_lock() == "" and not seen[-1] & os.O_CREAT
+    # made by somebody else between the look and the making
+    stack.SCENARIO_LOCK.unlink()
+
+    def raced(path, flags, *mode, **kw):
+        if str(path) == str(stack.SCENARIO_LOCK) and flags & os.O_CREAT:
+            os.close(real(path, flags, 0o600))
+        return real(path, flags, *mode, **kw)
+    monkeypatch.setattr(stack.os, "open", raced)
+    assert stack.make_scenario_lock() == ""
+    # another account's
+    monkeypatch.setattr(stack.os, "open", lambda *a, **kw: (_ for _ in ()).throw(PermissionError(errno.EACCES, "Permission denied")))
+    assert stack.make_scenario_lock().endswith("cannot be opened for writing (Permission denied)"), "one's own file has no such way out"
+    uid = os.getuid()
+    monkeypatch.setattr(stack.os, "geteuid", lambda: uid + 1)
+    assert stack.make_scenario_lock().endswith("(Permission denied): it belongs to uid %d. Remove it as root while no bridge and no updater runs; "
+                                               "the next start makes it" % uid)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_a_lock_file_that_others_can_open_is_closed_to_them_when_it_is_ours(monkeypatch):
+    lock = stack.SCENARIO_LOCK
+    lock.touch()
+    lock.chmod(0o644)                                        # as the version before made it
+    was = lock.stat().st_ino
+    uid = os.getuid()
+    with monkeypatch.context() as m:                         # another account's file, opened by root
+        m.setattr(stack.os, "geteuid", lambda: uid + 1)
+        assert stack.make_scenario_lock() == "" and lock.stat().st_mode & 0o777 == 0o644
+    assert stack.make_scenario_lock() == ""
+    assert lock.stat().st_mode & 0o777 == 0o600 and lock.stat().st_ino == was, "the same file: a new one is another lock"
+
+
+def test_the_hosts_lock_is_the_path_of_the_bridges_image_and_of_the_updater():
+    src = (STACK_DIR / "stack.py").read_text(encoding="utf-8")
+    assert "\nSCENARIO_LOCK = Path(LOCK_IN_CONTAINER) " in src and stack.LOCK_IN_CONTAINER == "/run/lock/sdv-scenario.lock"
+    assert '\nSCENARIO_LOCK = "/run/lock/sdv-scenario.lock"' in (REPO / "sdv" / "ota" / "ota_lite.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_a_run_without_a_bridge_makes_the_lock_for_an_updater_and_goes_on_when_it_cannot(tmp_path, monkeypatch, capsys):
+    for name in ("remove_stack", "start", "wait_log", "wait_for", "listeners_now", "vss_auth_confirm"):
+        monkeypatch.setattr(stack, name, lambda *a, **kw: None)
+    monkeypatch.setattr(stack, "host_listeners", lambda: {"with_owners": True, "sockets": []})
+    monkeypatch.setattr(stack, "ensure_vcan", lambda: {"created": False})
+    ctx = types.SimpleNamespace(bridge="none", monitor=None, monitor_mode="native")
+
+    def up(feed="vcan"):
+        stack.up(ctx, feed, tmp_path / "u", "x/u", None)
+        return capsys.readouterr().err
+    monkeypatch.setattr(stack, "INSTANCE", 1)
+    assert up() == "" and not stack.SCENARIO_LOCK.exists(), "a fleet car's run makes none"
+    monkeypatch.setattr(stack, "INSTANCE", None)
+    assert up("dumpfile") == "" and not stack.SCENARIO_LOCK.exists()
+    assert up() == "" and _updater(stack.SCENARIO_LOCK) == "taken"
+    stack.SCENARIO_LOCK.write_text("kept")
+    ino = os.stat(stack.SCENARIO_LOCK).st_ino
+    assert up() == "" and (os.stat(stack.SCENARIO_LOCK).st_ino, stack.SCENARIO_LOCK.read_text()) == (ino, "kept")
+    monkeypatch.setattr(stack.os, "open", lambda *a, **kw: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert up() == "", "root's own file serves an updater"
+    stack.SCENARIO_LOCK.unlink()
+    assert "the scenario lock is not made" in up()
 
 
 def test_a_context_with_a_bridge_and_the_bridges_own_start_are_refused_while_the_marker_exists(tmp_path, monkeypatch):
@@ -6158,10 +7486,15 @@ NEEDS_CARLA_PAIR = pytest.mark.skipif(not (CARLA_HONEST_DIR.parent / (CARLA_HONE
 # The synthetic sigsim run's normalized text (_sigsim_run_text) on this file's rig: (sha256, lines). It is the base
 # rig's value with sigsim.py's source identity (the three manifests' recording.sigsim.current_sha256) updated for a later
 # comment-only edit of sigsim.py, and those manifests' bridge notes
-# reworded; every other byte is the base's, so any change to a sigsim run's in/, its argument
+# reworded, and --pids-limit in every container's flags and HBH_LOG_INPUTS=1 in the app's (with those two taken
+# out the text is the earlier value's), and then the databroker's second catalogue, drive-state.json, in in/, --vss and the
+# manifests, and then the bridge's lock file, the host's one (<LOCK>) in place of the run's own, and then HBH_AFTER_STOP=end in the app's
+# flags (both checked the same way), and then the leaf ParkState.Source in drive-state.json and then that
+# leaf's description (with the earlier file the text is the earlier value's, both times);
+# every other byte is the base's, so any change to a sigsim run's in/, its argument
 # vectors or its records changes it. Regenerate it only from the reference stack.py on this rig, never from changed
 # behaviour.
-SIGSIM_BASE_GOLDEN = ("d6496378896ba4c2f4a2c04ad051fce16a8d10d45915575c740339b05ad5c190", 1089)
+SIGSIM_BASE_GOLDEN = ("a564219d2dc05357f726a74f060f535f1de2eced559ae6a9ed69885a56b7842b", 1092)
 
 
 def _inject_module():
@@ -6274,7 +7607,8 @@ def _frozen_carla(tmp_path, monkeypatch, bridge="broker", **over):
 def test_prepare_stages_a_carla_recordings_log_under_its_own_name_and_the_carla_catalogue(tmp_path, monkeypatch):
     rig, ctx, man = _frozen_carla(tmp_path, monkeypatch)
     in_dir = rig.runs / "c" / "in"
-    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "carla.log", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "carla.log", "drive-state.json", "slice.dbc",
+                                          "vss-can-mapping.json", "vss-databroker.json"]
     assert (in_dir / "carla.log").read_bytes() == (rig.rec / "carla.log").read_bytes()
     assert (in_dir / "vss-databroker.json").read_bytes() == (rig.gen / CARLA_CATALOGUE).read_bytes()
     assert rig.seen["log"] == in_dir / "carla.log", "decoded from the staged log, by its name"
@@ -6312,7 +7646,8 @@ def test_prepare_on_a_sigsim_recording_of_a_frozen_generation_stages_the_sigsim_
     rig = _prepare_rig(tmp_path, monkeypatch, frozen=True)
     ctx, man = _prepare(rig, "s", bridge="broker")
     in_dir = rig.runs / "s" / "in"
-    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "sigsim.log", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "drive-state.json", "sigsim.log", "slice.dbc",
+                                          "vss-can-mapping.json", "vss-databroker.json"]
     assert (in_dir / "vss-databroker.json").read_bytes() == (rig.gen / "vss-databroker.json").read_bytes()
     assert man["catalogue"]["vehicle_layer_sha256"] == "sha256:" + stack.sha256_file(rig.gen / LAYER)
     own = json.loads((rig.runs / "s" / "ownership.json").read_text(encoding="utf-8"))
@@ -6364,7 +7699,7 @@ def _argv_rig(ctx, tmp_path, monkeypatch):
                            attr.MOCK_PROVIDER: {"image_id": "sha256:" + "a2" * 32}, attr.CAN_PROVIDER: {"image_id": "sha256:" + "a3" * 32}})
     rd = tmp_path / "argv-replay"
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     return calls, rd
 
@@ -6525,7 +7860,8 @@ def test_a_carla_recording_of_the_fake_take_prepares_against_this_trees_generati
     rec_dir = fake_carla.dir if which == "honest" else fake_carla.inj
     ctx, man = _real_gen_prepare(rec_dir, fake_carla.db, tmp_path, monkeypatch)
     in_dir = tmp_path / "runs" / "r" / "in"
-    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "carla.log", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+    assert sorted(os.listdir(in_dir)) == ["can-provider.ini", "carla.log", "drive-state.json", "slice.dbc",
+                                          "vss-can-mapping.json", "vss-databroker.json"]
     gm = json.loads((GEN / "manifest.json").read_text(encoding="utf-8"))
     assert (in_dir / "vss-databroker.json").read_bytes() == (GEN / gm["databroker_catalogues"]["carla"]).read_bytes()
     pid = int(fake_carla.C.LIVE_DEFAULT_PROFILE["carla"])
@@ -6603,7 +7939,7 @@ def test_the_real_carla_pair_passes_the_stacks_recording_checks():
         assert set(line["source"]["rtf"]) == {"min", "mean", "max"}
 
 
-# The run's records name what the run used (the WP3b review's findings): the guest image's own build file, the run
+# The run's records name what the run used: the guest image's own build file, the run
 # type's catalogue in the load check, and the CARLA feeder as the CAN provider's upstream.
 
 @pytest.mark.parametrize("image, build", [
@@ -6686,7 +8022,7 @@ def test_loadcheck_on_a_carla_run_also_loads_the_catalogue_the_run_staged(tmp_pa
 
 
 def test_a_carla_runs_can_provider_rows_name_the_carla_feeder_as_their_upstream(tmp_path, monkeypatch):
-    """attribution-table section 4's carla column: the CAN provider's rows of a CARLA run name the feeder (its version, town,
+    """The carla column of the attribution table: the CAN provider's rows of a CARLA run name the feeder (its version, town,
     seed and vehicle, from the line), never sigsim; every other column and row is attribution.scenario_rows' own."""
     rig, ctx, _man = _frozen_carla(tmp_path, monkeypatch)
     want = "carla-feeder (0.9.16, Town01, seed 7, carla-ego)"
@@ -6724,6 +8060,7 @@ def _sigsim_run_text(tmp_path, monkeypatch):
     lines: List[str] = []
 
     def norm(t):
+        t = t.replace(str(stack.SCENARIO_LOCK), "<LOCK>")
         t = t.replace(base, "<BASE>").replace(str(stack.REPO), "<REPO>").replace("%d:%d" % (os.getuid(), os.getgid()), "<UID>")
         t = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<UTC>", t)
         return re.sub(r"(?<![0-9])20\d{6}(?=[T-])", "<DATE>", t)
@@ -6752,7 +8089,7 @@ def _sigsim_run_text(tmp_path, monkeypatch):
 
 def test_a_sigsim_runs_in_argv_and_records_are_the_bases_byte_for_byte(tmp_path, monkeypatch):
     """Spec-2 5 item 2: a sigsim run's in/ file names and bytes, its argument vectors and its records, on a frozen
-    generation that holds the carla pair beside sigsim's, retain the baseline bytes apart from the publication's
+    generation that holds the carla pair beside sigsim's, retain the baseline bytes apart from this tree's
     simulator source identity (SIGSIM_BASE_GOLDEN above)."""
     if not hasattr(os, "getuid"):
         pytest.skip("POSIX only (the stack runs in WSL)")
@@ -7002,6 +8339,7 @@ def _ros_rig(tmp_path, monkeypatch, compiled=(1, 4), layer_default=SYN_L_MM, gen
         ctx.monitor = FakeMonitor(Path(ctx.components[stack.VSS_MONITOR]["path"]), replay_dir / "monitor.log")
         monitors.append(ctx.monitor)
         fake.events.append("monitor")
+        stack.keep_monitor_record(ctx.monitor, replay_dir)          # as the real one does for a ros up
         info["monitor"] = {"pid": ctx.monitor.pid, "argv": ctx.monitor.argv}
 
     real_wait_for = stack.wait_for
@@ -7039,19 +8377,19 @@ def _feeder_rows(rows):
 
 
 def test_the_planning_sim_table_gives_the_feeder_the_slots_speed_and_the_overlay_and_the_wheelbase_to_the_catalogue():
-    """Spec-2 2.5: ros-vss-feeder for SLOT_PATHS, Vehicle.Speed, every ControlCommand and every CtlClaim leaf; the claim
+    """Spec-2 2.5: ros-vss-feeder for SLOT_PATHS, Vehicle.Speed, the park lock, every ControlCommand and every CtlClaim leaf; the claim
     bridge for VssClaim in broker mode (otherwise none); catalogue:vehicle-planning-sim.vspec for the Wheelbase; nothing
     else. The checks pass on it with the feeder's configured write set (mapping.py's, read) and the bridge's."""
     cat = _ps_catalogue()
     m = _rosvss_module("mapping")
-    feeder_set = sorted(m.write_set(m.PLANNING_SIM))
+    feeder_set = sorted(m.write_set(m.PLANNING_SIM) - set(m.BESIDE))         # the mark is in no generated catalogue
     bridge_paths = sorted(attr.VSSCLAIM_PREFIX + leaf for leaf in stack.bridge_core().WRITEBACK_LEAVES)
     for mode, writes in (("none", []), ("broker", bridge_paths)):
         owned = feeder_set + writes
         rows = attr.planning_sim_rows(cat, PS_LAYER, bridge_writes=writes, witnessed=owned)
         by = {r["path"]: r for r in rows}
         assert len(by) == len(rows)
-        assert _feeder_rows(rows) == feeder_set == sorted(list(attr.SLOT_PATHS) + ["Vehicle.Speed"] + [
+        assert _feeder_rows(rows) == feeder_set == sorted(list(attr.SLOT_PATHS) + ["Vehicle.Speed", m.PARK_LOCK] + [
             p for p in cat if p.startswith((attr.CONTROL_COMMAND_PREFIX, attr.CTLCLAIM_PREFIX))])
         vss = sorted(p for p in by if p.startswith(attr.VSSCLAIM_PREFIX))
         assert vss == bridge_paths and all(by[p]["writer"] == (attr.BRIDGE if mode == "broker" else "none") for p in vss)
@@ -7085,7 +8423,7 @@ def test_the_planning_sim_check_refuses_each_breach_of_the_table(what, fails):
     checks catch is caught by the planning-sim table's own too, and the other way round, wherever both apply."""
     cat = _ps_catalogue()
     m = _rosvss_module("mapping")
-    feeder_set = sorted(m.write_set(m.PLANNING_SIM))
+    feeder_set = sorted(m.write_set(m.PLANNING_SIM) - set(m.BESIDE))         # the mark is in no generated catalogue
     bridge_paths = sorted(attr.VSSCLAIM_PREFIX + leaf for leaf in stack.bridge_core().WRITEBACK_LEAVES)
     owned = feeder_set + bridge_paths
     rows = attr.planning_sim_rows(cat, PS_LAYER, bridge_writes=bridge_paths, witnessed=owned)
@@ -7152,7 +8490,7 @@ def test_the_planning_sim_table_on_this_trees_generation_is_the_feeders_write_se
         pytest.skip("needs the generated planning-sim catalogue in %s (sdv/vss/README.md)" % GEN)
     cat = attr.leaf_nodes(json.loads(path.read_text(encoding="utf-8")))
     m = _rosvss_module("mapping")
-    feeder = sorted(m.write_set(m.PLANNING_SIM))
+    feeder = sorted(m.write_set(m.PLANNING_SIM) - set(m.BESIDE))
     fn = _rosvss_module("feeder_node")
     assert set(attr.PLANNING_SIM_TOPICS.values()) | {attr.VERDICT_TOPIC} == {s[0] for s in fn.subscriptions(m.PLANNING_SIM)}
     assert attr.FEEDER == m.WRITER and stack.rosvss_mapping().write_set(m.PLANNING_SIM) == m.write_set(m.PLANNING_SIM)
@@ -7262,7 +8600,7 @@ def test_main_hands_the_ros_feed_its_bridge_and_monitor_options_and_leaves_every
             (base + ["--bridge", "broker", "--monitor", "native"], ("ros", "broker", native)),
             (base + ["--bridge", "broker", "--monitor", "guest", "--guest-host", "192.0.2.10", "--guest-console", "c", "--guest-image", "i"],
              ("ros", "broker", {"monitor": "guest", "guest_host": "192.0.2.10", "guest_console": "c", "guest_image": "i"})),
-            (["up", "--feed", "vcan"], ("ctx", "none", {})), (["up"], ("ctx", "none", {})))):
+            (["up", "--feed", "vcan"], ("ctx", "none", {"app": "none"})), (["up"], ("ctx", "none", {"app": "none"})))):
         with pytest.raises(Stop):
             stack.main(args + ["--name", "n%d" % i])
         assert seen[-1] == want, (args, seen[-1])
@@ -7341,7 +8679,7 @@ def test_prepare_records_the_run_type_the_feeders_image_its_base_the_catalogue_a
     assert all(c[1] for c in man["scenario_checks"]), man["scenario_checks"]
     rows = json.loads((run / "ownership.json").read_text(encoding="utf-8"))["rows"]
     m = _rosvss_module("mapping")
-    assert _feeder_rows(rows) == sorted(m.write_set(m.PLANNING_SIM))
+    assert _feeder_rows(rows) == sorted(m.write_set(m.PLANNING_SIM) - set(m.BESIDE))
     owned = sorted(r["path"] for r in rows if r["writer"] not in ("none", "catalogue"))
     assert ctx.witness_paths == owned and feed["witness_paths"] == owned
     assert (bridge == "broker") == any(r["writer"] == attr.BRIDGE for r in rows)
@@ -7358,6 +8696,14 @@ def _ros_up(rig, bridge="none", name="u", **kw):
     ctx = _ros_ctx(rig, name, bridge=bridge, **kw)
     info = stack.up_ros(ctx, ctx.run_dir / "up", "%s/up" % ctx.run_dir.name)
     return ctx, info
+
+
+@pytest.mark.parametrize("bridge", ["none", "broker"])
+def test_up_ros_makes_the_hosts_scenario_lock_with_and_without_a_bridge(tmp_path, monkeypatch, bridge):
+    rig = _ros_rig(tmp_path, monkeypatch)
+    assert not stack.SCENARIO_LOCK.exists()
+    _ros_up(rig, bridge)
+    assert _updater(stack.SCENARIO_LOCK) == "taken"
 
 
 @pytest.mark.parametrize("bridge", ["none", "broker"])
@@ -8187,7 +9533,8 @@ def test_down_stops_nothing_when_the_listing_of_a_ros_runs_containers_fails_thou
 def test_down_with_no_ros_run_does_what_it_did_before_and_stops_no_container(tmp_path, monkeypatch):
     """sdv/stack/README.md's `down`: a down with no ros run does what it did before. After `up --feed vcan` (the witness
     and the app among its containers, no ros run) down's docker calls are the ros runs' listing, remove_stack's listing
-    and its `rm -f` of every container, as before WP3d's down-path fix: no listing of its own and no stop."""
+    and its `rm -f` of every container, as before WP3d's down-path fix, then the databroker's own network: no listing of its own and no
+    stop."""
     if not hasattr(os, "getuid"):
         pytest.skip("POSIX only (the stack runs in WSL)")
     fake = StackDocker()
@@ -8195,7 +9542,7 @@ def test_down_with_no_ros_run_does_what_it_did_before_and_stops_no_container(tmp
     assert rc == 0 and stack.NAMES[stack.WITNESS] in fake.listed(["ps"]), fake.containers
     del fake.calls[:]
     assert stack.main(["down"]) == 0
-    assert [c[:2] if c[:1] == ["rm"] else c for c in fake.calls] == _down_listings() + [["rm", "-f"]], fake.calls
+    assert [c[:2] if c[:1] == ["rm"] else c for c in fake.calls] == _down_listings() + [["rm", "-f"], ["network", "rm", stack.BROKER_NET]], fake.calls
     assert fake.containers == {}
 
 
@@ -8395,7 +9742,7 @@ def test_the_none_mode_table_gives_the_bridge_nothing_though_its_rows_and_write_
     same rows and write sets pass in broker mode."""
     cat = _ps_catalogue()
     m = _rosvss_module("mapping")
-    feeder_set = sorted(m.write_set(m.PLANNING_SIM))
+    feeder_set = sorted(m.write_set(m.PLANNING_SIM) - set(m.BESIDE))         # the mark is in no generated catalogue
     bridge_paths = sorted(attr.VSSCLAIM_PREFIX + leaf for leaf in stack.bridge_core().WRITEBACK_LEAVES)
     owned = feeder_set + bridge_paths
     rows = attr.planning_sim_rows(cat, PS_LAYER, bridge_writes=bridge_paths, witnessed=owned)
@@ -8416,7 +9763,7 @@ AW_NAME = "20260101-carla010-t4"
 AW_LAYER, AW_CATALOGUE = "vehicle-carla-autoware.vspec", "vss-databroker-carla-autoware.json"     # generate.py's names
 AW_UPSTREAM = "carla-feeder (0.10.0, Carla/Maps/Town10HD_Opt, vehicle.taxi.ford)"
 AW_VEHICLE = {"name": "vehicle.taxi.ford", "wheelbase_mm": SYN_TAXI_L_MM}
-AW_IN = ["can-provider.ini", "carla.log", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
+AW_IN = ["can-provider.ini", "carla.log", "drive-state.json", "slice.dbc", "vss-can-mapping.json", "vss-databroker.json"]
 # SDV Phase 9: sdv/carla10/encode10.py's run type beside it, with its own name, pair and profile
 AW10 = "carla10-autoware"
 AW10_NAME = "20260101-carla10-1"
@@ -8660,8 +10007,9 @@ def test_the_standard_signals_are_the_ros_feeders_planning_sim_set_less_its_carl
     """R-att's clause: in run type carla-autoware the CAN path writes the standard signals and the ROS->VSS feeder only the
     overlay. The stack's list of those signals is sdv/rosvss/mapping.py's (read, unchanged)."""
     m = _rosvss_module("mapping")
-    assert set(stack.STANDARD_SIGNALS) == set(m.STANDARD) == set(m.write_set(m.PLANNING_SIM)) - set(m.write_set(m.CARLA_AUTOWARE))
-    assert len(stack.STANDARD_SIGNALS) == len(set(stack.STANDARD_SIGNALS)) == 6
+    assert set(stack.STANDARD_SIGNALS) | {m.PARK_LOCK} == set(m.STANDARD)
+    assert set(m.STANDARD + m.BESIDE) == set(m.write_set(m.PLANNING_SIM)) - set(m.write_set(m.CARLA_AUTOWARE))
+    assert len(stack.STANDARD_SIGNALS) == len(set(stack.STANDARD_SIGNALS)) == 6          # the DBC has no signal for the park lock
 
 
 def test_the_oracle_on_the_rows_fails_when_a_standard_signal_is_not_from_the_can_path(tmp_path, monkeypatch):
@@ -8923,7 +10271,7 @@ def _aw_gated(**kw):
 def test_replay_gates_of_a_carla_autoware_replay_have_no_decision_or_light_gate_and_keep_every_other(args, failed):
     gates = stack.replay_gates(_aw_gated(**args))
     assert sorted(k for k, v in gates.items() if not v) == failed, gates
-    assert set(gates) == {"values", "listeners", "c12b", "bus_frames_identical", "bridge"}
+    assert set(gates) == {"values", "listeners", "c12b", "bus_frames_identical", "bridge", "bridge_exit"}
     none = stack.replay_gates(_aw_gated(feed="dumpfile", mode="none"))
     assert none == {"values": True, "listeners": True, "c12b": True}
     # only the marker of a replay with no window lifts the two gates: a judged replay whose gates read None fails them
@@ -9072,7 +10420,7 @@ def _aw_replay(tmp_path, monkeypatch, ctx, feed, syn=None, console=None, bridge_
             return [(0x100, b"\0" * 8)]
 
     for name, fn in (("up", fake_up), ("listeners_now", listeners_now), ("wait_log", lambda *a, **kw: None),
-                     ("wait_for", lambda *a, **kw: None), ("stop_containers", stop), ("collect", lambda rd: {}),
+                     ("wait_for", lambda *a, **kw: None), ("stop_containers", stop), ("collect", lambda rd: {attr.BRIDGE: "exited 0"}),
                      ("remove_stack", lambda: seen.update(removed=seen["removed"] + 1)),
                      ("start", lambda c, comp, f, rd, label: seen["started"].append(comp) or ""),
                      ("running_images", lambda: {w: IMG for w in ctx.components}),
@@ -9136,7 +10484,8 @@ def test_a_carla_autoware_vcan_replay_with_the_bridge_and_profile_5_compiled_kee
     r, seen = _aw_replay(tmp_path, monkeypatch, ctx, "vcan", console=console, bridge_records=records)
     assert seen["started"] == [attr.CAN_PROVIDER] and len(seen["played"]) == 1 and seen["played"][0][-1] == str(ctx.in_dir / "carla.log")
     gates = stack.replay_gates(r)
-    assert gates == {"values": True, "listeners": True, "c12b": True, "bus_frames_identical": True, "bridge": True}, (gates, r["c12b"])
+    assert gates == {"values": True, "listeners": True, "c12b": True, "bus_frames_identical": True, "bridge": True,
+                     "bridge_exit": True}, (gates, r["c12b"])
     assert r["bridge"]["wheelbase"] == man["bridge"]["wheelbase"] and r["bridge"]["wheelbase"]["value_mm"] == SYN_TAXI_L_MM
     table = json.loads((rig.runs / "w" / "vcan-1" / "attribution.json").read_text(encoding="utf-8"))
     assert (table["header"]["profile_id"], table["header"]["profile_source"], table["header"]["bridge_mode"]) == (5, "scenario", "broker")
@@ -9741,7 +11090,7 @@ def test_main_on_c7g_vm_takes_the_drills_up_with_its_images_loaded(tmp_path, mon
     _role(monkeypatch, "c7g-vm")
     with pytest.raises(Stop):
         stack.main(["up", "--feed", "vcan", "--app", "external", "--images", "loaded", "--name", "d"])
-    assert seen == [("ctx", "none", {"app": "external"}), ("prepare", "loaded")]
+    assert seen == [("ctx", "none", {"app": "external", "recorder": "off"}), ("prepare", "loaded")]
 
 
 @pytest.mark.parametrize("cmd", ["live", "ros", "fleet"])
@@ -10323,7 +11672,7 @@ def test_the_remote_bridges_argv_carries_the_files_address_and_port_7160_and_no_
     bctx.monitor_mode, bctx.remote = "remote", {"addr": REMOTE}
     rd = tmp_path / "rd"
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     stack.start(bctx, attr.BRIDGE, "vcan", rd, "test/run")
     args = calls[-1]
@@ -10551,7 +11900,9 @@ def test_connector_checks_refuses_a_connector_beside_remote_in_its_own_words_whe
         with pytest.raises(stack.StackError) as e:
             stack.connector_checks(types.SimpleNamespace(monitor_mode=mode), "vcan")
         assert str(e.value) == words
-    stack.connector_checks(types.SimpleNamespace(monitor_mode="native"), "vcan")
+    stack.connector_checks(types.SimpleNamespace(monitor_mode="native", consent=Path("c")), "vcan")
+    with pytest.raises(stack.StackError, match="needs SDV_CONSENT_DIR"):          # up() too, before anything is started
+        stack.connector_checks(types.SimpleNamespace(monitor_mode="native"), "vcan")
 
 
 # T6: the roles
@@ -10764,7 +12115,8 @@ def test_bridge_results_monitor_field_is_null_with_its_note_in_remote_mode(tmp_p
     bdir = tmp_path / "r" / "bridge"
     bdir.mkdir(parents=True)
     (bdir / "summary.json").write_text(json.dumps({"counters": {"connects": 1}, "identity": {"holds": True},
-                                                   "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+                                                   "ticks_identity": {"holds": True},
+                                                   "seq_partition": {"holds": True}, "fatal": None}), encoding="utf-8")
     (bdir / "replies.jsonl").write_text(json.dumps(_accept()) + "\n", encoding="utf-8")
     clock = {"player_start_realtime_ns": 0, "player_end_realtime_ns": 10}
     r = stack.bridge_result(tmp_path / "r", clock, None, remote=True)
@@ -10817,7 +12169,8 @@ class RemoteDocker:
             (out_dir / "bridge.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ({"event": "start"}, wheel, rec)), encoding="utf-8")
             (out_dir / "replies.jsonl").write_text("".join(json.dumps(x) + "\n" for x in self.replies()), encoding="utf-8")
             (out_dir / "summary.json").write_text(json.dumps({"counters": {"connects": self.connects}, "identity": {"holds": True},
-                                                              "ticks_identity": {"holds": True}, "fatal": None}), encoding="utf-8")
+                                                              "ticks_identity": {"holds": True},
+                                                              "seq_partition": {"holds": True}, "fatal": None}), encoding="utf-8")
         elif args[:1] == ("stop",) and args[-1] == stack.BRIDGE_CONTAINER and self.on_bridge_stop is not None:
             self.on_bridge_stop()
         elif args[:1] == ("inspect",):
@@ -10895,7 +12248,8 @@ def _remote_replay(tmp_path, monkeypatch, connects=1, route_after=None, mode="re
                      ("wait_for", lambda *a, **kw: None), ("listeners_now", listeners_now), ("player_bound_s", lambda log: 300),
                      ("VcanCapture", Capture), ("log_frames", lambda p: []), ("stop_containers", lambda c: None),
                      ("run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "", "")),
-                     ("collect", lambda rd: (rd / "kuksa-databroker.log").write_text("a container's log\n", encoding="utf-8") and {}),
+                     ("collect", lambda rd: (rd / "kuksa-databroker.log").write_text("a container's log\n", encoding="utf-8")
+                                 and {attr.BRIDGE: "exited 0"}),
                      ("analyse", lambda c, rd: {"values": {"ok": True}, "witness_values": {"ok": True}, "app_values": {"ok": True},
                                                 "decisions": {"ok": True}, "lights": {"mock_log": {"ok": True}}})):
         monkeypatch.setattr(stack, name, fn)
@@ -11065,8 +12419,9 @@ def _t12_capture(tmp_path: Path, monkeypatch: Any) -> Dict[str, Any]:
     and of the bridge in native and guest mode; the guest's component and run record and a native build's component; the
     run manifest's bridge record and component names in native and guest mode; the guest path's refusal texts; and the
     Context call main() makes for a native replay and prepare given no --monitor. The temporary directory and the host
-    user's uid:gid are written <TMP> and <UID>, the checkout's root <REPO>. tests/fixtures/stack/remote/t12-base.json was written from this function
-    at the base, before any edit."""
+    user's uid:gid are written <TMP> and <UID>, the checkout's root <REPO>, the host's scenario lock <LOCK>.
+    tests/fixtures/stack/remote/t12-base.json was written from this function at the base, before any edit; the databroker's second
+    catalogue and the host's lock in place of the run's were added to it by hand later."""
     if not hasattr(os, "getuid"):
         pytest.skip("POSIX only (the stack runs in WSL)")
     for var in ("SDV_HOST_ROLE", "SDV_CONTAINER_CPUSET", "SDV_AFTER_START", "SDV_REMOTE_MONITOR_FILE"):
@@ -11087,7 +12442,7 @@ def _t12_capture(tmp_path: Path, monkeypatch: Any) -> Dict[str, Any]:
         out["argv"][feed] = dict(calls)
     rd = tmp_path / "rb"
     (rd / "bridge").mkdir(parents=True)
-    (rd / "scenario.lock").touch()
+    stack.SCENARIO_LOCK.touch()
     (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
     for mode in ("native", "guest"):
         bctx = _bridge_ctx(tmp_path)
@@ -11168,7 +12523,8 @@ def _t12_capture(tmp_path: Path, monkeypatch: Any) -> Dict[str, Any]:
         except Stop:
             pass
     out["main_context_calls"] = made
-    text = json.dumps(out, sort_keys=True, default=str).replace(str(tmp_path), "<TMP>").replace(str(stack.REPO), "<REPO>")
+    text = json.dumps(out, sort_keys=True, default=str).replace(str(stack.SCENARIO_LOCK), "<LOCK>")
+    text = text.replace(str(tmp_path), "<TMP>").replace(str(stack.REPO), "<REPO>")
     text = text.replace('"%d:%d"' % (os.getuid(), os.getgid()), '"<UID>"')
     text = re.sub(r"<TMP>/runs/[0-9]{8}-", "<TMP>/runs/<DATE>-", text)
     return json.loads(text)
@@ -11670,6 +13026,7 @@ def test_bridge_impl_cpp_runs_the_cpp_bridges_arm64_pin_and_the_manifest_names_t
     man = ctx.prepare(pull=True, build=True, bridge_parts=True, images="loaded")
     comp = ctx.components[attr.BRIDGE]
     assert comp["image_id"] == pin["id"] and comp["impl"] == "cpp" and comp["pull"]["pin"] == "images.json bridgecpp.arm64"
+    assert comp["config_digest"] == pin["config_digest"]          # what names the image's content, beside its store ID
     assert man["bridge"]["impl"] == "cpp" and man["bridge"]["image"] == pin["id"]
     _ctx, man_py = _prepare_loaded(loaded_rig, "p")
     assert "impl" not in man_py["bridge"] and "image" not in man_py["bridge"]          # a py run's record is as before
@@ -11785,7 +13142,7 @@ def test_remote_mode_cpp_argv_is_the_py_argv_but_the_image(tmp_path, monkeypatch
         bctx.monitor_mode, bctx.remote = "remote", {"addr": REMOTE}
         rd = tmp_path / impl / "rd"
         (rd / "bridge").mkdir(parents=True)
-        (rd / "scenario.lock").touch()
+        stack.SCENARIO_LOCK.touch()
         (rd / "bridge-header.json").write_text("{}", encoding="utf-8")
         stack.start(bctx, attr.BRIDGE, "vcan", rd, "test/run")
         args = calls[-1]
@@ -11855,3 +13212,502 @@ def test_bridge_impl_cpp_in_loaded_mode_refuses_an_image_whose_sources_label_is_
     with pytest.raises(stack.StackError, match="bridgecpp: labels differ from the pin's"):
         stack.Context(loaded_rig.rig.runs / "x", None, "broker", bridge_impl="cpp").prepare(
             pull=False, build=False, bridge_parts=True, images="loaded")
+
+
+# ============================================================ refusals, clean-ups and gates of the stack (sdv/stack)
+
+@pytest.mark.parametrize("switch, synchronised", [("yes", "no"), ("no", "yes"), ("yes", "yes"), ("no", "no")])
+def test_time_sync_reads_whether_the_clock_is_synchronised_not_whether_the_service_is_on(monkeypatch, switch, synchronised):
+    """timedatectl prints the properties asked for in its own order, NTP (the service's switch) first."""
+    def run(cmd, check=True, timeout=None, input_text=None):
+        if cmd[0] != "timedatectl":
+            return subprocess.CompletedProcess(cmd, 0, "active\n" if cmd[-1] == "chrony" else "inactive\n", "")
+        out = [v if "--value" in cmd else "%s=%s" % (k, v) for k, v in (("NTP", switch), ("NTPSynchronized", synchronised)) if k in cmd]
+        return subprocess.CompletedProcess(cmd, 0, "\n".join(out) + "\n", "")
+    monkeypatch.setattr(stack, "run", run)
+    assert stack.time_sync() == {"daemon": "chrony", "synchronised": synchronised == "yes"}
+
+
+def test_time_sync_says_null_when_timedatectl_fails(monkeypatch):
+    monkeypatch.setattr(stack, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "no bus\n"))
+    assert stack.time_sync() == {"daemon": "none", "synchronised": None}
+
+
+def _recorder_source(tmp_path, monkeypatch, answers):
+    """fetch_recorder_source's images record for one small file, and urlopen replaced by ANSWERS in turn (bytes, or an error)."""
+    good = b"# the pinned file\n"
+    src = {"path": "csv_provider.py", "url": "https://example.invalid/r.py", "sha256": hashlib.sha256(good).hexdigest(),
+           "git_blob": stack.git_blob_sha1(good)}
+    left = list(answers)
+
+    def urlopen(_req, timeout=None):
+        a = left.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return io.BytesIO(a)
+    monkeypatch.setattr(stack, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(stack.urllib.request, "urlopen", urlopen)
+    return {"sources": {"csv-recorder": src}}, good, tmp_path / "cache" / "csv-recorder-0.4.6" / src["path"], left
+
+
+def test_a_wrong_download_of_the_recorder_source_is_refused_and_not_cached_so_the_next_prepare_fetches_again(tmp_path, monkeypatch):
+    images, good, dest, left = _recorder_source(tmp_path, monkeypatch, [b"<html>not it</html>", b"# the pinned file\n"])
+    with pytest.raises(stack.StackError, match="does not match its pins"):
+        stack.fetch_recorder_source(images)
+    assert not dest.exists()
+    assert stack.fetch_recorder_source(images) == dest.parent and dest.read_bytes() == good and left == []
+    assert stack.fetch_recorder_source(images) == dest.parent, "the cached file is used: nothing is fetched"
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name], "nothing else is in the build context"
+
+
+def test_a_cut_off_cached_recorder_source_is_fetched_again_and_said_when_it_cannot_be(tmp_path, monkeypatch):
+    images, good, dest, _left = _recorder_source(tmp_path, monkeypatch, [OSError("no route"), b"# the pinned file\n"])
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(good[:5])
+    with pytest.raises(stack.StackError, match="is not the pinned file, and .* could not be fetched"):
+        stack.fetch_recorder_source(images)
+    stack.fetch_recorder_source(images)
+    assert dest.read_bytes() == good
+
+
+@pytest.mark.parametrize("flags, up", [("0xc1\n", True), ("0x80\n", False), (None, False)])
+def test_ensure_vcan_sets_up_an_interface_that_is_there_but_down(tmp_path, monkeypatch, flags, up):
+    (tmp_path / stack.VCAN).mkdir()
+    if flags is not None:
+        (tmp_path / stack.VCAN / "flags").write_text(flags, encoding="ascii")
+    calls: List[List[str]] = []
+    monkeypatch.setattr(stack, "NET_SYSFS", tmp_path, raising=False)
+    monkeypatch.setattr(stack, "run", lambda cmd, **_kw: calls.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    got = stack.ensure_vcan()
+    setup = ["sudo", "-n", "ip", "link", "set", "up", stack.VCAN]
+    assert calls[1:] == ([] if up else [setup]), calls
+    assert got == ({"created": False} if up else {"created": False, "set_up": " ".join(setup)})
+
+
+def test_collect_goes_on_past_a_container_whose_log_cannot_be_kept_and_the_run_is_then_refused(tmp_path, monkeypatch):
+    slow, full = attr.DATABROKER, attr.RECORDER
+
+    def docker(*args, check=True, timeout=120):
+        if args[0] == "logs" and args[-1] == stack.CONTAINERS[slow]:
+            raise subprocess.TimeoutExpired(["docker", "logs"], timeout)
+        return subprocess.CompletedProcess(args, 0, "exited 0\n" if args[0] == "inspect" else "a line\n", "")
+    monkeypatch.setattr(stack, "docker", docker)
+    (tmp_path / ("%s.log" % full)).mkdir()          # its log cannot be written
+    states = stack.collect(tmp_path)
+    assert set(states) == set(stack.CONTAINERS)
+    for comp, state in states.items():
+        if comp in (slow, full):
+            assert state.startswith("exited 0; ") and stack.LOG_NOT_KEPT in state, state
+        else:
+            assert state == "exited 0" and (tmp_path / ("%s.log" % comp)).read_text(encoding="utf-8") == "a line\n"
+    with pytest.raises(stack.StackError) as e:
+        stack.refuse_logs_not_kept(states)
+    assert slow in str(e.value) and full in str(e.value)
+    stack.refuse_logs_not_kept({"a": "exited 0", "b": "exited 137"})
+
+
+@pytest.mark.parametrize("which", ["collect", "monitor"])
+def test_a_replay_whose_clean_up_raises_still_removes_its_containers(tmp_path, monkeypatch, which):
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX only (the stack runs in WSL)")
+    seen: List[str] = []
+    _replay_fakes(monkeypatch, tmp_path / "log", seen)
+    ctx = _replay_ctx(tmp_path, None)
+
+    def raises(*_a):
+        raise OSError(28, "No space left on device")
+    if which == "collect":
+        monkeypatch.setattr(stack, "collect", raises)
+    else:
+        ctx.monitor = types.SimpleNamespace(stop=raises, pid=1)
+        monkeypatch.setattr(stack, "allowances", lambda _ctx: [])
+    with pytest.raises(OSError, match="No space left"):
+        stack.replay_once(ctx, "dumpfile", "dumpfile-1")
+    assert seen[-1:] == ["remove"], seen
+
+
+def test_live_and_step3_remove_their_containers_in_a_finally_of_their_own():
+    """live_once's and step3.run_one's clean-ups have replay_once's form (above): remove_stack in an inner finally."""
+    step3 = importlib.import_module("step3")
+    for fn, call in ((stack.replay_once, "remove_stack()"), (stack.live_once, "remove_stack()"), (step3.run_one, "st.remove_stack()")):
+        src = textwrap.dedent(inspect.getsource(fn))
+        inner = [n for t in ast.walk(ast.parse(src)) if isinstance(t, ast.Try) for f in t.finalbody for n in ast.walk(f) if isinstance(n, ast.Try)]
+        assert [ast.unparse(s) for t in inner for s in t.finalbody] == [call], fn.__name__
+
+
+@pytest.mark.parametrize("term", ["identity", "ticks_identity", "seq_partition"])
+def test_a_bridge_result_whose_books_do_not_hold_is_not_ok(tmp_path, term):
+    clock = {"player_start_realtime_ns": 1, "player_end_realtime_ns": 10}
+    d = _bridge_dir(tmp_path, [])
+    assert stack.bridge_result(d, clock)["ok"]
+    f = d / "bridge" / "summary.json"
+    s = json.loads(f.read_text(encoding="utf-8"))
+    f.write_text(json.dumps(dict(s, **{term: {"holds": False}})), encoding="utf-8")
+    r = stack.bridge_result(d, clock)
+    assert r["identity_holds"] is False and r["ok"] is False
+    f.write_text(json.dumps({k: v for k, v in s.items() if k != term}), encoding="utf-8")
+    assert stack.bridge_result(d, clock)["ok"] is False
+
+
+@pytest.mark.parametrize("state, ok", [("exited 0", True), ("exited 1", False), ("exited 137", False), (None, False)])
+def test_the_replay_and_live_gates_hold_the_bridge_container_to_exit_0(state, ok):
+    states = {} if state is None else {attr.BRIDGE: state}
+    r = dict(_gated_result(feed="vcan", mode="broker"), containers=states)
+    assert stack.replay_gates(r)["bridge_exit"] is ok
+    assert stack.live_gates({"containers": states})["bridge_exit"] is ok
+
+
+@pytest.mark.parametrize("text", ["", '{"pid": 42', "[]", '{"pid": 4242}', '{"pid": "x", "binary": "/b"}'])
+def test_down_names_a_monitor_record_it_cannot_read_after_it_has_read_the_host_check_and_closes_the_run(tmp_path, monkeypatch, text):
+    """A torn up/monitor.json (power lost): down removes the containers, reads the host check, then fails with the record's
+    path. The run is closed then: the next down passes, and a ros up is not refused for it."""
+    rig = _ros_rig(tmp_path, monkeypatch, readings=[ROS_HOST] * 4)
+    assert _ros_main_up(rig, "--bridge", "broker") == 0
+    (run,) = list(rig.runs.iterdir())
+    (run / "up" / "monitor.json").write_text(text, encoding="utf-8")
+    with pytest.raises(stack.StackError) as e:
+        stack.main(["down"])
+    assert "monitor.json cannot be read" in str(e.value) and ":7160" in str(e.value), str(e.value)
+    assert rig.fake.containers == {}
+    assert json.loads((run / "host-check.json").read_text(encoding="utf-8"))["same"] is True
+    assert stack.main(["down"]) == 0
+
+
+def test_a_ros_ups_native_monitor_is_recorded_before_it_is_waited_for_and_another_feeds_is_not(tmp_path, monkeypatch):
+    """The record is there while start_monitor still waits for the monitor's banner: an up killed from then on leaves down its
+    pid. A replay stops its own monitor and records none."""
+    binary = tmp_path / "bin" / "monitor"
+    binary.parent.mkdir()
+    binary.write_bytes(b"a stand-in\n")
+    at_wait: List[Any] = []
+
+    class Monitor:
+        def __init__(self, path, log):
+            self.pid, self.argv, self.log = 4242, [str(path), "7160", "svc", "500"], log
+
+        def wait_listening(self, _timeout):
+            f = self.log.parent / "monitor.json"
+            at_wait.append(json.loads(f.read_text(encoding="utf-8")) if f.exists() else None)
+    monkeypatch.setattr(stack, "NativeMonitor", Monitor)
+    ctx = types.SimpleNamespace(components={stack.VSS_MONITOR: {"path": str(binary), "sha256": stack.sha256_file(binary)}}, monitor=None)
+    for feed in ("ros", "vcan"):
+        (tmp_path / feed).mkdir()
+        stack.start_monitor(ctx, tmp_path / feed, {"feed": feed})
+    assert at_wait == [{"pid": 4242, "binary": str(binary), "argv": ["monitor", "7160", "svc", "500"],
+                        "log": str(tmp_path / "ros" / "monitor.log")}, None]
+    assert sorted(p.name for p in (tmp_path / "ros").iterdir()) == ["monitor.json"], "no temporary file is left"
+
+
+def test_down_stops_the_monitor_of_a_broker_ros_up_that_was_killed_and_says_when_one_left_no_record(tmp_path, monkeypatch, capsys):
+    """The up is killed at its feeder (its sweep never runs: ros_sweep replaced by nothing here): down finds the monitor by
+    its record. Without the record, down says that no native monitor was stopped."""
+    rig = _ros_rig(tmp_path, monkeypatch, feeder="silent", readings=[ROS_HOST] * 6)
+    sweep = stack.ros_sweep
+    for name, keep in (("k", True), ("n", False)):
+        monkeypatch.setattr(stack, "ros_sweep", lambda _ctx: "")
+        ctx = _ros_ctx(rig, name, bridge="broker")
+        with pytest.raises(stack.StackError):
+            stack.up_ros(ctx, ctx.run_dir / "up", "%s/up" % ctx.run_dir.name)
+        monkeypatch.setattr(stack, "ros_sweep", sweep)
+        signals = _left_monitor(monkeypatch, ctx.run_dir)
+        if not keep:
+            (ctx.run_dir / "up" / "monitor.json").unlink()
+        capsys.readouterr()
+        assert stack.main(["down"]) == 0
+        said = "left no up/monitor.json" in capsys.readouterr().out
+        assert (len(signals), said) == ((1, False) if keep else (0, True)), name
+
+
+@pytest.mark.parametrize("bad, words", [
+    (None, None), ({"loads": False, "error": "timed out\nunknown datatype"}, "6.0-mapping: does not load: unknown datatype"),
+    ({"loads": True, "probe": {"error": "no such container"}}, "6.0-mapping: loads: no such container")])
+def test_loadcheck_exits_1_and_names_the_catalogue_that_does_not_load_or_whose_probe_fails(tmp_path, monkeypatch, capsys, bad, words):
+    """`stack.py loadcheck` and exit-test's last step alike: ok only when every catalogue loads and its probe answers."""
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    for f in ("vss-databroker.json", "vss-can-mapping.json"):
+        (gen / f).write_text(json.dumps(_nest({"Vehicle.Speed": {"type": "sensor", "datatype": "float"}})), encoding="utf-8")
+    _s2_cache(tmp_path / "cache")
+    monkeypatch.setattr(stack, "GEN", gen)
+    monkeypatch.setattr(stack, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(stack, "load_catalogue", lambda _ctx, name, _path, _probe, _out: dict(
+        {"name": name, "loads": True, "probe": {"server": "x"}}, **(bad if bad and name == "6.0-mapping" else {})))
+
+    class FakeContext:
+        def __init__(self, run_dir, seed, bridge):
+            run_dir.mkdir(parents=True)
+            self.run_dir, self.bridge = run_dir, bridge
+
+        def prepare(self, images="build"):
+            return {}
+    monkeypatch.delenv(stack.HOST_ROLE_ENV, raising=False)
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    monkeypatch.setattr(stack, "replay_once", lambda _ctx, feed, rid: _aw_result(
+        feed=feed, replay=rid, feed_wall_s=1.0, app_decisions_reproduced_offline=True, app_inputs_received=1, containers={}))
+    for args in (["loadcheck", "--name", "l"], ["exit-test", "--feeds", "dumpfile", "--replays", "2", "--name", "e"]):
+        assert stack.main(args) == (1 if bad else 0), args
+        out = capsys.readouterr().out
+        assert "loadcheck: ok %s" % (bad is None) in out and "loadcheck: 6.1-databroker: loads" in out, out
+        assert words is None or "loadcheck: %s\n" % words in out, out
+
+
+# --- the consent record's directory in the connector, and the recorder's switch -----------------------------------------
+# SDV_CONSENT_DIR (sdv/stack/stack.py, CONSENT) and up --app external --recorder (RECORDER).
+
+@pytest.fixture(autouse=True)
+def _no_host_consent_setting(monkeypatch):
+    """No test reads this host's own consent setting."""
+    monkeypatch.delenv("SDV_CONSENT_DIR", raising=False)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_the_consent_directory_is_one_more_read_only_mount_and_one_variable_and_nothing_without_it(tmp_path, monkeypatch):
+    device = _device_dir(tmp_path, monkeypatch)
+    assert device.is_dir()
+    dirs = _cockpit_dirs(tmp_path)
+    consent = tmp_path / "consent"
+    consent.mkdir()
+    argv = []
+    for given in (None, consent):
+        fake = ConnectorDocker()
+        monkeypatch.setattr(stack, "docker", fake)
+        stack.start(_connector_ctx(tmp_path, host_dirs=(dirs["spool"], dirs["status"]), consent=given), stack.CONNECTOR,
+                    "vcan", tmp_path / "r", "c/1")
+        argv += fake.runs()
+    added = ["--mount", "type=bind,src=%s,dst=/run/sdv-local/consent/v1,readonly" % consent, "-e", "SDV_TWIN_CONSENT=/run/sdv-local/consent/v1"]
+    i = argv[1].index(added[1]) - 1
+    assert argv[1][i:i + 4] == added and argv[1][:i] + argv[1][i + 4:] == argv[0], "nothing else of the argv changes"
+    assert "SDV_TWIN_CONSENT" in (REPO / "sdv" / "connector" / "connector.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+@pytest.mark.parametrize("state", [None, "withdrawn", "given"])
+def test_a_replays_connector_is_refused_without_the_record_and_reads_it_whatever_it_says(tmp_path, monkeypatch, state):
+    """The connector's own tests hold that a purpose never asked or withdrawn sends nothing; here, that a replay's connector gets
+    the record to read, and that the replay keeps the recorder it is judged by."""
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    made: List[Any] = []
+
+    class Stop(Exception):
+        pass
+
+    def prepare(ctx: Any, images: str = "build") -> None:
+        made.append(ctx)
+        raise Stop()
+    monkeypatch.setattr(stack.Context, "prepare", prepare)
+    monkeypatch.setattr(stack, "RUNS", rig.runs)
+    monkeypatch.delenv("SDV_CONSENT_DIR", raising=False)
+    argv = ["replay", "--feed", "vcan", "--connector", "--name", "r"]
+    with pytest.raises(stack.StackError, match="needs SDV_CONSENT_DIR"):
+        stack.main(argv)
+    assert made == [] and not rig.runs.exists()
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(_word(tmp_path / "consent", state)))
+    with pytest.raises(Stop):
+        stack.main(argv)
+    assert made[0].consent == tmp_path / "consent" and made[0].recorder == "on"
+
+    monkeypatch.setattr(stack, "docker", ConnectorDocker())
+    _device_dir(tmp_path, monkeypatch)
+    ctx = _connector_ctx(tmp_path)
+    ctx.consent = made[0].consent
+    where = tmp_path / "runs-c" / "a" / "vcan-1"
+    where.mkdir(parents=True)
+    stack.start_connector(ctx, "vcan", where, "a/vcan-1")
+    (run,) = stack.docker.runs()
+    assert "type=bind,src=%s,dst=/run/sdv-local/consent/v1,readonly" % ctx.consent in run and "SDV_TWIN_CONSENT=/run/sdv-local/consent/v1" in run
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_the_consent_directory_is_held_to_the_spools_rules_and_taken_by_an_external_app_only(tmp_path, monkeypatch):
+    rig = _prepare_rig(tmp_path, monkeypatch)
+    (tmp_path / "with,comma").mkdir()
+    for value, why in (("", "the absolute path of an existing directory"), ("rel", "the absolute path"), 
+                       (str(tmp_path / "gone"), "existing directory"),
+                       (str(REPO / "sdv"), "inside the repo"), (str(tmp_path / "with,comma"), "holds a comma")):
+        monkeypatch.setenv("SDV_CONSENT_DIR", value)
+        with pytest.raises(stack.StackError, match=why) as e:
+            stack.host_consent()
+        assert "SDV_CONSENT_DIR" in str(e.value) and str(tmp_path) not in str(e.value)
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
+    with pytest.raises(stack.StackError, match="--connector and by up --app external: "):
+        stack.Context(rig.runs / "x", None, "none")
+    assert stack.Context(rig.runs / "w", None, "none", connector=True).consent == tmp_path, "a replay's connector takes it too"
+    assert _host_ctx(rig, "y").consent == tmp_path
+    with pytest.raises(stack.StackError, match="SDV_CONSENT_DIR is taken only by"):          # nor is it passed over in silence
+        stack.Context(rig.runs / "z", None, "none")
+
+
+def test_an_image_that_does_not_say_it_honours_the_record_is_refused_beside_one(monkeypatch):
+    labels = {"sdv.twin.allowlist_version": str(attr.ALLOWLIST_VERSION), "sdv.twin.allowlist_digest": "0x12345678",
+              "sdv.twin.catalogue_sha256": stack.sha256_file(stack.GEN / "vss-ids.vspec")}
+    monkeypatch.setenv("SDV_CONNECTOR_IMAGE", CONNECTOR_IMG)
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=labels))
+    assert stack.connector_image()["image_id"] == CONNECTOR_IMG                  # no record: as before
+    monkeypatch.setenv("SDV_CONSENT_DIR", "/anywhere")
+    with pytest.raises(stack.StackError, match="does not say that it honours the consent record"):
+        stack.connector_image()
+    monkeypatch.setattr(stack, "docker", ConnectorDocker(labels=dict(labels, **{"sdv.twin.consent": "1"})))
+    assert stack.connector_image()["image_id"] == CONNECTOR_IMG
+    assert 'LABEL sdv.twin.consent="1"' in (REPO / "sdv" / "connector" / "Dockerfile").read_text(encoding="utf-8")
+
+
+def test_with_the_recorder_off_no_recorder_starts_and_the_witness_keeps_no_value(tmp_path, monkeypatch):
+    order: List[str] = []
+    waited: List[str] = []
+    _up_fakes(monkeypatch, order, waited)
+    real_start = stack.start
+    stack.up(_phase6_ctx(tmp_path, bridge="none", connector=False, app="external", recorder="off"), "vcan", tmp_path / "u", "x/u", None)
+    assert order == [attr.DATABROKER, attr.MOCK_PROVIDER, stack.WITNESS, "listeners"] and not any("recorder" in w for w in waited)
+    assert real_start is stack.start
+
+
+def _word(directory: Path, state: Any) -> Path:
+    directory.mkdir(exist_ok=True)
+    f = directory / "consent.json"
+    f.unlink(missing_ok=True)
+    if state is not None:
+        f.write_text(state if state.startswith("{") else json.dumps(
+            {"format": 1, "purposes": {"recorder": {"state": state, "at": 1}}}), encoding="ascii")
+    return directory
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+@pytest.mark.parametrize("word, runs", [("given", True), ("withdrawn", False), (None, False), ("{", False)])
+def test_the_record_decides_whether_the_recorder_starts_and_the_witness_asks_it(tmp_path, monkeypatch, word, runs):
+    consent = _word(tmp_path / "c", word)
+    ctx = _phase6_ctx(tmp_path, recorder=stack.RECORDER_ASKS, consent=consent, app="external")
+    calls: List[List[str]] = []
+
+    def docker(*args: Any, **_kw: Any) -> Any:
+        calls.append([str(a) for a in args])
+        return subprocess.CompletedProcess(list(args), 0, "", "")
+    monkeypatch.setattr(stack, "docker", docker)
+    stack.start(ctx, stack.WITNESS, "vcan", tmp_path / "r", "x/u")
+    witness, = calls
+    assert "%s:/consent.py:ro" % stack.CONSENT_FILE in witness[:witness.index("--entrypoint")], "the record's one reader goes with it"
+    i = witness.index("--consent")
+    assert witness[i - 1:i + 2] == ["/witness.py", "--consent", stack.CONSENT_MOUNT]
+    assert "type=bind,src=%s,dst=%s,readonly" % (consent, stack.CONSENT_MOUNT) in witness[:witness.index("--entrypoint")]
+    order: List[str] = []
+    waited: List[str] = []
+    _up_fakes(monkeypatch, order, waited)
+    stack.up(ctx, "vcan", tmp_path / "u", "x/u", {"bridge_mode": "broker"})
+    assert (attr.RECORDER in order) is any("the recorder's first rows" in w for w in waited) is runs
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only (the stack runs in WSL)")
+def test_the_witness_is_told_to_keep_no_value_only_when_the_recorder_is_off(tmp_path, monkeypatch):
+    argv = []
+    for recorder in ("on", "off"):
+        fake = ConnectorDocker()
+        monkeypatch.setattr(stack, "docker", fake)
+        stack.start(_phase6_ctx(tmp_path, recorder=recorder), stack.WITNESS, "vcan", tmp_path / "r", "x/u")
+        argv += fake.runs()
+    assert "--no-values" not in argv[0]
+    i = argv[1].index("--no-values")
+    assert argv[1][i - 1] == "/witness.py" and argv[1][:i] + argv[1][i + 1:] == argv[0]
+
+
+def test_the_recorders_switch_is_an_external_apps_alone_and_its_default_is_one_constant(tmp_path, monkeypatch):
+    seen: List[Any] = []
+
+    class Stop(Exception):
+        pass
+
+    class FakeContext:
+        def __init__(self, *args, **kwargs):
+            seen.append(kwargs)
+
+        def prepare(self, images="build"):
+            raise Stop()
+
+    monkeypatch.setattr(stack, "RUNS", tmp_path / "runs")
+    rig_context = stack.Context
+    monkeypatch.setattr(stack, "Context", FakeContext)
+    external = ["up", "--feed", "vcan", "--app", "external"]
+    assert stack.RECORDER_DEFAULT in stack.RECORDER_MODES
+    assert stack.RECORDER_DEFAULT == "off", "nobody asked is no consent"
+    for default, args, kw in (("on", external, {"app": "external"}), ("off", external, {"app": "external", "recorder": "off"}),
+                              ("off", external + ["--recorder", "on"], {"app": "external"}),
+                              ("on", external + ["--recorder", "off"], {"app": "external", "recorder": "off"}),
+                              ("off", ["up", "--feed", "vcan"], {"app": "none"}), ("off", ["replay", "--feed", "vcan"], {})):
+        monkeypatch.setattr(stack, "RECORDER_DEFAULT", default)
+        with pytest.raises(Stop):
+            stack.main(args + ["--name", "n"])
+        assert seen[-1] == kw, (default, args)
+    with pytest.raises(stack.StackError, match="--recorder off needs --app external"):
+        stack.main(["up", "--feed", "vcan", "--recorder", "off", "--name", "n"])
+    monkeypatch.setenv("SDV_CONSENT_DIR", str(tmp_path))
+    with pytest.raises(Stop):
+        stack.main(external + ["--name", "n"])
+    assert seen[-1] == {"app": "external", "recorder": stack.RECORDER_ASKS}
+    with pytest.raises(stack.StackError, match="the record decides"):
+        stack.main(external + ["--recorder", "on", "--name", "n"])
+    monkeypatch.delenv("SDV_CONSENT_DIR")
+    with pytest.raises(SystemExit):          # a replay is judged by its recorder: it has no switch
+        stack.main(["replay", "--feed", "vcan", "--recorder", "off", "--name", "n"])
+    monkeypatch.setattr(stack, "Context", rig_context)
+
+
+# records the connector's reader refuses: a value may not be kept on the word of one
+REFUSED = ['{', '{"format":2,"purposes":{"recorder":{"state":"given","at":1}}}', '{"format":true,"purposes":{"recorder":{"state":"given","at":1}}}',
+           '{"format":1,"purposes":{"recorder":{"state":"given"}}}', '{"format":1,"x":1,"purposes":{"recorder":{"state":"given","at":1}}}',
+           '{"format":1,"purposes":{"recorder":{"state":"withdrawn","at":1},"recorder":{"state":"given","at":1}}}']
+
+
+@pytest.mark.parametrize("how, store", [("plain", True), ("--no-values", False), ("given", True), ("withdrawn", False), ("never", False)]
+                         + [(bad, False) for bad in REFUSED])
+def test_the_witness_without_values_writes_none_and_keeps_its_files_age(tmp_path, monkeypatch, how, store):
+    """witness.py itself, over a stand-in of its gRPC client: three deliveries, the second with no value."""
+    class Point:
+        def __init__(self, number: Any) -> None:
+            fields = [] if number is None else [(types.SimpleNamespace(name="float"), number)]
+            self.value = types.SimpleNamespace(float=number, ListFields=lambda: fields)
+
+    log = tmp_path / "w.jsonl"
+    ages: List[float] = []
+
+    class Call:
+        def cancel(self) -> None:
+            pass
+
+        def __iter__(self) -> Any:
+            for number in (87.5, None, 88.25):
+                os.utime(log, (1000.0, 1000.0))
+                yield types.SimpleNamespace(entries={"Vehicle.Speed": Point(number)})
+                ages.append(log.stat().st_mtime)
+
+    fakes = {"grpc": types.SimpleNamespace(insecure_channel=lambda _t, options=None: types.SimpleNamespace(close=lambda: None),
+                                          RpcError=OSError, StatusCode=types.SimpleNamespace(CANCELLED=1)),
+             "kuksa": types.ModuleType("kuksa"), "kuksa.val": types.ModuleType("kuksa.val")}
+    v2 = types.ModuleType("kuksa.val.v2")
+    monkeypatch.setattr(v2, "val_pb2", types.SimpleNamespace(SubscribeRequest=lambda **_kw: None), raising=False)
+    monkeypatch.setattr(v2, "val_pb2_grpc", types.SimpleNamespace(
+        VALStub=lambda _c: types.SimpleNamespace(Subscribe=lambda _r, wait_for_ready: Call())), raising=False)
+    fakes["kuksa.val.v2"] = v2
+    for name, module in fakes.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr("signal.signal", lambda *_a: None)
+    monkeypatch.syspath_prepend(str(stack.CONSENT_FILE.parent))          # in the container it lies beside witness.py
+    monkeypatch.delitem(sys.modules, "consent", raising=False)
+    space: Dict[str, Any] = {"__name__": "witness"}
+    exec(compile(stack.WITNESS_FILE.read_text(encoding="utf-8"), "witness.py", "exec"), space)
+    rc = space["main"](["witness.py"] + ([how] if how == "--no-values" else [] if how == "plain" else [
+        "--consent", str(_word(tmp_path / "c", None if how == "never" else how))]) + ["broker:1", str(log), "Vehicle.Speed"])
+    text = log.read_text(encoding="utf-8")
+    events = [json.loads(ln)["event"] for ln in text.splitlines()]
+    assert rc == 1 and events == (["start", "subscribed", "value", "value"] if store else ["start", "subscribed"]) + ["stream-ended", "stop"]
+    assert ("87.5" in text and "88.25" in text) is store
+    assert ages[0] > 1000.0 and ages[1] == 1000.0 and ages[2] > 1000.0          # only a delivery with a value counts as fresh
+    assert json.loads(text.splitlines()[-1])["counts"] == {
+        "--no-values": {}}.get(how, {"Vehicle.Speed": 2 if store else 0})
+    monkeypatch.delitem(sys.modules, "consent", raising=False)
+
+
+def test_the_steps_that_want_the_recorders_files_ask_for_them() -> None:
+    """The default is off: a bench run that reads vss-recorder.csv or the witness's log says so itself."""
+    for name in ("orin-native/gpu-concurrency/run-ota-drill.sh", "scripts/aws/README.md", "sdv/drill/README.md"):
+        text = " ".join((REPO / name).read_text(encoding="utf-8").replace("\\\n", " ").split())
+        ups = [part[:200] for part in text.split("--feed vcan --app external")[1:]]
+        assert ups and all("--recorder on" in part[:80] for part in ups), name

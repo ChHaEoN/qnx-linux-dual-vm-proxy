@@ -16,7 +16,14 @@ arriving. A value that is not arriving reads "missing"; a value is never kept pa
 ## Inputs and outputs
 
 - **Reads** UDP datagrams of the cluster feed (v1, 48 bytes, or QCF2, 96 bytes beginning `QCF2`, as the cluster's own step tells them apart) on the guest's address (port `clfeed.PORT`, 7190, unless `VV_FEED_PORT`).
+  The feeder on the Orin sends it here beside the cluster when its start line has the guest's address (`FEED_TO2`,
+  [feeder-start.sh](../../cluster/feeder-start.sh) and [score-start.sh](../../score/score-start.sh); `addresses.pi4_guest` in
+  [sdv/vehicle](../../vehicle/README.md)).
   Its drop rules and the receiver's age backstop apply; a dropped datagram is counted and shows nothing.
+  A datagram that is not newer than the last accepted one is dropped too, unless the feed had stopped (a feeder that started
+  again), and with `VV_FEED_PEER` set so is one from any other address. That check does not authenticate the feeder.
+- **Times** come from the wall clock read once at the start and the time since boot, for the records and for their reader:
+  a clock set while the app runs neither hides a live feed nor makes an old value look new.
 - **v2's added values** (a_y, odometer, trip, range, outside temperature, engagement, takeover level and time left) are on
   `GET /view.json` under `extra`, by the cluster's own Python decoder and conversion (`clfeed.decode2`, `state_from_feed2`; the
   image already carries `clfeed.py`). A value that is absent, dropped or stale is `null`, never 0.
@@ -26,7 +33,11 @@ arriving. A value that is not arriving reads "missing"; a value is never kept pa
   or not a feed arrives. It requests no actuation.
 
 The updater starts it with `--network host --read-only`, a 16 MB tmpfs at `/out` (where `telemetry.json` goes) and the
-environment `APP_IMAGE_ID`, `KUKSA_ADDRESS` and `HBH_LOG`; `VV_BIND` is not among them, so the app takes the address of `eth0`.
+environment `APP_IMAGE_ID`, `KUKSA_ADDRESS`, `HBH_LOG` and, given `--feed-peer`, `VV_FEED_PEER`; `VV_BIND` is not among them, so the app takes the address of `eth0`.
+`VV_FEED_PEER` is an IPv4 literal in loopback or RFC 1918; a datagram from another address is counted as `foreign`, the first
+one is logged (`feed-refused`), and the page then says "feed from another address refused". Without it
+a forged high seq still cannot hold the feeder off for good: the order rule is the cluster's (`clfeed.Run`), and a second run
+of another clock that goes on for a second takes the place of the one shown.
 
 ## What this does NOT demonstrate
 

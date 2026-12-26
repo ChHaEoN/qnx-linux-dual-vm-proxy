@@ -1,15 +1,15 @@
 // sdv_app_status.cpp -- the CLI sdv-app-status (sdv/cpp/appstatus; the cpp-rewrite plan's CPP-A): the deployed form of
 // sdv/aaos/app_status.py's CLI, its options and exit codes.
 //
-//     sdv-app-status --serial SERIAL [--adb ADB] [--status FILE] [--report FILE]
+//     sdv-app-status --serial SERIAL [--adb ADB] [--status FILE] [--report FILE] [--app-state FILE]
 //     sdv-app-status --sources        the digest of the sources it was built from
 //
 // The options are parsed as Python 3.12's argparse parses app_status.py's parser, in its two passes: every argument is
 // first classified as an option or a value (an ambiguous prefix stops here, naming the whole argument and the matches in
-// the parser's order: -h, --help, --serial, --adb, --status, --report), then the options are taken left to right
+// the parser's order: -h, --help, --serial, --adb, --status, --report, --app-state), then the options are taken left to right
 // (`--opt VALUE`, `--opt=VALUE`, a unique prefix of a long option, the last of a repeated option, -h's cluster -hX, a
 // value the first pass called an option refused, help printed and exit 0 the moment it is taken). --serial is required,
-// --adb `adb`, --status ota_lite's status file, no --report sending no link. Exit 0, 1 and 2 are the Python's
+// --adb `adb`, --status ota_lite's status file, no --report sending no link, no --app-state no word on the app. The last refused wish is read from beside the report. Exit 0, 1 and 2 are the Python's
 // (app_status.py's docstring); a usage error exits 2 as argparse's does, its text after ": error: " the Python's bytes
 // (an argument's undecodable byte as \udcXX, an ignored explicit argument as Python's repr), its usage line naming this
 // program, not app_status.py. Held differences, on command lines no caller writes: a non-ASCII digit is no digit of
@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "appstatus_core.hpp"
+#include "sdvcpp/run.hpp"
 
 #ifndef SDVCPP_SOURCES
 #error "SDVCPP_SOURCES names the sources digest (build_image.py passes it)"
@@ -36,14 +37,16 @@
 namespace {
 
 const char* const PROG = "sdv-app-status";
-const char* const USAGE = "usage: sdv-app-status [-h] --serial SERIAL [--adb ADB] [--status STATUS] [--report REPORT]\n";
+const char* const USAGE = "usage: sdv-app-status [-h] --serial SERIAL [--adb ADB] [--status STATUS] [--report REPORT]\n"
+                          "                      [--app-state APP_STATE]\n";
 
-enum Act { NONE = -1, HELP = 0, SERIAL = 1, ADB = 2, STATUS = 3, REPORT = 4 };
+enum Act { NONE = -1, HELP = 0, SERIAL = 1, ADB = 2, STATUS = 3, REPORT = 4, APP_STATE = 5 };
 
 // argparse's _option_string_actions in insertion order, and each action's name in its errors.
 const std::vector<std::pair<std::string, Act>> OPTION_STRINGS = {
-    {"-h", HELP}, {"--help", HELP}, {"--serial", SERIAL}, {"--adb", ADB}, {"--status", STATUS}, {"--report", REPORT}};
-const char* const ACTION_NAME[] = {"-h/--help", "--serial", "--adb", "--status", "--report"};
+    {"-h", HELP}, {"--help", HELP}, {"--serial", SERIAL}, {"--adb", ADB}, {"--status", STATUS}, {"--report", REPORT},
+    {"--app-state", APP_STATE}};
+const char* const ACTION_NAME[] = {"-h/--help", "--serial", "--adb", "--status", "--report", "--app-state"};
 
 struct Usage {
     std::string what;
@@ -142,7 +145,8 @@ void help() {
                        "  --serial SERIAL    the device's adb serial (HOST:PORT for the Pi 5)\n"
                        "  --adb ADB          adb's path (on the Orin: sdv/aaos/orin-adb)\n"
                        "  --status STATUS    the OTA status file (default: " + sdv::appstatus::STATUS_PATH + ")\n"
-                       "  --report REPORT    the cockpit agent's report file (none: no link is sent)\n";
+                       "  --report REPORT    the cockpit agent's report file (none: no link is sent)\n"
+                       "  --app-state APP_STATE  ota-lite's app-state file (not given: nothing is sent of it)\n";
     std::fwrite(text.data(), 1, text.size(), stdout);
 }
 
@@ -225,7 +229,7 @@ std::optional<Optional> parse_optional(const std::string& a) {
 }
 
 struct Parsed {
-    std::optional<std::string> serial, report;
+    std::optional<std::string> serial, report, app_state;
     std::string adb = "adb", status = sdv::appstatus::STATUS_PATH;
 };
 
@@ -299,7 +303,8 @@ bool parse(const std::vector<std::string>& args, Parsed& p) {
             if (a.first == SERIAL) p.serial = *a.second;
             else if (a.first == ADB) p.adb = *a.second;
             else if (a.first == STATUS) p.status = *a.second;
-            else p.report = *a.second;
+            else if (a.first == REPORT) p.report = *a.second;
+            else p.app_state = *a.second;
         }
     }
     extras.insert(extras.end(), args.begin() + static_cast<long>(start), args.end());
@@ -320,6 +325,7 @@ int main(int argc, char** argv) {
         std::printf("%s\n", SDVCPP_SOURCES);
         return 0;
     }
+    sdv::run::keep_child_ends();
     Parsed p;
     try {
         if (parse(args, p)) return 0;
@@ -327,7 +333,7 @@ int main(int argc, char** argv) {
         return usage_error(u.what);
     }
     std::string err;
-    const int rc = sdv::appstatus::send(p.adb, *p.serial, p.status, p.report, sdv::appstatus::run_adb, err);
+    const int rc = sdv::appstatus::send(p.adb, *p.serial, p.status, p.report, p.app_state, sdv::appstatus::run_adb, err);
     std::fwrite(err.data(), 1, err.size(), stderr);
     return rc;
 }

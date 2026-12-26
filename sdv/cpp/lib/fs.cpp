@@ -76,9 +76,15 @@ Lock::Got Lock::take(const std::string& path) {
 
 bool append_jsonl(const std::string& path, const json::Value& record, std::string& err) {
     std::string line = json::dump(record, true) + "\n";
-    int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd < 0) {
         err = errno == ELOOP ? "link" : "io";
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        err = "io";
         return false;
     }
     ssize_t w;

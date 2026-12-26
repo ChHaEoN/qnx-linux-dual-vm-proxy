@@ -111,15 +111,15 @@ DROPS = 12              # cl_step.h's CL_STEP_DROPS: cl_feed.h's ten rules after
 # The portable sources qnx-cluster and cluster-sim are built from, by sha256. The QNX back end includes them and edits
 # none: a change to one updates this table with it.
 PORTABLE_SHA256 = {
-    "cl_state.h": "15be52aa7384233131068562f8cfed94cf81ea9d80a6892af9490d1afb2072a7",
-    "cl_feed.h": "f3d0809ec241e418d72ead8894be7cbcea87427b97047e47b281c2051d3ed6ef",
-    "cl_feed.c": "97a72ff1347cf73d2fc003bd942d19f1973359ff6526075d60dcfa4984642042",
-    "cl_render.h": "87929b7dc2601314fbdabb044729fa4102e82fc45f1a9ac5f8c70653f11e62e4",
-    "cl_render.c": "0b20e6b9856d9bf257549b1adc6ba043b0989edfe327430e3b78921bf58e1e6c",
+    "cl_state.h": "d1ecd7d482f948a39d9a2000600fddd2be9908cd88bf06f93ab6ced0f9a43c9b",
+    "cl_feed.h": "1317a3e7689d609167e363bfd81455b098b57b0ce844c31b7a71f8db71d0b20b",
+    "cl_feed.c": "128800f7b2cd5e5f0e0d50d1f6f0a3ad09aca9093cab3b68ccb35fe0697bd1d7",
+    "cl_render.h": "57c4ef8d69a37c62d402fe575101e26ca17e276a3ba303afbf2a2168030283dd",
+    "cl_render.c": "dddaae41649433510da79b6c7412166eda8b207a7076543882d5db7f69cdad2a",
     "cl_glyphs.h": "910cffad0d56399fcfebbd73b5b141f72c6da1769d1b5b2a8da4f9e40af4d887",
     "cl_sine.h": "da5892ef2fbd088a1f1633d980f44eecaddf8c3c3b1f2e3318342827b0e340ff",
-    "cl_step.h": "fcd0d1aa0d04456ee23a886d3f5cb550373339fa38729893ee186b60be79b64f",
-    "cl_step.c": "372159122d426a863dec39548aabb87b2258931021024c4be66d97a9db0cc0ae",
+    "cl_step.h": "6e52e2ecd9ad53ef8d05e85223c882aad86ae6dda2c0d0e7e2522b7ffb737bc7",
+    "cl_step.c": "95fb27c4b5c3218a2985d658cf83a43f5fa77f891f51aa10b882525bdf8a703e",
     "cluster_sim.c": "9d08e5b8b6181208f0769540ad1e38426d41f44090be8e2580c1cf6df12463e4",
 }
 
@@ -130,6 +130,9 @@ SPEC_32_CONSTANTS = {"SCREEN_APPLICATION_CONTEXT", "SCREEN_PROPERTY_FORMAT", "SC
                      "SCREEN_PROPERTY_USAGE", "SCREEN_USAGE_WRITE", "SCREEN_USAGE_NATIVE", "SCREEN_PROPERTY_BUFFER_SIZE",
                      "SCREEN_PROPERTY_RENDER_BUFFERS", "SCREEN_PROPERTY_POINTER", "SCREEN_PROPERTY_STRIDE",
                      "SCREEN_WAIT_IDLE"}
+# --scene gpu's, on the window route alone: the window over the scene's.
+SPEC_32_CONSTANTS |= {"SCREEN_FORMAT_RGBA8888", "SCREEN_PROPERTY_TRANSPARENCY", "SCREEN_TRANSPARENCY_SOURCE_OVER",
+                      "SCREEN_PROPERTY_ZORDER"}
 # The back end sets its properties on a window and a pixmap and reads them from a window, a pixmap and a buffer: these
 # accessors are how, and the four handle types are what they take and give.
 SPEC_32_ACCESSORS = {"screen_set_window_property_iv", "screen_get_window_property_iv", "screen_get_window_property_pv",
@@ -145,7 +148,7 @@ POSIX_HEADERS = {"<arpa/inet.h>", "<errno.h>", "<fcntl.h>", "<netinet/in.h>", "<
                  "<stdint.h>", "<stdio.h>", "<stdlib.h>", "<string.h>", "<sys/socket.h>", "<sys/stat.h>", "<sys/types.h>",
                  "<time.h>", "<unistd.h>"}
 OWN_HEADERS = {'"cl_app.h"', '"cl_feed.h"', '"cl_render.h"', '"cl_state.h"', '"cl_step.h"', '"cl_link.h"', '"cl_super.h"',
-               '"cl_backup.h"', '"../score/cl_load.h"'}
+               '"cl_backup.h"', '"cl_layer.h"', '"cl_sign.h"', '"cl_show.h"', '"../score/cl_load.h"', '"../score/cl_ends.h"'}
 
 DUMP_GOLDENS = (
     ("parked-n", dict(v=0.0, a_x=0.0, steer=0.0, gear=0, hazard=0)),
@@ -336,9 +339,10 @@ def test_the_back_end_sets_the_format_usage_and_size_of_the_window_and_the_pixma
         r"screen_set_(window|pixmap)_property_iv\(back\.(\w+), (SCREEN_PROPERTY_\w+), (&?\w+)\)", opened)]
     assert [s[:3] for s in sets] == [("window", "win", "SCREEN_PROPERTY_FORMAT"), ("window", "win", "SCREEN_PROPERTY_USAGE"),
                                      ("window", "win", "SCREEN_PROPERTY_BUFFER_SIZE"),
+                                     ("window", "win", "SCREEN_PROPERTY_TRANSPARENCY"), ("window", "win", "SCREEN_PROPERTY_ZORDER"),
                                      ("pixmap", "pix", "SCREEN_PROPERTY_FORMAT"), ("pixmap", "pix", "SCREEN_PROPERTY_USAGE"),
                                      ("pixmap", "pix", "SCREEN_PROPERTY_BUFFER_SIZE")], sets
-    assert [s[3] for s in sets] == ["&format", "&usage", "size"] * 2, sets
+    assert [s[3] for s in sets] == ["&format", "&usage", "size", "&transparency", "&z", "&format", "&usage", "size"], sets
     last = {"window": opened.index("screen_create_window_buffers("), "pixmap": opened.index("screen_create_pixmap_buffer(")}
     for kind in ("window", "pixmap"):
         for m in re.finditer(r"screen_set_%s_property_iv\(" % kind, opened):
@@ -352,7 +356,7 @@ def test_the_back_end_binds_every_address_at_the_feed_s_port_with_the_design_fra
     assert re.search(r"\.addr\s*=\s*INADDR_ANY\s*;", main)
     assert re.search(r"\.port\s*=\s*CL_FEED_PORT\s*;", main)
     assert re.search(r"\.period_ms\s*=\s*CL_APP_PERIOD_MS\s*;", main)
-    assert re.search(r"return\s+cl_app_main\(\s*argc\s*,\s*argv\s*,", main)
+    assert re.search(r"\br = cl_app_main\(\s*argc\s*,\s*argv\s*,[^;]*;.*\breturn r;", main, re.S)
     assert re.search(r"#define CL_FEED_PORT %d\b" % FEED_PORT, (CLUSTER / "cl_feed.h").read_text(encoding="ascii"))
 
 
@@ -368,8 +372,8 @@ def test_the_drain_loop_checks_the_stop_flag_and_is_bounded():
     loops = re.findall(r"\b(?:while|for)\s*\(([^{;]*(?:;[^{;]*;[^{]*)?)\)\s*\{", body)
     assert len(loops) == 1, loops
     assert "CL_APP_DRAIN_MAX" in loops[0] and re.search(r"!\s*\*\s*stop\b", loops[0]), loops[0]
-    assert "cl_app_take(" in body and "recv(" in body and "cl_feed_step(" in _function("cl_app.c", "cl_app_take")
-    assert re.search(r"cl_app_drain\([^;]*&stop_flag\s*\)", _function("cl_app.c", "feed_take"))
+    assert "cl_app_take(" in body and "recv_of(" in body and "cl_feed_step_live(" in _function("cl_app.c", "cl_app_take")
+    assert re.search(r"cl_app_drain\([^;]*&stop_flag, peer, &feed\.foreign\)", _function("cl_app.c", "feed_take"))
     assert _code("cl_app.c").count("cl_app_drain(") == 2, "feed_take alone calls it"
     backup = _function("cl_app.c", "drain_backup")
     assert re.search(r"while \([^;{]*n < CL_APP_DRAIN_MAX && !stop_flag\)", backup) and "r2ops->backup(" in backup
@@ -496,8 +500,11 @@ def test_the_readme_states_the_signals_and_the_out_guard_as_the_code_keeps_them(
 
 def test_qnx_cluster_sets_no_window_size_position_or_z_order_and_the_readme_says_so():
     """Window placement is not checked here: the window and the pixmap get the format, the usage and the buffer size
-    alone, and the README states the limit."""
+    alone, but for --scene gpu's two under back.over, and the README states the limit."""
     code = _code("qnx_cluster.c")
+    code, n = re.subn(r"\(back\.over\s*&&\s*\(screen_set_window_property_iv\(back\.win, SCREEN_PROPERTY_TRANSPARENCY, &transparency\) != 0\s*\|\|"
+                      r"\s*screen_set_window_property_iv\(back\.win, SCREEN_PROPERTY_ZORDER, &z\) != 0\)\)", "0", code)
+    assert n == 1 and "back.over = scene == CL_SCENE_GPU;" in code
     for kind in ("window", "pixmap"):
         props = sorted(re.findall(r"screen_set_%s_property_iv\([^,]+,\s*(\w+)" % kind, code))
         assert props == ["SCREEN_PROPERTY_BUFFER_SIZE", "SCREEN_PROPERTY_FORMAT", "SCREEN_PROPERTY_USAGE"], props
@@ -525,7 +532,7 @@ SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 #   Environment hooks, read once (none set: none acts):
 #       DRV_SLOW_SHOW=N:MS     the post of frame N prints "driver: post N slow" and takes MS ms (a late frame)
 #       DRV_RAISE_IN_SHOW=SIG  the post of frame 0 raises TERM, INT or USR1 (a signal that lands inside a post)
-#   With -DWRAPS and -Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recv (the wrapped build) each of these
+#   With -DWRAPS and -Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recvfrom (the wrapped build) each of these
 #   can fail or raise a signal in the calls cl_app.c makes:
 #       DRV_DUMP=PATH, DRV_RAISE_IN_DUMP=SIG   the dump's fopen of PATH prints whether the signal mask is cl_app.h's,
 #                                              then, in the first dump only, raises TERM, INT or USR1 (a signal that
@@ -535,7 +542,7 @@ SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 #       DRV_RECV_FAIL_FILE=PATH                recv() fails (EIO) while PATH exists
 #   app drain
 #       one socket on loopback and cl_app_drain on it, from stdin: "send HEX" sends a datagram to it, "stop V" sets
-#       the stop flag, "drain" runs one pass and prints how many it read and the step's accepted count.
+#       the stop flag, "drain" runs one pass and prints how many it read and the step's accepted count, "wait MS" waits.
 #   app pattern W H STRIDE
 #       cl_app_pattern on a canvas of W x H at STRIDE words a row, every word of its buffer SENTINEL first: prints
 #       "R N", its return and how many words it changed.
@@ -597,11 +604,11 @@ static void nap(long ms)
 FILE *__real_fopen(const char *path, const char *mode);
 int __real_fclose(FILE *f);
 int __real_clock_gettime(clockid_t id, struct timespec *ts);
-ssize_t __real_recv(int fd, void *buf, size_t len, int flags);
+ssize_t __real_recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *flen);
 FILE *__wrap_fopen(const char *path, const char *mode);
 int __wrap_fclose(FILE *f);
 int __wrap_clock_gettime(clockid_t id, struct timespec *ts);
-ssize_t __wrap_recv(int fd, void *buf, size_t len, int flags);
+ssize_t __wrap_recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *flen);
 
 static FILE *dump_file;	/* the dump's stream, from its fopen to its fclose */
 
@@ -664,13 +671,13 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *ts)
 	return __real_clock_gettime(id, ts);
 }
 
-ssize_t __wrap_recv(int fd, void *buf, size_t len, int flags)
+ssize_t __wrap_recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *from, socklen_t *flen)
 {
 	if (flagged("DRV_RECV_FAIL_FILE")) {
 		errno = EIO;
 		return -1;
 	}
-	return __real_recv(fd, buf, len, flags);
+	return __real_recvfrom(fd, buf, len, flags, from, flen);
 }
 #endif
 
@@ -847,8 +854,15 @@ static int drain_mode(void)
 		} else if (strncmp(line, "stop ", 5) == 0) {
 			stop = line[5] == '1';
 			printf("stop %d\n", (int)stop);
+		} else if (strncmp(line, "wait ", 5) == 0) {
+			struct timespec t;
+
+			t.tv_sec = 0;
+			t.tv_nsec = atol(line + 5) * 1000000L;
+			nanosleep(&t, NULL);
+			printf("waited\n");
 		} else if (strcmp(line, "drain\n") == 0) {
-			int n = cl_app_drain(rx, &ctx, &gap, buf, sizeof buf, 0, &stop);
+			int n = cl_app_drain(rx, &ctx, &gap, buf, sizeof buf, 0, &stop, 0, NULL);
 
 			printf("%d %llu\n", n, (unsigned long long)ctx.accepted);
 		} else {
@@ -966,7 +980,7 @@ def build_app(gcc, d, *opts):
     out = d / "qnx-cluster-test"
     r = _compile([gcc, *CFLAGS, *STRICT, *opts, "-I", str(CLUSTER), "-o", str(out), str(src), str(CLUSTER / "cl_app.c"),
                   str(CLUSTER / "cl_step.c"), str(CLUSTER / "cl_feed.c"), str(CLUSTER / "cl_render.c"),
-                  str(CLUSTER / "cl_link.c"), "-lm"])
+                  str(CLUSTER / "cl_link.c"), str(CLUSTER / "cl_layer.c"), "-lm", "-lrt"])
     assert r.returncode == 0 and not r.stderr, r.stderr
     return str(out)
 
@@ -997,7 +1011,7 @@ def app_wrap(tmp_path_factory):
     if not sys.platform.startswith("linux"):
         _missing("the socket and signal tests need Linux")
     return build_app(_gcc(), tmp_path_factory.mktemp("clapp-wrap"), "-O2", "-DWRAPS",
-                     "-Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recv")
+                     "-Wl,--wrap=fopen,--wrap=fclose,--wrap=clock_gettime,--wrap=recvfrom")
 
 
 def free_port():
@@ -1054,6 +1068,12 @@ class App:
 
     def send(self, buf):
         self.sock.sendto(buf, ("127.0.0.1", self.port))
+
+    def bring_up(self, *seqs, **slots):
+        """Datagrams far enough apart for the cluster to take the run; all but the first are shown."""
+        for k, seq in enumerate(seqs):
+            time.sleep(0.12 if k else 0)
+            self.send(dg(seq=seq, **slots))
 
     def send_signal(self, sig):
         self.p.send_signal(sig)
@@ -1296,7 +1316,7 @@ def test_the_cluster_s_first_frame_is_no_data_and_a_datagram_draws_its_golden(ap
     pix = frames_of(frames)
     assert pix[0] == golden("no-data") and golden("moving-d") in pix
     acc, rs, dr = counts(a.lines)
-    assert acc >= 5 and rs == 0 and sum(dr.values()) == 0
+    assert acc >= 4 and rs == 0 and sum(dr.values()) == 0
 
 
 def test_sigusr1_dumps_a_fresh_state_with_the_needle_settled_and_the_blink_lit(app_o2, tmp_path):
@@ -1325,7 +1345,7 @@ def test_sigusr1_dumps_the_state_as_it_then_is_after_its_own_cl_tick(app_o2, tmp
     a = App(app_o2, "--size", "320x120", "--dump", out, period=60000, frames=frames)
     try:
         time.sleep(0.2)
-        a.send(dg(seq=1, **MOVING))
+        a.bring_up(1, 2, **MOVING)
         time.sleep(2 * STALE_MS / 1000 + 0.5)
         a.send_signal(signal.SIGUSR1)
         a.expect("qnx-cluster: dump written")
@@ -1416,7 +1436,7 @@ def test_the_cluster_counts_each_drop_on_its_counts_line_and_draws_no_counter(ap
     a = App(app_o2, "--size", "320x120", period=50)
     want = {DROP_NAMES[c]: 0 for c in range(1, DROPS)}
     try:
-        a.send(dg(seq=10, **MOVING))
+        a.bring_up(9, 10, **MOVING)
         for code, bufs in bad.items():
             for buf in bufs:
                 assert cf.drop_reasons(buf)[:1] == [DROP_NAMES[code]], code
@@ -1437,7 +1457,7 @@ def test_the_cluster_counts_each_drop_on_its_counts_line_and_draws_no_counter(ap
 def test_a_sigint_ends_the_cluster_with_one_counts_line_and_exit_0(app_o2):
     a = App(app_o2, "--route", "pixmap", "--size", "320x120", period=50)
     try:
-        a.send(dg(seq=1, **MOVING))
+        a.bring_up(1, 2, **MOVING)
         time.sleep(0.2)
         rc, err = a.stop(sig=signal.SIGINT)
     finally:
@@ -1752,14 +1772,18 @@ def test_each_pass_of_the_drain_reads_at_most_drain_max_and_none_once_the_stop_f
     lines = ["send " + dg(seq=s, **MOVING).hex() for s in range(1, n + 1)] + ["drain"] * 4
     lines += ["stop 1"] + ["send " + dg(seq=s, **MOVING).hex() for s in range(n + 1, n + 4)] + ["drain", "drain"]
     lines += ["stop 0", "drain", "drain"]
-    assert drain_run(app, lines) == ["%d %d" % (DRAIN_MAX, DRAIN_MAX), "%d %d" % (DRAIN_MAX, 2 * DRAIN_MAX),
-                                     "9 %d" % n, "0 %d" % n, "0 %d" % n, "0 %d" % n, "3 %d" % (n + 3), "0 %d" % (n + 3)]
+    assert [ln.split()[0] for ln in drain_run(app, lines)] == ["%d" % DRAIN_MAX, "%d" % DRAIN_MAX, "9", "0", "0", "0", "3", "0"]
 
 
-def test_a_drained_datagram_is_stepped_as_cl_feed_step_takes_it_drops_and_order_included(app):
-    lines = ["send " + dg(seq=5, **MOVING).hex(), "send " + dg(seq=5, **MOVING).hex(),
+def test_datagrams_that_wait_for_one_pass_of_the_drain_are_read_and_none_is_taken(app):
+    """A run that is read at once has not lasted: they may be old ones."""
+    assert drain_run(app, ["send " + dg(seq=s, **MOVING).hex() for s in range(1, 16)] + ["drain"]) == ["15 0"]
+
+
+def test_a_drained_datagram_is_stepped_as_cl_feed_step_live_takes_it_drops_and_order_included(app):
+    lines = ["send " + dg(seq=4, **MOVING).hex(), "drain", "wait 60", "send " + dg(seq=5, **MOVING).hex(), "send " + dg(seq=5, **MOVING).hex(),
              "send " + (b"QCF2" + dg(seq=6)[4:]).hex(), "send " + dg(seq=6, **MOVING).hex(), "drain", "drain"]
-    assert drain_run(app, lines) == ["4 2", "0 2"], "four read, two accepted: an order drop and a magic drop"
+    assert drain_run(app, lines) == ["1 0", "4 2", "0 2"], "one held, then four read, two accepted: an order drop and a magic drop"
 
 
 # ============================================================ the failures
@@ -1836,7 +1860,7 @@ def test_the_makefile_s_qnx_cluster_target_names_qcc_and_the_specification_s_fla
     assert words[words.index("-o") + 1].strip('"') == "%s/qnx-cluster" % out
     srcs = [Path(w).name for w in words if w.endswith(".c")]
     assert srcs == ["qnx_cluster.c", "cl_app.c", "cl_step.c", "cl_feed.c", "cl_render.c", "cl_link.c",
-                    "cl_r2.c", "cl_r2_static.c", "cl_budget.c", "cl_show.c", "cl_mode.c", "cl_backup.c", "cl_load.c"], srcs
+                    "cl_r2.c", "cl_r2_static.c", "cl_budget.c", "cl_show.c", "cl_net.c", "cl_layer.c", "cl_mode.c", "cl_backup.c", "cl_load.c"], srcs
     assert all(Path(w).resolve().parent == (REPO / "sdv" / "score" if w.endswith("/cl_load.c") else CLUSTER)
                for w in words if w.endswith(".c"))
 

@@ -12,9 +12,15 @@ and by random sequences.
     S  BOOT ends in NO DATA after BULB_MS, whatever was fresh. PRIMARY is entered once the primary was fresh for HOLD_MS,
        BACKUP likewise while the primary is not fresh. A source that is lost is left at once. The primary is judged by its
        datagrams' own times: STALE_MS or more between two accepted in a row is a loss, though it may be fresh at the steps
-       before and after; the input `gap` tells, and where it does not (0 over STALE_MS or more) a loss is taken.
+       before and after; the input `gap` tells, and where it does not (0 over STALE_MS or more) a loss is taken. A takeover
+       request (level 1 or 2, or an ending engagement) ends the primary's hold: PRIMARY is entered at once. Its speed
+       and gear wait on for HOLD_MS; until then the backup's are drawn when that has held, or none, and E05 waits too.
     D  only under PRIMARY, from the engagement and the takeover level, each fresh. Engaged with no level is unknown, and
-       unknown is MANUAL with the autopilot's chip. The time left counts only while the level received is the one shown.
+       unknown is MANUAL with the autopilot's chip. Engaged at level 0 is taken from the last datagram alone; a request
+       stands as long as its slots are fresh. The time left counts only while the level received is the one shown.
+       A bit of the input `policy` adds to this.
+       ALERT_AFRESH: the red edges flash for ALERT_MS (`dark` 1 in the dark halves) at each new request, one that comes
+       while TO2 still stands included.
 
 `Script` builds a step's inputs as the feed step (cl_step.c) holds them, from the times datagrams were accepted; the
 scenarios below use it, one or more for each rule, named by its id: a letter (S the source, D the drive state, H the
@@ -42,6 +48,8 @@ E05_TOL_KMH10 = 50      # 5 km/h
 E05_TOL_PCT = 5
 ANIM_MS = 1000
 ANIM_ONE = 1000
+ALERT_MS = 3000
+ALERT_HALF_MS = 250
 
 BOOT, NO_DATA, PRIMARY, BACKUP = range(4)
 MANUAL, AUTO, TO1, TO2 = range(4)
@@ -50,6 +58,7 @@ CHIP_E01, CHIP_E02, CHIP_E03, CHIP_E05 = 1, 2, 4, 8
 FROM_NONE, FROM_PRIMARY, FROM_BACKUP = range(3)
 LINK_NOT_EXPOSED, LINK_UP, LINK_DOWN = range(3)
 ENGAGE_MANUAL, ENGAGE_ENGAGED, ENGAGE_ENDING = range(3)
+ALERT_AFRESH = 1        # the policy's bit
 
 SLOTS = ("speed", "ax", "steer", "gear", "hazard", "ctl")                                  # cl_state.h's CL_SLOT_*
 XSLOTS = ("ay", "odo", "trip", "range", "temp", "engage", "level", "left")                 # and CL_XSLOT_*
@@ -81,6 +90,7 @@ class In(NamedTuple):
     b_gear: int
     qm: int
     link: int
+    policy: int = 0
 
 
 class Out(NamedTuple):
@@ -96,6 +106,7 @@ class Out(NamedTuple):
     speed_src: int
     gear_src: int
     countdown: int
+    dark: int
 
 
 IN_FIELDS = "now " + " ".join(In._fields)
@@ -130,6 +141,8 @@ class Mode:
         self.rejected: Optional[int] = None
         self.refusing: Optional[int] = None
         self.had: Set[str] = set()
+        self.waits = self.stands_in = False
+        self.asked = _Run()                     # level 2 is received: the alert runs from its beginning
 
     def step(self, now: int, x: In) -> Out:
         if self.now is None:
@@ -149,7 +162,7 @@ class Mode:
         if self.source == PRIMARY:
             if not unbroken:
                 self.source = BACKUP if back >= 0 else NO_DATA
-        elif fresh and now - (self.primary.since or 0) >= HOLD_MS:
+        elif fresh and (now - (self.primary.since or 0) >= HOLD_MS or self._request(x)):
             self.source = PRIMARY
         elif self.source == BACKUP:
             if back < 0:
@@ -157,6 +170,10 @@ class Mode:
         elif back >= HOLD_MS and not fresh:
             self.source = BACKUP
 
+        # a request brought PRIMARY before the hold: its speed and gear wait on, and the backup's are drawn if it has held
+        proven = fresh and now - (self.primary.since or 0) >= HOLD_MS
+        self.waits = self.source == PRIMARY and not proven
+        self.stands_in = self.waits and back >= HOLD_MS
         self._disagreement(now, x)
         speed_src = self._from(x.fresh[0] == "1", x.b_speed_fresh == 1)
         gear_src = self._from(x.fresh[3] == "1", x.b_gear_fresh == 1)
@@ -174,10 +191,12 @@ class Mode:
             chips |= CHIP_E02 if refused else CHIP_E01
         shown = self.source in (PRIMARY, BACKUP)
         level = (self.drive == TO1 and x.takeover == 1) or (self.drive == TO2 and x.takeover >= 2)
+        dark = x.policy & ALERT_AFRESH and self.asked.since is not None and now - self.asked.since < ALERT_MS \
+            and (now - self.asked.since) // ALERT_HALF_MS % 2
         return Out(source=self.source, drive=self.drive, anim_q=self.anim,
                    hazard=int(shown and fresh and x.present[4] == "1" and x.hazard == 1), reverse=int(gear < 0), qm=int(qm),
                    card=card, chips=chips, missing=missing, speed_src=speed_src, gear_src=gear_src,
-                   countdown=int(level and x.xpresent[6:] == "11" and x.xfresh[7] == "1"))
+                   countdown=int(level and x.xpresent[6:] == "11" and x.xfresh[7] == "1"), dark=int(dark))
 
     def _primary(self, now: int, x: In) -> bool:
         """Follow the primary's datagrams. True when it is fresh and was all the time since the last step."""
@@ -215,7 +234,7 @@ class Mode:
         return now - self.refusing > STALE_MS
 
     def _disagreement(self, now: int, x: In) -> None:
-        on = self.source == PRIMARY and x.b_speed_fresh == 1
+        on = self.source == PRIMARY and not self.waits and x.b_speed_fresh == 1
         speed, gear = x.fresh[0] == "1", x.fresh[3] == "1"
         speeds = speed and abs(x.speed - x.b_speed) * 100 > E05_TOL_KMH10 * 100 + E05_TOL_PCT * x.speed
         gears = gear and x.b_gear_fresh == 1 and x.gear != x.b_gear
@@ -230,30 +249,39 @@ class Mode:
             self.e05 = differ >= E05_MS
 
     def _from(self, primary: bool, backup: bool) -> int:
-        if backup and (self.source == BACKUP or self.e05):
+        if backup and (self.source == BACKUP or self.e05 or self.stands_in):
             return FROM_BACKUP
-        return FROM_PRIMARY if primary and self.source == PRIMARY else FROM_NONE
+        return FROM_PRIMARY if primary and self.source == PRIMARY and not self.waits else FROM_NONE
+
+    @staticmethod
+    def _request(x: In) -> bool:
+        """The driver is asked to take over, by a level that came with its engagement."""
+        known = x.xfresh[5] == "1" and x.xfresh[6] == "1" and not (x.xpresent[5] == "1" and x.xpresent[6] == "0")
+        return known and (x.engage == ENGAGE_ENDING or (x.engage == ENGAGE_ENGAGED and x.takeover >= 1))
 
     def _drive(self, x: In, elapsed: int) -> None:
         moved = min(elapsed, ANIM_MS) * ANIM_ONE // ANIM_MS
         self.anim = min(self.anim + moved, ANIM_ONE) if self.drive == AUTO else max(self.anim - moved, 0)
         if self.source != PRIMARY:
             self.drive, self.anim, self.unknown = MANUAL, 0, False
+            self.asked.held(False, self.now or 0)
             return
         e_there, e_fresh, l_there, l_fresh = x.xpresent[5] == "1", x.xfresh[5] == "1", x.xpresent[6] == "1", x.xfresh[6] == "1"
         engaged = e_fresh and x.engage in (ENGAGE_ENGAGED, ENGAGE_ENDING)
+        asks = False
         if e_fresh and x.engage == ENGAGE_MANUAL:
             if self.drive in (TO1, TO2):
                 self.anim = 0
             self.drive, self.unknown = MANUAL, False
         elif not engaged and self.drive == MANUAL:
             pass                                    # no engagement was shown and none is known: a feed v1
-        elif not engaged or not l_fresh or (e_there and not l_there):
+        elif not engaged or not l_fresh or (e_there and not l_there) \
+                or (not e_there and x.engage == ENGAGE_ENGAGED and x.takeover == 0 and self.drive != TO2):
             self.drive, self.anim, self.unknown = MANUAL, 0, True
         else:
             self.unknown = False
             if x.takeover >= 2:
-                self.drive, self.anim = TO2, 0
+                self.drive, self.anim, asks = TO2, 0, True
             elif x.takeover == 1 or x.engage == ENGAGE_ENDING:
                 if self.drive == MANUAL:
                     self.anim = 0
@@ -261,6 +289,7 @@ class Mode:
                     self.drive = TO1
             elif self.drive != TO2:
                 self.drive = AUTO
+        self.asked.held(asks, self.now or 0)
 
     def _missing(self, x: In, speed_src: int, gear_src: int) -> int:
         if self.source != PRIMARY:
@@ -309,7 +338,7 @@ class Script:
     def __init__(self, **kw: Any) -> None:
         self.steps: List[Step] = []
         self.f: Dict[str, Any] = dict(feed=1, bad=0, speed=500, ax=1, steer=1, gear=3, hazard=0, b_speed=None, b_gear=None, qm=0,
-                                      link=LINK_NOT_EXPOSED, **{n: None for n in ("ctl",) + XSLOTS})
+                                      link=LINK_NOT_EXPOSED, policy=0, **{n: None for n in ("ctl",) + XSLOTS})
         self.rx: Optional[int] = None
         self.rj: Optional[int] = None
         self.gap = 0                                    # the longest time between two accepted since the last step
@@ -360,7 +389,8 @@ class Script:
             hazard=fresh.get("hazard", 0), xpresent=digits(XSLOTS, here), xfresh=digits(XSLOTS, fresh),
             engage=fresh.get("engage", 0), takeover=fresh.get("level", 0),
             b_speed_fresh=int(self.f["b_speed"] is not None), b_speed=self.f["b_speed"] or 0,
-            b_gear_fresh=int(self.f["b_gear"] is not None), b_gear=self.f["b_gear"] or 0, qm=self.f["qm"], link=self.f["link"])))
+            b_gear_fresh=int(self.f["b_gear"] is not None), b_gear=self.f["b_gear"] or 0, qm=self.f["qm"], link=self.f["link"],
+            policy=self.f["policy"])))
         self.gap = 0
 
     def go(self, *times: int, **kw: Any) -> None:
@@ -494,6 +524,38 @@ def scenarios() -> List[Tuple[str, List[Step]]]:
     s.go(3000, 3600, feed=0)
     s.at(4000, feed=1)
     s.go(4400, 4600, 5000, feed=0)
+    for name, state in (("a-level-1-request", dict(engage=ENGAGE_ENGAGED, level=1)), ("a-level-2-request", dict(engage=ENGAGE_ENGAGED, level=2)),
+                        ("an-ending", dict(engage=ENGAGE_ENDING, level=0))):
+        s = new("S13-%s-ends-the-hold-from-no-data" % name, feed=0)
+        s.go(0, 1500, 1900)
+        s.go(2000, 2040, 2400, 2800, 2999, 3000, feed=1, **state)
+        s = new("S13-%s-ends-the-hold-from-the-backup" % name, **back)
+        s.up()
+        s.go(3000, 3600, feed=0)
+        s.go(4000, 4040, 4400, 4800, 4999, 5000, feed=1, **state)
+    s = new("S13-a-request-that-comes-in-the-hold", feed=0)
+    s.go(0, 1500)
+    s.go(2000, 2300, feed=1, engage=ENGAGE_ENGAGED, level=0)
+    s.go(2340, 2380, level=1)
+    s = new("S13-no-request-no-short-way", feed=0)
+    s.go(0, 1500)
+    s.go(2000, 2400, feed=1, engage=ENGAGE_ENGAGED, level=0)
+    s.go(2440, 2480, engage=ENGAGE_MANUAL, level=2)
+    s.go(2520, 2560, engage=ENGAGE_ENGAGED, level=None)
+    s.go(2999, 3000, level=0)
+    s = new("S13-a-request-waits-for-the-bulb-check", engage=ENGAGE_ENGAGED, level=2)
+    s.go(0, 1499, 1500)
+    s = new("S13-two-old-datagrams-with-a-request-bring-no-speed", feed=0, engage=ENGAGE_ENGAGED, level=2)
+    s.go(0, 1500)
+    s.go(2000, 2100, feed=1)
+    s.go(2400, 2599, 2600, feed=0)
+    s = new("S13-a-request-beside-a-backup-that-has-not-held", feed=0)
+    s.go(0, 1500)
+    s.go(2000, **back)
+    s.go(2400, 2800, 2999, 3000, 3399, 3400, 3800, 3900, feed=1, engage=ENGAGE_ENGAGED, level=2, speed=900)
+    s = new("S13-a-lost-feed-s-request-opens-nothing", engage=ENGAGE_ENGAGED, level=2)
+    s.up()
+    s.go(2999, 3000, 3040, feed=0)
     s = new("S10-both-lost", feed=0, **back)
     s.go(0, 1500, 2500, 3400)
     s.at(3500, b_speed=None)
@@ -566,6 +628,17 @@ def scenarios() -> List[Tuple[str, List[Step]]]:
     s.go(2900, 3100)
     s.go(3300, 3599, 3600, 4000, engage=None, level=None)
     s.at(4040, engage=ENGAGE_MANUAL, level=0)
+    s = new("D8-engaged-is-the-last-datagram-s")
+    s.auto()
+    s.at(3500)
+    s.at(3540, feed=0)
+    s.go(3600, 3640, feed=1, engage=None, level=None)
+    s.go(3680, engage=ENGAGE_ENGAGED, level=0)
+    s = new("D8-takeover-2-stands-when-the-engagement-is-not-sent")
+    s.auto()
+    s.at(3500, level=2)
+    s.at(3540, level=0)
+    s.go(3580, 4039, 4040, engage=None, level=None)
     s = new("D8-from-takeover-1")
     s.auto()
     s.go(3500, 3700, level=1)
@@ -599,6 +672,17 @@ def scenarios() -> List[Tuple[str, List[Step]]]:
     s.at(3580, engage=ENGAGE_ENGAGED, level=1)
     s = new("D10-ending-from-manual")
     s.up(engage=ENGAGE_ENDING, level=0)
+    s = new("D11-the-edges-flash-at-a-request", policy=ALERT_AFRESH)
+    s.auto()
+    s.go(3500, 3749, 3750, 3999, 4000, 4249, 4250, 4600, 5000, 5400, 5800, 6200, 6249, 6250, 6499, 6500, 6750, level=2)
+    s = new("D11-a-new-request-while-the-last-one-stands", policy=ALERT_AFRESH)
+    s.auto()
+    s.go(3500, 3900, 4300, 4700, 5100, 5500, 5900, 6300, 6700, level=2)
+    s.go(6900, 7200, level=0)
+    s.go(7300, 7550, level=2)
+    s = new("D11-steady-without-the-value")
+    s.auto()
+    s.go(3500, 3750, 4000, 4250, level=2)
 
     s = new("H1-hazard-on")
     s.up()

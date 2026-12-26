@@ -40,6 +40,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -662,16 +663,31 @@ def test_8_a_document_url_encoded_as_the_api_gives_it_is_read_as_the_document(ri
     rig.run("apply", "operator-budget-policy", expect=0)
 
 
-def test_8_a_default_version_out_of_iams_form_is_not_read_and_the_document_differs(rig: Rig) -> None:
+@pytest.mark.parametrize("default", ["version-1", "v1x"])
+def test_8_a_default_version_out_of_iams_form_is_not_read_and_the_document_differs(rig: Rig, default: str) -> None:
     """A DefaultVersionId outside IAM's form v<n> never goes into get-policy-version: the document reads as differing."""
     e3(rig)
     owner_makes_operator_role(rig)
     rig.run("apply", "operator-budget-policy", expect=1)
     owner_makes_policy(rig)
-    rig.edit(lambda a: a["managed_policies"][POLICY_ARN].update(default="version-1"))
+    rig.edit(lambda a: a["managed_policies"][POLICY_ARN].update(default=default))
     since = len(rig.log())
     ran = rig.run("apply", "operator-budget-policy", expect=1)
     assert "  - differs: document\n" in ran.err and ("iam", "get-policy-version") not in ops(calls_of(rig, since))
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone is set with tzset")
+@pytest.mark.parametrize("zone", ["AAA-14", "BBB+12"])
+def test_today_is_utcs_day_whatever_the_local_zone(monkeypatch: pytest.MonkeyPatch, zone: str) -> None:
+    """14 h ahead of UTC and 12 h behind: at every hour one of the two has another local day than UTC."""
+    with monkeypatch.context() as m:
+        m.setenv("TZ", zone)
+        time.tzset()
+        before = datetime.datetime.now(datetime.timezone.utc).date()
+        got = TW.utc_today()
+        after = datetime.datetime.now(datetime.timezone.utc).date()
+    time.tzset()
+    assert before <= got <= after
 
 
 def test_8_a_second_attached_policy_is_a_difference_by_its_count_and_no_arn_is_printed(rig: Rig) -> None:
@@ -684,6 +700,18 @@ def test_8_a_second_attached_policy_is_a_difference_by_its_count_and_no_arn_is_p
     ran = rig.run("apply", "operator-budget-policy", expect=1)
     assert "  - differs: attachments (1 other managed policy attached to the operator role)\n" in ran.err
     assert other not in ran.text and "arn:" not in ran.text
+
+
+def test_8_erase_cars_managed_policy_is_no_difference_while_its_key_is_given(rig: Rig) -> None:
+    e3(rig)
+    owner_makes_operator_role(rig)
+    rig.run("apply", "operator-budget-policy", expect=1)
+    owner_makes_policy(rig)
+    erase = "arn:aws:iam::%s:policy/%s-erase" % (tc.ACCOUNT, tc.ROLE)
+    rig.edit(lambda a: a["roles"][tc.ROLE]["attached"].append(erase))
+    assert "1 other managed policy attached" in rig.run("apply", "operator-budget-policy", expect=1).err        # left on afterwards
+    rig.extra["TWIN_ERASE"] = "1"
+    rig.run("apply", "operator-budget-policy", expect=0)
 
 
 def test_8_the_policy_not_attached_is_a_difference(rig: Rig) -> None:

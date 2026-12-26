@@ -31,11 +31,12 @@ operator's.
 
 THE TWO MODES
   live (stdin): each line is one record of the tap (vhal_tap.py): a value is offered to the sink; a stream-ended or
-  subscription-error line is the source lost (the VHAL holds the last values, and the sink says how long since
-  the last one), logged at most once per vhal_core.FAIL_LOG_S with the number of such lines held back; the end of
+  subscription-error line is the source lost (the speed and the gear end on the device, the rest is held, and the sink says how long
+  since the last value), logged at most once per vhal_core.FAIL_LOG_S with the number of such lines held back; the end of
   stdin writes what is pending, reports the source lost and ends the run. A line that is not a record of the tap is
   skipped and counted, never offered; a line longer than LINE_MAX is one such line. A terminal on stdin is refused: the
-  tap is piped in. The sink starts (and its start checks pass) before stdin is read.
+  tap is piped in. The sink starts (and its start checks pass) before stdin is read. A value's age is this host's wall
+  clock less its `ts`; without one, or with one ahead of that clock, its age is not known and its row is never current.
   file (--from-witness FILE): a finished run's witness log (vss-witness.jsonl, sdv/stack/witness.py's records)
   replayed with neither Docker nor the databroker. Its value records of the map's sources are offered in file order,
   each when the replay's clock has run its t less the first such record's t (a t that goes back is due at once, never
@@ -43,7 +44,8 @@ THE TWO MODES
   that are not sources and value records without a path, a value or a numeric t are skipped and counted. The witness
   logs the CAN-fed paths only, so R6 has no source in this mode: each row whose source the file lacks is named at the
   start and never written. A file that cannot be read, or holds no value of a source, is refused before any adb call.
-  After the last record one more tick writes the last values; the run then ends, and the VHAL holds them.
+  After the last record one more tick writes the last values; the run then ends. The VHAL holds
+  the steering angle and the hazard; the speed and the gear end on the device (vhal_core, THE GUARD).
 
 THE REAL ADB (vhal_core's Device and Shell). AdbDevice runs `adb -s SERIAL ...` (adb.exe through WSL interop; --adb,
 or SDV_AAOS_ADB, or `adb.exe` on PATH): get-state; root, then wait-for-device and `shell id -u`, which must answer 0
@@ -109,6 +111,7 @@ CONNECTED = ("connected to ", "already connected to ")   # adb's answers to a co
 ADB_ENV = "SDV_AAOS_ADB"
 DEFAULT_SERIAL = "emulator-5554"   # the emulator's first console port's serial
 SERIAL_ENV = "ANDROID_SERIAL"      # adb's own variable: the serial of a call that gives no -s
+FILE_DEVICE = "the serial file's device"
 SERIAL_FILE_MAX = 64               # design: bytes; one IPv4 HOST:PORT line is shorter
 
 
@@ -415,14 +418,23 @@ def stdin_reader(stream: IO[bytes]) -> Callable[[float], Optional[Line]]:
     return get
 
 
+def age_of(ts: Any, now: float) -> Optional[float]:
+    """How old a value stamped ts is at now, both on the wall clock; None for no stamp, or one ahead of the clock."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts > now:
+        return None
+    return now - ts
+
+
 class Feed:
     """The tap's lines into the sink. A source-lost line (stream-ended, subscription-error) is logged, and the sink
-    told, at most once per vhal_core.FAIL_LOG_S on clock; the next one logged says how many were held back. flush(),
-    once per pass of the live loop, logs a held one with no value after it once its FAIL_LOG_S has passed, so a loss
-    is not hidden by the cap; summary() says how many were still held at the end."""
+    told, at most once per vhal_core.FAIL_LOG_S on clock (that its rows are no longer current it is told each time); the
+    next one logged says how many were held back. flush(), once per pass of the live loop, logs a held one with no value
+    after it once its FAIL_LOG_S has passed, so a loss is not hidden by the cap; summary() says how many were still held at the end."""
 
-    def __init__(self, sink: Any, log: Callable[[str], None], clock: Optional[vc.Clock] = None) -> None:
+    def __init__(self, sink: Any, log: Callable[[str], None], clock: Optional[vc.Clock] = None,
+                 wall: Callable[[], float] = time.time) -> None:
         self.sink = sink
+        self.wall = wall
         self.log = log
         self.clock: vc.Clock = clock if clock is not None else RealClock()
         self.skipped = 0
@@ -446,8 +458,9 @@ class Feed:
                 self._skip(raw)
                 return
             self._lost_open = False
-            self.sink.offer(rec["path"], rec["value"])
+            self.sink.offer(rec["path"], rec["value"], initial=rec.get("initial") is True, age=age_of(rec.get("ts"), self.wall()))
         elif event in ("stream-ended", "subscription-error"):
+            self.sink.source_down()
             now = self.clock.monotonic()
             if self._lost_logged is not None and now - self._lost_logged < vc.FAIL_LOG_S:
                 self._lost_open = True
@@ -488,7 +501,8 @@ class Feed:
 
 def run_live(sink: Any, get: Callable[[float], Optional[Line]], clock: vc.Clock, stop: Callable[[], bool],
              log: Callable[[str], None]) -> int:
-    """Feed the tap's lines to the sink and tick it, until stdin ends or stop() says so."""
+    """Feed the tap's lines to the sink and tick it, until stdin ends or stop() says so. 1 when stdin ended and the last
+    values are not all written."""
     feed = Feed(sink, log, clock)
     try:
         while not stop():
@@ -496,10 +510,10 @@ def run_live(sink: Any, get: Callable[[float], Optional[Line]], clock: vc.Clock,
             n = 0
             while item is not None:
                 if item is EOF:
-                    sink.tick()
+                    written = sink.finish(stop)
                     log("the tap's output has ended")
                     sink.source_lost()
-                    return 0
+                    return 0 if written or stop() else 1
                 feed.line(item)
                 n += 1
                 if n >= DRAIN_IN_MAX:
@@ -572,7 +586,8 @@ def no_source_rows(w: Witness) -> List[vm.Row]:
 
 
 def run_file(sink: Any, w: Witness, clock: vc.Clock, stop: Callable[[], bool], log: Callable[[str], None]) -> int:
-    """Offer the witness log's values, each when due, ticking the sink, then one more tick for the last values."""
+    """Offer the witness log's values, each when due, ticking the sink, then tick on until the last values are written. 1
+    when they are not all written."""
     start = clock.monotonic()
     recs = [(start + due, p, v) for due, p, v in w.records]     # absolute: a wait is never below the clock's resolution
     i = 0
@@ -584,8 +599,10 @@ def run_file(sink: Any, w: Witness, clock: vc.Clock, stop: Callable[[], bool], l
         ticked = sink.maybe_tick()
         if i >= len(recs):
             if ticked:
-                log("the witness log is replayed to its end: the VHAL holds the last values")
-                return 0
+                if sink.finish(stop):
+                    log("the witness log is replayed to its end: the speed and the gear end on the device")
+                    return 0
+                return 0 if stop() else 1
             wait = POLL_S
         else:
             wait = min(POLL_S, recs[i][0] - now)
@@ -644,8 +661,16 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
 
+    def hide(text: str) -> str:
+        if by_file and serial:           # the serial file's address in no line, whatever text it came in
+            text = text.replace(serial, FILE_DEVICE).replace(serial.rsplit(":", 1)[0], FILE_DEVICE)
+        return text
+
     def log(msg: str) -> None:
-        print("vhal_sink: " + msg, file=err, flush=True)
+        print("vhal_sink: " + hide(msg), file=err, flush=True)
+
+    def dated(msg: str) -> None:
+        log("%s [%s]" % (msg, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
 
     try:
         form = vf.form_named(form_name)
@@ -686,7 +711,7 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
             old[s] = signal.signal(s, lambda n, _f: stopping.append(n))
     try:
         start_clock = StartClock(clock, stopping)
-        sink = vc.Sink(device, start_clock, log, meta=args.meta, form=form)
+        sink = vc.Sink(device, start_clock, dated, meta=args.meta, form=form, hide=hide)
         try:
             sink.start()
         except vc.Refused as exc:
@@ -697,13 +722,13 @@ def main(argv: Optional[Sequence[str]] = None, device: Any = None, clock: Any = 
         _ready(args.ready_fd, not stopping)
         try:
             if witness is not None:
-                run_file(sink, witness, start_clock, lambda: bool(stopping), log)
+                rc = run_file(sink, witness, start_clock, lambda: bool(stopping), log)
             else:
                 assert stdin is not None
-                run_live(sink, stdin_reader(stdin), start_clock, lambda: bool(stopping), log)
+                rc = run_live(sink, stdin_reader(stdin), start_clock, lambda: bool(stopping), dated)
         finally:
             print(sink.close(), file=out, flush=True)
-        return 0
+        return rc
     finally:
         for s, h in old.items():
             signal.signal(s, h)

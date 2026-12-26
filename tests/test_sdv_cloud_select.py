@@ -376,8 +376,8 @@ def test_sl3_sl4_it_is_printed_and_written_only_with_its_own_approval_after_the_
     assert twin.writes(since) == []
     twin.edit(lambda a: a.update(identity=tc.new_account()["identity"]))
     done = sel(twin, "--approve", "select:" + digest, expect=0)
-    body = twin.state / "replies" / "select.json"
-    reply = twin.state / "replies" / "select-reply.json"
+    body = tc.one_reply_file(twin, "select")
+    reply = tc.one_reply_file(twin, "select-reply")
     assert twin.writes(since) == [["iot-data", "update-thing-shadow", "--thing-name", tc.THING, "--shadow-name", "config",
                                    "--cli-binary-format", "raw-in-base64-out", "--payload", "file://" + body.as_posix(), reply.as_posix()]]
     assert json.loads(body.read_text(encoding="ascii")) == {"state": {"desired": {"image_id": ID}}}
@@ -503,9 +503,10 @@ if "update-thing-shadow" in sys.argv:
         f.write(json.dumps(state.get("select")) + "\\n")
 done = subprocess.run([sys.executable, @STUB@] + sys.argv[1:])
 if done.returncode == 0 and "update-thing-shadow" in sys.argv:
-    reply = [a for a in sys.argv if a.endswith("select-reply.json")][0]
-    open(reply, "w", encoding="utf-8").write(json.dumps({"state": {"desired": {"image_id": "x"}}, "thingName": @THING@,
-                                                         "endpoint": @ENDPOINT@, "account": @ACCOUNT@}))
+    reply = sys.argv[sys.argv.index("--payload") + 2]
+    doc = json.load(open(reply, encoding="utf-8"))
+    doc.update({"thingName": @THING@, "endpoint": @ENDPOINT@, "account": @ACCOUNT@})
+    open(reply, "w", encoding="utf-8").write(json.dumps(doc))
 sys.exit(done.returncode)
 """
 
@@ -542,7 +543,8 @@ def test_sl8_a_second_selection_of_another_image_sends_that_image(twin: Rig) -> 
     sel(twin, "--approve", "select:" + tc.printed_hash(sel(twin, image_id=OTHER, expect=3)), image_id=OTHER, expect=0)
     want = {"state": {"desired": {"image_id": OTHER}}}
     assert twin.account()["things"][tc.THING]["shadows"]["config"] == want
-    assert json.loads((twin.state / "replies" / "select.json").read_text(encoding="ascii")) == want
+    bodies = [json.loads(p.read_text(encoding="ascii")) for p in (twin.state / "replies").glob("select-*.json") if "reply" not in p.name]
+    assert len(bodies) == 2 and want in bodies                                       # each image has its own file
     assert [(r["image_id"], r["status"]) for r in state_of(twin)["select"]] == [(ID, "written"), (OTHER, "written")]
 
 
@@ -554,11 +556,41 @@ def test_sl8_a_write_the_service_refused_is_recorded_as_failed_and_said_so(twin:
     assert [(r["image_id"], r["car"], r["status"]) for r in state_of(twin)["select"]] == [(ID, None, "failed")]
 
 
+def test_sl8_two_cars_selected_at_once_each_get_the_image_approved_for_it(twin: Rig, tmp_path: Path) -> None:
+    """With one payload file the first car was told to install the image approved for the second."""
+    twin.extra.update({"TWIN_FLEET_THING_%d" % k: thing for k, thing in CARS.items()})
+    twin.run("literals", expect=0)
+    twin.edit(lambda a: a["things"].update({thing: {"shadows": {}, "principals": {}} for thing in CARS.values()}))
+    s = state_of(twin)
+    for k in CARS:
+        s["steps"]["fleet-thing-%d" % k] = {"status": "created"}
+    put_state(twin, s)
+    plant(twin, key=RELEASES + ":rel-0008", note={"image_id": OTHER, "kind": "release", "sequence": 8, "statement_sha256": SHA})
+    mine = tc.printed_hash(sel(twin, "--car", "2", expect=3))
+    theirs = tc.printed_hash(sel(twin, "--car", "3", image_id=OTHER, expect=3))
+    env = tc.second_run(tmp_path, ["select", "--image-id", OTHER, "--car", "3", "--approve", "select:" + theirs])
+    twin.run("select", "--image-id", ID, "--car", "2", "--approve", "select:" + mine, env=env, expect=0)
+    assert (tmp_path / "marker").read_text().startswith("0 "), (tmp_path / "marker").read_text()
+    things = twin.account()["things"]
+    assert things[CARS[2]]["shadows"]["config"] == {"state": {"desired": {"image_id": ID}}}
+    assert things[CARS[3]]["shadows"]["config"] == {"state": {"desired": {"image_id": OTHER}}}
+
+
+def test_sl8_a_reply_that_does_not_hold_the_approved_image_is_not_written(twin: Rig, tmp_path: Path) -> None:
+    wrapper = tmp_path / "odd_reply.py"
+    text = json.dumps({"state": {"desired": {"image_id": OTHER}}})
+    wrapper.write_text(tc.ODD_REPLY.replace("@STUB@", repr(str(tc.STUB))).replace("@REPLY@", repr(text)), encoding="utf-8")
+    digest = tc.printed_hash(sel(twin, expect=3))
+    ran = twin.run("select", "--image-id", ID, "--approve", "select:" + digest, env={"TWIN_AWS": str(wrapper)}, expect=1)
+    assert ran.err.startswith("twinctl: refused: select-unverified: ") and "written" not in ran.out
+    assert [r["status"] for r in state_of(twin)["select"]] == ["unverified"]
+
+
 def test_sl9_no_thing_name_account_or_endpoint_in_any_printed_line(twin: Rig, tmp_path: Path) -> None:
     wrap(twin, tmp_path)
     shown = sel(twin, expect=3)
     done = sel(twin, "--approve", "select:" + tc.printed_hash(shown), expect=0)
-    reply = json.loads((twin.state / "replies" / "select-reply.json").read_text(encoding="utf-8"))
+    reply = json.loads(tc.one_reply_file(twin, "select-reply").read_text(encoding="utf-8"))
     assert reply["thingName"] == tc.THING and reply["account"] == tc.ACCOUNT                   # the file holds them, the print does not
     for ran in (shown, done):
         for value in (tc.THING, tc.ACCOUNT, tc.ENDPOINT, tc.PREFIX):

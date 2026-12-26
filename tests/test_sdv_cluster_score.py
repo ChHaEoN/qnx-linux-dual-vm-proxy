@@ -41,11 +41,13 @@ binaries, box, probe = ts.binaries, ts.box, ts.probe
 
 SMALL = ("--size", "320x120")       # v1, quickly drawn
 DRAIN_MAX = 64                      # cl_app.h's CL_APP_DRAIN_MAX
+PROVE_MS = cf.PROVE_MS              # a new run's datagrams are held back this long
 BLOCK_S = 1.5                       # past CL_STALE_MS
 
 # The reader of cl_score.h with no S-CORE. PLAN is one letter a take, TAIL the letters repeated after it: d a datagram (DATA's
 # bytes with the next seq), b the same after the clock has gone on by a millisecond, T the same after a SIGTERM to itself, . none,
-# e an error, H never to return. While the file HOLD is there, the next take removes it, blocks for HOLD_MS, hands out one datagram, and there is
+# e an error, H never to return, A an abort as S-CORE's own.
+# While the file HOLD is there, the next take removes it, blocks for HOLD_MS, hands out one datagram, and there is
 # none after it. A take is a line in LOG: `take LETTER NOW END`, NOW what it was given and END its own clock at its end, in ns.
 STUB_C = r"""
 #define _POSIX_C_SOURCE 200809L
@@ -139,6 +141,8 @@ int cl_score_take(cl_score_rx *rx, uint64_t now_ns, unsigned char *buf, size_t s
 		;
 	if (what == 'T')
 		raise(SIGTERM);
+	if (what == 'A')
+		abort();
 	r = what == '.' ? 0 : what == 'e' ? -1 : datagram(rx, buf, size, len);
 	snprintf(line, sizeof line, "take %c %" PRIu64 " %" PRIu64 "\n", what, now_ns, now());
 	say(line);
@@ -228,6 +232,15 @@ def counts(out):
     return {k: int(v) for k, v in zip(f[::2], f[1::2])}, f[::2]
 
 
+TAKE_FAILED = "qnx-cluster: --source score: a take failed: counted as an error, and tried again"
+
+
+def shown(a):
+    """How many of the datagrams handed out are taken: all but those of the run's first moment (cl_step.h's CL_PROVE_MS)."""
+    at = [int(w[2]) // 1_000_000 for w in words(a) if w[0] == "take" and w[1] == "d"]
+    return sum(t - at[0] >= PROVE_MS for t in at)
+
+
 # ============================================================ the drain, with the stand-in
 
 def test_a_pass_takes_at_most_the_bound_and_the_frames_go_on_under_a_reader_that_is_never_empty(stand):
@@ -237,8 +250,7 @@ def test_a_pass_takes_at_most_the_bound_and_the_frames_go_on_under_a_reader_that
     assert [w[0] for w in log[:DRAIN_MAX + 2]] == ["open"] + ["take"] * DRAIN_MAX + ["post"]
     rc, out, err = a.stop()
     assert (rc, err) == (0, "")
-    taken = sum(w[0] == "take" for w in words(a))
-    assert counts(out)[0]["accepted"] == taken, "each datagram that was handed out reaches the step"
+    assert counts(out)[0]["accepted"] == shown(a) > DRAIN_MAX, "each datagram that was handed out reaches the step"
 
 
 def test_no_take_follows_the_stop(stand):
@@ -263,13 +275,22 @@ def test_the_clock_is_read_before_each_take(stand):
 def test_a_take_that_fails_ends_the_pass_is_counted_and_the_next_one_tries_again(stand):
     a = stand(*SMALL, plan="edeed", tail=".")
     a.wait(lambda: sum(w[0] == "take" for w in words(a)) > 5, "the plan")
-    rc, out, _err = a.stop()
-    assert rc == 0
+    rc, out, err = a.stop()
+    assert rc == 0 and err == TAKE_FAILED + "\n", "one line for all of them"
     log = words(a)
     assert [w[0] for w in log[:4]] == ["open", "take", "post", "take"] and log[1][1] == "e", "not again in the same pass"
     c, names = counts(out)
-    assert (c["accepted"], c["late"], c["bad"], c["errors"]) == (2, 5, 7, 3)
+    assert (c["accepted"], c["late"], c["bad"], c["errors"]) == (shown(a), 5, 7, 3)
     assert names[-4:] == ["order", "late", "bad", "errors"]
+
+
+def test_the_backup_source_goes_on_beside_a_reader_that_is_refused_at_every_look(stand, live):
+    """A subscription that S-CORE refuses is a failed take at each look: the cluster draws what comes straight from the network."""
+    a = stand(*V2_ARGS, tail="e")
+    live.send(a.backup_port, lambda n: cb.encode(n, 0, 0, 15000, 2))
+    a.shows("the backup beside a refused reader", source=BACKUP)
+    rc, out, err = a.stop()
+    assert (rc, err) == (0, TAKE_FAILED + "\n") and counts(out)[0]["errors"] >= 2
 
 
 def test_a_datagram_handed_out_after_a_block_past_the_stale_bound_is_drawn_stale(stand, tmp_path):
@@ -346,6 +367,15 @@ def test_a_first_take_that_hangs_is_one_line_and_exit_1_before_any_frame(stand):
     a = stand(*SMALL, plan="H")
     assert a.p.wait(timeout=WAIT_S) == 1
     assert a.err.read_text(encoding="ascii") == HUNG + "\n" and a.logged() == ["open"]
+
+
+def test_an_abort_in_the_first_pass_is_the_line_and_exit_1_and_a_later_one_the_signal(stand):
+    """S-CORE judges some of the configuration only when it meets the provider, which is in a take."""
+    a = stand(*SMALL, plan="A")
+    assert a.p.wait(timeout=WAIT_S) == 1
+    assert a.err.read_text(encoding="ascii") == ABORTED + "\n"
+    a = stand(*SMALL, plan=".A")
+    assert a.p.wait(timeout=WAIT_S) == -signal.SIGABRT and a.err.read_text(encoding="ascii") == ""
 
 
 def test_a_library_that_is_missing_or_lacks_a_function_is_one_line_and_exit_1(app, tmp_path):
@@ -549,6 +579,21 @@ def test_s_core_s_own_refusal_of_a_configuration_is_exit_1_and_the_line(box, app
     p = box.start("app", "env", "LOG=/srv/log", "/srv/app", *score_args(box.bin / "libcl_score.so", "/srv/bad.json"), *SMALL)
     assert p.p.wait(timeout=WAIT_S) == 1
     assert ABORTED in p.err.read_text(encoding="utf-8") and "post" not in (box.dir / "log").read_text(encoding="ascii")
+
+
+def test_a_configuration_with_other_numbers_is_one_line_and_exit_1_and_the_feed_s_own_socket_takes_over(box, app, hop):
+    """What cl-super's budget and a start line's next choice need: an exit with 1, at every start, not a death by a signal."""
+    shutil.copy(app, box.dir / "app")
+    text = PI4.read_text(encoding="ascii")
+    assert text.count('"eventId": 1') == 1
+    (box.dir / "unfit.json").write_text(text.replace('"eventId": 1', '"eventId": 2'), encoding="ascii")
+    provider = box.send(PI4_SPEC, PI4)
+    p = box.start("app", "env", "LOG=/srv/log", "/srv/app", *score_args(box.bin / "libcl_score.so", "/srv/unfit.json"), *SMALL)
+    assert p.p.wait(timeout=WAIT_S) == 1
+    assert "cl_load: cl_score_init refused the configuration" in p.err.read_text(encoding="utf-8")
+    assert provider.p.poll() is None
+    a, _feed = hop(*V2_ARGS, values=V2, source="feed")
+    a.shows("the feed's own socket", source=PRIMARY)
 
 
 @pytest.mark.parametrize("args, sender", [(V2_ARGS, "falls silent"), (V2_ARGS, "runs on"), (SMALL, "falls silent")],

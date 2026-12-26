@@ -7,13 +7,13 @@ sdv/cloud/templates/breaker-role-policy.json. Restoring is the owner's, by hand 
 
 WHAT IT IS
   One file: the standard library, and the runtime's own boto3, imported in one place (_clients) so that the module
-  loads where no SDK is installed. python3.12 on arm64, 128 MB, 30 s for the one-car twin and 45 s for a set of two or
-  three cars (design values; the driver's create call holds them). handler(event, context) makes the two clients and
+  loads where no SDK is installed. python3.12 on arm64, 128 MB, 30 s for the one-car twin, 45 s for two cars and 60 s
+  for three (design values; the driver's create call holds them). handler(event, context) makes the two clients and
   hands them to run(event, env, iot, iot_data): the event,
   the environment and the clients are arguments, which is how the tests give the function theirs. The zip is this
   one file under the name the handler `breaker.handler` asks for; sdv/cloud/twinctl.py builds it.
 
-  What it acts on comes from four environment variables, set when the function is created, and from nowhere else:
+  What it acts on comes from five environment variables, set when the function is created, and from nowhere else:
     TWIN_CERTIFICATE_ARNS   the twin's certificates, as ARNs, comma-separated; the id each call needs is taken from
                             the ARN's end
     TWIN_CLIENT_IDS         the MQTT client ids whose connections are deleted, comma-separated (the thing's name)
@@ -28,12 +28,19 @@ WHAT IT IS
                             pair given twice is one pair, one certificate given with two policies is a failure. Any
                             other count, an empty entry, or that one certificate with two policies is a failure, and
                             no detach is attempted: a pairing is never guessed at, as an unusable ARN is not.
+                            A certificate that carries more than one policy (the device policy and the orders'
+                            shadow's) has them joined by ":", which no policy's name can hold; each is detached.
+                            A FURTHER one that the listing says is not there holds nobody: it counts as detached.
+    TWIN_PULL_CERTIFICATE_ARN  the image pulls' certificate, one ARN, or unset while the twin has none. It is no car's:
+                            it stands outside the pairs, and it has a cut of its own (rows 3 and 8). Every other trip
+                            sets it INACTIVE too.
 
 THE EVENT RULES (one table; tests/test_sdv_breaker.py tests every row)
      the event                                                               what invoked it   what is done
   1  exactly {"manual": "trip"}                                              manual            the trip
   2  exactly {"manual": "status"}                                            manual            the read-backs only
-  3  an alarm's own invoke: alarmData.state.value is ALARM                   alarm             the trip
+  3  an alarm's own invoke: alarmData.state.value is ALARM                   alarm             the trip; the pulls
+                                                                                               alarm's: the pull cut
   4  the same shape, with OK or INSUFFICIENT_DATA                            alarm             nothing: no call
   5  through a topic: Records[].Sns.Message, each a JSON text with a
      NewStateValue, and one of them says ALARM                               sns               the trip
@@ -42,11 +49,16 @@ THE EVENT RULES (one table; tests/test_sdv_breaker.py tests every row)
      beside it; both shapes at once; a state that is none of the three
      words; no record, or a record or a message that cannot be read; an
      event the rules themselves stop on                                      unparsed          the trip
+  8  exactly {"manual": "trip-pull"}                                         manual            the pull cut
   IT FAILS CLOSED (the event parse rule): a trip is reversible and a missed trip is not, so only a cleanly parsed OK or
   INSUFFICIENT_DATA does nothing. So decide() never raises: an error of the rules' own, whatever it is, is an event
   that cannot be parsed (a message nested deeper than the interpreter's JSON reader goes ends in RecursionError, which
   is no ValueError; let out, it ended the function before its first call). It acts on every certificate it is given
   whatever the alarm's name is: no metric says which thing leaked.
+  THE ONE EXCEPTION IS THE PULLS ALARM, by its name's end (PULL_ALARM_END, the driver's form for the key `pulls`): it counts
+  image pulls, which no car's certificate can make, so it cuts the pull certificate ALONE and the cars drive and report on.
+  That holds whatever the environment names: with no usable TWIN_PULL_CERTIFICATE_ARN the pull cut is a failure, never the
+  cars' cut. The name decides only on row 3 (rows 5 and 6 are no path of the twin's: there an ALARM is the trip).
   BOTH SHAPES ARE WRITTEN FROM THE DOCUMENTATION; each fixture is not a captured event (tests/fixtures/breaker-event-*.json
   are examples written by hand). Row 3 is the path the twin has: each breaker alarm invokes the function itself.
   Rows 5 and 6 are kept as the plan has them, but as built nothing leads from the notice topic to the function: its
@@ -54,13 +66,14 @@ THE EVENT RULES (one table; tests/test_sdv_breaker.py tests every row)
 
 THE STEPS of a trip, in this order
   1  DisableTopicRule                                  the paid path stops
-  2  UpdateCertificate to INACTIVE, each certificate   no new connection
+  2  UpdateCertificate to INACTIVE, each certificate   no new connection; the pull certificate last, if one is named
   3  DeleteConnection, each client id                  the connection that stands is closed; after 2, so that the
                                                        client cannot come back
   4  DetachPolicy, each certificate's policy           the slowest cut, kept as depth (the one policy, or each pair's)
   5  the read-backs: DescribeCertificate for each certificate, ListTargetsForPolicy once for each distinct policy,
      GetTopicRule; each certificate is judged against its own policy's targets
   6  one log record of the end state
+  The pull cut is step 2 and its read-back for the pull certificate, and step 6: no other call.
   EVERY STEP IS ATTEMPTED WHATEVER HAPPENED TO THE OTHERS, and the function raises at the end if anything failed.
   A missing environment value stops no step whose own inputs are there (raising before the first call would fail
   open): with no rule's name the certificates are still deactivated, with no usable certificate the rule is still
@@ -93,15 +106,15 @@ THE TIME IT HAS (design values, counted here; nothing was measured)
   one call N s of connecting when its name resolves to N addresses. And the read time-out is per read of the
   socket, not per reply.
   THE COUNT IS MADE FOR ONE ADDRESS PER NAME (ADDRESSES = 1) and a reply that comes in one read: a call then ends
-  within 2 s. A trip over C certificates, K client ids and P distinct policies makes 3C + K + P + 2 calls (with one
-  policy, 3C + K + 3). Counted for the largest set, three cars (C = K = P = 3): 17 calls, 34 s, and with the 8 s kept
-  for the cold start and the log record 42 s, which the function's time holds at 45 s (FUNCTION_TIMEOUT_S, the
-  driver's create call for two or three cars). The one-car twin runs at 30 s, where its 7 calls fit (14 s, 22 s with
-  the reserve); two cars need more than 30 s (12 calls, 32 s), so two or three cars are given the 45 s. A longer list
-  is still acted on, writes first, and is a failure.
+  within 2 s. A trip over C cars, each with its certificate, its client id and its A policies (one, or two with the orders'
+  shadow), makes (3 + 2A)C + 2 calls, and 2 more for a pull certificate. Counted for the largest set, three cars with two
+  policies each and the pull certificate: 25 calls, 50 s, and with the 8 s kept for the cold start and the log record
+  58 s, which the function's time holds at 60 s (FUNCTION_TIMEOUT_S, the driver's create call for three cars). The
+  one-car twin runs at 30 s, where the same makes 11 calls (22 s, 30 s with the reserve); two cars run at 45 s
+  (18 calls, 36 s, 44 s with it). A longer list is still acted on, writes first, and is a failure.
   WHAT IS NOT HELD. With N addresses behind a name a call may wait N s to connect and 1 s to read, and the same
-  count is (3C + K + P + 2) * (N + 1) s and the reserve: over the 45 s from N = 2 on for the largest set, over the
-  30 s from N = 3 on for the twin as decided. There the runtime ends the function at its time-out: the steps it had
+  count is that number of calls times (N + 1) s and the reserve: over the function's time from N = 2 on for every full
+  set above. There the runtime ends the function at its time-out: the steps it had
   not begun are NOT attempted, no log record of the end state is written, and the signs that are left are the function's Errors
   metric (a time-out counts in it, from memory; with the notice topic its alarm notifies the owner) and the
   runtime's own line in the log. No write could have landed on an endpoint that answers on no address either. How
@@ -115,20 +128,25 @@ THE TIME IT HAS (design values, counted here; nothing was measured)
 WHAT IT RETURNS, RAISES AND LOGS
   The RETURNED record and every RAISED message hold states and counts, never a value of the environment, of the
   event or of the request: the driver keeps the payload in its state directory, `trip --capture` copies it, and an
-  error's message comes back in the payload too. Fields: v, mode (trip | status | none), invoked_by, alarm_state,
+  error's message comes back in the payload too. Fields: v, mode (trip | pull-trip | status | none), invoked_by, alarm_state,
   boto3 (the runtime's version), has_delete_connection, rule {write, state}, certificates [{write, state, detach,
   policy}], connections [{write}], counts {certificates, client_ids, unusable_certificates, calls, failures, and
-  policies, the distinct policies, only when there is more than one}, cut (what the three read-backs show, and only
-  that), failures. With one policy the record is the one-car twin's, byte for byte.
+  policies, the distinct policies, only when there is more than one}, cut (what the three read-backs show of the cars, and
+  only that; None in a pull cut), failures; `more` in a certificate's entry, only when it carries further policies: each
+  one's {detach, policy}; and `pull` {write, state}, only when a pull certificate is named or the pull cut ran. With one
+  policy and no pull certificate the record is the one-car twin's, byte for byte.
   The LOG record, one JSON line on standard output, stays inside the account and names what was acted on: the
   request's id, what invoked the function (and the alarm's name as the event gives it), the rule, the policy (the one
   name, or with more than one name the names as given), the certificates, the client ids, every call with the
   service's own error code and HTTP status, and the record.
 
 NO SEAM. Nothing an event or an environment variable holds changes what the function acts on, where its calls go,
-or whether it acts, beyond the table and the four variables above: no dry-run switch, no endpoint, no override. The
+or whether it acts, beyond the table and the five variables above: no dry-run switch, no endpoint, no override. The
 clients are told to ignore an endpoint the environment configures. The tests pass their fake clients as Python
 arguments, and a stand-in for the runtime replaces _clients, which no event and no variable reaches.
+
+WHAT THE PULL CUT DOES NOT END. The certificate gives a role's credentials, and those a registry token: what a host already
+holds of them is valid until it ends by itself (sdv/cloud/README.md has both times). The cut stops the next ones.
 
 Does not demonstrate: IAM's evaluation of the role; that an alarm reaches the function; the event's real shape;
 what each API answers when the work is already done; what a live connection does when its policy goes; the
@@ -150,15 +168,17 @@ import sys
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 ENV = ("TWIN_CERTIFICATE_ARNS", "TWIN_CLIENT_IDS", "TWIN_RULE", "TWIN_POLICY")
-FUNCTION_TIMEOUT_S = 45                         # the driver's create call for two or three cars: --timeout (one car: 30)
+PULL_ENV = "TWIN_PULL_CERTIFICATE_ARN"          # beside the four, while the twin has a pull certificate
+PULL_ALARM_END = "-pulls"                       # the end of the pulls alarm's name: <prefix>-<key>, as the driver makes it
+FUNCTION_TIMEOUT_S = 60                         # the driver's create call for three cars: --timeout (two: 45, one: 30)
 CONNECT_TIMEOUT_S = 1
 READ_TIMEOUT_S = 1
 ATTEMPTS = 1                                    # no retry inside the SDK: the time is counted on it
 ADDRESSES = 1                                   # per endpoint name: the connect time-out is spent once per address it resolves to
 RESERVE_S = 8                                   # the cold start and the log record
-MAX_CERTIFICATES = 3                            # (3 * 3 + 3 + 3 + 2) calls * (1 + 1) s + 8 s = 42 s, under the 45 s
+MAX_CERTIFICATES = 3                            # ((3 + 2 * 2) * 3 + 2 + 2) calls * (1 + 1) s + 8 s = 58 s, under the 60 s
 MAX_CLIENT_IDS = 3
-MAX_POLICIES = 3
+MAX_POLICIES = 6                                # two for each of three cars
 PAGE = 250                                      # the policy's targets in one page; a listing that goes on is no read
 
 STATES = ("ALARM", "OK", "INSUFFICIENT_DATA")
@@ -197,8 +217,8 @@ def _message(record: Any) -> Optional[Tuple[Optional[str], str]]:
 
 
 def decide(event: Any) -> Tuple[str, str, Optional[str], Optional[str]]:
-    """THE EVENT RULES: (what is done: trip | status | none, what invoked the function, the alarm's name as the event
-    gives it, the alarm's state). Whatever is not one of the table's first six rows is the seventh: the trip. IT NEVER
+    """THE EVENT RULES: (what is done: trip | pull-trip | status | none, what invoked the function, the alarm's name as the
+    event gives it, the alarm's state). Whatever is none of the table's other rows is the seventh: the trip. IT NEVER
     RAISES: whatever the rules cannot do with an event is an event that cannot be parsed, and nothing has been called
     yet when they are read, so an error let out here would be a trip that was missed."""
     try:
@@ -217,6 +237,8 @@ def _rows(event: Any) -> Tuple[str, str, Optional[str], Optional[str]]:
             return ("trip", "manual", None, None)
         if event == {"manual": "status"}:
             return ("status", "manual", None, None)
+        if event == {"manual": "trip-pull"}:
+            return ("pull-trip", "manual", None, None)
         return unparsed
     if ("alarmData" in event) is ("Records" in event):               # neither shape, or both at once
         return unparsed
@@ -226,7 +248,9 @@ def _rows(event: Any) -> Tuple[str, str, Optional[str], Optional[str]]:
         value = state.get("value") if isinstance(state, dict) else None
         if not isinstance(value, str) or value not in STATES:
             return unparsed
-        return ("trip" if value == "ALARM" else "none", "alarm", _name(alarm.get("alarmName")), value)
+        name = _name(alarm.get("alarmName"))
+        cut = "pull-trip" if name is not None and name.endswith(PULL_ALARM_END) else "trip"
+        return (cut if value == "ALARM" else "none", "alarm", name, value)
     records = event["Records"]
     if not isinstance(records, list) or not records:
         return unparsed
@@ -289,10 +313,11 @@ def _made(journal: List[Dict[str, Any]]) -> int:
 # --------------------------------------------------------------------------------------------------- what it acts on
 
 class _Inputs:
-    """The four environment values, read once. A value that is unset, empty or blank is missing. TWIN_POLICY is one name
-    or THE PAIRS (the module's docstring): `policy_of` is each certificate's policy, in the certificates' order, or None
+    """The environment values, read once. A value that is unset, empty or blank is missing. TWIN_POLICY is one name
+    or THE PAIRS (the module's docstring): `policies_of` is each certificate's policies, in the certificates' order, or ()
     for every one of them when the pairing cannot be used (`pairing` then says why, as a failure); `policies` the distinct
-    policies of the certificates, in the order they are first named, each listed once in the read-back."""
+    policies of the certificates, in the order they are first named, each listed once in the read-back. `pull` is the pull
+    certificate as (ARN, id), None when it is unset (`pull_given` is False) or no certificate's ARN."""
 
     def __init__(self, env: Mapping[str, str]) -> None:
         def value(key: str) -> Optional[str]:
@@ -310,26 +335,39 @@ class _Inputs:
         entries = [entry.strip() for entry in (value("TWIN_CERTIFICATE_ARNS") or "").split(",") if entry.strip()]
         self.counted = (len(names), len(entries))                    # (the names TWIN_POLICY gives, the certificate entries as given)
         self.pairing: Optional[str] = None                           # why the pairing cannot be used: empty | count | twice
-        if "" in names:
+        if any(not part.strip() for name in names for part in name.split(":")):
             self.pairing = "empty"
         elif len(names) > 1 and len(names) != len(entries):
             self.pairing = "count"
         self.certificates: List[Tuple[str, str]] = []                # (the ARN as given, the id its end holds)
-        self.policy_of: List[Optional[str]] = []                     # each certificate's policy, in the same order
+        self.policies_of: List[Tuple[str, ...]] = []                 # each certificate's policies, in the same order
         self.unusable = 0
         for i, entry in enumerate(entries):
             match = _CERTIFICATE.fullmatch(entry)
-            own = None if self.pairing is not None or not names else (names[0] if len(names) == 1 else names[i])
+            named = "" if self.pairing is not None or not names else (names[0] if len(names) == 1 else names[i])
+            own = tuple(dict.fromkeys(part.strip() for part in named.split(":"))) if named else ()
             if match is None:
                 self.unusable += 1                                   # never guessed at, never passed to a call; its pair goes with it
             elif (entry, match.group(1)) not in self.certificates:
                 self.certificates.append((entry, match.group(1)))
-                self.policy_of.append(own)
-            elif self.policy_of[self.certificates.index((entry, match.group(1)))] != own and self.pairing is None:
+                self.policies_of.append(own)
+            elif self.policies_of[self.certificates.index((entry, match.group(1)))] != own and self.pairing is None:
                 self.pairing = "twice"
         if self.pairing is not None:
-            self.policy_of = [None] * len(self.certificates)         # no detach is attempted, and no policy is listed
-        self.policies: List[str] = list(dict.fromkeys(p for p in self.policy_of if p is not None))
+            self.policies_of = [()] * len(self.certificates)         # no detach is attempted, and no policy is listed
+        self.policies: List[str] = list(dict.fromkeys(p for own in self.policies_of for p in own))
+        pull = value(PULL_ENV)
+        self.pull_given = pull is not None
+        match = _CERTIFICATE.fullmatch(pull) if pull is not None else None
+        self.pull: Optional[Tuple[str, str]] = (match.group(0), match.group(1)) if match is not None else None
+
+    def pull_failures(self, wanted: bool) -> List[str]:
+        out = []
+        if self.pull is None and self.pull_given:
+            out.append("TWIN_PULL_CERTIFICATE_ARN is no certificate's ARN")
+        elif self.pull is None and wanted:
+            out.append("TWIN_PULL_CERTIFICATE_ARN is not set")
+        return out
 
     def failures(self) -> List[str]:
         out = []
@@ -362,32 +400,65 @@ class _Inputs:
 
 # --------------------------------------------------------------------------------------------------- the steps
 
+def _pull_cut(journal: List[Dict[str, Any]], inputs: _Inputs, iot: Any) -> Optional[Sent]:
+    if inputs.pull is None:
+        return None
+    return _send(journal, "iot", iot, "update_certificate", certificateId=inputs.pull[1], newStatus="INACTIVE")
+
+
+def _certificate_state(journal: List[Dict[str, Any]], iot: Any, certificate: str) -> Optional[str]:
+    how, _word, _gone, reply = _send(journal, "iot", iot, "describe_certificate", certificateId=certificate)
+    described = reply.get("certificateDescription") if how == "ok" and isinstance(reply, dict) else None
+    status = described.get("status") if isinstance(described, dict) else None
+    return status if isinstance(status, str) and status else None
+
+
+def _pull_part(inputs: _Inputs, trip: bool, write: Optional[Sent], status: Optional[str]) -> Tuple[Dict[str, Any], List[str]]:
+    """The pull certificate's entry of the record and its failures, judged as a car's certificate is."""
+    entry: Dict[str, Any] = {"state": _state_word(status)}
+    if trip:
+        entry = dict(write=write[1] if write is not None else "not-attempted", **entry)
+    failures = inputs.pull_failures(True)
+    if inputs.pull is not None:
+        why = _judge(write, status is not None, status == "INACTIVE" or not trip)
+        if why in _WHY:
+            failures.append("the pull certificate: the call that deactivates it %s" % _WHY[why])
+        elif why == "unread":
+            failures.append("the pull certificate's state could not be read")
+        elif why == "uncut":
+            failures.append("the pull certificate is not INACTIVE")
+    return entry, failures
+
+
 def _cut(journal: List[Dict[str, Any]], inputs: _Inputs, iot: Any, iot_data: Any) -> Dict[str, Any]:
     """Steps 1 to 4, each attempted whatever happened to the others. A step whose own input is missing is not attempted."""
-    out: Dict[str, Any] = {"rule": None, "certificates": [], "connections": [], "detach": []}
+    out: Dict[str, Any] = {"rule": None, "certificates": [], "connections": [], "detach": [], "pull": None}
     if inputs.rule is not None:
         out["rule"] = _send(journal, "iot", iot, "disable_topic_rule", ruleName=inputs.rule)
     for _arn, certificate in inputs.certificates:
         out["certificates"].append(_send(journal, "iot", iot, "update_certificate", certificateId=certificate, newStatus="INACTIVE"))
+    out["pull"] = _pull_cut(journal, inputs, iot)
     for client_id in inputs.clients:
         out["connections"].append(_send(journal, "iot-data", iot_data, "delete_connection", clientId=client_id))
-    for (arn, _certificate), policy in zip(inputs.certificates, inputs.policy_of):
-        # each certificate's OWN policy (the one name, or its pair's); none when the pairing cannot be used: never guessed at
-        out["detach"].append(_send(journal, "iot", iot, "detach_policy", policyName=policy, target=arn) if policy is not None else None)
+    for (arn, _certificate), policies in zip(inputs.certificates, inputs.policies_of):
+        # each certificate's OWN policies (the one name's, or its pair's); none when the pairing cannot be used: never guessed at
+        out["detach"].append([_send(journal, "iot", iot, "detach_policy", policyName=policy, target=arn) for policy in policies])
     return out
 
 
 def _read_back(journal: List[Dict[str, Any]], inputs: _Inputs, iot: Any) -> Dict[str, Any]:
     """Step 5. What could not be read is None, and stays so: nothing here is taken from a call that did not answer. The
     targets are read once for each distinct policy, by its name: {policy: its targets, or None}."""
-    out: Dict[str, Any] = {"certificates": [], "targets": {}, "disabled": None}
+    out: Dict[str, Any] = {"certificates": [], "targets": {}, "disabled": None, "pull": None}
     for _arn, certificate in inputs.certificates:
-        how, _word, _gone, reply = _send(journal, "iot", iot, "describe_certificate", certificateId=certificate)
-        described = reply.get("certificateDescription") if how == "ok" and isinstance(reply, dict) else None
-        status = described.get("status") if isinstance(described, dict) else None
-        out["certificates"].append(status if isinstance(status, str) and status else None)
+        out["certificates"].append(_certificate_state(journal, iot, certificate))
+    if inputs.pull is not None:
+        out["pull"] = _certificate_state(journal, iot, inputs.pull[1])
+    further = {p for own in inputs.policies_of for p in own[1:]}
     for policy in inputs.policies:
         how, _word, _gone, reply = _send(journal, "iot", iot, "list_targets_for_policy", policyName=policy, pageSize=PAGE)
+        if how == "answered" and _gone and policy in further:        # taken down while this environment still names it
+            how, reply = "ok", {"targets": []}
         targets = reply.get("targets") if how == "ok" and isinstance(reply, dict) else None
         whole = isinstance(reply, dict) and not reply.get("nextMarker")          # a listing that goes on is not judged
         out["targets"][policy] = list(targets) if whole and isinstance(targets, list) and all(isinstance(t, str) for t in targets) else None
@@ -427,7 +498,7 @@ def _state_word(status: Optional[str]) -> str:
 
 
 def _assemble(mode: str, inputs: _Inputs, sent: Optional[Dict[str, Any]], back: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
-    """The record's three parts and the failures, as sentences of states and counts."""
+    """The record's parts and the failures, as sentences of states and counts."""
     trip = sent is not None
     failures = inputs.failures()
     n = len(inputs.certificates)
@@ -447,14 +518,18 @@ def _assemble(mode: str, inputs: _Inputs, sent: Optional[Dict[str, Any]], back: 
     unread_targets: List[str] = []                                   # the policies whose targets a certificate's verdict could not read
     for i, (_arn, certificate) in enumerate(inputs.certificates):
         status = back["certificates"][i]
-        policy = inputs.policy_of[i]
-        attached = _attached(back["targets"].get(policy) if policy is not None else None, certificate)      # in ITS OWN policy's listing
-        entry: Dict[str, Any] = {"state": _state_word(status), "policy": "not-read" if attached is None else ("attached" if attached else "detached")}
+        own = inputs.policies_of[i]
         write = sent["certificates"][i] if sent is not None else None
-        detach = sent["detach"][i] if sent is not None else None
-        if trip:
-            entry = {"write": write[1] if write is not None else "not-attempted", "state": entry["state"],
-                     "detach": detach[1] if detach is not None else "not-attempted", "policy": entry["policy"]}
+        detaches = sent["detach"][i] if sent is not None else []
+        held = []                                                    # each of ITS OWN policies: what its listing shows of this certificate
+        for p in range(max(1, len(own))):
+            attached = _attached(back["targets"].get(own[p]) if own else None, certificate)
+            word = "not-read" if attached is None else ("attached" if attached else "detached")
+            held.append(dict({"detach": detaches[p][1] if detaches else "not-attempted"} if trip else {}, policy=word))
+        entry: Dict[str, Any] = dict(write=write[1] if write is not None else "not-attempted") if trip else {}
+        entry.update(state=_state_word(status), **held[0])
+        if len(held) > 1:
+            entry["more"] = held[1:]
         certificates.append(entry)
         why = _judge(write, status is not None, status == "INACTIVE" or not trip)
         if why in _WHY:
@@ -463,15 +538,19 @@ def _assemble(mode: str, inputs: _Inputs, sent: Optional[Dict[str, Any]], back: 
             failures.append("certificate %d of %d: its state could not be read" % (i + 1, n))
         elif why == "uncut":
             failures.append("certificate %d of %d is not INACTIVE" % (i + 1, n))
-        if policy is None:
-            continue                                                 # said once, as the missing value or the pairing that cannot be used
-        why = _judge(detach, attached is not None, attached is False or not trip)
-        if why in _WHY:
-            failures.append("certificate %d of %d: the call that detaches the policy %s" % (i + 1, n, _WHY[why]))
-        elif why == "unread":
-            unread_targets.append(policy)
-        elif why == "uncut":
-            failures.append("certificate %d of %d: the policy is still attached" % (i + 1, n))
+        for p, policy in enumerate(own):                             # none: said once, as the missing value or the unusable pairing
+            attached = _attached(back["targets"].get(policy), certificate)
+            why = _judge(detaches[p] if trip else None, attached is not None, attached is False or not trip)
+            if why == "unread":
+                unread_targets.append(policy)
+            elif why in _WHY and len(own) == 1:
+                failures.append("certificate %d of %d: the call that detaches the policy %s" % (i + 1, n, _WHY[why]))
+            elif why in _WHY:
+                failures.append("certificate %d of %d: the call that detaches its policy %d of %d %s" % (i + 1, n, p + 1, len(own), _WHY[why]))
+            elif why == "uncut" and len(own) == 1:
+                failures.append("certificate %d of %d: the policy is still attached" % (i + 1, n))
+            elif why == "uncut":
+                failures.append("certificate %d of %d: its policy %d of %d is still attached" % (i + 1, n, p + 1, len(own)))
     if unread_targets and len(inputs.policies) == 1:
         failures.append("the policy's targets could not be read")
     for p, policy_name in enumerate(inputs.policies if len(inputs.policies) > 1 else []):
@@ -491,9 +570,14 @@ def _assemble(mode: str, inputs: _Inputs, sent: Optional[Dict[str, Any]], back: 
             failures.append("client %d of %d: the call that deletes its connection %s"
                             % (i + 1, len(inputs.clients), _WHY.get(how, "was answered with an error")))
     cut = bool(inputs.certificates) and disabled is True and all(
-        inputs.policy_of[i] is not None and back["certificates"][i] == "INACTIVE"
-        and _attached(back["targets"].get(inputs.policy_of[i]), c) is False for i, (_a, c) in enumerate(inputs.certificates))
-    return {"rule": rule, "certificates": certificates, "connections": connections, "cut": cut}, failures
+        bool(inputs.policies_of[i]) and back["certificates"][i] == "INACTIVE"
+        and all(_attached(back["targets"].get(policy), c) is False for policy in inputs.policies_of[i])
+        for i, (_a, c) in enumerate(inputs.certificates))
+    parts: Dict[str, Any] = {"rule": rule, "certificates": certificates, "connections": connections, "cut": cut}
+    if inputs.pull_given:
+        parts["pull"], more = _pull_part(inputs, trip, sent["pull"] if sent is not None else None, back["pull"])
+        failures += more
+    return parts, failures
 
 
 def _work(event: Any, env: Mapping[str, str], iot: Any, iot_data: Any, sdk: str, request_id: str) -> Tuple[Dict[str, Any], Dict[str, Any], List[str]]:
@@ -507,7 +591,11 @@ def _work(event: Any, env: Mapping[str, str], iot: Any, iot_data: Any, sdk: str,
         "has_delete_connection": callable(getattr(iot_data, "delete_connection", None)), "rule": None, "certificates": [], "connections": [],
         "cut": None}
     failures: List[str] = []
-    if mode != "none":
+    if mode == "pull-trip":
+        write = _pull_cut(journal, inputs, iot)
+        state = _certificate_state(journal, iot, inputs.pull[1]) if inputs.pull is not None else None
+        record["pull"], failures = _pull_part(inputs, True, write, state)
+    elif mode != "none":
         sent = _cut(journal, inputs, iot, iot_data) if mode == "trip" else None
         parts, failures = _assemble(mode, inputs, sent, _read_back(journal, inputs, iot))
         record.update(parts)
@@ -517,10 +605,13 @@ def _work(event: Any, env: Mapping[str, str], iot: Any, iot_data: Any, sdk: str,
         record["counts"]["policies"] = len(inputs.policies)
     record["failures"] = list(failures)
     named = inputs.policy if inputs.counted[0] <= 1 else [name.strip() for name in str(inputs.policy).split(",")]
-    entry = {"breaker": 1, "request_id": request_id, "invoked_by": invoked_by, "alarm": alarm, "alarm_state": alarm_state, "mode": mode,
-             "acts_on": {"rule": inputs.rule, "policy": named, "certificates": [arn for arn, _c in inputs.certificates],
-                         "client_ids": list(inputs.clients)},
-             "calls": journal, "record": record}
+    entry: Dict[str, Any] = {
+        "breaker": 1, "request_id": request_id, "invoked_by": invoked_by, "alarm": alarm, "alarm_state": alarm_state, "mode": mode,
+        "acts_on": {"rule": inputs.rule, "policy": named, "certificates": [arn for arn, _c in inputs.certificates],
+                    "client_ids": list(inputs.clients)},
+        "calls": journal, "record": record}
+    if inputs.pull is not None:
+        entry["acts_on"]["pull_certificate"] = inputs.pull[0]
     return record, entry, failures
 
 
@@ -549,8 +640,8 @@ def run(event: Any, env: Mapping[str, str], iot: Any, iot_data: Any, sdk: str = 
         raise BreakerError("the breaker stopped on an error no step names (%s): look at the state by hand" % type(error).__name__) from None
     _emit(log, entry)
     if failures:
-        raise BreakerError("the %s did not complete: %d failure(s): %s" % ("status" if record["mode"] == "status" else "trip", len(failures),
-                                                                           "; ".join(failures)))
+        what = {"status": "status", "pull-trip": "pull cut"}.get(record["mode"], "trip")
+        raise BreakerError("the %s did not complete: %d failure(s): %s" % (what, len(failures), "; ".join(failures)))
     return record
 
 

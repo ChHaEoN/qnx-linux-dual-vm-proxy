@@ -2,7 +2,7 @@
 
 What is tested, and how:
 
-- The transition table. Each row (S1 to S12, D1 to D10, H1, H2, R1, Q1, Q2, E1 to E5) has scenarios in clmode.py, whose
+- The transition table. Each row (S1 to S13, D1 to D11, H1, H2, R1, Q1, Q2, E1 to E5) has scenarios in clmode.py, whose
   names begin with the row's id; WANT below holds what the table asks for at the steps that matter, written by hand, with
   the step just before each time bound beside the step on it. They are held on the reference (clmode.Mode) and on the C.
 - The vectors. tests/fixtures/cluster/mode-vectors.txt holds every scenario's inputs and whole output, step by step. It
@@ -14,6 +14,8 @@ What is tested, and how:
   stopped, gives the source many small ones give; a takeover request, the hazard and the speed are out in the step that has
   them, whatever the animation does; one card at a time, by its precedence, and always one under NO DATA. A failure prints
   the sequence.
+- The policy's bit, on the same sequences: the C agrees with the reference; the alert is the red request's alone; every
+  other output is what it is without the bit.
 - The real feed step in front of it: QCF2 and QCF1 datagrams through cl_step.c into cl_mode_step.
 - The file itself: C99, integers only, no clock, socket, file or static state, and built with no warning, at -O0, at -O2
   and under the sanitizers where gcc links them.
@@ -51,7 +53,7 @@ import clmode as cm  # noqa: E402
 
 sys.dont_write_bytecode = _saved
 
-ROWS = (["S%d" % i for i in range(1, 13)] + ["D%d" % i for i in range(1, 11)] + ["H1", "H2", "R1", "Q1", "Q2"]
+ROWS = (["S%d" % i for i in range(1, 14)] + ["D%d" % i for i in range(1, 12)] + ["H1", "H2", "R1", "Q1", "Q2"]
         + ["E%d" % i for i in range(1, 6)])
 BOOT, NO_DATA, PRIMARY, BACKUP = range(4)
 MANUAL, AUTO, TO1, TO2 = range(4)
@@ -133,8 +135,43 @@ WANT = {
         3500: dict(drive=TO2, countdown=1), 3540: dict(drive=TO2, countdown=0), 3580: dict(drive=TO2, countdown=0),
         3600: dict(drive=TO2, countdown=1), 3620: dict(drive=MANUAL, countdown=0)},
     "D7-manual-from-auto": {3500: dict(drive=MANUAL, anim_q=1000), 3900: dict(drive=MANUAL, anim_q=600), 4500: dict(anim_q=0)},
-    "D8-engagement-stale": {3599: dict(drive=AUTO, anim_q=1000, chips=0),
-                            3600: dict(drive=MANUAL, anim_q=0, chips=C03, missing=M_AP, source=PRIMARY),
+    "S13-a-level-1-request-ends-the-hold-from-no-data": {
+        1900: dict(source=NO_DATA), 2000: dict(source=PRIMARY, drive=TO1, speed_src=NONE, gear_src=NONE, missing=M_V | M_GEAR),
+        2999: dict(source=PRIMARY, drive=TO1, speed_src=NONE, gear_src=NONE), 3000: dict(speed_src=FROM_P, gear_src=FROM_P, missing=0)},
+    "S13-a-level-2-request-ends-the-hold-from-no-data": {
+        1900: dict(source=NO_DATA), 2000: dict(source=PRIMARY, drive=TO2, speed_src=NONE, gear_src=NONE, missing=M_V | M_GEAR),
+        2999: dict(source=PRIMARY, drive=TO2, speed_src=NONE, gear_src=NONE), 3000: dict(speed_src=FROM_P, gear_src=FROM_P, missing=0)},
+    "S13-an-ending-ends-the-hold-from-no-data": {
+        1900: dict(source=NO_DATA), 2000: dict(source=PRIMARY, drive=TO1, speed_src=NONE, gear_src=NONE, missing=M_V | M_GEAR),
+        2999: dict(source=PRIMARY, drive=TO1, speed_src=NONE, gear_src=NONE), 3000: dict(speed_src=FROM_P, gear_src=FROM_P, missing=0)},
+    "S13-a-level-1-request-ends-the-hold-from-the-backup": {
+        3600: dict(source=BACKUP, drive=MANUAL), 4000: dict(source=PRIMARY, drive=TO1, speed_src=FROM_B, gear_src=FROM_B, missing=0),
+        4999: dict(drive=TO1, speed_src=FROM_B), 5000: dict(drive=TO1, speed_src=FROM_P, gear_src=FROM_P)},
+    "S13-a-level-2-request-ends-the-hold-from-the-backup": {
+        3600: dict(source=BACKUP, drive=MANUAL), 4000: dict(source=PRIMARY, drive=TO2, speed_src=FROM_B, gear_src=FROM_B, missing=0),
+        4999: dict(drive=TO2, speed_src=FROM_B), 5000: dict(drive=TO2, speed_src=FROM_P, gear_src=FROM_P)},
+    "S13-an-ending-ends-the-hold-from-the-backup": {
+        3600: dict(source=BACKUP, drive=MANUAL), 4000: dict(source=PRIMARY, drive=TO1, speed_src=FROM_B, gear_src=FROM_B, missing=0),
+        4999: dict(drive=TO1, speed_src=FROM_B), 5000: dict(drive=TO1, speed_src=FROM_P, gear_src=FROM_P)},
+    "S13-two-old-datagrams-with-a-request-bring-no-speed": {
+        2000: dict(source=PRIMARY, drive=TO2, speed_src=NONE, gear_src=NONE), 2100: dict(drive=TO2, speed_src=NONE, gear_src=NONE),
+        2599: dict(drive=TO2, speed_src=NONE, gear_src=NONE), 2600: dict(source=NO_DATA, drive=MANUAL, speed_src=NONE)},
+    "S13-a-request-beside-a-backup-that-has-not-held": {
+        2400: dict(source=PRIMARY, drive=TO2, speed_src=NONE), 2999: dict(speed_src=NONE), 3000: dict(speed_src=FROM_B, gear_src=FROM_B),
+        3399: dict(speed_src=FROM_B, chips=0), 3400: dict(speed_src=FROM_P, chips=0), 3900: dict(speed_src=FROM_B, chips=C05)},
+    "S13-a-request-that-comes-in-the-hold": {2300: dict(source=NO_DATA, drive=MANUAL), 2340: dict(source=PRIMARY, drive=TO1)},
+    "S13-no-request-no-short-way": {2400: dict(source=NO_DATA), 2480: dict(source=NO_DATA), 2560: dict(source=NO_DATA),
+                                    2999: dict(source=NO_DATA), 3000: dict(source=PRIMARY, drive=AUTO)},
+    "S13-a-request-waits-for-the-bulb-check": {1499: dict(source=BOOT, drive=MANUAL), 1500: dict(source=PRIMARY, drive=TO2)},
+    "S13-a-lost-feed-s-request-opens-nothing": {2999: dict(source=PRIMARY, drive=TO2), 3000: dict(source=NO_DATA, drive=MANUAL),
+                                                3040: dict(source=NO_DATA, drive=MANUAL)},
+    "D8-engaged-is-the-last-datagram-s": {3540: dict(drive=AUTO, missing=0), 3600: dict(drive=MANUAL, anim_q=0, missing=M_AP, chips=C03),
+                                          3640: dict(drive=MANUAL, missing=M_AP), 3680: dict(drive=AUTO, missing=0)},
+    "D8-takeover-2-stands-when-the-engagement-is-not-sent": {3540: dict(drive=TO2), 3580: dict(drive=TO2, missing=0), 4039: dict(drive=TO2),
+                                                             4040: dict(drive=MANUAL, missing=M_AP)},
+    "D8-engagement-stale": {3100: dict(drive=AUTO, chips=0),
+                            3300: dict(drive=MANUAL, anim_q=0, chips=C03, missing=M_AP, source=PRIMARY),
+                            3600: dict(drive=MANUAL, chips=C03, missing=M_AP),
                             4000: dict(drive=MANUAL, chips=C03, missing=M_AP), 4040: dict(drive=MANUAL, chips=0, missing=0)},
     "D8-from-takeover-1": {3700: dict(drive=TO1), 4199: dict(drive=TO1), 4200: dict(drive=MANUAL, anim_q=0, missing=M_AP)},
     "D8-from-takeover-2": {4199: dict(drive=TO2), 4200: dict(drive=MANUAL, anim_q=0, missing=M_AP)},
@@ -148,6 +185,13 @@ WANT = {
     "D10-takeover-2-at-once": {2500: dict(drive=TO2, anim_q=0)},
     "D10-takeover-1-while-the-layout-returns": {3540: dict(drive=MANUAL, anim_q=960), 3580: dict(drive=TO1, anim_q=0)},
     "D10-ending-from-manual": {2500: dict(drive=TO1, anim_q=0)},
+    "D11-the-edges-flash-at-a-request": {
+        3500: dict(drive=TO2, dark=0), 3749: dict(dark=0), 3750: dict(drive=TO2, dark=1), 3999: dict(dark=1), 4000: dict(dark=0),
+        4249: dict(dark=0), 4250: dict(dark=1), 6249: dict(dark=0), 6250: dict(dark=1), 6499: dict(dark=1), 6500: dict(dark=0),
+        6750: dict(drive=TO2, dark=0)},
+    "D11-a-new-request-while-the-last-one-stands": {6700: dict(drive=TO2, dark=0), 7200: dict(drive=TO2, dark=0),
+                                                    7300: dict(drive=TO2, dark=0), 7550: dict(drive=TO2, dark=1)},
+    "D11-steady-without-the-value": {3750: dict(drive=TO2, dark=0), 4250: dict(drive=TO2, dark=0)},
     "H1-hazard-on": {2500: dict(hazard=0), 2540: dict(hazard=1)},
     "H1-hazard-under-backup": {3000: dict(source=BACKUP, hazard=0), 4000: dict(source=BACKUP, hazard=1)},
     "H2-hazard-zero": {2540: dict(hazard=1), 2580: dict(hazard=0, missing=0)},
@@ -217,6 +261,7 @@ def check_want(name, steps, outs):
 def test_the_design_values():
     assert (cm.BULB_MS, cm.HOLD_MS, cm.STALE_MS, cm.E05_MS, cm.ANIM_MS, cm.ANIM_ONE) == (1500, 1000, 500, 500, 1000, 1000)
     assert (cm.E05_TOL_KMH10, cm.E05_TOL_PCT) == (50, 5)
+    assert (cm.ALERT_MS, cm.ALERT_HALF_MS) == (3000, 250) and cm.ALERT_MS % (2 * cm.ALERT_HALF_MS) == 0
 
 
 def test_every_row_of_the_table_has_a_scenario_and_every_scenario_a_hand_written_demand():
@@ -297,8 +342,8 @@ static void bits(const char *s, uint8_t *to, int n)
 
 static void text(char *to, size_t n, const cl_mode *m)
 {
-	snprintf(to, n, "%d %d %d %d %d %d %d %d %d %d %d %d", m->source, m->drive, m->anim_q, m->hazard, m->reverse, m->qm,
-			m->card, m->chips, m->missing, m->speed_src, m->gear_src, m->countdown);
+	snprintf(to, n, "%d %d %d %d %d %d %d %d %d %d %d %d %d", m->source, m->drive, m->anim_q, m->hazard, m->reverse, m->qm,
+			m->card, m->chips, m->missing, m->speed_src, m->gear_src, m->countdown, m->dark);
 }
 
 static int step(cl_mode *m, const cl_mode_in *in, uint64_t now)
@@ -325,16 +370,16 @@ static int cmd_steps(void)
 		cl_mode_in in;
 		uint64_t now;
 		int64_t acc, rej, gap;
-		int mode, speed, gear, hazard, engage, takeover, bsf, bspeed, bgf, bgear, qm, link;
+		int mode, speed, gear, hazard, engage, takeover, bsf, bspeed, bgf, bgear, qm, link, policy;
 
 		if (strncmp(line, "restart", 7) == 0) {
 			cl_mode_init(&m);
 			puts("restart");
 			continue;
 		}
-		if (sscanf(line, "%" SCNu64 " %d %" SCNd64 " %" SCNd64 " %" SCNd64 " %15s %15s %d %d %d %15s %15s %d %d %d %d %d %d %d %d",
+		if (sscanf(line, "%" SCNu64 " %d %" SCNd64 " %" SCNd64 " %" SCNd64 " %15s %15s %d %d %d %15s %15s %d %d %d %d %d %d %d %d %d",
 				&now, &mode, &acc, &rej, &gap, p, f, &speed, &gear, &hazard, xp, xf, &engage, &takeover, &bsf, &bspeed,
-				&bgf, &bgear, &qm, &link) != 20)
+				&bgf, &bgear, &qm, &link, &policy) != 21)
 			return 2;
 		memset(&in, 0, sizeof in);
 		in.primary.mode = (uint8_t)mode;
@@ -356,6 +401,7 @@ static int cmd_steps(void)
 		in.backup.gear = (int8_t)bgear;
 		in.qm_fresh = (uint8_t)qm;
 		in.link = (uint8_t)link;
+		in.policy = (uint8_t)policy;
 		if (step(&m, &in, now) != 0)
 			return 3;
 	}
@@ -411,7 +457,8 @@ static int cmd_consts(void)
 {
 #define P(x) printf("%s %d\n", #x, (int)(x))
 	P(CL_MODE_BULB_MS); P(CL_MODE_HOLD_MS); P(CL_MODE_E05_MS); P(CL_MODE_ANIM_MS); P(CL_MODE_ANIM_ONE);
-	P(CL_MODE_E05_TOL_KMH10); P(CL_MODE_E05_TOL_PCT);
+	P(CL_MODE_E05_TOL_KMH10); P(CL_MODE_E05_TOL_PCT); P(CL_MODE_ALERT_MS); P(CL_MODE_ALERT_HALF_MS);
+	P(CL_MODE_ALERT_AFRESH);
 	P(CL_MODE_SRC_BOOT); P(CL_MODE_SRC_NO_DATA); P(CL_MODE_SRC_PRIMARY); P(CL_MODE_SRC_BACKUP);
 	P(CL_MODE_DRIVE_MANUAL); P(CL_MODE_DRIVE_AUTO); P(CL_MODE_DRIVE_TO1); P(CL_MODE_DRIVE_TO2);
 	P(CL_MODE_CARD_NONE); P(CL_MODE_CARD_E01); P(CL_MODE_CARD_E02); P(CL_MODE_CARD_E04);
@@ -500,7 +547,8 @@ def c_outs(driver, steps):
 def test_the_c_constants_are_the_reference_s(driver):
     r = subprocess.run([driver, "consts"], capture_output=True, text=True, timeout=60)
     got = {k: int(v) for k, v in (ln.split() for ln in r.stdout.splitlines())}
-    for name in ("BULB_MS", "HOLD_MS", "E05_MS", "ANIM_MS", "ANIM_ONE", "E05_TOL_KMH10", "E05_TOL_PCT"):
+    for name in ("BULB_MS", "HOLD_MS", "E05_MS", "ANIM_MS", "ANIM_ONE", "E05_TOL_KMH10", "E05_TOL_PCT", "ALERT_MS",
+                 "ALERT_HALF_MS", "ALERT_AFRESH"):
         assert got["CL_MODE_" + name] == getattr(cm, name), name
     want = dict(SRC_BOOT=BOOT, SRC_NO_DATA=NO_DATA, SRC_PRIMARY=PRIMARY, SRC_BACKUP=BACKUP, DRIVE_MANUAL=MANUAL, DRIVE_AUTO=AUTO,
                 DRIVE_TO1=TO1, DRIVE_TO2=TO2, CARD_NONE=0, CARD_E01=E01, CARD_E02=E02, CARD_E04=E04, CHIP_E01=C01, CHIP_E02=C02,
@@ -530,8 +578,8 @@ class Walk(cm.Script):
     """A random sequence, with what the properties need to know of it: at each step, whether the primary was silent for
     STALE at any time since the step before (seen from every datagram, the ones between two steps too)."""
 
-    def __init__(self, rnd):
-        super().__init__(feed=0)
+    def __init__(self, rnd, policy=0):
+        super().__init__(feed=0, policy=policy)
         self.rnd = rnd
         self.now = rnd.choice((0, 5000, 123456789))
         self.silent = []
@@ -562,9 +610,9 @@ class Walk(cm.Script):
         return kw
 
 
-def random_walk(seed, n=260):
+def random_walk(seed, n=260, policy=0):
     rnd = random.Random(seed)
-    w = Walk(rnd)
+    w = Walk(rnd, policy)
     phase = "good"
     for _ in range(n):
         if rnd.random() < 0.05:
@@ -604,9 +652,13 @@ def test_the_random_walks_reach_every_state_and_kind():
     assert want <= seen, want - seen
 
 
-def test_the_c_and_the_reference_agree_on_random_sequences(driver):
+POLICIES = (0, cm.ALERT_AFRESH)
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_the_c_and_the_reference_agree_on_random_sequences(driver, policy):
     for seed in SEEDS:
-        steps = random_walk(seed).steps
+        steps = random_walk(seed, policy=policy).steps
         want = [cm.out_line(o) for o in cm.run(steps)]
         got = run_driver(driver, "steps", [cm.in_line(s) for s in steps])
         for i, (a, b) in enumerate(zip(got, want)):
@@ -638,15 +690,51 @@ def test_no_value_is_drawn_without_a_source_and_no_stale_one_as_live(driver):
                 assert live and x.xfresh[5] == "1" and x.xfresh[6] == "1" and x.engage != 0, where
 
 
-def test_a_primary_silent_for_stale_ms_is_never_primary_at_the_next_step(driver):
-    hits = 0
+def test_the_policy_adds_the_alert_and_changes_nothing_else(driver):
+    flashes = 0
+    for seed in SEEDS:
+        plain = c_outs(driver, random_walk(seed).steps)
+        for i, (a, b) in enumerate(zip(plain, c_outs(driver, random_walk(seed, policy=cm.ALERT_AFRESH).steps))):
+            where = "seed %d step %d: %s / %s" % (seed, i, cm.out_line(a), cm.out_line(b))
+            assert a.dark == 0 and b._replace(dark=0) == a and (not b.dark or b.drive == TO2), where
+            flashes += b.dark
+    assert flashes > 100, flashes
+
+
+def request(x):
+    """The driver is asked to take over: level 1 or 2 with an engaged state, or an ending one; the two fresh and sent together."""
+    known = x.xfresh[5] == "1" and x.xfresh[6] == "1" and (x.xpresent[5] == "0" or x.xpresent[6] == "1")
+    return known and (x.engage == 2 or (x.engage == 1 and x.takeover >= 1))
+
+
+def test_a_primary_silent_for_stale_ms_is_primary_at_the_next_step_only_by_a_new_request(driver):
+    """And never when it was PRIMARY before: the loss is a step of its own."""
+    hits = asked = 0
     for seed in SEEDS:
         w = random_walk(seed)
         outs = c_outs(driver, w.steps)
         for i, (quiet, o) in enumerate(zip(w.silent, outs)):
-            assert not (quiet and o.source == PRIMARY), "seed %d step %d\n%s" % (seed, i, show(w.steps, i))
+            new = i > 0 and outs[i - 1].source != PRIMARY and w.steps[i][1].mode == 1 and request(w.steps[i][1])
+            assert not (quiet and o.source == PRIMARY) or new, "seed %d step %d\n%s" % (seed, i, show(w.steps, i))
             hits += quiet and i > 0 and outs[i - 1].source == PRIMARY
-    assert hits > 20, hits
+            asked += quiet and new
+    assert hits > 20 and asked > 5, (hits, asked)
+
+
+def test_a_request_waits_for_no_hold_and_engaged_is_the_last_datagram_s(driver):
+    """In every step but one that lost PRIMARY; the request of a feed that is not live is none."""
+    early = 0
+    for seed in SEEDS:
+        steps = random_walk(seed).steps
+        outs = c_outs(driver, steps)
+        for i, ((_t, x), o) in enumerate(zip(steps, outs)):
+            where = "seed %d step %d: %s\n%s" % (seed, i, cm.out_line(o), show(steps, i))
+            before = outs[i - 1].source if i else BOOT
+            if x.mode == 1 and request(x) and o.source != BOOT and before != PRIMARY:
+                assert o.source == PRIMARY and o.drive in (TO1, TO2), where
+                early += before != BOOT
+            assert o.drive != AUTO or x.xpresent[5] == "1", where
+    assert early > 20, early
 
 
 def test_one_long_step_over_a_silence_gives_what_many_small_ones_give(driver):
@@ -728,12 +816,16 @@ def test_a_gap_the_caller_does_not_tell_is_a_loss(driver, gap, source):
 
 
 def test_no_animation_delays_a_safety_element(driver):
-    """In the step that has it: the takeover state with the layout already manual at level 2, the hazard, the speed."""
+    """In the step that has it: the takeover state with the layout already manual at level 2, the hazard, the speed. The speed
+    waits when a request brought PRIMARY, for the hold at most."""
     for seed in SEEDS:
         steps = random_walk(seed).steps
         outs = c_outs(driver, steps)
-        for i, ((_t, x), o) in enumerate(zip(steps, outs)):
+        waits = 0
+        for i, ((t, x), o) in enumerate(zip(steps, outs)):
             where = "seed %d step %d: %s\n%s" % (seed, i, cm.out_line(o), show(steps, i))
+            if o.source == PRIMARY and outs[i - 1].source != PRIMARY:
+                waits = t + cm.HOLD_MS if o.drive in (TO1, TO2) else 0
             if o.source == PRIMARY:
                 known = x.xfresh[5] == "1" and x.xfresh[6] == "1" and (x.xpresent[5] == "0" or x.xpresent[6] == "1")
                 if known and x.engage in (1, 2) and x.takeover == 2:
@@ -741,7 +833,7 @@ def test_no_animation_delays_a_safety_element(driver):
                 if known and x.engage in (1, 2) and x.takeover == 1:
                     assert o.drive in (TO1, TO2), where
                 assert o.hazard == int(x.present[4] == "1" and x.hazard == 1), where
-                assert (o.speed_src != NONE) == (x.fresh[0] == "1" or bool(o.chips & C05)), where
+                assert t < waits or (o.speed_src != NONE) == (x.fresh[0] == "1" or bool(o.chips & C05)), where
             if i and o.anim_q > outs[i - 1].anim_q:
                 assert outs[i - 1].drive == AUTO, where
 

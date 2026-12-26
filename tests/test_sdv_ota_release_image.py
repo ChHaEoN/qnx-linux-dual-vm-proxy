@@ -266,8 +266,8 @@ def test_im2_a_statement_that_is_not_there_is_refused(signer: Any, bench: Bench,
 
 # ================================================================================================= im3: the build directory
 
-@pytest.mark.parametrize("case", ["git-directory-above", "git-file-above", "git-in-the-directory", "not-empty", "absent", "a-file",
-                                  "the-repo"])
+@pytest.mark.parametrize("case", ["git-directory-above", "git-file-above", "git-in-the-directory", "not-empty",
+                                  "a-subdirectory", "absent", "a-file", "the-repo"])
 def test_im3_a_build_directory_in_a_work_tree_not_empty_or_absent_is_refused_and_nothing_is_built(signer: Any, bench: Bench, case: str,
                                                                                                  capsys: pytest.CaptureFixture[str]) -> None:
     out = bench.out
@@ -286,6 +286,8 @@ def test_im3_a_build_directory_in_a_work_tree_not_empty_or_absent_is_refused_and
         (out / ".git").write_text("gitdir: /nowhere\n", encoding="ascii")
     elif case == "not-empty":
         (out / "ledger.jsonl").write_bytes(b"{}\n")
+    elif case == "a-subdirectory":
+        (out / "empty").mkdir()
     elif case == "absent":
         out = bench.base / "nowhere"
     elif case == "a-file":

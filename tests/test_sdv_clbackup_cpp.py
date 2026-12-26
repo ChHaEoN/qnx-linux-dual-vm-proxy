@@ -15,7 +15,7 @@ What is tested, and how:
   9. every refusal of the command line, with no argument's value printed, the addresses taken being feed.py's;
   10. the deployed binary live, in a network namespace of its own (`unshare -rn`) with a vcan interface and loopback:
      frames in and datagrams out, the flags at 0 once the frames stop, the process held by SIGSTOP and continued sending
-     the held frames' true ages, the interface going away, no listener, SIGTERM, SIGINT and --seconds, and the datagrams
+     the held frames' true ages, the interface going away and coming back, no listener, SIGTERM, SIGINT and --seconds, and the datagrams
      going from --bind to --to and nowhere else, on --port or, with none given, on 7193 (that port is fixed only inside
      the namespace, where no other process is);
   11. --sources, NEEDED and the highest GLIBC_ version, the link maps, the bytes against the pin.
@@ -215,6 +215,8 @@ def sender_cases():
         f = ln.split("\t")
         if f[0] == "sender":
             out.append((f[1], [], [], []))
+        elif f[0] == "empty":
+            out[-1][1].append(["empty", int(f[1]), int(f[2])])
         elif f[0] == "frame":
             data = f[2].replace("-", "")
             out[-1][1].append(["frame", int(f[1], 16), data, None if f[3] == "-" else int(f[3]), int(f[4]), int(f[5])])
@@ -287,7 +289,7 @@ def send(ms, ns=0):
 
 def play(cpp, cb, *events):
     """The events through the core: (each datagram decoded, the frames' words, the counts speed, gear, malformed, unstamped)."""
-    r = ask(cpp, {"op": "sender", "events": list(events)})[0]
+    r = ask(cpp, {"op": "sender", "events": [["empty", WALL, MONO], *events]})[0]
     grams = [cb.decode(bytes.fromhex(x)) for e, x in zip(events, r["out"]) if e[0] == "send"]
     return grams, [x for e, x in zip(events, r["out"]) if e[0] == "frame"], r["counts"]
 
@@ -305,14 +307,28 @@ def test_the_stamp_is_the_kernels_not_the_reads(cpp, cb):
     assert [(g.flags, g.age_ms, g.v_mms) for g in got] == [(1, 200, 7000), (1, 250, 7000), (0, 0, 0), (0, 0, 0)]
 
 
-def test_a_stamp_ahead_of_now_is_age_0_and_no_younger(cpp, cb):
-    got, _w, _c = play(cpp, cb, speed(1, 90, 50), send(50), send(60), send(300), send(301))
-    assert [(g.flags, g.age_ms) for g in got] == [(1, 0), (1, 10), (1, 250), (0, 0)]
+def test_a_stamp_ahead_of_now_is_as_old_as_the_socket_was_not_empty(cpp, cb):
+    got, _w, _c = play(cpp, cb, speed(1, 90, 50), send(50), send(60), send(250), send(251))
+    assert [(g.flags, g.age_ms) for g in got] == [(1, 50), (1, 60), (1, 250), (0, 0)]
 
 
 def test_the_age_is_the_older_of_the_two_present_and_an_old_slot_leaves_it(cpp, cb):
     got, _w, _c = play(cpp, cb, gear(2, 0), speed(100, 200), send(240), send(260), speed(100, 300), gear(-1, 390), send(400))
     assert [(g.flags, g.age_ms, g.v_mms, g.gear) for g in got] == [(3, 240, 1000, 2), (1, 60, 1000, 0), (3, 100, 1000, -1)]
+
+
+def test_what_a_source_missed_and_sends_at_once_is_not_shown(cpp, cb):
+    """A frame is new when it comes, but not what it says: more frames at once than the age bound holds, and no value goes out until the
+    source sends at its own pace again."""
+    pace = [speed(7, 1000 + 20 * k) for k in range(1, 40)]
+    for frames, held in ((12, False), (13, True), (222, True), (2000, True)):
+        burst = [speed(100, 1000) for _ in range(frames)]
+        got, _w, _c = play(cpp, cb, speed(7, 980), gear(3, 980), *burst, send(1000), send(1010), *pace[:39], send(1790))
+        assert [g.flags for g in got[:2]] == ([0, 0] if held else [3, 3]), frames
+        assert (got[2].flags, got[2].v_mms) == (1, 70), "it is over within a second"
+    # the reader was held, the source was not
+    got, _w, _c = play(cpp, cb, *(speed(7, 20 * k, 1000) for k in range(1, 50)), send(1000))
+    assert (got[0].flags, got[0].age_ms) == (1, 20)
 
 
 def test_each_tick_sends_one_datagram_seq_from_1_and_an_empty_one_is_flags_0(cpp, cb):
@@ -617,18 +633,24 @@ def held():
 
 
 def gone():
-    """The interface goes down, or away: exit 1."""
-    for how in (("link", "set", IF, "down"), ("link", "del", IF)):
-        rx = listen()
+    """The interface goes down and comes up, is removed and made again: empty datagrams meanwhile, then its frames once more."""
+    back = [["link", "set", IF, "up"]]
+    for how, back in ((["link", "set", IF, "down"], back), (["link", "del", IF], [["link", "add", IF, "type", "vcan"]] + back)):
+        rx, can = listen(), bus()
         p = start(rx.getsockname()[1])
-        until(rx, lambda g: True)
+        until(rx, lambda g: g.flags == 3, lambda: (can.send(speed(500)), can.send(gear(2))))
         ip(*how)
-        rc, out, err = end(p)
-        assert rc == 1 and out == "" and "interface" in err and IF not in err, (how, rc, out, err)
-        if how[1] == "set":
-            rc, out, err = end(start(9, "--seconds", "30"))
-            assert rc == 1 and "interface" in err, ("down at the start", rc, err)
-            ip("link", "set", IF, "up")
+        until(rx, lambda g: g.flags == 0)
+        paced(rx)
+        for step in back:
+            ip(*step)
+        can = bus()
+        last = until(rx, lambda g: g.flags == 3, lambda: (can.send(speed(700)), can.send(gear(3))))[-1]
+        assert (last.v, last.gear) == (7000, 3), (how, last.v, last.gear)
+        rc, out, err = end(p, signal.SIGTERM)
+        lines = err.splitlines()
+        assert rc == 0 and counts(out)["sent"] > 0 and IF not in err, (how, rc, out, err)
+        assert len(lines) == 2 and "interface" in lines[0] and "read again" in lines[1], (how, err)
     rc, _out, err = end(subprocess.Popen([BIN, "--can", "lo", "--bind", "127.0.0.1", "--to", "127.0.0.1", "--seconds", "30"],
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=with_parent))
     assert rc == 1 and "interface" in err, ("no CAN interface", rc, err)

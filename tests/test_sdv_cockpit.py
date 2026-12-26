@@ -44,6 +44,7 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -154,6 +155,28 @@ class FakeVhal:
         return [int_line(prop_id, int(v))]   # type: ignore[call-overload]
 
 
+BOOTED = 5000.0       # the fake device's time since its boot, ahead of the fake clock
+
+
+def ran(line: str, now: float) -> List[str]:
+    """The commands of one line that a shell runs at `now`: the agent's guard around its set taken as the shell takes it."""
+    out: List[str] = []
+    runs = True
+    for part in line[:-1].split("; "):
+        test = re.fullmatch(r"if \[ \$\{t%\.\*\}\$\{t#\*\.\} -lt ([0-9]+) \]", part)
+        if test:
+            assert out.pop() == "read -r t x < /proc/uptime"
+            runs = int((now + BOOTED) * 100) < int(test.group(1))
+        elif part == "fi":
+            runs = True
+        elif part.startswith(("then ", "else ")):
+            if runs is part.startswith("then "):
+                out.append(part[5:])
+        else:
+            out.append(part)
+    return out
+
+
 class FakeShell:
     def __init__(self, vhal: FakeVhal, dev: "FakeDevice") -> None:
         self.vhal = vhal
@@ -181,6 +204,9 @@ class FakeShell:
                     self.out.append(self.vhal.boot_id)
                 else:
                     self.out.append("cat: /proc/sys/kernel/random/boot_id: No such file or directory")
+            elif part == "cat /proc/uptime":
+                if not self.dev.no_uptime:
+                    self.out.append("%.2f 1.00" % (self.dev.clock.t + BOOTED))
             elif part == "getprop vendor.sdv.units_restored":
                 self.out.extend(self.vhal.marker.split("\n"))
             elif part.startswith("dumpsys android.hardware.automotive.vehicle.IVehicle/default --get "):
@@ -228,6 +254,7 @@ class FakeDevice:
         self.clock = clock or FakeClock()
         self.calls: List[str] = []
         self.sent: List[str] = []
+        self.no_uptime = False
         self.fail: set = set()
         self.raise_in: set = set()
         self.shells: List[FakeShell] = []
@@ -745,6 +772,36 @@ def test_a_first_run_is_logged_and_a_lost_ledger_beside_a_report_is_named(tmp_pa
     assert [m for m in logs2 if "no ledger" in m and "already holds values" in m]
 
 
+def test_each_poll_sets_the_reports_time_and_writes_again_one_that_was_taken_away(tmp_path: Path) -> None:
+    agent, dev, _logs = make(tmp_path)
+    agent.poll()
+    report = agent.report_dir / ca.REPORT_FILE
+    data, n = report.read_bytes(), agent.reports_written
+    os.utime(report, (1000, 1000))
+    agent.poll()
+    assert report.stat().st_mtime > 1000 and (report.read_bytes(), agent.reports_written) == (data, n)
+    report.unlink()
+    agent.poll()
+    assert (report.read_bytes(), agent.reports_written) == (data, n + 1)
+
+
+@pytest.mark.parametrize("target", ["missing", "a ledger"])
+def test_a_ledger_that_is_a_link_refuses_the_start(tmp_path: Path, target: str) -> None:
+    """A link is no ledger, whatever it names: a dangling one would read as a first run and be replaced at the first save."""
+    (tmp_path / "state").mkdir()
+    there = tmp_path / "elsewhere"
+    if target == "a ledger":
+        there.write_text(json.dumps({"version": 1, "boot_id": None, "props": {}}), encoding="ascii")
+    try:
+        (tmp_path / "state" / ca.LEDGER_FILE).symlink_to(there)
+    except OSError:
+        pytest.skip("this account cannot make a symbolic link")
+    dev = FakeDevice()
+    with pytest.raises(ca.Refused, match="is a link"):
+        make(tmp_path, dev)
+    assert dev.calls == [] and (tmp_path / "state" / ca.LEDGER_FILE).is_symlink()
+
+
 def test_an_unreadable_ledger_refuses_the_start(tmp_path: Path) -> None:
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / ca.LEDGER_FILE).mkdir()       # a directory where the ledger stands
@@ -951,8 +1008,9 @@ def test_the_files_go_through_a_temp_name_in_their_own_directory(tmp_path: Path,
     assert dsts[ca.REPORT_FILE].parent == tmp_path / "report" and dsts[ca.REPORT_FILE].name != ca.REPORT_FILE
     # the report is written before the ledger: a crash between them repeats a change, never loses one
     assert [Path(d).name for _s, d in seen] == [ca.REPORT_FILE, ca.LEDGER_FILE]
-    # each rename follows an fsync of its temp file
-    assert events == ["fsync", "replace " + ca.REPORT_FILE, "fsync", "replace " + ca.LEDGER_FILE]
+    # each rename follows an fsync of its temp file, and (POSIX) an fsync of the directory follows the rename
+    after = ["fsync"] if os.name == "posix" else []
+    assert events == ["fsync", "replace " + ca.REPORT_FILE] + after + ["fsync", "replace " + ca.LEDGER_FILE] + after
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="no O_NOFOLLOW on this platform")
@@ -963,6 +1021,16 @@ def test_a_link_at_the_temp_name_is_not_followed(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         ca.write_atomic(tmp_path, "x.json", b"new\n")
     assert victim.read_text(encoding="ascii") == "keep" and not (tmp_path / "x.json").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a directory cannot be opened for fsync elsewhere")
+def test_write_atomic_syncs_the_directory_after_the_rename(tmp_path, monkeypatch):
+    seen = []
+    sync, rename = os.fsync, os.replace
+    monkeypatch.setattr(ca.os, "fsync", lambda fd: (seen.append("dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"), sync(fd)))
+    monkeypatch.setattr(ca.os, "replace", lambda a, b: (seen.append("rename"), rename(a, b)))
+    ca.write_atomic(tmp_path, "x.json", b"new\n")
+    assert seen == ["file", "rename", "dir"]
 
 
 def _ledger_rename_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1185,8 +1253,8 @@ def test_maybe_poll_polls_every_poll_s(tmp_path: Path) -> None:
 
 def test_the_modules_import_the_standard_library_and_sdv_aaos_only() -> None:
     own = {"vhal_map", "vhal_core", "vhal_form", "vhal_sink", "cockpit_table", "cockpit_agent"}
-    own |= {"cockpit_rule", "vhal_launch"}      # the rule, and the launcher's process rule for the scenario check
-    for name in ("cockpit_table.py", "cockpit_agent.py"):
+    own |= {"cockpit_rule", "car_motion", "vhal_launch", "vhal_orin"}      # the rule, the car's motion, and the launchers it takes
+    for name in ("cockpit_table.py", "cockpit_agent.py", "cockpit_rule.py", "car_motion.py"):
         tree = ast.parse((AAOS / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):

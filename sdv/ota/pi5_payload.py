@@ -10,14 +10,14 @@ THE PAYLOAD
     sdv-pi5-payload/1                        one
     fingerprint <prefix>                     one: the prefix of ro.build.fingerprint the payload needs (1 to PREFIX_MAX
                                              printable ASCII characters, no space)
-    vhal 0x<8 hex>                           zero or more, lower-case hex, ascending, no repeat: the VHAL rows it needs
+    vhal 0x<8 hex>                           zero to MAX_ROWS, lower-case hex, ascending, no repeat: the VHAL rows it needs
     file <64 hex sha256> <name>              one to MAX_FILES, names ascending (byte order), no repeat; a name is
                                              1 to NAME_MAX of [A-Za-z0-9._-], no leading dot, never payload.lst,
                                              statement.json or statement.sig (the slot's own files)
     run <name>                               one, naming a listed file: the entry script
-  Bounds (design values): MAX_FILES files, MAX_FILE_BYTES each, MAX_LIST_BYTES for the list. The companion digest is
-  "sha256:" and the hex sha256 of payload.lst's bytes, so a statement's one signature covers every file. The device's
-  verifier (pi5/sdv_ota_verify.c) holds the same rules.
+  Bounds (design values): MAX_FILES files, MAX_FILE_BYTES each, MAX_ROWS rows, MAX_LIST_BYTES for the list. The companion
+  digest is "sha256:" and the hex sha256 of payload.lst's bytes, so a statement's one signature covers every file. The
+  device's verifier (pi5/sdv_ota_verify.c) holds the same rules but MAX_ROWS, which bounds the push's gets.
 
   build  copies FILE... (named by their base names, a regular file each) into OUT, writes payload.lst, checks OUT
          again and prints the digest. OUT must not exist (it is made with mkdir, so nothing is ever overwritten) and
@@ -51,6 +51,7 @@ LIST_NAME = "payload.lst"
 RESERVED = (LIST_NAME, "statement.json", "statement.sig")
 MAX_FILES = 16                      # design values
 MAX_FILE_BYTES = 1 << 20
+MAX_ROWS = 32                       # ota_lite.PI5_PUSH_BOUND_S covers a get for each
 MAX_LIST_BYTES = 64 << 10
 NAME_MAX = 64
 PREFIX_MAX = 128
@@ -108,6 +109,8 @@ def parse_list(data: bytes) -> Dict[str, Any]:
         if vhal and int(row, 16) <= int(vhal[-1], 16):
             raise PayloadRefused("the vhal rows are not ascending without a repeat")
         vhal.append(row)
+        if len(vhal) > MAX_ROWS:
+            raise PayloadRefused("the list names more than %d vhal rows" % MAX_ROWS)
         i += 1
     files: List[Tuple[str, str]] = []
     while i < len(lines) and lines[i].startswith("file "):
@@ -134,7 +137,8 @@ def parse_list(data: bytes) -> Dict[str, Any]:
 def _read_regular(path: Path, limit: int, what: str) -> bytes:
     """At most `limit` bytes of a regular file opened without following a link; PayloadRefused otherwise."""
     try:
-        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
         raise PayloadRefused("%s cannot be opened as a regular file (%s)" % (what, exc.strerror or type(exc).__name__)) from None
     try:

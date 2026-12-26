@@ -17,7 +17,7 @@ the broker's address is a documentation address (RFC 5737) on that internal netw
 The uplink probe (the connector IMAGE by its pinned ID, its own uplink_aws.py on its own SDK, driven by
 sdv/connector/probes/uplink_driver.py mounted read-only; the broker and the image on the one internal network):
   * the handshake succeeds with the device's certificate, and the CONNECT the broker logs is MQTT 3.1.1, a clean
-    session, a 60 s keep-alive and NO user name: the SDK's metrics are off (prep gap k);
+    session, a 60 s keep-alive and NO user name: the SDK's metrics are off;
   * the handshake fails with a certificate of another CA, and when the broker's certificate is not from the CA of
     ca_filepath; the broker refuses a client that presents no certificate;
   * a QoS 1 publish is acknowledged and the observer reads the exact bytes on each of the four exact topics; a message
@@ -31,7 +31,7 @@ sdv/connector/probes/uplink_driver.py mounted read-only; the broker and the imag
     callback, from the hold: the broker would log no CONNECT either way); after the broker's restart the next publish
     opens a new connection (a clean session again), the subscriptions are made again and on_resumed is called; the
     broker's log of everything it received holds no PUBLISH with the DUP flag and nothing that was reported as failed;
-  * the hard review's wire run (2026-10-08): the SDK knows of a loss and the uplink is told late (the driver hands the
+  * a loss told late: the SDK knows of a loss and the uplink is told late (the driver hands the
     SDK's interrupted callback on from another thread, 25 s after), a publish is made in between (the uplink hands it
     to the SDK, whose connection is down: the SDK queues it), and the broker is back, paused across the moment the
     SDK's default reconnect timer would make its attempt and going on before the uplink's own wait for that publish
@@ -68,12 +68,13 @@ sdv/connector/probes/uplink_driver.py mounted read-only; the broker and the imag
 The full local slice (stack.py replay --feed vcan --connector, the connector started by the stack in the host's
 namespace with a test device directory whose endpoint is the broker's address on the internal network):
   * the replay passes every gate of the stack's own, the three listener snapshots among them, and the connector's;
-  * the started connector has exactly its three mounts, the host's network, a read-only root, no capability, the host
+  * the started connector has exactly its four mounts, the host's network, a read-only root, no capability, the host
     user and no published port (docker inspect, taken while it runs);
   * what the observer read is checked against the run: every telemetry cell of a CAN-fed path is a value the
-    databroker served for that path (the witness's log, which the stack holds equal to the decoded recording), the
-    last vss document holds the witness's last value of each and the app's last AppState record, and every key is an
-    allowlisted path;
+    databroker served for that path (the witness's log, which the stack holds equal to the decoded recording), the last
+    sample of each before its age limit is the witness's last value of it, no later sample holds one, and the last vss
+    document, which the stop sends when the feed is long over, holds null for each,
+    beside the app's last AppState record; and every key is an allowlisted path;
   * a delta the observer publishes reaches the connector and the spool (the two-field record);
   * stopping the stack flushes one batch and one vss document;
   * the real run directory, the connector's own log in it included, holds neither the endpoint, the thing's or the
@@ -83,10 +84,13 @@ slice with `--bridge broker`, so that the stack builds and starts the native vss
 the excluded branch into the databroker the connector reads. Every gate of the stack's own holds, the bridge's and the
 connector's among them; the far end received allowlisted keys only; and a sampler that only reads saw every leaf the run's
 own attribution table gives the bridge hold a value in one read, with the connector running before and after it.
-The canary run (design twin-allowlist.md A6 on the pinned databroker): the same slice with no bridge, and a writer that
+The canary run (on the pinned databroker): the same slice with no bridge, and a writer that
 plants a value in every leaf of the excluded branch (enumerated from the generated catalogue, never spelled here): a
 distinctive number in each counter, and a valid value in the leaves too narrow to hold one. While the connector runs
 the databroker holds them (read back). The observer's raw bytes hold no canary and no path of that branch.
+
+The standing car (the pinned databroker alone, and this tree's source.py in the connector's image): the same value written every
+20 ms stays a value for the connector, and is none once the writer has stopped.
 
 DESIGN VALUES of these tests (waits that bound a test, none a claim): WAIT_S for a container or a message, the pauses
 around a broker's stop and start, the two values the late-connect tests give the driver's own CONNECT_WAIT_S (3 s
@@ -107,7 +111,10 @@ language than that service's policy); the default port; the arm64 image (built a
 hold and life run out (the tests that need the SDK's own attempt to fall inside their wait give the driver's process a
 timer of seconds); the SDK's native source (what is seen here is what the pinned SDK did at this broker, on this
 host); any timing.
+
+"SDV Phase 4", "WP3" and "WP8" name a phase and packages of the project's design notes.
 """
+import hashlib
 import json
 import os
 import re
@@ -208,17 +215,21 @@ def inbound() -> List[Tuple[str, str, int]]:
     return [(m.group(1), m.group(3), int(m.group(4))) for m in (INBOUND.search(ln) for ln in broker_log()) if m]
 
 
+def connector_module(name: str) -> Any:
+    """One of the connector's modules that need the standard library only, by its file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sdv_connector_%s_for_the_broker_tests" % name, str(CONNECTOR_DIR / (name + ".py")))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod          # a NamedTuple with postponed annotations looks its module up there
+    spec.loader.exec_module(mod)
+    return mod
+
+
 @pytest.fixture(scope="module")
 def parts() -> Any:
     """The connector's topics.py and limits.py (standard library only), by their files: no SDK, no uplink module."""
-    import importlib.util
-    out = {}
-    for name in ("limits", "topics"):
-        spec = importlib.util.spec_from_file_location("sdv_connector_%s_for_the_broker_tests" % name, str(CONNECTOR_DIR / (name + ".py")))
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        out[name] = mod
+    out = {name: connector_module(name) for name in ("limits", "topics")}
     t = out["topics"].Topics(THING, RULE)
     assert list(t.publish) == PUBLISH and list(t.subscribe) == SUBSCRIBE and t.client_id == THING
     return type("Parts", (), out)
@@ -270,6 +281,13 @@ def device_directory(root: Path, pki: Path, endpoint: str, cert: str = "device",
     os.chmod(d / "device.key", 0o600)
     (d / "connector.env").write_text("SDV_TWIN_ENDPOINT=%s\nSDV_TWIN_THING=%s\nSDV_TWIN_RULE=%s\n" % (endpoint, THING, RULE), encoding="ascii")
     return d
+
+
+def ca_pin(device: Path) -> Path:
+    """A pin file for a device directory's own CA, beside the directory: a stand's (sdv/stack/stack.py, SDV_CA_PIN)."""
+    pin = device.parent / (device.name + "-ca.json")
+    pin.write_text(json.dumps({"sha256": hashlib.sha256((device / "ca.pem").read_bytes()).hexdigest()}), encoding="ascii")
+    return pin
 
 
 def volumes_of(container: str) -> List[str]:
@@ -396,6 +414,7 @@ class Driver:
             ["docker", "run", "-i", "--rm", "--name", DRIVER, "--label", LABEL + "=driver", *COMMON, "--read-only",
              "--user", "%d:%d" % (os.getuid(), os.getgid()), "--network", network,
              "--mount", "type=bind,src=%s,dst=/run/sdv-local/device,readonly" % device,
+             "--mount", "type=bind,src=%s,dst=/app/ca.json,readonly" % ca_pin(device),
              "--mount", "type=bind,src=%s,dst=/probe,readonly" % PROBES_DIR,
              "--env-file", str(device / "connector.env"), "--entrypoint", "python", image_id, "/probe/uplink_driver.py"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -463,7 +482,7 @@ def test_the_pinned_image_holds_the_trees_own_modules_and_frozen_allowlist_and_r
     got = json.loads(p.stdout)
     want = {name: hashlib.sha256(src.read_bytes()).hexdigest() for name, src in build_image.staged(TWIN_FROZEN).items()}
     assert got["files"] == want, sorted(k for k in set(got["files"]) | set(want) if got["files"].get(k) != want.get(k))
-    assert got["uid"] == 10001 and len(want) == 17 and not [f for f in want if "burst" in f or "probe" in f or "driver" in f]
+    assert got["uid"] == 10001 and len(want) == 21 and not [f for f in want if "burst" in f or "probe" in f or "driver" in f]
     labels = json.loads(docker("image", "inspect", "-f", "{{json .Config.Labels}}", image).stdout)
     assert {k: labels.get(k) for k in IMAGES["connector"]["labels"]} == IMAGES["connector"]["labels"]
     # the build's shadow check, run again here as the Dockerfile has it: it passes on the image as it is, and it fails
@@ -491,7 +510,7 @@ def test_the_pinned_image_holds_the_trees_own_modules_and_frozen_allowlist_and_r
 # ============================================================ the uplink probe
 
 def test_the_handshake_succeeds_and_the_connect_is_mqtt_3_1_1_clean_with_a_60_s_keep_alive_and_no_sdk_metrics(image, pki, network, parts, tmp_path):
-    """Prep gap k, at the broker: what the SDK's own defaults would be is seen in tests/test_sdv_connector.py on a
+    """What the SDK's own defaults would be is seen in tests/test_sdv_connector.py on a
     stand-in; here the real SDK's CONNECT is read off the real broker's log. The raw flavour keeps the CONNECT's own
     user name: with the SDK's metrics on it would be a string of the SDK's name, version and features."""
     start_broker(pki, tmp_path / "conf", "raw")
@@ -671,7 +690,7 @@ def test_nothing_reported_as_failed_arrives_after_the_broker_is_back_and_the_nex
 
 def test_a_publish_handed_to_a_connection_the_sdk_knows_is_lost_never_goes_out_on_a_connection_the_uplink_did_not_open(image, pki, network,
                                                                                                                   parts, tmp_path):
-    """The hard review's wire run g2 (2026-10-08), at the real SDK and a real broker. THE CHOICE, c, of uplink_aws.py
+    """A loss told late, at the real SDK and a real broker. THE CHOICE, c, of uplink_aws.py
     gives a lost connection up from the SDK's interrupted callback; here that callback reaches the uplink DEFER_S late
     (the driver hands it on from another thread, so the SDK's own event loop is not held up). In between a publish is
     made: the uplink believes the connection up, the SDK's connection is down, the SDK queues it. With the SDK's own
@@ -1266,7 +1285,12 @@ class Slice:
         self.proc: Optional[subprocess.Popen] = None          # the stack's process, once it runs: a sampler reads until it ends
         self.device = device_directory(tmp_path / "device-of-the-slice", pki, ADDRESS)
         self.runs = tmp_path / "runs"
-        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", SDV_CONNECTOR_IMAGE=image, SDV_DEVICE_DIR=str(self.device),
+        self.consent = tmp_path / "consent"          # a user who said yes to all: the slice is judged on what goes then
+        self.consent.mkdir()
+        (self.consent / "consent.json").write_text(json.dumps({"format": 1, "purposes": {
+            p: {"state": "given", "at": 1} for p in ("drive", "cockpit", "remote", "recorder")}}), encoding="ascii")
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", SDV_CONSENT_DIR=str(self.consent),
+                        SDV_CONNECTOR_IMAGE=image, SDV_DEVICE_DIR=str(self.device), SDV_CA_PIN=str(ca_pin(self.device)),
                         SDV_STATE=str(tmp_path / "state"), SDV_RUNS=str(self.runs), SDV_RECORDING=RECORDING)
         self.name = name
         self.inspect: Any = None
@@ -1331,6 +1355,31 @@ def witness_values(replay: Path) -> Dict[str, List[Any]]:
     return out
 
 
+def assert_the_feeds_end(batches: Sequence[Dict[str, Any]], replay: Path, last: Dict[str, Any], limits: Any) -> Dict[str, Any]:
+    """The end of a replay as the far end saw it. The feed's writer ends first and the connector is stopped later than the age
+    limit, so of each CAN-fed path: the last sample that holds a value holds the databroker's last value (a sample a second is
+    taken inside the limit after the last write), no sample past the limit holds one, and the stop's document says null. A key
+    that is only absent from it would leave the old value in the shadow. The 100 ms are for the clock's readings, which lie a
+    moment apart: the databroker's stamp, the witness's line, the sample's age and its time. Returned: each path's last sample."""
+    end: Dict[str, Tuple[float, Any]] = {}
+    for line in (replay / "vss-witness.jsonl").read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        if rec.get("event") == "value":
+            end[rec["path"]] = (rec["t_wall"] * 1000, rec["value"])
+    assert set(end) == set(limits.VALUE_MAX_AGE_PATHS), "the CAN-fed paths are not the ones with an age limit: %s" % sorted(end)
+    held: Dict[str, Any] = {}
+    for path, (written, value) in sorted(end.items()):
+        cells = sorted((row[0], row[1 + b["paths"].index(path)]) for b in batches if path in b["paths"] for row in b["rows"])
+        some = [(t, cell) for t, cell in cells if cell is not None]
+        assert some, "no sample of %s holds a value" % path
+        t, held[path] = some[-1]
+        assert held[path] == value, "%s: the last sample is not the databroker's last value: %r, %r" % (path, held[path], value)
+        assert t <= written + limits.VALUE_MAX_AGE_S * 1000 + 100, "%s: sampled as a value past its age limit" % path
+        assert path in last, "%s: absent from the stop's document, not null" % path
+        assert last[path] is None, "%s: the stop's document holds a value whose writer is gone: %r" % (path, last[path])
+    return held
+
+
 def assert_only_the_allowlist(messages: Sequence[Tuple[str, bytes]], allow: Any) -> Dict[str, int]:
     """Every message the observer read: on one of the device's four topics, and holding allowlisted keys only."""
     prefix = attr.MONITOR_PREFIX.rstrip(".").lower()
@@ -1355,7 +1404,11 @@ def assert_only_the_allowlist(messages: Sequence[Tuple[str, bytes]], allow: Any)
             if topic == PUBLISH[1]:
                 assert set(reported) == set(allow.PATHS)
             else:
-                assert set(reported) == {"rate_hz", "paths"} and set(reported["paths"]) <= set(allow.PATHS)
+                assert set(reported) == {"rate_hz", "paths", "consent"} and set(reported["paths"]) <= set(allow.PATHS)
+                # the driver's own yes or no, by purpose, in the connector's two word lists and nothing else
+                consent = connector_module("consent")
+                assert reported["consent"] and set(reported["consent"]) <= set(consent.SENT), sorted(reported["consent"])
+                assert set(reported["consent"].values()) <= set(consent.STATES), reported["consent"]
     return counts
 
 
@@ -1371,13 +1424,15 @@ def assert_run_directory_names_nothing_of_the_device(s: Slice) -> int:
     return len(files)
 
 
-def assert_three_mounts_and_the_host_network(s: Slice) -> None:
+def assert_five_mounts_and_the_host_network(s: Slice) -> None:
     info = s.inspect
     assert info is not None, "the connector was never seen running"
     mounts = sorted((m["Destination"], m["Type"], bool(m["RW"]), m["Source"]) for m in info["Mounts"])
     assert mounts == sorted([("/run/sdv-local/spool/v1", "bind", True, str(s.runs / info["Config"]["Labels"]["sdv.stack.run"] / "spool")),
                              ("/run/sdv-local/status/v1", "bind", False, str(s.runs / info["Config"]["Labels"]["sdv.stack.run"] / "status")),
-                             ("/run/sdv-local/device", "bind", False, str(s.device))]), mounts
+                             ("/run/sdv-local/consent/v1", "bind", False, str(s.consent)),
+                             ("/run/sdv-local/device", "bind", False, str(s.device)),
+                             ("/app/ca.json", "bind", False, str(ca_pin(s.device)))]), mounts
     hc = info["HostConfig"]
     assert hc["NetworkMode"] == "host" and hc["ReadonlyRootfs"] is True and hc["Privileged"] is False and hc["CapDrop"] == ["ALL"]
     assert not hc.get("CapAdd") and not hc.get("PortBindings") and not hc.get("Binds") and not hc.get("VolumesFrom") and not hc.get("Tmpfs")
@@ -1397,7 +1452,7 @@ def test_the_full_local_slice_with_the_connector_sends_what_the_databroker_serve
     assert gates == {"values": True, "decisions": True, "lights": True, "listeners": True, "c12b": True, "bus_frames_identical": True,
                      "connector": True}, gates
     assert result["witness_values"]["ok"] and result["connector"]["ok"] and result["connector"]["exit"] == 0
-    assert_three_mounts_and_the_host_network(s)
+    assert_five_mounts_and_the_host_network(s)
     messages = list(s.obs.messages)
     counts = assert_only_the_allowlist([m for m in messages if m[0] in PUBLISH], allow)
     assert counts[PUBLISH[3]] == 1 and counts[TELEMETRY] >= 1 and counts[PUBLISH[1]] >= 2 and counts[PUBLISH[2]] == 1, counts
@@ -1417,11 +1472,12 @@ def test_the_full_local_slice_with_the_connector_sends_what_the_databroker_serve
     assert rows >= 20 and checked >= 100, (rows, checked)          # a replay's worth of 1 Hz samples, not a clean sheet of nothing
     moved = {path for path in served if len({c for b in batches for row in b["rows"] for p, c in zip(b["paths"], row[1:]) if p == path}) > 1}
     assert len(moved) >= 2, "the samples of the CAN-fed paths never changed: %s" % sorted(moved)
-    # the last vss document (the stop's): the databroker's last value of each CAN-fed path, and the app's last record
+    # the end: the databroker's last value of each CAN-fed path was sampled, and the last vss document (the stop's) says null
+    # for it, and for the wheelbase, which nobody writes and which goes with them; and it holds the app's last record
     last = json.loads(s.obs.on(PUBLISH[1])[-1])["state"]["reported"]
-    for path, values in served.items():
-        if path in allow.PATHS:
-            assert last[path] == values[-1], path
+    assert set(served) <= set(allow.PATHS)
+    assert_the_feeds_end(batches, s.replay, last, parts.limits)
+    assert "Vehicle.Chassis.Wheelbase" in last and last["Vehicle.Chassis.Wheelbase"] is None
     heartbeat = result["appstate_first_last"][-1]
     for leaf, prop in allow.APPSTATE_FIELDS.items():
         if prop != "seq" and prop in heartbeat:
@@ -1442,7 +1498,8 @@ def test_the_full_local_slice_with_the_connector_sends_what_the_databroker_serve
     assert json.loads((s.replay / "spool" / "desired.json").read_text(encoding="utf-8")) == {"image_id": None, "scenario": "20990101-sigsim-43-brake"}
     spooled = [rec for rec in log if rec["event"] == "spool"]
     assert len(spooled) == 1 and spooled[0] == dict(spooled[0], ok=True, image_id=False, scenario=True) and log[-1]["counters"]["deltas"] == 1
-    assert sorted(p.name for p in (s.replay / "spool").iterdir()) == ["desired.json", "started.json"] and not list((s.replay / "status").iterdir())
+    assert sorted(p.name for p in (s.replay / "spool").iterdir()) == ["desired.json", "started.json", "window.json"]
+    assert not list((s.replay / "status").iterdir())
     scanned = assert_run_directory_names_nothing_of_the_device(s)
     assert "unknown_key" not in (s.replay / "twin-connector.log").read_text(encoding="utf-8")
     # counts of this run, for the reader of a log (none is a measurement)
@@ -1453,7 +1510,7 @@ def test_the_full_local_slice_with_the_connector_sends_what_the_databroker_serve
 
 
 def test_the_canary_run_on_the_pinned_databroker_puts_no_value_of_the_excluded_branch_on_the_wire(image, pki, network, parts, tmp_path):
-    """Design twin-allowlist.md A6 as the design has it, on the pinned databroker image: no bridge runs, and a writer
+    """The canary run, on the pinned databroker image: no bridge runs, and a writer
     plants a value in every leaf of the excluded branch before the connector starts. "No key of that branch" alone would
     pass a value of it sent under an allowed key, so the observer's raw bytes are searched for the values themselves."""
     allow = frozen_allowlist()
@@ -1495,7 +1552,7 @@ def test_the_canary_run_on_the_pinned_databroker_puts_no_value_of_the_excluded_b
     assert found >= 4, "the far end's bytes hold the served values of only %d allowlisted CAN-fed paths" % found
     # nor in the connector's own log; and the run directory names nothing of the device
     assert "3141592" not in (s.replay / "twin-connector.log").read_text(encoding="utf-8")
-    assert_three_mounts_and_the_host_network(s)
+    assert_five_mounts_and_the_host_network(s)
     scanned = assert_run_directory_names_nothing_of_the_device(s)
     print("WP3 canary: %d leaves of the excluded branch planted and read back while the connector ran, %d of them distinctive; the far end "
           "received %d messages, %d bytes, with the served values of %d allowlisted CAN-fed paths and no canary; %d files searched"
@@ -1503,6 +1560,114 @@ def test_the_canary_run_on_the_pinned_databroker_puts_no_value_of_the_excluded_b
 
 
 BRIDGE_IMAGE = os.environ.get("SDV_BRIDGE_IMAGE", "")
+
+
+STANDING = """
+import json, sys, threading, time
+sys.path[:0] = ["/tree", "/src"]
+import grpc
+from kuksa.val.v2 import types_pb2, val_pb2, val_pb2_grpc
+import limits, source
+paths, light, stop = sorted(limits.VALUE_MAX_AGE_PATHS), "Vehicle.Body.Lights.Hazard.IsSignaling", threading.Event()
+stub = val_pb2_grpc.VALStub(grpc.insecure_channel("127.0.0.1:55555"))
+def put(path, value):
+    point = types_pb2.Datapoint(value=value)
+    stub.PublishValue(val_pb2.PublishValueRequest(signal_id=types_pb2.SignalID(path=path), data_point=point), wait_for_ready=True)
+def write():
+    while not stop.is_set():
+        for path in paths:
+            put(path, types_pb2.Value(int32=0) if path.endswith("CurrentGear") else types_pb2.Value(float=0.0))
+        if time.monotonic() - lit[0] > 1.0:
+            put(light, types_pb2.Value(bool=True))
+            lit[0] = time.monotonic()
+        time.sleep(0.02)
+lit = [0.0]
+writer = threading.Thread(target=write)
+writer.start()
+src = source.KuksaSource(source.GrpcStream("127.0.0.1:55555"))
+src.subscribe(paths + [light])
+time.sleep(2)
+seen = []
+for _ in range(100):
+    seen.append(src.latest())
+    time.sleep(0.05)
+stop.set()
+writer.join()
+time.sleep(limits.SLOW_MAX_AGE_S + 1)
+last = src.latest()
+whole = sum(set(s) == set(paths) | {light} for s in seen)
+print(json.dumps({"reads": len(seen), "whole": whole, "last": sorted(last), "old": sorted(src.old) == sorted(paths + [light])}))
+src.close()
+"""
+
+
+def test_a_car_that_stands_still_keeps_its_values_on_the_pinned_databroker_and_loses_them_with_its_writer(image, tmp_path):
+    """0.0 written every 20 ms, and the light's true every second, for more than 5 s: the databroker delivers each write of the
+    same value with its new stamp."""
+    gen, pin = twin_gate.catalogue("vss-databroker.json"), IMAGES["upstream"]["kuksa-databroker"]["index_digest"]
+    (tmp_path / "standing.py").write_text(STANDING, encoding="utf-8")
+    shutil.copy(str(gen / "vss-databroker.json"), str(tmp_path))
+    for part in ("source.py", "limits.py"):          # this tree's, whatever the image holds
+        shutil.copy(str(CONNECTOR_DIR / part), str(tmp_path))
+    tmp_path.chmod(0o755)
+    broker = docker("run", "-d", "--network", "none", "-v", "%s:/in:ro" % tmp_path, pin, "--vss", "/in/vss-databroker.json",
+                    "--address", "127.0.0.1", "--port", "55555", "--insecure").stdout.strip()
+    try:
+        ran = docker("run", "--rm", "--network", "container:" + broker, "-v", "%s:/tree:ro" % tmp_path, "--entrypoint", "python3", image,
+                     "-B", "/tree/standing.py")
+    finally:
+        docker("rm", "-f", "-v", broker, check=False)
+    assert json.loads(ran.stdout) == {"reads": 100, "whole": 100, "last": [], "old": True}
+
+
+LIT = """
+import json, sys, time
+sys.path[:0] = ["/tree", "/src"]
+import limits, source
+light = "Vehicle.Body.Lights.Hazard.IsSignaling"
+src = source.KuksaSource(source.GrpcStream("127.0.0.1:55555"))
+src.subscribe([light])
+time.sleep(3)
+for _ in range(int(sys.argv[1])):
+    print(json.dumps(src.latest().get(light)), flush=True)
+    time.sleep(0.5)
+"""
+
+
+def test_the_pinned_lamps_provider_keeps_its_light_young_and_the_light_goes_with_it(image, tmp_path):
+    """The provider's own image with this tree's mock.py on the pinned databroker: the light, never asked for, has a value for
+    longer than its age limit, and none once the provider has ended."""
+    gen, pins = twin_gate.catalogue("vss-databroker.json"), IMAGES["upstream"]
+    (tmp_path / "lit.py").write_text(LIT, encoding="utf-8")
+    shutil.copy(str(gen / "vss-databroker.json"), str(tmp_path))
+    for part in (CONNECTOR_DIR / "source.py", CONNECTOR_DIR / "limits.py", STACK_DIR / "mock" / "mock.py"):
+        shutil.copy(str(part), str(tmp_path))
+    tmp_path.chmod(0o755)
+    broker = docker("run", "-d", "--network", "none", "-v", "%s:/in:ro" % tmp_path, pins["kuksa-databroker"]["index_digest"],
+                    "--vss", "/in/vss-databroker.json", "--address", "127.0.0.1", "--port", "55555", "--insecure").stdout.strip()
+    started = [broker]
+    try:
+        time.sleep(2)
+        lamp = docker("run", "-d", "--network", "container:" + broker, "-v", "%s:/mock/mock.py:ro" % (tmp_path / "mock.py"),
+                      "-e", "VDB_ADDRESS=127.0.0.1:55555", "-e", "MOCK_ADDR=127.0.0.1:50053", "-e", "PYTHONUNBUFFERED=1",
+                      pins["kuksa-mock-provider"]["index_digest"]).stdout.strip()
+        started.insert(0, lamp)
+
+        def seen(times: int) -> List[Any]:
+            ran = docker("run", "--rm", "--network", "container:" + broker, "-v", "%s:/tree:ro" % tmp_path, "--entrypoint", "python3",
+                         image, "-B", "/tree/lit.py", str(times))
+            return [json.loads(line) for line in ran.stdout.splitlines()]
+
+        time.sleep(4)
+        assert seen(16) == [False] * 16, docker("logs", lamp, check=False)
+        said = docker("logs", lamp, check=False)
+        assert (said.stdout + said.stderr).count("Feeding ") == 1, "a repeat leaves a line in the provider's log"
+        docker("stop", "-t", "2", lamp)
+        time.sleep(3)
+        assert seen(2) == [None] * 2
+    finally:
+        for one in started:
+            docker("rm", "-f", "-v", one, check=False)
 
 
 def read_excluded(plan_dir: Path, recorder: str) -> Dict[str, Any]:
@@ -1523,7 +1688,7 @@ def read_excluded(plan_dir: Path, recorder: str) -> Dict[str, Any]:
                     "(sdv/bridge/build_image.py: the amd64 one has no pin, and the stack holds it to this generation by its labels)")
 def test_the_full_local_slice_with_the_claim_bridge_and_the_native_monitor_sends_only_the_allowlist_while_the_bridges_leaves_hold_values(
         image, pki, network, parts, tmp_path):
-    """the connector bridge scenario, run (b), and A4 item 3's local half: `stack.py replay --feed vcan --connector --bridge broker`, so
+    """the connector bridge scenario, run (b): `stack.py replay --feed vcan --connector --bridge broker`, so
     that the stack builds and starts the native vss monitor and the claim bridge WRITES its leaves of the excluded branch into
     the databroker while the connector reads the same databroker. The canary run plants values with no bridge; this one has the
     real writer. Held: every gate of the stack's own with the bridge's and the connector's among them; the connector's three
@@ -1561,9 +1726,9 @@ def test_the_full_local_slice_with_the_claim_bridge_and_the_native_monitor_sends
     result = s.run()
     gates = json.loads(re.search(r"^gates: (\{.*\})$", s.stdout, re.M).group(1))
     assert gates == {"values": True, "decisions": True, "lights": True, "listeners": True, "c12b": True, "bus_frames_identical": True,
-                     "bridge": True, "connector": True}, gates
+                     "bridge": True, "bridge_exit": True, "connector": True}, gates
     assert result["bridge_mode"] == "broker" and result["bridge"]["ok"] and result["connector"]["ok"] and result["connector"]["exit"] == 0
-    assert_three_mounts_and_the_host_network(s)
+    assert_five_mounts_and_the_host_network(s)
     # the wire: the device's own topics and allowlisted keys only, and no path of the excluded branch (assert_only_the_allowlist)
     messages = list(s.obs.messages)
     counts = assert_only_the_allowlist([m for m in messages if m[0] in PUBLISH], allow)

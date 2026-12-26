@@ -6,6 +6,7 @@ appended, which is the gate's job, not a unit test's -- and since 2026-09-27 no
 run data is committed at all (NC QDL v7 4.6(i)). Every value below is invented.
 """
 import os
+import re
 import subprocess
 
 import pytest
@@ -100,6 +101,14 @@ def test_boot_times_fixture_pair_gives_exact_delta_and_ratio(fixtures_dir):
     assert C.median(b) == 1275
     assert C.pct_delta(C.median(a), C.median(b)) == pytest.approx(25.0)
     assert C.ratio(C.median(a), C.median(b)) == pytest.approx(1.25)
+
+
+@pytest.mark.parametrize("line", ["run 3: 12.5 ms", "  run 3: 300 ms", "run 3: 1,000 ms", "run 3: failed"])
+def test_parse_boot_times_refuses_a_run_line_it_cannot_read(tmp_path, line):
+    p = tmp_path / "boots.txt"
+    p.write_text("# run 9: 9 ms\nrun 1: 100 ms\nrun 2: 200 ms\n%s\n" % line, encoding="utf-8")
+    with pytest.raises(ValueError, match="run"):
+        C.parse_boot_times(str(p))
 
 
 def test_parse_boot_times_rejects_a_file_with_no_runs(tmp_path):
@@ -272,6 +281,12 @@ def test_serial_bytes_are_platform_independent(tmp_path):
     assert C.file_size(str(crlf)) != C.file_size(str(lf))
 
 
+def test_serial_bytes_count_a_byte_that_is_not_utf8_as_one(tmp_path):
+    p = tmp_path / "noise.txt"
+    p.write_bytes(b"ab\xff\xfe\r\ncd\n")
+    assert C.serial_bytes_on_the_wire(str(p)) == 10
+
+
 def test_serial_bytes_multi_line_capture(tmp_path):
     p = tmp_path / "m.txt"
     p.write_bytes(b"one\ntwo\n")
@@ -297,9 +312,26 @@ def test_a_figure_ends_where_no_word_character_follows():
     assert C.extract_figures("5 msg, 3 samples, 0x5A, SDP 8.0") == []
 
 
+def test_the_gate_finds_all_it_found_before_and_more():
+    """The gate may only become stricter. `before` is its pattern as it was when the guard and the gate came to
+    share one; each text it finds a figure in still holds one. Synthetic numbers."""
+    before = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|us|\u00b5s|ns|s|%|x|\u00d7|MB|GB|KB|MHz|GHz)(?!\w)", re.I)
+    held = ["p99_412us", "v4.1e2 us", "took ...412 us", "v1.2.412 us", "R36.4.7 s", "t2ms", "412us/iter", "1,412 us"]
+    for text in held:
+        assert before.search(text) and C.extract_figures(text), text
+    more = ["**412** us", "_412 us_", "_25.0 %_", "`412` us", "| 412 | us |", "412-us", "412&nbsp;us", "7 minutes",
+            "a 7-minute run", "5 min", "2 hours", "30 percent", "30 per cent", "900 Mbit/s", "1.2 Gbps", "70 \u00b0C",
+            "30 frames per second", ".5 ms"]
+    for text in more:
+        assert len(C.extract_figures(text)) == 1, text
+    assert C.extract_figures("4.1e2 us, .5 ms") == [("4.1e2", "us"), (".5", "ms")], "the whole number, once"
+    for text in ("3 times", "4 cycles", "| 3 | xen |", "2-step", "5 minor", "pages 3-4", "| 412 |\n| s |"):
+        assert C.extract_figures(text) == [], text
+
+
 def test_read_is_utf8_regardless_of_platform_default(tmp_path):
     """The status table carries emoji; a cp950/cp1252 default would break here
-    on the owner's Windows box while passing in CI -- the worst failure shape."""
+    on a Windows box while passing in CI -- the worst failure shape."""
     p = tmp_path / "u.txt"
     p.write_bytes("✅ done \U0001f7e1 in progress\n".encode("utf-8"))
     assert "✅" in C._read(str(p))

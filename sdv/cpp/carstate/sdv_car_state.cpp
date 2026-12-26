@@ -1,5 +1,5 @@
 // sdv_car_state.cpp -- sdv-car-state: the producer of the cluster feed v2's lateral acceleration, odometer, trip, range and
-// outside temperature (sdv/cpp/carstate; CL-P1). One host process beside the cluster feeder, on the loopback databroker.
+// outside temperature (sdv/cpp/carstate). One host process beside the cluster feeder, on the loopback databroker.
 //
 //     sdv-car-state run --state-dir D [--databroker 127.0.0.1:55555] [--simulate range] [--simulate temp]
 //     sdv-car-state init --state-dir D          a store at 0; refused when a slot file exists
@@ -343,6 +343,8 @@ private:
 
 int cmd_run(const Args& a) {
     if (!loopback_target(a.broker)) return refuse("--databroker must be an IPv4 loopback HOST:PORT");
+    const std::string no_token = kuksa::token_problem(a.broker);
+    if (!no_token.empty()) return refuse(no_token);
     fs::Lock lock;
     if (int rc = open_state(a, false, lock)) return rc;
     Store store(a.state_dir, faults_from_env());

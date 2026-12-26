@@ -60,6 +60,7 @@ bool image_id_ok(const sdv::json::Value* v);           // ota_lite.image_id_ok
 
 // --- pi5_payload.py ----------------------------------------------------------------------------------------------------
 constexpr std::size_t PAYLOAD_MAX_FILES = 16;
+constexpr std::size_t PAYLOAD_MAX_ROWS = 32;
 constexpr std::size_t PAYLOAD_MAX_FILE_BYTES = 1u << 20;
 constexpr std::size_t PAYLOAD_MAX_LIST_BYTES = 64u << 10;
 extern const char* const LIST_NAME;                    // "payload.lst"

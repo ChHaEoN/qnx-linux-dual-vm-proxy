@@ -24,19 +24,23 @@
     x.onerror = x.ontimeout = function () { done(0, null); };
     x.send();
   }
+  // the speed, up to the next tenth: never below the one received (UN R39, 5.4); the 1e-6 is a sum's rounding, not a speed
+  function up(v) { return typeof v === 'number' ? Math.ceil(v * 10 - 1e-6) / 10 : v; }
   function num(v, unit, digits) { return typeof v === 'number' ? v.toFixed(digits) + ' ' + unit : null; }
+  var refused = false;                 // /view.json's feed_refused: datagrams arrive from another address than the feeder's
   function tick() {
     get('/telemetry', function (status, t) {
       var ok = status === 200 && t !== null;
-      var speed = ok ? num(t.speed_kmh, 'km/h', 1) : null;
+      var speed = ok ? num(up(t.speed_kmh), 'km/h', 1) : null;
       var steer = ok ? num(t.steering_deg, 'deg', 1) : null;
       var gear = ok && typeof t.gear === 'string' ? t.gear : null;
       show('speed', speed || 'missing', speed !== null);
       show('steer', steer || 'missing', steer !== null);
       show('gear', gear || 'missing', gear !== null);
-      show('status', ok ? 'feed arriving' : 'no feed', ok);
+      show('status', ok ? 'feed arriving' : refused ? 'feed from another address refused' : 'no feed', ok);
     });
     get('/view.json', function (status, v) {
+      refused = status === 200 && v !== null && v.feed_refused === true;
       if (status !== 200 || v === null) {
         $('version').textContent = 'version unknown';
         show('target', 'missing', false);

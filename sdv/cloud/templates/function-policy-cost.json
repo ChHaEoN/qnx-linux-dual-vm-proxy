@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "@@SID_PUBLISH_REST@@",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "lambda.alarms.cloudwatch.amazonaws.com"
+      },
+      "Action": "lambda:InvokeFunction",
+      "Resource": "@@FUNCTION_ARN@@",
+      "Condition": {
+        "StringEquals": {
+          "AWS:SourceAccount": "@@ACCOUNT@@"
+        },
+        "ArnLike": {
+          "AWS:SourceArn": "@@ALARM_PUBLISH_REST_ARN@@"
+        }
+      }
+    },
+    {
+      "Sid": "@@SID_CONNECTS@@",
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "lambda.alarms.cloudwatch.amazonaws.com"
+      },
+      "Action": "lambda:InvokeFunction",
+      "Resource": "@@FUNCTION_ARN@@",
+      "Condition": {
+        "StringEquals": {
+          "AWS:SourceAccount": "@@ACCOUNT@@"
+        },
+        "ArnLike": {
+          "AWS:SourceArn": "@@ALARM_CONNECTS_ARN@@"
+        }
+      }
+    }
+  ]
+}

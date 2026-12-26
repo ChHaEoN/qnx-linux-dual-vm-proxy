@@ -61,6 +61,8 @@ and its Docker daemon and the databroker its health check reads are stand-ins, s
 rollback is shown), that the drill passes there, that a real `docker save` has the documentation layout used here, that
 stack.py's containers start (stack.main runs against a docker stand-in), or the harness's shell around its tool (its own
 tests hold that).
+
+"SDV Phase 6", "spec 2.4" and "spec-2 2.2" name a phase and sections of the project's design notes.
 """
 from __future__ import annotations
 
@@ -691,7 +693,7 @@ def _capture_excluded() -> Callable[[str], str]:
 # --- the drill's images, as the containerd store keeps them, and docker save's tar of them ---------------------------
 
 def _image(version: str, layers: Sequence[bytes], entrypoint: Sequence[str]) -> Dict[str, Any]:
-    config = json.dumps({"architecture": "arm64", "os": "linux", "config": {"Entrypoint": list(entrypoint)},
+    config = json.dumps({"architecture": "arm64", "os": "linux", "config": {"User": "10001:10001", "Entrypoint": list(entrypoint)},
                          "rootfs": {"type": "layers", "diff_ids": [_sha256(x) for x in layers]}}, sort_keys=True).encode("ascii")
     manifest = json.dumps({"schemaVersion": 2, "mediaType": OCI_MANIFEST,
                            "config": {"mediaType": OCI_CONFIG, "digest": _sha256(config), "size": len(config)},
@@ -768,7 +770,7 @@ class _SaveStore:
 
 
 def _saved(drill: Any, bd: Any, monkeypatch: Any, capsys: Any, drill_in: Path, images: Sequence[Dict[str, Any]]) -> str:
-    """build_drill.py save as the orchestrator runs it before a session (REPO_COMMIT set, --out DRILL_IN/<the harness's
+    """build_drill.py save as the operator runs it before a session (REPO_COMMIT set, --out DRILL_IN/<the harness's
     tar name>), on a stand-in store of the three images, its pins written by its own pins_doc into drill_in: the tar's
     sha256 it printed."""
     scalars, _arrays = _sh_vars(_sh())
@@ -1157,6 +1159,7 @@ def _stack_up_external(stack: Any, drill: Any, tmp_path: Path, monkeypatch: Any)
     assert m is not None
     argv = ["up"] + [_expand(w, {}, scalars) for w in shlex.split(m.group(1))]
     daemon = _StackDaemon()
+    monkeypatch.setattr(stack, "SCENARIO_LOCK", tmp_path / "sdv-scenario.lock")          # never this host's own
     made: List[Path] = []
 
     def context(run_dir: Path, _seed: Any, bridge: str, **kw: Any) -> Any:
@@ -1278,13 +1281,16 @@ class _Daemon:
 class _Heartbeats:
     """The databroker as WP1's health check reads it (read(paths)): while the app container runs, each read gives its next
     heartbeat on the leaves WP1's own leaf map names -- the app's name and APP_IMAGE_ID from its start, the version its
-    image carries, seq rising from 1 after each start, state running; nothing while none runs."""
+    image carries, seq rising from 1 after each start, state running; nothing while none runs. The speed is
+    the replay's: there once `playing()` says it plays."""
 
-    def __init__(self, ota: Any, daemon: _Daemon) -> None:
-        self.ota, self.daemon = ota, daemon
+    def __init__(self, ota: Any, daemon: _Daemon, playing: Callable[[], bool]) -> None:
+        self.ota, self.daemon, self.playing = ota, daemon, playing
         _branch, self.fields = ota.ota_health.leaf_fields(APP)
 
     def read(self, paths: Sequence[str]) -> Dict[str, Any]:
+        if list(paths) == ["Vehicle.Speed"]:
+            return {"Vehicle.Speed": 12.5 if self.playing() else None}
         c = self.daemon.containers.get(self.ota.APP_CONTAINER)
         if c is None or c["state"] != "running":
             return {p: None for p in paths}
@@ -1295,14 +1301,14 @@ class _Heartbeats:
         return {p: rec.get(self.fields[p]) for p in paths}
 
 
-def _wp1_updater_kw(ota: Any, daemon: _Daemon) -> Dict[str, Any]:
+def _wp1_updater_kw(ota: Any, daemon: _Daemon, playing: Callable[[], bool] = lambda: True) -> Dict[str, Any]:
     """What a host gives WP1's Updater (ota_lite.main's keywords, Updater's own) here: WP1's Docker over the daemon, the
     heartbeats, a monotonic clock its own sleeps advance, a documentation wall clock, and no after-start hook."""
     t = [0.0]
 
     def sleep(seconds: float) -> None:
         t[0] += seconds
-    return {"docker": daemon.docker(), "source_factory": lambda: _Heartbeats(ota, daemon), "clock": lambda: t[0],
+    return {"docker": daemon.docker(), "source_factory": lambda: _Heartbeats(ota, daemon, playing), "clock": lambda: t[0],
             "wall": lambda: 1800000000.0, "sleep": sleep, "hook": lambda _argv: 0}
 
 
@@ -1343,7 +1349,8 @@ class _MetalHost:
         self.launched: List[List[str]] = []
         self.installs: List[List[str]] = []             # the launcher's `install -d -m M -o U -g G PATH`, as it called them
         self.daemon = _Daemon(ota)
-        self.kw = _wp1_updater_kw(ota, self.daemon)
+        self.speed_reads = 0                            # the replay's first speed reaches the databroker at the second read
+        self.kw = _wp1_updater_kw(ota, self.daemon, lambda: self.speed_reads > 1)
         self.unit_run: Optional[List[str]] = None       # the unit's `run ...`, as the launcher gave it to systemd-run
         self.answers = len(drill.STEPS)
         self.seen: List[bytes] = []
@@ -1353,6 +1360,9 @@ class _MetalHost:
         cmd, done = [str(c) for c in cmd], self.drill.Done
         if cmd[1:3] == ["-B", str(self.drill.OTA_LITE)]:
             return self._ota(cmd[3:])
+        if cmd[1:3] == ["-B", "-c"] and cmd[-1] == "Vehicle.Speed":      # drill.py's read of the databroker
+            self.speed_reads += 1
+            return done(0, json.dumps(self.kw["source_factory"]().read(cmd[6:])), "")
         if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
             ours = cmd[cmd.index("--filter") + 1] == "label=" + self.stack_label
             return done(0, "".join(n + "\n" for n in self.stack_names) if ours else "", "")
@@ -1544,6 +1554,7 @@ def test_a_run_by_the_harnesss_command_line_writes_a_record_the_harness_keeps_an
     for d in ("spool", "status", "proc", "net/vcan0"):
         (tmp_path / d).mkdir(parents=True)
     monkeypatch.setattr(drill, "PROC", str(tmp_path / "proc"))
+    (tmp_path / "net" / "vcan0" / "flags").write_text("0xc1\n", encoding="ascii")
     monkeypatch.setattr(drill, "NET_SYSFS", str(tmp_path / "net"))
     monkeypatch.setenv(drill.TWIN_CONTROL_ENV, str(tmp_path / "twin-control"))
     argv = _drill_calls(env)["run"]
@@ -1569,7 +1580,7 @@ def test_a_run_by_the_harnesss_command_line_writes_a_record_the_harness_keeps_an
     assert launch[launch.index("--host-role") + 1] == s["role"] and launch[launch.index("--state") + 1] == host.a.state
     assert launch[launch.index("--collect") + 1] == host.a.ota_python        # the unit runs the updater's venv python the harness made
     installs = {c[-1]: c[2:-1] for c in host.installs}                         # path -> the launcher's -m M -o U -g G for it
-    assert installs[os.path.abspath(host.a.spool_dir)] == ["-m", "0755", "-o", str(os.getuid()), "-g", str(os.getgid())]   # the login's
+    assert installs[os.path.abspath(host.a.spool_dir)] == ["-m", "0700", "-o", str(os.getuid()), "-g", str(os.getgid())]   # the login's
     assert installs[os.path.abspath(host.a.status_dir)][:2] == ["-m", "0755"]                    # the login reads status.json
     lay = _stack_run_layout(stack)
     assert [p.cmd for p in players] == [[host.a.sim_python, "-m", "can.player", "-i", "socketcan", "-c", stack.VCAN,
@@ -1592,7 +1603,7 @@ def test_a_run_by_the_harnesss_command_line_writes_a_record_the_harness_keeps_an
 @POSIX_ONLY
 def test_a_run_whose_last_step_gets_no_answer_exits_1_after_writing_the_record_the_harness_takes(drill, bd, ota, stack, tmp_path,
                                                                                                 monkeypatch, capsys):
-    """The WP6 critic's item: drill.py run exits 0 or 1 only after writing drill-result.json. Called as the harness calls
+    """drill.py run exits 0 or 1 only after writing drill-result.json. Called as the harness calls
     it (no --step-timeout-s: the design value), against a unit that answers five records and hangs on the sixth: exit 1,
     the six steps in the record, step 6 timed out with no answer, verdict not ok, the end run all the same (unit stop,
     teardown, the updater's log and state copied). The harness takes exit 1 as a run that ran (unit_drill's case arm, then
@@ -1603,6 +1614,7 @@ def test_a_run_whose_last_step_gets_no_answer_exits_1_after_writing_the_record_t
     for d in ("spool", "status", "proc", "net/vcan0"):
         (tmp_path / d).mkdir(parents=True)
     monkeypatch.setattr(drill, "PROC", str(tmp_path / "proc"))
+    (tmp_path / "net" / "vcan0" / "flags").write_text("0xc1\n", encoding="ascii")
     monkeypatch.setattr(drill, "NET_SYSFS", str(tmp_path / "net"))
     monkeypatch.setenv(drill.TWIN_CONTROL_ENV, str(tmp_path / "twin-control"))
     monkeypatch.delenv("REPO_COMMIT")              # build_drill.py save's (_saved): the harness gives drill.py run none

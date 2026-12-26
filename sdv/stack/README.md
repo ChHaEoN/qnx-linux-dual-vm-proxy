@@ -3,7 +3,7 @@
 The PC side of the slice, run from one script in WSL Ubuntu-24.04's Docker Engine: a KUKSA databroker
 loaded with the generated VSS catalogue, the CAN provider feeding it from `slice.dbc` and a sigsim
 recording, a mock provider serving the hazard-light actuator, a VSS-layer recorder, and the first app
-(`sdv/apps/hard-brake-hazard`). The default local path starts no QNX guest, board or cloud resource.
+(`sdv/apps/hard-brake-hazard`, in replays; `up` leaves it out unless asked). The default local path starts no QNX guest, board or cloud resource.
 
 ## What is here
 
@@ -17,7 +17,7 @@ recording, a mock provider serving the hazard-light actuator, a VSS-layer record
 | `witness.py` | The value witness: a kuksa.val.v2 subscription with the databroker's largest buffer on the six paths the CAN provider writes, logging every value it receives. Runs in the recorder image. |
 | `catalogue_probe.py` | Asks a throwaway databroker what it serves (metadata and values of named paths; optional writes to test a range the catalogue file states). `loadcheck` and `wheelbaseprobe` run it. |
 | `ageclock_probe.py` | Asks a throwaway databroker who stamps a datapoint and on which clock (kuksa.val.v1 Set and v2 PublishValue, each with and without an explicit timestamp, read back), and whether a value written again unchanged refreshes the stamp and reaches a v2 subscriber (the kind 4 wire specification 17.1 items 1-2; `stack.py ageprobe`). Runs in the recorder image. |
-| `mock/mock.py` | The mock provider's behaviour: the hazard-light actuator only, its current value following its target. Mounted over the image's sample file, which also animates a speed signal the CAN provider owns. |
+| `mock/mock.py` | The mock provider's behaviour: the hazard-light actuator only, its current value following its target. It writes the light's value again each second, so that the light of a provider that has ended grows old at its readers. It ends the request of an app that was killed: with no heartbeat of the app for `SILENT_S` the light goes off, and it comes on again only for a new request. It starts from what the databroker already has, the light's value or the request of an app that lives, and it ends when the databroker's stream ends, so that `sdv-stack-keeper` starts it again. Mounted over the image's sample file, which also animates a speed signal the CAN provider owns. |
 | `recorder/Dockerfile`, `recorder/requirements.lock`, `recorder/requirements.aarch64.lock` | The recorder image: the csv-provider release's `recorder.py` at the pinned commit, unmodified, fetched and checked at build time into a context outside the repo, on the pinned Python base with kuksa-client from the lock (the same pinned versions and hashes as the app's lock; `tests/test_sdv_stack.py` holds the pins equal). The aarch64 lock is its arm64 twin, staged by `build_local_arm64` (SDV Phase 3 WP0). |
 | `wsl-pytest.args` | The `--deselect` list that lets the whole test suite run in WSL without running git on this checkout (below). |
 | `step3.py` | Phase 2 step 3 (WP10): the claim bridge in each of its modes (`broker`, `can`, `replay`) against the native vss monitor, or with `--monitor guest` the QNX guest's (SDV Phase 3 WP2), the injected recording of either kind (sigsim or CARLA), its stop realised per mode at its events file's offset, every run ticking through its `run_through_ns`, the scripted injections and pauses, each run judged from its own files, and the comparison across the modes (below). |
@@ -43,8 +43,9 @@ Every command except `down` starts a new run directory under `~/sdv-runs/<date>-
 (`SDV_RUNS` moves the root; it is never inside the repo). `SDV_GEN`, `SDV_RECORDING`, `SDV_CACHE`
 and `SDV_SIM_VENV` move the other inputs. No `--seed` is needed: the seed is the recording's, and a
 `--seed` that disagrees with it is refused. `SDV_HOST_ROLE` names the host in the run manifest, the run header and
-its `run_id`: `pc` (the default), `a1-metal`, `c7g-metal` (AWS c7g.metal, held to what `a1-metal` is held to) or `orin`,
-a role and never a hostname; any other value is refused before anything is written.
+its `run_id`: `pc` (the default), `a1-metal`, `c7g-metal` (AWS c7g.metal, held to what `a1-metal` is held to), `orin`,
+`c7g-vm` or `g5g-vm` (the two cloud hosts below), or `pi4-linux` (the updater's role: the stack is not run there): a role
+and never a hostname; any other value is refused before anything is written.
 
 ## The cloud gate's host: `c7g-vm`
 
@@ -83,9 +84,17 @@ The OTA drill's harness does not run on this host, so its host arm keeps its thr
 the refusals against stand-ins (a stub `ip`, a fake `/sys/class/net`, a stub `docker`). They show nothing about an
 instance, an ENA device beyond its driver's name, or a VPC's route tables.
 
+## An app's own signals
+
+**`SDV_APP_SIGNALS`** names apps, by comma, whose own signals the databroker loads beside the generated catalogue:
+`sdv/apps/<name>/appstate.vss.json` for each (`overspeed-warning` has one). `stack.py` stages each file in the run's `in/`
+as `app-<name>.vss.json`, so the run's record holds its digest, and adds it to the databroker's `--vss`. When it is unset,
+no argument vector changes. A malformed or repeated name, an app without the file, and a file that names a signal the
+catalogue or an earlier file already has are refused before any container starts.
+
 ## Placement on the Orin (SDV Phase 5 WP1)
 
-Two variables place the stack's containers beside the QNX guest (plan 3.7). Both are read by `stack.py` and by
+Two variables place the stack's containers beside the QNX guest. Both are read by `stack.py` and by
 `step3.py`, which builds on it, and each refusal comes before anything is written.
 
 - **`SDV_CONTAINER_CPUSET`**: a CPU list `N[,N...]` of distinct decimal integers. When it is set, every container the
@@ -108,7 +117,7 @@ Two variables place the stack's containers beside the QNX guest (plan 3.7). Both
 - **The record.** The run manifest's `placement` holds the cpuset and the hook's argv as given, or says that neither
   was set.
 - **The PC's probes.** `loadcheck`, `ageprobe` and `wheelbaseprobe` start containers outside the run's start path, and
-  `exit-test` ends with `loadcheck`. On `orin` all four are refused before anything is written.
+  `exit-test` ends with `loadcheck`; a catalogue that does not load, or whose probe fails, makes both exit 1. On `orin` all four are refused before anything is written.
 - **Does not demonstrate** that docker kept a container on those CPUs, or that QEMU's pin held: the hook's output is
   the hook's own report.
 
@@ -178,8 +187,8 @@ ends; a step-3 run keeps it ticking.
   Its stdout is the run's console capture, `monitor.log`.
 - **The bridge**: the `vss-claim-bridge` image by the ID `SDV_BRIDGE_IMAGE` names (`sdv/bridge/build_image.py`
   prints it). Prepare refuses an image whose labels (catalogue digest, contract and `slice.dbc` sha256) are not
-  this generation's. It runs as `sdv/bridge/Dockerfile` says: the run's `scenario.lock` bind-mounted at the
-  designated path, the host user, a read-only root, `--out` on the replay's `bridge/` directory, and the run
+  this generation's. It runs as `sdv/bridge/Dockerfile` says: the host's `/run/lock/sdv-scenario.lock` bind-mounted at the
+  same path, the host user, a read-only root, `--out` on the replay's `bridge/` directory, and the run
   header (`bridge-header.json`) as its configuration. It starts after the app and before the feed, and it is
   stopped as soon as the player ends, so its last frames are still the recording's.
 - **Only over vcan.** The dumpfile feed runs the databroker with `--network none` and every container in its
@@ -371,7 +380,9 @@ timing.
 
 ## The twin connector (SDV Phase 4 WP3): `--connector`
 
-    SDV_CONNECTOR_IMAGE=<image ID> SDV_DEVICE_DIR=<directory> ~/sdv-sim-venv/bin/python sdv/stack/stack.py replay --feed vcan --connector
+    python3 sdv/vehicle/vehicle.py consent give all          # once per computer: without a consent the connector sends no drive data
+    SDV_CONSENT_DIR=~/.local/state/sdv-vehicle/consent SDV_CONNECTOR_IMAGE=<image ID> SDV_DEVICE_DIR=<directory> \
+        ~/sdv-sim-venv/bin/python sdv/stack/stack.py replay --feed vcan --connector
 
 `replay` and `up` take `--connector`: the twin connector's image (`sdv/connector`) runs beside the stack, reads
 allowlisted paths from the databroker on 127.0.0.1 and sends them up its uplink. It is the one container of the
@@ -382,7 +393,9 @@ a member of `CONTAINERS` and not of the six of Phase 1, so the listener rule cov
   name the allowlist version this stack runs on and the sha256 of this generation's `vss-ids.vspec`, and its own
   user must not be root. `SDV_DEVICE_DIR`, an absolute path outside the repo holding the device's key,
   certificate and CA file and `connector.env` (`SDV_TWIN_ENDPOINT`, `SDV_TWIN_THING`, `SDV_TWIN_RULE`, one
-  `NAME=value` a line).
+  `NAME=value` a line). The key belongs to this user alone (mode 0600), and neither group nor others can write the
+  directory: a directory made under umask 002 needs `chmod go-w` once, and the refusal gives the line. Else the
+  stack refuses to start the connector. `connector.env` may name no other key file.
 - **On the Orin** (for the cloud twin): `SDV_HOST_ROLE=orin` with `--images loaded` and `--bridge none` only.
   `SDV_CONNECTOR_IMAGE` must be the arm64 pin's ID (`images.json` `connector.arm64`), loaded from the Orin's deploy
   set (`bundle.py build --connector`); the image must be present by that ID as linux/arm64 with the entry's labels,
@@ -421,14 +434,15 @@ a member of `CONTAINERS` and not of the six of Phase 1, so the listener rule cov
   (`tests/test_sdv_connector_broker.py`, `SDV_CONNECTOR_BROKER=1`) run the slice beside a local test broker and
   read it there. Nor that the start spacing holds across hosts, state directories or connectors started by hand.
 
-## A fleet (SDV plan Video 3, fleet P1): `fleet.py`
+## A fleet of cars: `fleet.py`
 
     ~/sdv-sim-venv/bin/python sdv/stack/fleet.py check --car A=REC_DIR --car B=REC_DIR [--car C=REC_DIR]
     SDV_CONNECTOR_IMAGE=<image ID> SDV_DEVICE_DIR_A=<directory> SDV_DEVICE_DIR_B=<directory> [SDV_DEVICE_DIR_C=<directory>] \
+      SDV_CONSENT_DIR_A=<directory> SDV_CONSENT_DIR_B=<directory> [SDV_CONSENT_DIR_C=<directory>] \
       ~/sdv-sim-venv/bin/python sdv/stack/fleet.py run --name NAME --car A=REC_DIR --car B=REC_DIR [--car C=REC_DIR]
 
-`fleet.py` replays two or three recordings at once on the PC, each with its own connector and device directory: cars
-A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refusal and the record word for word.
+`fleet.py` replays two or three recordings at once on the PC, each with its own connector, device directory
+and consent record (no two cars may share one, and the plain `SDV_CONSENT_DIR` is refused): cars A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refusal and the record word for word.
 
 - **`check`** writes nothing and prints one line a car, with `moves` and `distinct`. A car moves when its first and
   its last sample above 0.1 m/s are at least 40 s apart, by the log's own times.
@@ -436,11 +450,12 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
   `SDV_STACK_INSTANCE=<k>`. Its container names end in `-f<k>`, its interface is `vcanf<k>`, its databroker is on
   port 55560 + k and its mock provider on port 50060 + k, and each of its containers carries `sdv.stack.instance=<k>`.
 - **The gate.** The cars' feeds start once `<run>/gate/go` is there. A car that ends before go, or is not ready within
-  `GATE_WAIT_S`, aborts the fleet (`<run>/gate/abort`).
+  `GATE_WAIT_S`, aborts the fleet (`<run>/gate/abort`). A ready car waits three times that for go, since the others start
+  one after another.
 - **The start spacing:** one fleet start per 120 s (`<STATE>/fleet/started.json`). Car A shares the one-car run's
   stamp; cars B and C have their own (`<STATE>/fleet/car-<L>`).
 - **The record** is `<run>/fleet.json`, the run being `SDV_RUNS/<YYYYMMDD>-<NAME>`. It names each car's
-  `vss-witness.jsonl`, the input of `trip_summary.py --local`. It holds no device directory's path and no value of
+  `vss-witness.jsonl`. It holds no device directory's path and no value of
   `connector.env`; the cars' logs are masked, and a run directory that holds one is not ok.
 - **A recording's log** must end at least 10 s inside its own bound on its player (the player's bound, under the
   rules the stack keeps, below); `run` refuses a car whose log does not, or whose bound the stack refuses, before
@@ -452,7 +467,9 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
 
 ## SDV Phase 6 (WP2): the app's image ID, `--app external`, the host's spool and status, the marker
 
-    ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed vcan --app external [--connector]
+    ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed vcan --app external
+    python3 sdv/vehicle/vehicle.py consent give all          # once per computer: without a consent the connector sends no drive data
+    SDV_CONSENT_DIR=~/.local/state/sdv-vehicle/consent ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed vcan --app external --connector
 
 - **`APP_IMAGE_ID` is the app's config digest** (the Phase 6 spec's one meaning of "image ID", which the spool,
   AppState and the updater's status record share). The app still runs by its store ID, the ID docker reports
@@ -463,6 +480,9 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
   `config_digest` beside its store `image_id`; a start with no proved config digest is refused before docker is
   asked. This changed the app's argument vector on every role, deliberately; every other container's is as it
   was, and a test writes each one out.
+- **`up` alone starts no app** (`--app none`): `sdv/apps/hard-brake-hazard` is an example for updates and is not installed by
+  default, since UN R48 lets no application switch the hazard lights on for a hard braking (its README). `--app stack`
+  starts it, for a test; `replay` and `exit-test` judge it and start it as before.
 - **`up --app external`** starts every container but the app, the CAN provider included, and waits for no app:
   whatever starts the app (the updater, `sdv/ota`) does so outside the stack, with its own flags. The CAN provider
   comes last, once the rest of the stack serves, started as `live` starts it (the run's `<run>/up` label, its ready
@@ -471,17 +491,43 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
   start or never logs its ready line takes the stack down (`down`'s teardown), and `up` fails with the reason. `up`
   with the stack's own app starts what it started before, and no CAN provider. The vcan feed only (such an app runs
   in the host's network namespace and reaches the databroker on 127.0.0.1, which only the vcan feed puts there); not
-  on `replay` or `exit-test`, whose gates read the app. The run manifest's `app` is `external` (else `stack`).
+  on `replay` or `exit-test`, whose gates read the app. The run manifest's `app` says which of the three.
+- **`up --app external --standing`** is the same for a stack that stays up for days (`sdv/vehicle`): no file of it grows
+  without a bound. The witness's log is renamed to `vss-witness.jsonl.1` and begun anew before it passes
+  `WITNESS_KEEP_BYTES` (32 MiB). So at most two such files are there, with at least the newest file's size of values, and
+  older values are gone. The recorder is removed once its first rows showed that the databroker serves; its short CSV stays.
+  Without the option both keep every value, as a comparison needs, and grow for as long as the stack is up.
+  **Its databroker has a network of its own**, `sdv-stack-databroker-net`, and its port is published on `127.0.0.1` alone, so no client
+  changes its address. The databroker's ended connections would hold the port in the host's network for a minute; here they go with the
+  container's end, and the next start answers at once. No other container is in that network, the databroker reaches no other machine
+  (no masquerading), and Docker drops what another machine sends to the port or to the container's own address. An older Docker than 28 does not drop
+  the latter, and settings of a newer one can take the drops away (`iptables`, `allow-direct-routing`, `DOCKER_INSECURE_NO_IPTABLES_RAW`). So `up`
+  first starts a container that only sleeps in that network with that port, reads the published address and the two rules (`sudo -n iptables`), and removes it.
+  Only then the databroker starts, and `up` reads them again. Where they are not there or cannot be read, the databroker takes the host's network as
+  without the option, and `up` says why: Docker's rules are missing, or they could not be read (sudo refused, or Docker keeps them in nftables). The look with the
+  container that sleeps is bounded (`LOOK_S` and `REMOVE_S` in stack.py), and that container ends and goes by itself even when `up` is killed.
+  `up` looks once: rules that somebody deletes while the stack runs are not noticed.
+  Nobody runs `docker network prune` beside a running stack: while the databroker is down it would take the network, and the databroker could not start again until the next `up`.
+  Every client's way is then one hop longer, through Docker's proxy: a latency taken with this option does not compare with one taken without.
 - **`SDV_SPOOL_DIR` and `SDV_STATUS_DIR`**, both or neither: host directories the connector mounts at its two
   paths in place of the replay's `spool/` and `status/` (the drill's `/run/sdv-local/spool/v1` and
   `/run/sdv-local/status/v1`, which the updater's launcher makes). Each must be named by an absolute path, exist,
-  be a directory and lie outside the repo; the stack never makes either. Taken only by `up --app external
+  be a directory, lie outside the repo and hold no comma, quote or line break (`--mount` splits its value there; so
+  must `SDV_DEVICE_DIR`'s path); the stack never makes either. Taken only by `up --app external
   --connector`: the host's spool hands the twin's requests to the updater, which starts its own app, so `replay
   --connector` and `up --connector` (the stack's own app) are refused while either is set, before anything is
   written. A run with no connector does not read them, so the drill's shell, which exports both before the
   launcher has made the directories, refuses nothing there (`exit-test`, `step3.py`, a replay or an `up` without
   `--connector`). Refusals name the variable and never its value; `twin.spool_status` in the run manifest says
   which pair a run had and holds no path.
+- **`SDV_CA_PIN`**, for a stand with a broker and a CA of its own: the absolute path of a `ca.json` with that CA file's
+  sha256, outside the repo and outside the device directory, mounted read-only over the connector image's own. The
+  connector ends before it connects when the root certificate is not the pinned one, so a stand without it does not
+  start. A car never sets it.
+- **`SDV_CONSENT_DIR`**, needed by every run with `--connector` (`up`, `replay`; a fleet takes one a car, `SDV_CONSENT_DIR_<L>`) and taken by `up --app external`: the directory of the user's consent record
+  (`sdv/connector/consent.py`; `sdv/vehicle/vehicle.py consent` writes it), held to the spool's rules and mounted read-only at
+  `/run/sdv-local/consent/v1`. A connector image without the label `sdv.twin.consent=1` is refused beside it. The run
+  manifest's `twin.consent` says whether a run had one.
 - **`SDV_COCKPIT_REPORT_DIR`, `SDV_COCKPIT_DESIRED_DIR` and `SDV_COCKPIT_DOWNLINK`**, all optional: the directories the
   cockpit agent (`sdv/aaos`) shares with the connector, made by its launcher, never by the stack. The report directory
   is mounted read-only at `/run/sdv-local/cockpit/report`, with `SDV_TWIN_COCKPIT_REPORT` naming that path; the desired
@@ -493,8 +539,8 @@ A, B and C, as stack instances 1, 2 and 3. Its module docstring holds every refu
   refused. Taken only by `up --app external --connector`; a run with no connector does not read them. With none set the
   connector's command line is exactly the one of the three mounts. Refusals name the variable and never its value;
   `twin.cockpit` in the run manifest says which parts a run had and holds no path.
-- **The twin-control marker** (`SDV_TWIN_CONTROL_MARKER`, by default `/run/sdv-local/twin-control`; owner decision
-  D11). Its existence is the mode: while any entry is at that path (or the path cannot be looked at) no bridge
+- **The twin-control marker** (`SDV_TWIN_CONTROL_MARKER`, by default `/run/sdv-local/twin-control`).
+  Its existence is the mode: while any entry is at that path (or the path cannot be looked at) no bridge
   starts, so the updater may take scenario requests. `replay --bridge` and `prepare --bridge` are refused before
   anything is written, so is every `step3.py run` (each starts a bridge) and every context with a bridge, and the
   bridge's own start refuses first thing. A run with no bridge does not look.
@@ -522,7 +568,7 @@ starts nothing of CARLA.
   and `vss-databroker.json`, whatever else the generation holds. A carla run uses `vehicle_layers.carla` and
   `databroker_catalogues.carla` (`vss-databroker-carla.json`, whose Wheelbase default is profile 3's L), each checked
   against the manifest's outputs. The catalogue is staged as `in/vss-databroker.json`, so the containers' arguments do
-  not change. The vehicle layer is the one the scenario table's Wheelbase row and the run manifest's catalogue name. A
+  not change; beside it every run stages `sdv/vss/drive-state.json`, the two leaves `sdv-drive-state` writes and the one of `sdv-hold`. The vehicle layer is the one the scenario table's Wheelbase row and the run manifest's catalogue name. A
   generation without `vehicle_layers`, made before Phase 7's freeze, refuses a CARLA recording before anything is
   written.
 - **The run header.** `run_type` is the generator and `feed` is `recording`. The profile is the line's: profile 3,
@@ -631,7 +677,7 @@ of the section above, with the run type's own names:
     SDV_BRIDGE_IMAGE=<image ID> ~/sdv-sim-venv/bin/python sdv/stack/stack.py up --feed ros --run-type planning-sim --bridge broker
     ~/sdv-sim-venv/bin/python sdv/stack/stack.py down
 
-A planning-sim run plays no recording. Autoware's planning simulator, which the stack does not start (WP4b's runbook
+A planning-sim run plays no recording. Autoware's planning simulator, which the stack does not start (a runbook
 starts it, the claim node and the scenario driver), is the source; the ROS->VSS feeder (`sdv/rosvss`, the container
 `ros-vss-feeder`) is the feed. Every container takes the host's network namespace, where the feeder's DDS runs on `lo`
 and the databroker listens on 127.0.0.1.
@@ -668,7 +714,7 @@ and the databroker listens on 127.0.0.1.
   is not compiled (every frame would get reason 8); a feeder image that is not `images.json`'s; a host user whose uid is
   not the image's `aw` (1000: the run's `up/ros-log` is the host user's directory, and `aw` writes it); a run header
   that fails C12a; a host check that cannot be read.
-- **The host check** (the Phase 8 specification's 2.12). `sdv/aw/hostcheck.sh` is read into `host-before.txt` in the
+- **The host check.** `sdv/aw/hostcheck.sh` is read into `host-before.txt` in the
   run directory before the first container starts, and into `host-after.txt` after the sweep; `hostcheck.sh --compare`
   then compares the two (`host-check.json`). Any difference fails the run with the setting named, and nothing reverts
   it. A start that fails is swept at once (the native monitor stopped, every container of the stack removed) and the
@@ -690,7 +736,7 @@ and the databroker listens on 127.0.0.1.
   its host check read only then.
 - **The records.** The run manifest records `run_type` planning-sim and `feed` ros, the feeder's image ID, config digest
   and base digest, the catalogue's sha256, `ros-env.json`'s values, the witness's paths, and the publishers of the
-  feeder's topics as W4 read them (the planning simulator's: RELIABLE, KEEP_LAST 1, VOLATILE; the claim node's verdict:
+  feeder's topics as they were read (the planning simulator's: RELIABLE, KEEP_LAST 1, VOLATILE; the claim node's verdict:
   RELIABLE, KEEP_LAST 10, VOLATILE), which the feeder's subscriptions match (a test holds them to
   `sdv/rosvss/feeder_node.py`, unchanged). The scenario table is `attribution.py`'s planning-sim table: the feeder for
   the five kind 4 slots, `Vehicle.Speed` and every `ControlCommand` and `Monitor.CtlClaim` leaf; the claim bridge for
@@ -698,13 +744,13 @@ and the databroker listens on 127.0.0.1.
   the Wheelbase; nothing else. Its checks hold the feeder's configured write set (`sdv/rosvss/mapping.py`'s) and the
   bridge's to the table, one writer per signal, and the witness to its owned paths. `up/attribution.json` adds C8 once
   the feeder runs; the feeder's image is taken for C8 only while it runs (an exited container still names its image).
-- **`images.json`'s two Phase 8 entries.** `autoware`: Autoware's Jazzy 1.9.0 image by the digests WP4a's first pull
+- **`images.json`'s two Phase 8 entries.** `autoware`: Autoware's Jazzy 1.9.0 image by the digests the first pull
   read from the index (trust on first use), its ID under the containerd store the index digest; the stack never pulls,
   bundles, deploys or scans it, and its own entrypoint never runs. `rosvss`: the feeder's image in the `bridge` entry's
   shape, amd64 only, built FROM `autoware`'s amd64 manifest digest by `sdv/rosvss/build_image.py`
   (`sdv/rosvss/README.md`).
-- **Does not demonstrate** that the feeder writes anything, or runs right with the real rclpy and kuksa-client (WP4b's
-  R6 run shows it or not); that a feeder still running 3 s after its start record has made its subscriptions (only that
+- **Does not demonstrate** that the feeder writes anything, or runs right with the real rclpy and kuksa-client (a run
+  with both shows it or not); that a feeder still running 3 s after its start record has made its subscriptions (only that
   it has not exited); that the planning simulator runs at all; that a host setting did not change and change back
   between the two readings of the host check, or, for a ros run another start swept, which of the two starts changed a
   setting (that run's second reading comes only with `down`); any timing.
@@ -762,7 +808,9 @@ Only from the recording directory, which the stack reads and never writes:
   digest and run by image ID. Under Docker Engine's containerd image store a pulled image's local ID is
   its index digest. The app's `APP_IMAGE_ID` is its config digest (SDV Phase 6, above).
 - **Loopback only.** The databroker binds `127.0.0.1` (the flag and the environment variable, over
-  the image's all-interfaces default) and runs without TLS or authorization (`--insecure`). With
+  the image's all-interfaces default) and runs without TLS (`--insecure`) and, unless
+  `SDV_VSS_AUTH` names a token deployment ([sdv/vssauth](../vssauth/README.md)), without authorization. A deployment
+  brings both: the token check, and the certificate by which every client knows this databroker. With
   `--feed dumpfile` the databroker has its own network namespace with no interface but loopback and
   every other container joins it, so nothing of the stack is reachable from the host. With
   `--feed vcan` every container uses the host's namespace, because the SocketCAN interface lives
@@ -770,7 +818,10 @@ Only from the recording directory, which the stack reads and never writes:
   the feed, and just before the stop), the host's listeners are recorded with their owners, and the
   databroker's namespace's too; a replay fails (`replay`'s exit status, the exit test's verdict) if the
   stack added a listener outside loopback in any of them. Listeners of processes outside the stack are recorded, not held against it. The one allowance
-  is the bridge mode's native monitor, by its PID and port (above).
+  is the bridge mode's native monitor, by its PID and port (above). `up` holds to the same rule on the vcan and the dumpfile
+  feed: when a second look, a moment later, still finds such a listener, it takes the stack down and fails, naming the
+  protocol, the port and the process. Where `sudo -n ss` is refused no owner is known, so a listener that any other
+  program opened during the start counts too. With `--feed ros` the listeners are recorded only: DDS opens its own.
 - **No privilege.** Every container drops all capabilities, cannot gain new ones, has a memory cap
   equal to its swap cap and a bounded log; none runs privileged or sees the Docker socket.
 - **One writer per signal.** The attribution table is generated from the CAN provider's mapping, the
@@ -840,15 +891,31 @@ The three value checks, all required:
   The recorder and the mock provider share that count, so it cannot say whose update was missed.
 - **The app's own subscription** of its two inputs, exactly.
 
+**The recorder's switch**, for `up --app external`. With `SDV_CONSENT_DIR` the record's purpose `recorder` decides, also while
+the stack runs: never asked or withdrawn, the recorder is not started, and the witness, which asks the record at each delivery,
+stores no value and no count; it only sets its log's time when a value comes, which `sdv/vehicle` reads as "fresh". Whether a
+speed is there at all is asked of the databroker itself (`witness.py --has`), so an update never waits on this consent. Without the directory,
+`--recorder on|off`; the default is `RECORDER_DEFAULT` in `stack.py`, off, so a bench run that wants the files says
+`--recorder on`. A replay is judged by both, so nothing else has the recorder's switch.
+
 A record without the witness leaves any value the recorder missed unverified at the VSS layer.
 The record's own gates determine its coverage; the recorder alone cannot establish it.
+
+## What the CAN provider takes from the bus
+
+The CAN provider is an upstream program and is used as it is. It takes a frame by its id alone: one of the DBC's two ids that is shorter
+than the DBC says, or that another sender put on the bus, is decoded and written like the car's own. A raw value at the end of the signal's
+16 bits comes out as a speed or an acceleration no car has. The programs that read the databroker bound what they take: the Display, the
+cluster, the bridge to the cockpit and the hard-brake app take no speed above 300 km/h, the overspeed app and the odometer none above bounds
+of their own. A wrong value within the range is not recognised. The cluster's backup source reads the bus itself and takes frames of the
+DBC's form and length only.
 
 ## What this does not demonstrate
 
 Any timing: the replays are paced by wall clock, and every window carries a mapping allowance of one
 dynamics period. CAN arbitration, error frames or bus timing: vcan has none and `--dumpfile` never
 touches a bus. Anything about the QNX guest on the default local path: no claim bridge runs, and the Monitor branch stays
-empty. That the one-writer rule held while a run went: the databroker runs without authorization, so
+empty. That the one-writer rule held while a run went: without `SDV_VSS_AUTH` the databroker runs without authorization, so
 the table is a checked declaration, not an enforcement; the witness sees values, not who wrote them.
 That the databroker accepted each write the mock provider made: the gate reads the mock's own log,
 written just before each write, and only the recorder's lossy rows come from the databroker's side.
@@ -873,14 +940,16 @@ The list is every test that takes the `rig` fixture in `tests/test_aws_tooling.p
 `tests/test_claims_lib.py::test_repo_slug_from_git_remote` (`git remote get-url` on the repo root),
 and the one test of `tests/test_sdv_cloud.py` that runs git at all: the twin driver's `branch-scan`
 searches this checkout by default, and its test, on a fixture repository, runs from Windows with
-the others (plan Phase 4 WP6).
+the others, and
+`tests/test_sdv_sbom.py::test_the_list_holds_every_pin_of_the_tree_and_is_current`
+(`sdv/sbom/sbom.py` asks `git ls-files` for the tracked files).
 It was found by searching the tests, and every script and module they run, for a git invocation.
 The rest use a throwaway fixture repository under the temporary directory
 (`tests/test_results_guard.py`), a copy of a script outside the checkout, or no git at all.
 `tests/test_sdv_stack.py` checks that the file lists exactly these. The deselected tests run from
 Windows instead, where git reads the checkout: in Git Bash, from the worktree's root,
 
-    PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -o addopts= -p no:cacheprovider tests/test_aws_tooling.py tests/test_aws_noble.py tests/test_claims_lib.py::test_repo_slug_from_git_remote tests/test_sdv_cloud.py::test_branch_scan_finds_a_literal_one_commit_adds_and_the_next_removes_and_one_only_in_a_commit_message
+    PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -o addopts= -p no:cacheprovider tests/test_aws_tooling.py tests/test_aws_noble.py tests/test_claims_lib.py::test_repo_slug_from_git_remote tests/test_sdv_cloud.py::test_branch_scan_finds_a_literal_one_commit_adds_and_the_next_removes_and_one_only_in_a_commit_message tests/test_sdv_sbom.py::test_the_list_holds_every_pin_of_the_tree_and_is_current
 
 (`-o addopts=` for the same reason.) Never export `GIT_DIR` or `GIT_WORK_TREE` around either run.
 

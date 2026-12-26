@@ -3,9 +3,11 @@
 
 Run in WSL, from the repo root, where Docker Engine runs:
 
-    python3 sdv/rosvss/build_image.py [--smoke]
+    python3 sdv/rosvss/build_image.py [--smoke] [--arch amd64|arm64]
 
-The bridge's pattern (sdv/bridge/build_image.py), amd64 only. It stages a build context outside the repo (under
+The bridge's pattern (sdv/bridge/build_image.py). For arm64, the Orin's (tag sdv-rosvss:local-arm64), the staged Dockerfile's FROM is
+the same entry's arm64 manifest digest and the staged lock is LOCKS' aarch64 one, the app's own; nothing else differs, and on a
+PC the build and the smoke run under emulation. It stages a build context outside the repo (under
 ~/sdv-cache/rosvss-build/, SDV_CACHE moves the root; removed after the build): sdv/rosvss/Dockerfile, requirements.lock,
 sdv/aw/aw-entrypoint.sh as aw-entrypoint.sh (the image's ENTRYPOINT, so the base's never runs: the Phase 8
 specification's 2.12) and app/ with the feeder's five modules laid out as in the repo (STAGED). Before building it checks
@@ -16,7 +18,7 @@ Autoware image by images.json's autoware.amd64 manifest digest (never a tag) and
 no --privileged builder, no buildx), with the three labels as build arguments: the base digest, the lock's sha256 and the
 staged sources' digest (sources_sha256). It reads the built image's config digest from a `docker save` stream of its ID
 (the manifest and the config each checked against its digest by sdv/arm64/a64scan.py's reader; an index refused; the
-config's platform linux/amd64) and refuses a config whose entrypoint is not the project's or whose user is not aw before
+config's platform the one built for) and refuses a config whose entrypoint is not the project's or whose user is not aw before
 anything is smoked or pinned. It reads the host check again and compares the two readings: any difference fails the
 build with the setting named, and nothing reverts it; a build that fails after the first reading (docker build, the save
 stream, the config, the smoke) reads it again too and adds what it says to the failure. It prints one JSON record: the
@@ -29,7 +31,7 @@ image this tag named before and the rebuild left untagged is removed (the tag is
 says what became of it; nothing else is pruned.
 
 Standard library only (and sdv/arm64/a64scan.py, loaded by its file, for the save stream). Does not demonstrate: that the
-feeder runs right in the image (WP4b's runs), or anything on an arm64 host (no arm64 image is built).
+feeder runs right in the image (WP4b's runs), or anything on an arm64 host.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ TAG = "sdv-rosvss:local"
 DOCKERFILE = HERE / "Dockerfile"
 LOCK = HERE / "requirements.lock"
 LOCK_REL = "sdv/rosvss/requirements.lock"
+LOCKS = {"amd64": LOCK_REL, "arm64": "sdv/apps/hard-brake-hazard/requirements.aarch64.lock"}      # the same pins, each arch's wheels
 BASE_REPO = "ghcr.io/autowarefoundation/autoware"
 FROM_RE = re.compile(r"^\s*FROM(?:\s(.*))?$", re.IGNORECASE)     # a FROM instruction as docker reads one; group 1: what follows
 ENTRYPOINT_IN_IMAGE = "/sdv-aw/aw-entrypoint.sh"           # the Dockerfile's COPY target and ENTRYPOINT
@@ -91,9 +94,17 @@ def sources_sha256(repo: Path = REPO) -> str:
     return hashlib.sha256(lines.encode("ascii")).hexdigest()
 
 
-def labels(images: Dict[str, Any]) -> Dict[str, str]:
-    """The three labels: the base digest (images.json's autoware.amd64 manifest digest), the lock's sha256, the sources'."""
-    return {"sdv.rosvss.base_digest": images["autoware"]["amd64"]["manifest_digest"], "sdv.rosvss.lock_sha256": sha256_file(LOCK),
+def lock_of(arch: str) -> Path:
+    return LOCK if arch == "amd64" else REPO / LOCKS[arch]
+
+
+def tag_of(arch: str) -> str:
+    return TAG if arch == "amd64" else TAG + "-" + arch
+
+
+def labels(images: Dict[str, Any], arch: str = "amd64") -> Dict[str, str]:
+    """The three labels: the base digest (images.json's autoware manifest digest for arch), the lock's sha256, the sources'."""
+    return {"sdv.rosvss.base_digest": images["autoware"][arch]["manifest_digest"], "sdv.rosvss.lock_sha256": sha256_file(lock_of(arch)),
             "sdv.rosvss.sources_sha256": sources_sha256()}
 
 
@@ -155,10 +166,10 @@ def _a64scan() -> Any:
     return mod
 
 
-def saved_config(store_id: str) -> Tuple[str, Dict[str, Any]]:
+def saved_config(store_id: str, arch: str = "amd64") -> Tuple[str, Dict[str, Any]]:
     """(config digest, config) of the manifest store_id names, from a `docker save` stream read once and to its end: the
     manifest must hash to the ID and be one image manifest (an index is refused), the config to its digest, and the config's
-    platform must be linux/amd64."""
+    platform must be linux/arch."""
     p = docker_stream("save", store_id)
     assert p.stdout is not None and p.stderr is not None
     blobs: Dict[str, bytes] = {}
@@ -192,18 +203,18 @@ def saved_config(store_id: str) -> Tuple[str, Dict[str, Any]]:
         man, cfg = a64.saved_image(get, store_id)
     except (a64.ScanError, ValueError, KeyError, TypeError) as exc:
         raise BuildError("the image %s: its config digest is not proved by its save stream: %s" % (store_id, exc)) from None
-    if (cfg.get("os"), cfg.get("architecture")) != ("linux", "amd64"):
-        raise BuildError("the image %s is %s/%s, not linux/amd64" % (store_id, cfg.get("os"), cfg.get("architecture")))
+    if (cfg.get("os"), cfg.get("architecture")) != ("linux", arch):
+        raise BuildError("the image %s is %s/%s, not linux/%s" % (store_id, cfg.get("os"), cfg.get("architecture"), arch))
     return str(man["config"]["digest"]), cfg
 
 
-def build_args(lbl: Dict[str, str], ctx: Path) -> List[str]:
-    """docker's arguments: the bridge's amd64 build, with the three labels as build arguments."""
-    return ["build", "-q", "--provenance=false", "--sbom=false",
+def build_args(lbl: Dict[str, str], ctx: Path, arch: str = "amd64") -> List[str]:
+    """docker's arguments: the bridge's build, with the three labels as build arguments."""
+    return ["build", "-q", "--provenance=false", "--sbom=false", *([] if arch == "amd64" else ["--platform", "linux/" + arch]),
             "--build-arg", "SDV_BASE_DIGEST=" + lbl["sdv.rosvss.base_digest"],
             "--build-arg", "SDV_LOCK_SHA256=" + lbl["sdv.rosvss.lock_sha256"],
             "--build-arg", "SDV_SOURCES_SHA256=" + lbl["sdv.rosvss.sources_sha256"],
-            "-f", str(ctx / "Dockerfile"), "-t", TAG, str(ctx)]
+            "-f", str(ctx / "Dockerfile"), "-t", tag_of(arch), str(ctx)]
 
 
 def compare_host(before: str, after: str, where: Path) -> List[str]:
@@ -229,34 +240,44 @@ def host_after_failure(before_host: str, where: Path) -> str:
     return "the host check after it: the four settings as before"
 
 
-def built_record(lbl: Dict[str, str], base: str, ctx: Path, smoke: bool) -> Dict[str, Any]:
-    """Stage the context in ctx, build, read the config digest from the save stream, refuse a config that is not the
-    project's entrypoint and user aw (before anything is smoked or pinned), take care of the image the tag named before,
-    and smoke when asked: the record, without the host check's second reading."""
+def stage(ctx: Path, images: Dict[str, Any], arch: str = "amd64") -> Dict[str, str]:
+    """The build context in ctx; the sha256 of every staged file. For arm64 the FROM and the lock are that architecture's."""
     for rel, src in STAGED.items():
         dst = ctx / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
-    before = image_id(TAG)
-    args = build_args(lbl, ctx)
+    if arch != "amd64":
+        text = (ctx / "Dockerfile").read_text(encoding="utf-8")
+        (ctx / "Dockerfile").write_text(text.replace("@" + images["autoware"]["amd64"]["manifest_digest"],
+                                                     "@" + images["autoware"][arch]["manifest_digest"]), encoding="utf-8", newline="\n")
+        shutil.copyfile(lock_of(arch), ctx / "requirements.lock")
+    return {rel: sha256_file(ctx / rel) for rel in sorted(STAGED)}
+
+
+def built_record(images: Dict[str, Any], lbl: Dict[str, str], base: str, ctx: Path, smoke: bool, arch: str = "amd64") -> Dict[str, Any]:
+    """Stage the context in ctx, build, read the config digest from the save stream, refuse a config that is not the
+    project's entrypoint and user aw (before anything is smoked or pinned), take care of the image the tag named before,
+    and smoke when asked: the record, without the host check's second reading."""
+    staged, tag = stage(ctx, images, arch), tag_of(arch)
+    before = image_id(tag)
+    args = build_args(lbl, ctx, arch)
     docker(*args, timeout=3600)
-    iid = image_id(TAG)
+    iid = image_id(tag)
     if iid is None:
-        raise BuildError("the build left no image tagged %s" % TAG)
-    config_digest, cfg = saved_config(iid)
+        raise BuildError("the build left no image tagged %s" % tag)
+    config_digest, cfg = saved_config(iid, arch)
     conf = cfg.get("config") or {}
     if conf.get("Entrypoint") != [ENTRYPOINT_IN_IMAGE] or str(conf.get("User") or "").split(":")[0] != IMAGE_USER:
         raise BuildError("the built image %s has the entrypoint %r and the user %r, not [%r] and %s: the base's entrypoint would "
                          "run, or the image as root (spec-2 2.12); nothing is smoked or pinned" % (
                              iid, conf.get("Entrypoint"), conf.get("User"), ENTRYPOINT_IN_IMAGE, IMAGE_USER))
     record: Dict[str, Any] = {
-        "image_id": iid, "config_digest": config_digest, "tag": TAG,
+        "image_id": iid, "config_digest": config_digest, "tag": tag,
         "built_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "base": base,
         "build": "docker " + " ".join(a if not a.startswith(str(ctx)) else "<ctx>" + a[len(str(ctx)):] for a in args),
         "labels": lbl, "config_user": conf.get("User"), "config_entrypoint": conf.get("Entrypoint"),
-        "dockerfile_sha256": sha256_file(DOCKERFILE), "lock_sha256": sha256_file(LOCK),
-        "staged": {rel: sha256_file(src) for rel, src in sorted(STAGED.items())},
-        "pin": {"amd64": {"id": iid, "config_digest": config_digest, "tag": TAG, "lock": LOCK_REL}, "labels": dict(lbl)}}
+        "dockerfile_sha256": staged["Dockerfile"], "lock_sha256": staged["requirements.lock"], "staged": staged,
+        "pin": {arch: {"id": iid, "config_digest": config_digest, "tag": tag, "lock": LOCKS[arch]}, "labels": dict(lbl)}}
     if before is not None and before != iid:
         if image_id(before) is None:
             record["replaced_image"] = {"id": before, "left": "gone (the image store dropped it with its tag)"}
@@ -267,17 +288,19 @@ def built_record(lbl: Dict[str, str], base: str, ctx: Path, smoke: bool) -> Dict
             record["replaced_image"] = {"id": before, "left": "kept (another tag names it)"}
     if smoke:
         out = docker("run", "--rm", "--network", "none", "--user", "aw", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                     iid, VENV_PYTHON, "-c", SMOKE, timeout=300)
+                     *([] if arch == "amd64" else ["--platform", "linux/" + arch]), iid, VENV_PYTHON, "-c", SMOKE, timeout=300)
         record["smoke"] = json.loads(out.splitlines()[-1])
     return record
 
 
-def build(images: Dict[str, Any], smoke: bool = False) -> Dict[str, Any]:
+def build(images: Dict[str, Any], smoke: bool = False, arch: str = "amd64") -> Dict[str, Any]:
     """check_inputs, the host check read, built_record in a staged context, the host check read again and compared: a
     difference fails the build with the setting named. A build that fails after the first reading is failed with the
     second reading's words added (host_after_failure)."""
     base = check_inputs(images)
-    lbl = labels(images)
+    if arch != "amd64":
+        base = "%s@%s" % (BASE_REPO, images["autoware"][arch]["manifest_digest"])
+    lbl = labels(images, arch)
     root = CACHE / "rosvss-build"
     if str(root.resolve()).startswith(str(REPO.resolve()) + os.sep):
         raise BuildError("the staging root %s is inside the repo" % root)
@@ -286,7 +309,7 @@ def build(images: Dict[str, Any], smoke: bool = False) -> Dict[str, Any]:
     ctx = Path(tempfile.mkdtemp(prefix="ctx-", dir=str(root)))
     try:
         try:
-            record = built_record(lbl, base, ctx, smoke)
+            record = built_record(images, lbl, base, ctx, smoke, arch)
         except Exception as err:
             raise BuildError("%s; %s" % (err, host_after_failure(before_host, ctx))) from err
         after_host = read_host()
@@ -302,10 +325,11 @@ def build(images: Dict[str, Any], smoke: bool = False) -> Dict[str, Any]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--smoke", action="store_true", help="run the image's import check after the build, under 2.12")
+    ap.add_argument("--arch", choices=tuple(LOCKS), default="amd64")
     a = ap.parse_args(argv)
     try:
         images = json.loads(IMAGES_FILE.read_text(encoding="utf-8"))
-        record = build(images, a.smoke)
+        record = build(images, a.smoke, a.arch)
     except (BuildError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as err:
         print("build_image: %s" % err, file=sys.stderr)
         return 1

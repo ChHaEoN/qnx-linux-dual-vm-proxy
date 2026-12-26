@@ -8,13 +8,21 @@
 #      property list and the property's allowed values below, anything else skipped and logged;
 #      Each set is read back: a key that does not read the saved value is logged as `restore of KEY failed` and held,
 #      so its saved line stays in the file while it reads the boot default (see snapshot);
-#   3. sets vendor.sdv.units_restored to 1 when the restore pass has ended, a failed set included (never before,
-#      never cleared: the property is not persist, so each boot starts without it; a second start in one boot
-#      restores again with the marker already set);
-#   4. then polls every POLL_S seconds and, when a value changed, writes the file anew (a temp file, then a rename).
+#   3. sets vendor.sdv.units_restored to 1 when the restore pass has ended, a failed set included (never before; the
+#      property is not persist, so each boot starts without it; a second start in one boot restores again with the
+#      marker already set). The cockpit app cannot read a vendor property, so the same is said to it in Android's global
+#      setting sdv_units_restored: the boot's own count when the pass has ended, 0 from this script's start and while the
+#      marker is 0. A count of an earlier boot says nothing, so a boot starts without it here too;
+#   4. then polls every POLL_S seconds and, when a value changed, writes the file anew (a temp file, then a rename);
+#   5. when the VHAL has restarted without a reboot (its process id, asked with `dumpsys --pid` after each round's reads,
+#      changed), saves nothing of that round, sets the marker to 0, and starts again at the restore. While the VHAL is
+#      down it saves nothing and the marker is 0. An image that gives no process id saves nothing at all, since a restart
+#      could not be told from a change. A change made in the last seconds before a restart and not yet saved is lost.
 # Saving starts only after the restore, and a held key saves its saved value, so the boot defaults never overwrite the
-# saved file. A user who picks the boot default for a held key is not told apart from the default: that one choice is
-# not saved until the key reads another value.
+# saved file. The temp file is synced before the rename. A saved file with no valid line in it (empty after a power cut)
+# is no saved state: the first values read are then only what a change is held against, and are not written.
+# A user who picks the boot default for a held key is not told apart from the default: that one choice is not saved until
+# the key reads another value.
 #
 # Keys: a global property by its id (0x1140050e), an area property as id:area (0x15600503:0x1). Values as the file
 # holds them: a VehicleUnit code in decimal, true or false, a temperature in Celsius as NN.0 or NN.5.
@@ -28,6 +36,8 @@
 
 TAG=car_units_persist
 MARKER=vendor.sdv.units_restored
+APP_MARK=sdv_units_restored
+VHAL=android.hardware.automotive.vehicle.IVehicle/default
 STATE_DIR=${CAR_UNITS_DIR:-/data/vendor/car_units}
 STATE=$STATE_DIR/units.txt
 POLL_S=${CAR_UNITS_POLL_S:-5}
@@ -183,6 +193,7 @@ held_drop() {
 restore() {
     LAST=
     HELD=
+    UNSAVED=
     if [ ! -f "$STATE" ]; then
         say "no saved state at $STATE"
         return 0
@@ -210,6 +221,10 @@ restore() {
         LAST="$LAST$1 $rs_v$NL"
     done 3< "$STATE"
     LAST=${LAST%"$NL"}
+    if [ -z "$LAST" ]; then
+        UNSAVED=1
+        say "no valid line in $STATE: not a saved state"
+    fi
 }
 
 # snapshot: SNAP=the state text now. A key that cannot be read keeps the value it had in LAST. A held key keeps its
@@ -246,13 +261,95 @@ snapshot() {
     SNAP=${SNAP%"$NL"}
 }
 
-# save: writes the state file anew (temp file, then rename) when the state changed.
+# tell VALUE: what the app reads, for the marker's VALUE; tried again at the next call when it was not taken.
+tell() {
+    [ "$TOLD" = "$1" ] && return 0
+    tl_v=0
+    if [ "$1" = 1 ]; then
+        tl_v=$(settings get global boot_count 2>/dev/null </dev/null)
+        case $tl_v in ''|0*|*[!0-9]*) return 0 ;; esac
+    fi
+    settings put global "$APP_MARK" "$tl_v" >/dev/null 2>&1 </dev/null && TOLD=$1
+}
+
+# mark VALUE: the marker, set only when it changes, and what the app reads of it.
+mark() {
+    tell "$1"
+    [ "$MARK" = "$1" ] && return 0
+    setprop "$MARKER" "$1"
+    MARK=$1
+}
+
+# vhal_pid: prints the VHAL's process id, or nothing when it is down or the image does not say.
+vhal_pid() {
+    vp=$(dumpsys --pid "$VHAL" 2>/dev/null </dev/null)
+    case $vp in ''|*[!0-9]*) return 0 ;; esac
+    printf '%s' "$vp"
+}
+
+# vhal_state: 0 when the VHAL is the one the last restore wrote to, 1 when it is down, 2 when it has restarted, 3 when
+# the image gave no process id, neither at the restore nor now.
+vhal_state() {
+    vs_now=$(vhal_pid)
+    if [ -n "$vs_now" ]; then
+        [ "$vs_now" = "$VPID" ] && return 0
+        return 2
+    fi
+    [ -n "$VPID" ] && return 1
+    return 3
+}
+
+# wait_car: until car_service answers a get.
+wait_car() {
+    until case $(get 0x1140050e) in *"Value: "*) true ;; *) false ;; esac; do
+        sleep "$POLL_S"
+    done
+}
+
+# restore_all: the restore, again when the VHAL restarted during it, then the marker.
+restore_all() {
+    while :; do
+        VPID=$(vhal_pid)
+        restore
+        [ "$(vhal_pid)" = "$VPID" ] && break
+        say "the VHAL restarted during the restore; restoring again"
+        sleep "$POLL_S"
+        wait_car
+    done
+    mark 1
+}
+
+# save: writes the state file anew (temp file, then rename) when the state changed. The VHAL is looked at after the
+# reads, so no value of a restarted VHAL is written; a restart is followed by a restore.
 save() {
     snapshot
+    vhal_state
+    case $? in
+    1)
+        mark 0
+        return 0 ;;
+    2)
+        mark 0
+        say "the VHAL restarted; restoring"
+        wait_car
+        restore_all
+        return 0 ;;
+    3)
+        [ -n "$NOPID" ] || say "no process id of the VHAL: nothing is saved"
+        NOPID=1
+        return 0 ;;
+    esac
+    mark 1
     sv_now=$SNAP
     [ -n "$sv_now" ] || return 0
+    if [ -n "$UNSAVED" ]; then
+        UNSAVED=
+        LAST=$sv_now
+        return 0
+    fi
     [ "$sv_now" = "$LAST" ] && return 0
-    if printf '%s\n' "$sv_now" > "$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"; then
+    if printf '%s\n' "$sv_now" > "$STATE.tmp" && sync && mv -f "$STATE.tmp" "$STATE"; then
+        sync
         LAST=$sv_now
         say "saved"
     else
@@ -263,14 +360,15 @@ save() {
 until [ "$(getprop sys.boot_completed)" = 1 ]; do
     sleep "$POLL_S"
 done
-until case $(get 0x1140050e) in *"Value: "*) true ;; *) false ;; esac; do
-    sleep "$POLL_S"
-done
+TOLD=
+tell 0
+wait_car
 say "car_service answers; restoring"
 
 mkdir -p "$STATE_DIR"
-restore
-setprop "$MARKER" 1
+MARK=
+NOPID=
+restore_all
 say "restore done; polling every ${POLL_S}s"
 
 sv_round=0

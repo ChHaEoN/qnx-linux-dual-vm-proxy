@@ -3,7 +3,7 @@
 # Built by sdv/connector/build_image.py build --burst, never from the repo root and
 # never by hand: that script stages a context outside the repo holding this file, the connector's x86_64 lock as
 # requirements.lock, and app/ -- burst.py, burst_link.py and the four modules of the connector they import by name
-# (limits.py, topics.py, uplink.py, uplink_aws.py), side by side.
+# (limits.py, topics.py, uplink.py, uplink_aws.py) and the root certificate's pin ca.json, side by side.
 #
 # IT IS NOT THE CONNECTOR'S IMAGE AND SHARES NOTHING WITH IT BUT ITS INPUTS: the same base by the same index digest
 # (sdv/stack/images.json, base.python) and the same lock, hash-checked, wheels only, no resolver, then `pip check`.

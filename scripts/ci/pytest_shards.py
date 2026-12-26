@@ -2,7 +2,7 @@
 """pytest_shards.py -- the hosted tooling run's pytest in shards, and the merge job's check (.github/workflows/tooling.yml).
 
 The suite runs in a matrix of jobs, each on its own runner, each running a fixed share of the test files. The share is
-planned from a serial run's per-test durations, which are seconds a run produced and stay private; only the plan's
+planned from a serial run's per-test durations, which the tree does not hold; only the plan's
 result is committed: scripts/ci/pytest-shards.txt, a list of files and test ids per shard with no time in it.
 
     pytest_shards.py plan DURATIONS_JSON OUT_TXT --shards N

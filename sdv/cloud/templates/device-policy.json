@@ -9,6 +9,9 @@
       "Condition": {
         "Bool": {
           "iot:Connection.Thing.IsAttached": "true"
+        },
+        "ForAllValues:StringEquals": {
+          "iot:ConnectAttributes": []
         }
       }
     },
@@ -21,7 +24,12 @@
         "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/vss/update",
         "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/update",
         "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/get"
-      ]
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iot:Connection.Thing.ThingName": "@@THING@@"
+        }
+      }
     },
     {
       "Sid": "Subscribe",
@@ -40,10 +48,7 @@
       "Effect": "Allow",
       "Action": "iot:Receive",
       "Resource": [
-        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/get/accepted",
-        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/get/rejected",
-        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/update/delta",
-        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/update/rejected",
+        "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/config/*",
         "arn:aws:iot:@@REGION@@:@@ACCOUNT@@:topic/$aws/things/@@THING@@/shadow/name/vss/update/rejected"
       ]
     }

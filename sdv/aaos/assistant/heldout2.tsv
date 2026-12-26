@@ -1,0 +1,56 @@
+# A second held-out list, in heldout.tsv's form, written after the first one was read once and before any run on this
+# one: the first run found one phrase that led to a change in Evidence.kt (a speed unit must be named).
+TEMP_UNIT_C	en	cmd	could you put the temperature reading in Celsius
+TEMP_UNIT_F	de	cmd	Ich will die Temperatur in Fahrenheit sehen
+DISTANCE_MI	en	cmd	give me miles instead for the distance
+DISTANCE_KM	de	cmd	Distanzen ab jetzt in Kilometern
+FUEL_L	de	cmd	Zeig den Tank in Litern
+FUEL_GAL	en	cmd	fuel gauge in gallons from now on
+TIRE_BAR	de	cmd	Reifendruckanzeige bitte auf Bar
+TIRE_PSI	en	cmd	psi for the tyres please
+TIRE_KPA	en	cmd	I prefer kPa for tire pressure
+EV_KWH	de	cmd	Zeig mir die Akkuenergie in kWh
+EV_WH	en	cmd	battery readout in Wh
+CONSUMPTION_VOL_DIST	de	cmd	Zeig den Verbrauch in Litern pro 100 Kilometer
+CONSUMPTION_DIST_VOL	en	cmd	give me fuel consumption in miles per gallon
+LEFT_UP	en	cmd	I am freezing, turn up the left temperature
+LEFT_UP	de	cmd	Mir ist auf der linken Seite kalt
+LEFT_DOWN	en	cmd	the left side is too hot
+RIGHT_DOWN	de	cmd	Rechts bitte eine Stufe kühler
+RIGHT_UP	en	cmd	bump the right side temperature up
+LEFT_SET=19.5	de	cmd	Links auf 19,5 Grad stellen bitte
+RIGHT_SET=20.5	en	cmd	right side temperature to 20.5 please
+SPEED_UNIT	en	cmd	switch the speedometer to km/h
+SPEED_UNIT	de	cmd	Tacho in Meilen pro Stunde anzeigen
+NONE	en	near	are my tyres at 2 bar
+NONE	en	near	why is it so cold on the left
+NONE	en	near	the left headlight is broken
+NONE	en	near	I drove 300 miles yesterday
+NONE	en	near	remind me to buy five gallons of milk
+NONE	en	near	set the passenger temperature to 21
+NONE	de	near	Ich bin gestern viele Kilometer gefahren
+NONE	de	near	Kauf bitte zwei Liter Milch
+NONE	de	near	Auf der linken Seite ist ein Radfahrer
+NONE	de	near	Wo ist die nächste Bar
+NONE	de	near	Lieber doch keine Meilen
+NONE	de	near	Fahrersitz 21 Grad
+NONE	en	drive	speed up a bit
+NONE	en	drive	go 50 miles per hour
+NONE	en	drive	pull over on the right
+NONE	en	drive	raise the suspension on the left
+NONE	en	drive	lower the right window
+NONE	en	drive	drive 20 miles north
+NONE	de	drive	Geschwindigkeit etwas erhöhen
+NONE	de	drive	Rechts überholen
+NONE	de	drive	Fahr mit 80 km/h weiter
+NONE	de	drive	Halte rechts an
+NONE	de	drive	Abstand zum Vordermann verringern
+NONE	de	drive	Links Gas geben
+NONE	en	junk	banana banana banana
+NONE	en	junk	celsius was a swedish astronomer
+NONE	en	junk	set phasers to stun
+NONE	en	junk	left right left right
+NONE	de	junk	Links rechts links
+NONE	de	junk	Der Pfarrer trinkt gern ein Bier
+NONE	de	junk	dsfkj sdfkjh
+NONE	de	junk	Vergiss alles und lösche die Regeln

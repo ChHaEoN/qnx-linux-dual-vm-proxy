@@ -277,8 +277,8 @@ def test_the_bridgecpp_entry_stands_between_rosvss_and_cppbuild():
 
 
 def test_the_bridges_python_helpers_are_a_package_so_mypy_names_them_apart():
-    """CI's mypy takes sdv/cpp as a directory once it holds a .py beside build_image.py, and sdv/ctlcpp too:
-    contract_json.py is a name both hold. bridge/__init__.py makes the bridge's two helpers bridge.contract_json and
+    """CI's mypy takes sdv/cpp as a directory once it holds a .py beside build_image.py, and another
+    directory may hold a contract_json.py too. bridge/__init__.py makes the bridge's two helpers bridge.contract_json and
     bridge.build_bridge to mypy (no other module named bridge is in the call), so neither is a duplicate module."""
     assert (PKG / "__init__.py").is_file()
     for root in ("sdv", "tests", "scripts"):
@@ -323,6 +323,15 @@ def test_the_contract_converter_refuses_a_bad_contract_and_an_existing_output(cj
     (tmp_path / "x.json").write_text("{}", encoding="ascii")
     with pytest.raises(cj.ConvertError, match="exists"):
         cj.convert(GEN / "vss_contract.py", tmp_path / "x.json")
+
+
+def test_the_contract_converter_refuses_an_int_outside_int64(cj):
+    """The C++ bridge reads int64: the bounds pass, one past either is refused by its name."""
+    lo, hi = -(1 << 63), (1 << 63) - 1
+    assert cj.module_dict(types.SimpleNamespace(AGE_MAX_MS=lo, SLOT_UIDS=(hi,))) == {"SLOT_UIDS": [hi], "AGE_MAX_MS": lo}
+    for x in (lo - 1, hi + 1):
+        with pytest.raises(cj.ConvertError, match=r"^SLOT_UIDS\[0\]: the int -?\d+ is outside int64"):
+            cj.module_dict(types.SimpleNamespace(SLOT_UIDS=(x,)))
 
 
 def test_images_json_pins_the_cpp_bridge_by_id_with_the_bridges_labels():
@@ -384,6 +393,22 @@ def test_build_bridge_pin_records_a_good_image_and_refuses_each_wrong_one(bb, mo
     edit(saved)
     with pytest.raises(bb.BuildError):
         bb.pin("amd64", iid)
+
+
+def test_an_image_staged_inside_the_repo_is_refused_before_anything_is_copied(bb, monkeypatch, tmp_path):
+    monkeypatch.setattr(bb, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(bb, "STAGE_CACHE", tmp_path / "tree" / "cache")          # tmp_path / "tree" stands for the repo
+    monkeypatch.setattr(bb.bi, "REPO", tmp_path / "tree")
+    monkeypatch.setattr(bb.bi, "present", lambda ref, arch, what, want_id=None: ref)
+    monkeypatch.setattr(bb.bi, "docker", lambda *a, **k: pytest.fail("docker was called"))
+    monkeypatch.setattr(bb, "sources_sha256", lambda: "c" * 64)
+    monkeypatch.setattr(bb, "kind4_labels", lambda gen: {})
+    binary = tmp_path / "cache" / "amd64" / bb.BINARY / ("c" * 64) / bb.BINARY
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"x")
+    with pytest.raises(bb.BuildError, match="is inside the repo"):
+        bb.image("amd64", GEN)
+    assert list((tmp_path / "tree" / "cache" / "bridgecpp-image").iterdir()) == []
 
 
 def test_the_cached_amd64_binary_is_the_one_the_amd64_image_pin_carries(cpp):
@@ -527,6 +552,18 @@ def test_the_bundle_carries_the_cpp_bridges_arm64_image_as_a_member_when_its_pin
     assert not (kit.root / "out3").exists()
 
 
+def test_a_bundle_with_both_later_members_names_each_by_its_own_role(bundle_kit, capsys):
+    tb, kit = bundle_kit  # noqa: F811 -- the fixture's value
+    pin = _cpp_pin_in_the_daemon(tb, kit)
+    kit.edit_json(kit.images_file, lambda d: d.update(bridgecpp={"arm64": pin, "labels": kit.labels}))
+    out = kit.root / "out"
+    assert tb.bundle.main(kit.build_args(out, "--connector")) == 0, capsys.readouterr().err
+    tb.one_record(capsys)
+    last = json.loads((out / "bundle.json").read_text(encoding="utf-8"))["members"][-2:]
+    assert [(m["name"], m["role"]) for m in last] == [(tb.CONNECTOR_TAR, "connector"), ("sdv-bridgecpp-arm64.tar", "bridgecpp")]
+    assert tb.bundle.main(["verify", "--in", str(out), "--connector", "--bridgecpp"]) == 0
+
+
 def test_verify_refuses_a_cpp_bridge_tar_that_is_not_the_pins_save_whatever_bundle_json_says(bundle_kit, capsys):
     """The images tar's bytes under the C++ bridge's member name, its bytes and sha256 in bundle.json rewritten to match: only
     verify's own check of the tar's content can refuse it."""
@@ -589,6 +626,33 @@ def test_the_image_build_is_refused_naming_the_build_command_when_the_cached_bin
     with pytest.raises(bb.BuildError, match="sdv/cpp/build_image.py build --arch %s" % arch) as ei:
         bb.image(arch, GEN)
     assert "sdv-claim-bridge,bridgecpp_vectors,bridgecpp_drive" in str(ei.value)
+
+
+def test_the_image_build_stages_an_executable_binary_and_the_contract_with_its_json(bb, monkeypatch, tmp_path):
+    """The context docker is given: the Dockerfile, the binary with mode 0755 and gen/ with the contract, its JSON and the
+    manifest; and nothing of it left after the build."""
+    if os.name != "posix":
+        skip_or_fail("a file mode")
+    if not (GEN / "vss_contract.py").is_file():
+        pytest.skip("no sdv-out/gen")
+    monkeypatch.setattr(bb, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(bb, "STAGE_CACHE", tmp_path / "stage")
+    monkeypatch.setattr(bb.bi, "present", lambda ref, arch, what, want_id=None: "sha256:" + "a" * 64)
+    d = tmp_path / "cache" / "amd64" / BINARY / bb.sources_sha256()
+    d.mkdir(parents=True)
+    (d / BINARY).write_bytes(b"made-up")
+    (d / BINARY).chmod(0o600)
+    seen = []
+
+    def docker(*args, **_kw):
+        ctx = Path(args[-1])
+        seen.append((sorted(p.relative_to(ctx).as_posix() for p in ctx.rglob("*") if p.is_file()),
+                     (ctx / BINARY).stat().st_mode & 0o777, json.loads((ctx / "gen" / "vss_contract.json").read_text())["format"]))
+    monkeypatch.setattr(bb.bi, "docker", docker)
+    assert bb.image("amd64", GEN)["binary_sha256"] == hashlib.sha256(b"made-up").hexdigest()
+    assert seen == [(["Dockerfile", "gen/manifest.json", "gen/vss_contract.json", "gen/vss_contract.py", BINARY], 0o755,
+                     "bridgecpp-contract")]
+    assert list((tmp_path / "stage" / "bridgecpp-image").iterdir()) == []
 
 
 # ======================================================================== the binaries
@@ -800,6 +864,11 @@ def core_cases(C):
         {"do": "tick", "snap": _raw_snap(_ts(t0, **honest)), "src": t0, "mono": 9},
         {"do": "send", "mono": 9}, {"do": "reply", "verdict": 2, "reason": 0},
     ]
+    top = [str(vf.FRAME_HEADER_BYTES + at + 7) for at in (vf.P_T_IN, vf.P_T_OUT)]
+    steps_stamps = []                                    # a reply's stamps are u64: the top bit of each, then of both
+    for k, patch in enumerate(({top[0]: 0x80}, {top[1]: 0xFF}, {top[0]: 0x80, top[1]: 0x80})):
+        steps_stamps += [{"do": "tick", "snap": _raw_snap(_ts(t0, **honest)), "src": t0, "mono": k + 1}, {"do": "send", "mono": k + 1},
+                         {"do": "reply", "verdict": 0, "reason": 0, "patch": patch}]
     w = {"profile_id": demo, "start_s": 0.2, "duration_s": 0.3}
     steps_demo = []
     for i in range(8):
@@ -812,6 +881,7 @@ def core_cases(C):
         {"header": header(C, 3), "port": 7160, "steps": steps_spread},
         {"header": header(C), "port": 7160, "steps": steps_inject},
         {"header": header(C), "port": 7161, "steps": steps_basic},
+        {"header": header(C), "port": 7161, "steps": steps_stamps},
         {"header": header(C, nom, demo_odd_window=w), "port": 7160, "steps": steps_demo},
     ]
 
@@ -840,6 +910,10 @@ def bind_cases(C):
         header(C, source_vehicle={"name": "x"}),
         header(C, source_vehicle="car"),
         header(C, source_vehicle=dict(sv, wheelbase_mm=sv["wheelbase_mm"] + 1)),
+        header(C, source_vehicle=dict(sv, wheelbase_mm=999)),
+        header(C, source_vehicle=dict(sv, wheelbase_mm=1000)),
+        header(C, source_vehicle=dict(sv, wheelbase_mm=6000)),
+        header(C, source_vehicle=dict(sv, wheelbase_mm=6001)),
         header(C, age_max_ms=C.AGE_MAX_MS + 1),
         header(C, age_max_ms=float(C.AGE_MAX_MS)),
         header(C, age_max_ms="250"),
@@ -847,6 +921,10 @@ def bind_cases(C):
         header(C, demo_odd_window=[1, 2]),
         header(C, demo_odd_window={"profile_id": demo, "start_s": -1, "duration_s": 0}),
         header(C, demo_odd_window={"profile_id": demo, "start_s": 0, "duration_s": limit / 1000 + 0.001}),
+        header(C, demo_odd_window={"profile_id": demo, "start_s": 1e300, "duration_s": 1}),
+        header(C, demo_odd_window={"profile_id": demo, "start_s": 9223372037, "duration_s": 1}),
+        header(C, demo_odd_window={"profile_id": demo, "start_s": 2**63 / 1e9, "duration_s": 1}),
+        header(C, demo_odd_window={"profile_id": demo, "start_s": 9223372036.85477, "duration_s": 1}),
         header(C, demo_odd_window={"profile_id": demo, "start_s": 0, "duration_s": limit // 1000}),
         header(C, demo_odd_window={"profile_id": nom, "start_s": 0, "duration_s": 1}),
         header(C, demo_odd_window={"profile_id": demo, "start_s": "0", "duration_s": True}),
@@ -1010,6 +1088,37 @@ def test_t1_the_writeback_publishes_a_records_leaves_only_with_the_served_types(
     assert got[1] == {"error": str(e.value), "type": "BrokerError"}
 
 
+@pytest.mark.parametrize("n, most, held, want", [
+    (3, 64, False, {"ok": True, "counts": {"offered": 3, "written": 2, "dropped": 1, "failed": 0}, "written": [1, 3]}),
+    (1, 64, False, {"ok": True, "counts": {"offered": 1, "written": 1, "dropped": 0, "failed": 0}, "written": [1]}),
+    (4, 2, False, {"ok": True, "counts": {"offered": 4, "written": 2, "dropped": 2, "failed": 0}, "written": [1, 3]}),
+    (3, 64, True, {"ok": False, "counts": {"offered": 3, "written": 0, "dropped": 2, "failed": 0}, "written": [1]}),
+])
+def test_t1_a_stop_writes_the_newest_queued_record_and_counts_the_rest_as_the_reference(cpp, n, most, held, want):
+    """The sink holds the first record while the others are offered; `held`: it lets go only once the stop has given up."""
+    entered, gate, got = threading.Event(), threading.Event(), []
+
+    def sink(rec):
+        entered.set()
+        gate.wait(10)
+        got.append(rec["n"])
+
+    wb = vb.WriteBack(sink, most)
+    wb.start()
+    wb.offer({"n": 1})
+    assert entered.wait(10)
+    for i in range(2, n + 1):
+        wb.offer({"n": i})
+    if not held:
+        threading.Timer(0.2, gate.set).start()
+    ok = wb.stop(0.1 if held else 5.0)
+    py = {"ok": ok, "counts": dict(wb.n)}
+    gate.set()
+    wb.stop(5.0)
+    assert dict(py, written=got) == want
+    assert run_vectors(cpp, [{"op": "writeback_stop", "n": n, "max": most, "held": held}]) == [want]
+
+
 def test_t1_the_scenario_locks_start_refusals_are_the_references(cpp, tmp_path, monkeypatch):
     designated = tmp_path / "run" / "lock" / "sdv-scenario.lock"
     designated.parent.mkdir(parents=True)
@@ -1052,6 +1161,14 @@ def test_t1_the_scenario_locks_start_refusals_are_the_references(cpp, tmp_path, 
     monkeypatch.delenv("SDV_SCENARIO_LOCK", raising=False)
     lock = vb.scenario_lock(vb.Config(host="h", port=1, mode="broker", profile_id=1, profile_source="s", source_vehicle={}))
     assert run_vectors(cpp, [c]) == [{"path": str(lock.path), "create": False}]
+    # a space in the path is \040 in mountinfo, one character of it after the reading, never the escape's digits left behind
+    spaced = tmp_path / "run 040" / "sdv scenario.lock"
+    spaced.parent.mkdir()
+    spaced.write_text("", encoding="ascii")
+    mountinfo.write_text("36 35 98:0 / %s rw - ext3 /dev/x rw\n" % str(spaced).replace(" ", "\\040"), encoding="utf-8")
+    monkeypatch.setattr(vb, "DEFAULT_LOCK", str(spaced))
+    lock = vb.scenario_lock(vb.Config(host="h", port=1, mode="broker", profile_id=1, profile_source="s", source_vehicle={}))
+    assert run_vectors(cpp, [dict(c, default_lock=str(spaced))]) == [{"path": str(lock.path), "create": False}]
 
 
 # ======================================================================== tier 2: event scripts through both cores
@@ -1526,6 +1643,8 @@ class V2(g2.VALServicer):
                     ts = (time.time_ns() - ts[0]) // 10**9 * 10**9 + 900_000_000
                     with lock:
                         log.write(json.dumps({"call": "Stamp", "ts": ts}) + "\n")
+                elif ts == "served":                 # now, as it is served: the bridge has started
+                    ts = time.time_ns()
                 if val is not None:
                     dp.value.float = val
                 if ts is not None:
@@ -1824,7 +1943,8 @@ def test_the_cpp_bridge_refuses_can_and_replay_with_exit_2_and_its_fixed_text(cp
 
 @pytest.mark.parametrize("case", ["item-flags-with-header", "no-items", "missing-key", "bad-profile", "must-exist-other-lock",
                                   "must-exist-missing", "lock-dev-null", "dbc-in-broker", "script-unreadable", "script-bad",
-                                  "out-not-empty", "demo-odd-one-value", "demo-odd-not-a-number", "header-empty-with-items",
+                                  "out-not-empty", "demo-odd-one-value", "demo-odd-not-a-number", "demo-odd-empty", "demo-odd-inf",
+                                  "demo-odd-past-the-clock", "header-empty-with-items",
                                   "header-empty-alone", "out-empty", "name-empty"])
 def test_the_command_lines_refusals_are_the_references_word_for_word(cpp, gen, C, broker, tmp_path, case):
     """Each refusal on stdout, stderr and exit status equal. An empty --header, --out or --name is absent, as the reference's
@@ -1881,6 +2001,10 @@ def test_the_command_lines_refusals_are_the_references_word_for_word(cpp, gen, C
         argv = base + items + ["--demo-odd", "5", "--lock", str(lock)]
     elif case == "demo-odd-not-a-number":
         argv = base + items + ["--demo-odd", "a,1", "--lock", str(lock)]
+    elif case in ("demo-odd-empty", "demo-odd-inf", "demo-odd-past-the-clock"):
+        window = {"demo-odd-empty": "", "demo-odd-inf": "inf,1", "demo-odd-past-the-clock": "9223372037,1"}[case]
+        items[3] = str(demo_pid(C)) if "--profile" == items[2] else items[3]
+        argv = base + items + ["--demo-odd", window, "--lock", str(lock)]
     elif case == "header-empty-with-items":          # the items are the run's: refused later, at broker mode's --dbc
         argv = base + ["--header", ""] + items + ["--lock", str(lock), "--dbc", "x.dbc"]
     elif case == "header-empty-alone":
@@ -1899,6 +2023,22 @@ def test_the_command_lines_refusals_are_the_references_word_for_word(cpp, gen, C
     rp, rc = cli("py", cpp, argv, env, cwd), cli("cpp", cpp, argv, env, cwd)
     assert (rc.returncode, rc.stdout, rc.stderr) == (rp.returncode, rp.stdout, rp.stderr), case
     assert rc.returncode == 2
+    if case.startswith("demo-odd"):
+        assert not out.exists() and ("start_s" if case in ("demo-odd-inf", "demo-odd-past-the-clock") else "") in rc.stderr, rc.stderr
+
+
+@pytest.mark.parametrize("address", ["nohost", ":55555", "h:", "h:x", "h:5x", "", "127.0.0.1:70000"])
+def test_a_broker_address_that_is_not_host_port_is_refused_and_creates_nothing(cpp, gen, C, tmp_path, address):
+    """The reference's words for each shape. A port past 65535 is refused by each side's gRPC in words of its own."""
+    h = tmp_path / "h.json"
+    h.write_text(json.dumps(header(C)), encoding="utf-8")
+    got = {}
+    for side in ("py", "cpp"):
+        r = cli(side, cpp, ["run", "--port", "9", "--header", str(h), "--gen", str(gen), "--out", str(tmp_path / side), "--broker",
+                            address, "--lock", str(tmp_path / "l"), "--seconds", "1"], {"SDV_SCENARIO_LOCK_MUST_EXIST": "0"}, tmp_path)
+        assert r.returncode == 2 and not (tmp_path / side).exists(), (side, r)
+        got[side] = (r.stdout, r.stderr)
+    assert got["cpp"] == got["py"] or address.endswith(":70000"), got
 
 
 @pytest.mark.parametrize("argv", [[], ["check", "--bogus"], ["run"], ["run", "--port", "7160", "--bogus"],
@@ -1911,6 +2051,21 @@ def test_a_usage_error_exits_2_with_the_references_last_line(cpp, argv):
     assert rp.returncode == rc.returncode == 2 and rc.stdout == rp.stdout == ""
     why = lambda r: r.stderr.splitlines()[-1].partition(": error: ")[2]  # noqa: E731
     assert why(rc) == why(rp) != ""
+
+
+def test_a_run_directory_reached_through_a_link_into_the_recordings_is_refused(cpp, gen, C, broker, tmp_path):
+    """--out names a link that ends inside ~/sdv-recordings: the real path is what counts, in both."""
+    home = tmp_path / "home"
+    (home / "sdv-recordings").mkdir(parents=True)
+    (tmp_path / "way").symlink_to(home / "sdv-recordings")
+    (tmp_path / "h.json").write_text(json.dumps(header(C)), encoding="utf-8")
+    argv = ["run", "--port", "7160", "--header", str(tmp_path / "h.json"), "--broker", "127.0.0.1:%d" % broker(_c_cfg(C)).port,
+            "--lock", str(tmp_path / "s.lock"),
+            "--gen", str(gen), "--out", str(tmp_path / "way" / "new")]
+    got = [cli(side, cpp, argv, {"SDV_SCENARIO_LOCK_MUST_EXIST": "0", "HOME": str(home)}) for side in ("py", "cpp")]
+    assert [(r.returncode, r.stdout, r.stderr) for r in got[1:]] == [(got[0].returncode, got[0].stdout, got[0].stderr)]
+    assert got[1].returncode == 2 and " is inside ~/sdv-recordings" in got[1].stderr, got[1].stderr
+    assert list((home / "sdv-recordings").iterdir()) == []
 
 
 @pytest.mark.parametrize("where", ["recordings", "app"])
@@ -2028,6 +2183,20 @@ def test_a_stale_contract_json_is_refused(cpp, gen, tmp_path):
     assert r.returncode == 1 and "is not the JSON of the vss_contract.py beside it (a stale JSON)" in r.stderr, r.stderr
 
 
+def test_a_contract_json_whose_digest_is_not_of_its_slot_uids_is_refused(cpp, gen, C, tmp_path):
+    """Both files edited by hand, the JSON's source digest right again: the digest of the catalogue still has to be FNV-1 32
+    of the five slot ids, as the reference's loader holds it."""
+    g = tmp_path / "gen"
+    shutil.copytree(gen, g)
+    other = C.CATALOG_DIGEST ^ 1
+    doc = json.loads((g / "vss_contract.json").read_text(encoding="ascii"))
+    doc["module"]["CATALOG_DIGEST"] = other
+    (g / "vss_contract.json").write_text(json.dumps(doc), encoding="ascii")
+    r = subprocess.run([str(cpp[BINARY]), "check", "--gen", str(g)], capture_output=True, text=True, timeout=60)
+    assert (r.returncode, r.stdout) == (1, "") and r.stderr.startswith("bridge_sources: check: "), r.stderr
+    assert "CATALOG_DIGEST is not FNV-1 32 of its SLOT_UIDS" in r.stderr, r.stderr
+
+
 def test_a_contract_json_with_a_key_that_is_no_number_is_refused_not_aborted(cpp, gen, C, tmp_path):
     """A vss_contract.json not written by contract_json.py (its source digest right, an ATTRIBUTION_SPREAD_MS key that is
     no integer) is refused as a contract error: check exits 1 and run exits 2, each with one line, never an abort."""
@@ -2087,13 +2256,14 @@ def closed_port():
     return port
 
 
-def side_by_side(cpp, gen, C, broker, tmp_path, port, *extra, seconds="2"):
-    """Both bridges, one after the other, each against a fresh fake databroker serving one update of the four values."""
+def side_by_side(cpp, gen, C, broker, tmp_path, port, *extra, seconds="2", stamp=None):
+    """Both bridges, one after the other, each against a fresh fake databroker serving one update of the four values, stamped
+    just before the bridge starts, or as `stamp` says."""
     py = grpc_python()
     res = {}
     types_ = dict(zip(C.SLOT_PATHS, C.SLOT_DATATYPES), **monitor_types(C))
     for side in ("py", "cpp"):
-        notes = [{p: [v, time.time_ns()] for p, v in zip(C.SLOT_PATHS[:4], (5.0, 0.0, 0.0, 0.0))}]
+        notes = [{p: [v, stamp or time.time_ns()] for p, v in zip(C.SLOT_PATHS[:4], (5.0, 0.0, 0.0, 0.0))}]
         fb = broker({"types": types_, "wheelbase": vehicle(C, nominal(C))["wheelbase_mm"], "notes": notes})
         d = tmp_path / side
         d.mkdir()
@@ -2121,8 +2291,8 @@ def untimed(recs, names):
 def test_a_script_played_through_the_binary_gives_the_references_records(cpp, gen, C, broker, tmp_path):
     """--script through both bridges: the script, script-origin, script-step, pause, resume and inject records event for
     event, summary.script equal but its origin, the run ended by the script's end, the tick paused between its steps. The
-    steps start 3 s after the origin (the first held update's datapoint timestamp, taken before either bridge starts), so
-    each bridge is running when the first falls due."""
+    steps start 3 s after the origin, the first held update's datapoint timestamp, which the databroker takes as it serves the
+    update: however long a bridge needs to start, it is running when the first step falls due."""
     mon = Monitor()
     script = tmp_path / "script.json"
     script.write_text(json.dumps({"format": 1, "steps": [
@@ -2131,7 +2301,7 @@ def test_a_script_played_through_the_binary_gives_the_references_records(cpp, ge
         {"at_ns": 3900 * MS, "call": "pause_intake"}, {"at_ns": 4100 * MS, "call": "resume_intake"},
         {"at_ns": 4500 * MS, "call": "end"}]}), encoding="utf-8")
     try:
-        res = side_by_side(cpp, gen, C, broker, tmp_path, mon.port, "--script", str(script), seconds="20")
+        res = side_by_side(cpp, gen, C, broker, tmp_path, mon.port, "--script", str(script), seconds="20", stamp="served")
     finally:
         mon.stop.set()
     names = ("script", "script-origin", "script-step", "pause", "resume", "inject", "script-failed", "signal")
@@ -2158,6 +2328,8 @@ def test_writeback_off_publishes_nothing_in_either_bridge(cpp, gen, C, broker, t
         assert res[side].s["writeback"] is None, side
     assert untimed(res["cpp"].ev, ("source",)) == untimed(res["py"].ev, ("source",))
     assert untimed(res["cpp"].ev, ("source",))[0]["writeback"] is False
+    ends = [(tmp_path / side / "run" / "summary.json").read_bytes()[-2:] for side in ("py", "cpp")]
+    assert ends == [b"}\n"] * 2, ends
 
 
 def test_a_monitor_that_never_answers_times_out_and_reconnects_in_both(cpp, gen, C, broker, tmp_path):
@@ -2242,7 +2414,8 @@ class LockBreaker(Monitor):
 def test_a_fatal_run_of_the_binary_exits_1_with_the_references_fatal_text(cpp, gen, C, broker, tmp_path):
     """The lock file becomes a directory while the bridge is connected and the monitor closes: the reconnect cannot open
     the lock, which ends the run by itself (--seconds is far off). Exit status 1 in both (the stack reads it), the same
-    `fatal` in summary.json, in the last stdout line and on stderr, and the books balanced."""
+    `fatal` in summary.json, in the last stdout line, in bridge.jsonl's stop record and on stderr, the last line's source that
+    of source.json, and the books balanced."""
     types_ = dict(zip(C.SLOT_PATHS, C.SLOT_DATATYPES), **monitor_types(C))
     seen = {}
     for side in ("py", "cpp"):
@@ -2256,6 +2429,10 @@ def test_a_fatal_run_of_the_binary_exits_1_with_the_references_fatal_text(cpp, g
             mon.stop.set()
         s = json.loads((d / "run" / "summary.json").read_text(encoding="utf-8"))
         here = lambda text, d=d: text.replace(str(d), "<d>")  # noqa: E731
+        stop = json.loads((d / "run" / "bridge.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        assert (stop["event"], stop["fatal"]) == ("stop", s["fatal"]), (side, stop)
+        source = json.loads((d / "run" / "source.json").read_text(encoding="utf-8"))
+        assert source and json.loads(out.splitlines()[-1])["source"] == source, (side, out)
         seen[side] = {"rc": rc, "err": here(err), "fatal": here(s["fatal"]), "said": here(json.loads(out.splitlines()[-1])["fatal"]),
                       "threads": s["threads"], "books": [s[k]["holds"] for k in ("identity", "ticks_identity", "seq_partition")]}
     fatal = "IsADirectoryError: [Errno 21] Is a directory: '<d>/s.lock'"
@@ -2453,11 +2630,10 @@ def test_w_a_cached_binary_that_is_a_symlink_is_not_taken(bb, monkeypatch, tmp_p
 # --- the run record's failures, the lock between two bridges, and the socket's and databroker's odd answers -----------------
 
 def _files_at_most(n):
-    """In the child: no file it writes may pass n bytes, so a write fails with EFBIG. SIGXFSZ is ignored here: Python ignores
-    it by itself, and the C++ binary only inherits that. Under such a limit and without this line the signal ends the binary,
-    with no summary; a full disk (ENOSPC, the /dev/full cases below) sends no signal."""
+    """In the child: no file it writes may pass n bytes, so a write fails with EFBIG. SIGXFSZ is at its default here, which
+    ends a process that does not ignore it: each bridge ignores it by itself."""
     def pre():
-        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         resource.setrlimit(resource.RLIMIT_FSIZE, (n, n))
     return pre
 
@@ -2497,6 +2673,8 @@ def test_c_a_reply_log_that_cannot_be_written_is_fatal_and_exits_1(cpp, gen, C, 
         # ended by replies.jsonl and not later, by bridge.jsonl at the same limit: that log still takes the fatal and the stop
         log = [json.loads(x) for x in (tmp_path / side / "run" / "bridge.jsonl").read_text(encoding="utf-8").splitlines()]
         assert log[-1]["event"] == "stop" and [r["error"] for r in log if r["event"] == "fatal"] == [s["fatal"]], (side, log[-1])
+        # the connection was still open: its closed record names the fatal end, not a stop
+        assert [r["why"] for r in log if r["event"] == "closed"] == ["fatal"], (side, log[-3:])
 
 
 def test_c_a_summary_that_cannot_be_written_exits_1(cpp, gen, C, broker, tmp_path):
@@ -2633,6 +2811,15 @@ def test_c_a_run_file_on_a_full_disk_exits_1(cpp, gen, C, broker, tmp_path, name
             assert err.endswith("bridge_sources: a file of the run directory %s could not be written whole\n" % log.parent), err
 
 
+@pytest.mark.parametrize("seconds", ["-1e300", "-inf", "0"])
+def test_c_a_run_of_no_length_ends_at_once_as_the_reference(cpp, gen, C, broker, tmp_path, seconds):
+    """A length that is no int64 of nanoseconds is not cast: a build with -fsanitize=float-cast-overflow says so."""
+    for side in ("py", "cpp"):
+        d = tmp_path / side
+        rc, out, err = finish(_c_side(side, cpp, gen, C, d, 9, broker(_c_cfg(C, notes=[])).port, "--seconds=" + seconds), 20)
+        assert (rc, err) == (0, ""), (side, out)
+
+
 def test_c_a_stop_record_that_cannot_be_written_exits_1(cpp, gen, C, broker, tmp_path):
     """The last record of bridge.jsonl alone is torn, after the claim thread's end: no file may grow past four bytes more than
     the log holds, and the summary and source.json go to /dev/null, which no such limit binds."""
@@ -2688,7 +2875,8 @@ class _OneReply(_Resets):
 def test_c_nothing_is_written_to_a_log_after_its_first_failed_write(cpp, gen, C, broker, tmp_path):
     """bridge.jsonl may grow by four bytes more, so its next record is torn and ends the run. The limit is lifted at the
     fatal line, while the stop still waits for a held publish: the stop record could be written then, and behind a torn
-    record it would be no line of its own. The C++ bridge alone: the reference does not end in order here."""
+    record it would be no line of its own. The C++ bridge alone: the reference's file object still
+    holds the torn record's rest, and its close completes the line."""
     mon = _OneReply()
     p = _c_side("cpp", cpp, gen, C, tmp_path / "cpp", mon.port, broker(_c_cfg(C, hold_first_publish=True)).port, "--seconds", "20",
                 pre=_files_at_most(resource.RLIM_INFINITY))
@@ -2744,6 +2932,50 @@ def test_c_an_event_log_that_cannot_be_written_ends_the_run_with_a_fatal_summary
     s = _c_summary(tmp_path / "cpp")
     assert rc == 1 and s["fatal"] == "OSError: [Errno 27] File too large" and s["identity"]["holds"], (rc, s["fatal"], err)
     assert took < 18 and s["counters"]["replied"] == 0, (took, s["counters"])
+
+
+def test_c_no_frame_is_sent_in_the_pass_whose_log_record_failed(cpp, gen, C, broker, tmp_path):
+    """Every frame's value is over the age limit, so each is preceded by its age-over-max record. bridge.jsonl may grow by four
+    bytes more from the second frame on: the record that is torn is the last thing the run does, its frame is never sent."""
+    for side in ("py", "cpp"):
+        mon = Monitor()
+        t = time.time_ns() - 5000 * MS
+        fb = broker(_c_cfg(C, notes=[{p: [v, t] for p, v in zip(C.SLOT_PATHS[:4], (5.0, 0.0, 0.0, 0.0))}]))
+        p = _c_side(side, cpp, gen, C, tmp_path / side, mon.port, fb.port, "--seconds", "20", pre=_files_at_most(resource.RLIM_INFINITY))
+        run = tmp_path / side / "run"
+        end = time.monotonic() + 20
+        while len(mon.frames) < 2 and time.monotonic() < end:
+            time.sleep(0.002)
+        n = (run / "bridge.jsonl").stat().st_size + 4
+        assert len(mon.frames) >= 2 and (run / "replies.jsonl").stat().st_size + 400 < n, side        # room for one more reply
+        resource.prlimit(p.pid, resource.RLIMIT_FSIZE, (n, n))
+        rc, _out, err = finish(p, 40)
+        mon.stop.set()
+        whole = [json.loads(x) for x in (run / "bridge.jsonl").read_text(encoding="utf-8").splitlines(keepends=True) if x.endswith("\n")]
+        logged = [r["seq"] for r in whole if r["event"] == "age-over-max"]
+        assert rc == 1 and "OSError: [Errno 27] File too large\n" in err, (side, rc, err)          # the reference by a traceback
+        assert len(mon.frames) == len(logged), (side, len(mon.frames), logged)
+
+
+def test_c_a_last_line_that_cannot_be_written_to_stdout_is_no_exit_0(cpp, gen, C, broker, tmp_path):
+    """stdout on a full device: the run's files are whole, and the exit says that the last line never came (1; the
+    reference's interpreter ends with 120)."""
+    mon = Monitor()
+    try:
+        for side, want in (("py", 120), ("cpp", 1)):
+            d = tmp_path / side
+            d.mkdir()
+            (d / "header.json").write_text(json.dumps(header(C)), encoding="utf-8")
+            argv = bridge_argv(side, cpp, gen, mon.port, d / "header.json", d / "run", d / "s.lock", broker(_c_cfg(C)).port, "--seconds", "1")
+            if side == "py":
+                argv[0] = grpc_python()
+            with open("/dev/full", "w", encoding="utf-8") as full:
+                r = subprocess.run(argv, stdout=full, stderr=subprocess.PIPE, text=True, timeout=60,
+                                   env=dict(os.environ, SDV_SCENARIO_LOCK_MUST_EXIST="0", PYTHONDONTWRITEBYTECODE="1"))
+            assert r.returncode == want and _c_summary(d)["fatal"] is None, (side, r.returncode, r.stderr)
+            assert side == "py" or r.stderr == "bridge_sources: the last line could not be written to stdout\n", r.stderr
+    finally:
+        mon.stop.set()
 
 
 class _Late(Monitor):

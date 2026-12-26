@@ -35,6 +35,8 @@ secure OTA.
 from __future__ import annotations
 
 import ast
+import base64
+import datetime
 import hashlib
 import importlib
 import io
@@ -66,7 +68,7 @@ REGISTRY = "123456789012.dkr.ecr.us-east-1.amazonaws.com"      # AWS's documenta
 APP = "hard-brake-hazard"
 S42, S43 = "20990101-sigsim-42", "20990101-sigsim-43-brake"
 SPEC_COMMON = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--log-opt", "max-size=10m",
-               "--memory", "512m", "--memory-swap", "512m"]
+               "--memory", "512m", "--memory-swap", "512m", "--pids-limit", "512"]
 
 
 def _sha(data: bytes) -> str:
@@ -113,7 +115,7 @@ class Img(NamedTuple):
 
 
 def make_image(tag: str, arch: str = "amd64") -> Img:
-    config = json.dumps({"architecture": arch, "os": "linux", "config": {"Labels": {"t": tag}}}, sort_keys=True).encode()
+    config = json.dumps({"architecture": arch, "os": "linux", "config": {"User": "10001:10001", "Labels": {"t": tag}}}, sort_keys=True).encode()
     cfg = "sha256:" + _sha(config)
     man = json.dumps({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": {"mediaType": OCI_CONFIG, "digest": cfg,
                       "size": len(config)}, "layers": []}, sort_keys=True).encode()
@@ -179,6 +181,7 @@ def fake_docker(mod: Any, host: "Host") -> Any:
             self.history: List[Container] = []
             self.run_rc = 0
             self.fail: set = set()       # "stop", "rm": that command ends non-zero and changes nothing
+            self.no_answer: Any = None   # called with an inspect's or version's argv: a Result stands for Docker's answer (None: it answers)
 
         def words(self) -> List[str]:
             return [c[0][0] if c[0][0] not in ("container", "image") else "inspect" for c in self.calls]
@@ -194,6 +197,12 @@ def fake_docker(mod: Any, host: "Host") -> Any:
             a = list(args)
             self.calls.append((a, dict(env) if env is not None else None))
             R = mod.Result
+            if (a[1:2] == ["inspect"] or a[0] == "version") and self.no_answer is not None:
+                got = self.no_answer(a)
+                if got is not None:
+                    return got
+            if a[:1] == ["version"]:
+                return R(0, "29.0.0\n", "")
             if a[:1] == ["pull"]:
                 if a[1] in self.pullable:
                     self.store[a[1]] = dict(self.pullable[a[1]])
@@ -236,15 +245,16 @@ def fake_docker(mod: Any, host: "Host") -> Any:
                     return R(1, "", "Error response from daemon: cannot remove container")
                 return R(0, a[1] + "\n", "") if self.containers.pop(a[1], None) else R(1, "", "No such container")
             if a[:1] == ["ps"]:
-                key = a[a.index("--filter") + 1].split("=", 1)[1]
-                return R(0, "".join(n + "\n" for n, c in sorted(self.containers.items()) if key in c.labels), "")
+                key, _, value = a[a.index("--filter") + 1].split("=", 1)[1].partition("=")
+                return R(0, "".join(n + "\n" for n, c in sorted(self.containers.items())
+                                    if key in c.labels and value in ("", c.labels[key])), "")
             if a[:1] == ["run"]:
                 if self.run_rc:
                     return R(self.run_rc, "", "docker: Error response from daemon")
                 name = a[a.index("--name") + 1]
                 if name in self.containers:
                     return R(125, "", "Conflict")
-                ref = a[-1]
+                ref = a[a.index("/vss-auth/token_run.py") - 1] if "/vss-auth/token_run.py" in a else a[-1]
                 if ref not in self.store:
                     return R(125, "", "Unable to find image")
                 labels = dict(a[i + 1].split("=", 1) for i, w in enumerate(a) if w == "--label")
@@ -294,6 +304,8 @@ class FakeSource:
         return best[1] if best else None
 
     def read(self, paths: Sequence[str]) -> Dict[str, Any]:
+        if list(paths) == ["Vehicle.Speed"]:          # this databroker has the app's leaves only, as the Pi 4's guest's
+            raise self.host.ota.health.NotServed("no such leaf")
         self.reads += 1
         rec = self.record() or {}
         fields = self.host.fields
@@ -346,6 +358,7 @@ class Host:
         both = [S42, S43]
         return {
             "manifest_version": 1, "host_role": host_role, "arch": arch, "written": "2099-01-02",
+            **({"bench": True} if host_role in ("orin", "pi4-linux") else {}),
             "components": [
                 {"name": APP, "class": "app", "form": "container", "image_id": self.v1.image_id,
                  "pull": {"via": "local-build", "store_id": self.v1.store_id}, "app_version": "1.0.0",
@@ -388,6 +401,7 @@ class Host:
                                     docker_config=self.docker_config, marker=self.marker, lock=self.lock,
                                     registry_file=self.registry_file, cpuset=None, after_start=None, home=str(self.home),
                                     docker=self.docker, source_factory=lambda: self.source, clock=self.clock.mono,
+                                    manifest_file=self.manifest_path,
                                     wall=self.clock.time, sleep=self.clock.sleep, hook=self.hook)
         args.update(kw)
         return self.ota.lite.Updater(m, self.state, **args)
@@ -423,8 +437,8 @@ def refusals(host: Host) -> List[Tuple[str, str]]:
 
 
 def touching(host: Host) -> List[str]:
-    """The docker commands that pull, load, save, stop, remove or start: everything but a read of a container's state."""
-    return [w for w in host.docker.words() if w != "inspect"]
+    """The docker commands that pull, load, save, stop, remove or start: everything but a read of a container's state or of their list."""
+    return [w for w in host.docker.words() if w not in ("inspect", "ps")]
 
 
 # --- the interfaces ---------------------------------------------------------------------------
@@ -479,6 +493,8 @@ def test_app_run_argv_is_the_specs_start_word_for_word(ota):
     assert ota.lite.app_run_argv(APP, img, ref, "3,5") == head + SPEC_COMMON + ["--cpuset-cpus", "3,5"] + tail
     ecr = REGISTRY + "/sdv-twin/hard-brake-hazard@sha256:" + "3" * 64
     assert ota.lite.app_run_argv(APP, img, ecr)[-1] == ecr
+    fed = ota.lite.app_run_argv(APP, img, ref, None, "127.0.0.4")
+    assert fed == head + SPEC_COMMON + tail[:-3] + ["-e", "VV_FEED_PEER=127.0.0.4"] + tail[-3:]
     argv = ota.lite.app_run_argv(APP, img, ref, "3,5")
     assert not {"--privileged", "--user", "-u", "-v", "--volume", "--mount"} & set(argv)
     assert not any("docker.sock" in w for w in argv)
@@ -499,7 +515,10 @@ def test_app_run_argv_holds_the_stacks_common_flags_verbatim(ota):
     ("Hard-Brake", "sha256:" + "1" * 64, "sha256:" + "2" * 64),
     (APP, "sha256:" + "1" * 64, "sha256:" + "2" * 64, "3,4"),
     (APP, "sha256:" + "1" * 64, "sha256:" + "2" * 64, ""),
-], ids=["a-flag-as-reference", "privileged-as-reference", "upper-case-image", "bad-name", "core-4", "empty-cpuset"])
+    (APP, "sha256:" + "1" * 64, "sha256:" + "2" * 64, None, "203.0.113.7"),
+    (APP, "sha256:" + "1" * 64, "sha256:" + "2" * 64, None, "--privileged"),
+], ids=["a-flag-as-reference", "privileged-as-reference", "upper-case-image", "bad-name", "core-4", "empty-cpuset",
+        "a-public-peer", "a-flag-as-peer"])
 def test_app_run_argv_refuses_a_value_that_could_change_the_start(ota, args):
     with pytest.raises(ValueError):
         ota.lite.app_run_argv(*args)
@@ -786,12 +805,11 @@ def test_m1_a_pi5_section_on_the_orin_with_a_test_key_loads(ota, tmp_path):
     assert m["pi5"] == PI5_SECTION
 
 
-@pytest.mark.parametrize("ota_too", [True, False], ids=["ota-without-test-key", "no-ota-section"])
-def test_m2_a_pi5_section_with_no_test_key_is_refused(ota, tmp_path, ota_too):
+def test_m2_a_pi5_section_stands_beside_either_key_and_is_refused_with_none(ota, tmp_path):
     m = _with_pi5(test_key=False)
-    if not ota_too:
-        del m["ota"]
-    with pytest.raises(ota.manifest.ManifestRefused, match="/pi5: no test key pinned"):
+    assert ota.manifest.load(_write(tmp_path, m), "orin", "arm64")["pi5"] == PI5_SECTION       # a release carries the payload too
+    del m["ota"]
+    with pytest.raises(ota.manifest.ManifestRefused, match="/pi5: no key pinned"):
         ota.manifest.load(_write(tmp_path, m), "orin", "arm64")
 
 
@@ -1214,30 +1232,33 @@ def _crash() -> Any:
 
 def test_O2_a_record_cut_short_by_a_crash_is_never_retried(host):
     host.spool(host.v1.image_id)
+
+    class Source:
+        def read(self, paths: Sequence[str]) -> Dict[str, Any]:
+            return host.source.read(paths) if "run" not in host.docker.words() else _crash()
     with pytest.raises(Crash):
-        host.updater(source_factory=_crash).poll_once()          # `docker run` has run; the check never ends
+        host.updater(source_factory=Source).poll_once()          # `docker run` has run; the check never ends
     assert host.docker.words().count("run") == 1 and host.status_bytes() is None
     assert host.updater().poll_once() is None                    # the unit restarts: the mark was written first
     assert host.docker.words().count("run") == 1 and [e["event"] for e in host.log()].count("record") == 1
 
 
+class Stopped(BaseException):
+    """ota-lite killed at this point: nothing after it runs, no handler of its own catches it."""
+
+
 def crash_after_the_start(host: Host, img: Img) -> None:
-    """v1 applied, then the record for IMG cut short between `docker run` and the state's write, as a kill or a full disk
-    would cut it: the after-start hook turns the log into a directory, so the next log line raises. IMG's container runs
-    and the state still names v1 as the current image."""
+    """v1 applied, then the record for IMG cut short between `docker run` and the state's write, as a kill would cut it: in
+    the after-start hook. IMG's container runs and the state still names v1 as the current image."""
     u = host.updater()
     host.spool(host.v1.image_id)
     assert u.poll_once() == "applied"
-    log = host.state / "ota-lite.jsonl"
 
     def hook(argv: Sequence[str]) -> int:
-        os.remove(log)
-        os.mkdir(log)
-        return 0
+        raise Stopped()
     host.spool(img.image_id)
-    with pytest.raises(OSError):
+    with pytest.raises(Stopped):
         host.updater(after_start=["/usr/local/bin/repin"], hook=hook).poll_once()
-    os.rmdir(log)
     assert host.docker.containers["sdv-ota-app"].image_id == img.image_id
     assert json.loads((host.state / "state.json").read_text(encoding="utf-8"))["current"]["image_id"] == host.v1.image_id
 
@@ -1265,6 +1286,28 @@ def test_a_container_that_runs_unrecorded_is_started_again_and_checked_never_tak
 
 
 # --- the record's checks 4 to 8: the twin-control marker and the lock ----------------------------------------------
+
+@pytest.mark.parametrize("speed, why", [(None, "no drive has begun"), (RuntimeError("down"), "does not answer"), (0, "")])
+def test_a_switch_without_a_databroker_or_a_speed_is_refused_and_the_good_app_goes_on(host, monkeypatch, speed, why):
+    """A manifest without `ota` and no tokens: no other gate reads the databroker before the old app is stopped."""
+    u = host.updater()
+    host.spool(host.v1.image_id)
+    assert u.poll_once() == "applied"
+    real = host.source.read
+
+    def read(paths):
+        if isinstance(speed, Exception):
+            raise speed
+        return {"Vehicle.Speed": speed} if list(paths) == ["Vehicle.Speed"] else real(paths)
+    monkeypatch.setattr(host.source, "read", read)
+    host.docker.calls.clear()
+    host.spool(host.v2.image_id)
+    assert u.poll_once() == ("refused" if why else "applied")
+    if why:
+        last = [e for e in host.log() if e["event"] == "refused"][-1]
+        assert last["step"] == "may-run" and why in last["reason"]
+        assert touching(host) == [] and host.started() == [host.v1.image_id]
+
 
 def test_an_image_outside_the_manifest_is_refused_at_step_4_and_nothing_is_touched(host):
     u = host.updater()
@@ -1668,6 +1711,20 @@ def test_a_failed_pull_is_refused_once_and_never_retried(host):
     assert host.docker.words().count("pull") == 1
 
 
+def test_a_failed_pull_leaves_the_running_app_and_its_status_as_they_were(host):
+    """The registry or the uplink is away: the update is refused at the pull, and the app that runs is not touched."""
+    u = host.updater()
+    host.spool(host.v1.image_id)
+    assert u.poll_once() == "applied"
+    host.docker.pullable.clear()
+    host.docker.calls.clear()
+    host.spool(host.v3.image_id)
+    assert u.poll_once() == "refused" and refusals(host)[-1][0] == "pull"
+    assert host.docker.words().count("pull") == 1 and not [w for w in touching(host) if w in ("stop", "rm", "run")]
+    assert host.docker.containers["sdv-ota-app"].stopped_at is None
+    assert host.status()["image_id"] == host.v1.image_id
+
+
 def test_the_log_holds_no_registry_host_and_no_account_id(host):
     u = host.updater()
     host.spool(host.v3.image_id)
@@ -1772,6 +1829,39 @@ def test_the_save_stream_is_read_through_a_stand_in_executable(ota, tmp_path, mo
     save_tar(tar, img, listed_type=OCI_INDEX)
     with pytest.raises(ota.docker.ProofError):
         ota.docker.tar_manifest_digest(tar)
+
+
+@pytest.mark.parametrize("user", [None, "", "0", "00", "0:0", "root", "root:10001", "0:10001", ":10001", "app", "+0", "-1", 10001])
+def test_an_image_that_would_run_as_root_or_by_a_name_is_refused_before_anything_is_stopped(host, user):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    assert u.poll_once() == "applied"
+    running, img = list(host.started()), host.v2
+    doc = json.loads(img.config)
+    if user is None:
+        del doc["config"]["User"]
+    else:
+        doc["config"]["User"] = user
+    config = json.dumps(doc).encode()
+    cfg = "sha256:" + _sha(config)
+    man = json.loads(img.manifest)
+    man["config"].update(digest=cfg, size=len(config))
+    raw = json.dumps(man).encode()
+    blobs = {"sha256:" + _sha(raw): raw, cfg: config}
+    with pytest.raises(host.ota.docker.ProofError, match="never runs as root"):
+        host.ota.docker.proof(blobs.get, "sha256:" + _sha(raw), cfg)
+    # and in the updater: the proof that refuses leaves the running app as it was
+
+    def prove(ref, digest, image_id):
+        host.ota.docker.proof(blobs.get, "sha256:" + _sha(raw), cfg)
+    u.docker.prove = prove
+    host.spool(img.image_id)
+    assert u.poll_once() == "refused" and refusals(host)[-1][0] == "proof" and host.started() == running
+
+
+@pytest.mark.parametrize("user", ["10001:10001", "1", "65534:0"])
+def test_an_image_with_a_numeric_user_is_proved(ota, user):
+    assert ota.docker._runs_as_a_user(json.dumps({"config": {"User": user}}).encode())
 
 
 def test_O8_a_save_that_exits_non_zero_is_no_proof(ota, tmp_path):
@@ -1923,17 +2013,19 @@ def test_O22_health_a_sawtooth_seq_never_passes(ota):
     assert not ok and beats < 3, reason
 
 
-def test_the_kuksa_source_bounds_every_call_and_makes_none_when_it_connects(ota, monkeypatch):
+def test_the_kuksa_source_bounds_every_call_and_makes_none_when_it_connects(ota, monkeypatch, tmp_path):
     """kuksa-client 0.6.0's sync VSSClient (its signatures read in the extracted wheel): connect() calls get_server_info()
     with no deadline unless ensure_startup_connection is False, and every call takes grpc's `timeout` through
     **rpc_kwargs. A stand-in of that interface records what ota_kuksa asks of it."""
     import importlib.util
     calls = []
+    roots: List[Any] = []
 
     class VSSClient:
         def __init__(self, host: str, port: int, token: Any = None, root_certificates: Any = None,
                      ensure_startup_connection: bool = True, connected: bool = False, tls_server_name: Any = None) -> None:
             calls.append(("init", host, port, ensure_startup_connection))
+            roots.append(root_certificates)
             self.ensure = ensure_startup_connection
 
         def connect(self, target_host: Any = None) -> None:
@@ -1952,10 +2044,22 @@ def test_the_kuksa_source_bounds_every_call_and_makes_none_when_it_connects(ota,
             calls.append(("disconnect",))
     grpc_mod = types.ModuleType("kuksa_client.grpc")
     grpc_mod.VSSClient = VSSClient  # type: ignore[attr-defined]
+
+    class VSSClientError(Exception):
+        def __init__(self, error: Dict[str, Any], errors: List[Dict[str, Any]]) -> None:
+            super().__init__(error, errors)
+            self.error, self.errors = error, errors
+    grpc_mod.VSSClientError = VSSClientError  # type: ignore[attr-defined]
     pkg = types.ModuleType("kuksa_client")
     pkg.grpc = grpc_mod  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "kuksa_client", pkg)
     monkeypatch.setitem(sys.modules, "kuksa_client.grpc", grpc_mod)
+    channels = types.ModuleType("grpc")
+    channels.insecure_channel = lambda target, options=None, compression=None: (target, options)  # type: ignore[attr-defined]
+    channels.secure_channel = lambda target, credentials, options=None, compression=None: (target, options)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "grpc", channels)
+    monkeypatch.setenv("GRPC_TRACE", "all")          # gRPC would print each call's token
+    monkeypatch.setenv("GRPC_VERBOSITY", "DEBUG")
     spec = importlib.util.spec_from_file_location("ota_kuksa_under_test", str(OTA_DIR / "ota_kuksa.py"))
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -1963,10 +2067,70 @@ def test_the_kuksa_source_bounds_every_call_and_makes_none_when_it_connects(ota,
     spec.loader.exec_module(mod)
     src = mod.KuksaSource("127.0.0.1:55555")
     assert calls == [("init", "127.0.0.1", 55555, False), ("connect",)], "connecting makes no call"
+    assert channels.insecure_channel("x:1") == ("x:1", [("grpc.max_reconnect_backoff_ms", 2000)])
     assert src.read(["A.B", "A.C", "A.D"]) == {"A.B": 7, "A.C": None, "A.D": None}
     rpcs = [c for c in calls if c[0] in ("get_server_info", "get_current_values")]
     assert rpcs and all(c[-1] == {"timeout": mod.RPC_TIMEOUT_S} for c in rpcs)
     assert 0 < mod.RPC_TIMEOUT_S <= 1.0
+
+    # the speed's age: a 0 a dead provider left behind is no speed, so not parked
+    leaf, now = "Vehicle.Speed", 4_000_000_000.0
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    ota_lite = _import(OTA_DIR, "ota_lite")
+    assert mod.MAX_AGE_S == dict.fromkeys((leaf for rule in ota_lite.PARKED.values() for leaf in rule), 1.0) and ota_lite.SPEED_LEAF == leaf
+
+    def stamped(age: float, tz: Any = datetime.timezone.utc) -> Any:
+        return datetime.datetime.fromtimestamp(now - age, datetime.timezone.utc).replace(tzinfo=tz)
+    for stamp, want in ((stamped(0.0), 0.0), (stamped(1.0), 0.0), (stamped(0.5, None), 0.0),
+                        (stamped(1.01), None), (stamped(3600.0), None), (stamped(-0.01), None), (None, None), (now, None)):
+        point = types.SimpleNamespace(value=0.0, timestamp=stamp)
+        monkeypatch.setattr(VSSClient, "get_current_values", lambda self, paths, _p=point, **_kw: {leaf: _p, "A.B": _p})
+        assert src.read([leaf, "A.B"]) == {leaf: want, "A.B": 0.0}, stamp
+        assert ota_lite.is_parked(lambda: src, lambda *_a, **_kw: None) is (want == 0.0), stamp
+
+    # the mark of a simulated car's park lock: the databroker took it before the value, and it counts until it is known to be too old
+    park = "Vehicle.Powertrain.Transmission.IsParkLockEngaged"
+    assert mod.MARK_LEAF == ota_lite.MARK_LEAF and mod.MARK_MAX_AGE_S >= mod.MAX_AGE_S[park] + mod.RPC_TIMEOUT_S
+    for stamp, counts in ((stamped(1e-6), True), (stamped(1.0), True), (stamped(2.9), True), (stamped(-0.01), True), (None, True), (now, True),
+                          (stamped(3.1), False), (stamped(3600.0), False)):
+        got = {mod.MARK_LEAF: types.SimpleNamespace(value="simulated", timestamp=stamp),
+               park: types.SimpleNamespace(value=True, timestamp=stamped(0.0))}
+        monkeypatch.setattr(VSSClient, "get_current_values", lambda self, paths, _g=got, **_kw: _g)
+        assert src.read([park, mod.MARK_LEAF]) == {park: True, mod.MARK_LEAF: "simulated" if counts else None}, stamp
+        for bench in (False, True):
+            assert ota_lite.reads_parked(lambda: src, lambda *_a, **_kw: None, park, bench) is (bench or not counts), stamp
+    calls.clear()
+    for address in ("203.0.113.5:55555", "databroker.invalid:55555", "dns:///127.0.0.1:55555"):
+        with pytest.raises(ValueError, match="not on loopback"):         # a token never leaves on a network
+            mod.KuksaSource(address, "/none/token")
+        monkeypatch.setenv("SDV_VSS_TOKEN_FILE", "/none/token")
+        with pytest.raises(ValueError, match="not on loopback"):
+            mod.KuksaSource(address)
+        monkeypatch.delenv("SDV_VSS_TOKEN_FILE")
+    one = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+    for content in (None, b"", b"no certificate", one * 2, one[:-1]):         # nor to a databroker it cannot tell from another
+        if content is not None:
+            (tmp_path / "broker.pem").write_bytes(content)
+        with pytest.raises(ValueError, match="the databroker's certificate"):
+            mod.KuksaSource("127.0.0.1:55555", str(tmp_path / "token"))
+    assert calls == [] and roots == [None]
+    (tmp_path / "broker.pem").write_bytes(one)
+    assert "GRPC_TRACE" not in os.environ and "GRPC_VERBOSITY" not in os.environ
+    mod.KuksaSource("127.0.0.1:55555", str(tmp_path / "token"))
+    assert roots[1:] == [tmp_path / "broker.pem"]
+    assert channels.secure_channel("x:1", None) == ("x:1", [("grpc.max_reconnect_backoff_ms", 2000)])
+
+    def failing(error: Dict[str, Any], errors: List[Dict[str, Any]]) -> Any:
+        def get_current_values(self: Any, paths: Any, **_kw: Any) -> Dict[str, Any]:
+            raise VSSClientError(error, errors)
+        return get_current_values
+    for error, errors, served in (({"code": 404}, [], False), ({"code": 5}, [], False),
+                                  ({}, [{"path": "A.B", "error": {"code": 404}}], False), ({"code": 14}, [], True),
+                                  ({"code": 16}, [], True),          # refused for want of a token: no answer, so nothing is judged
+                                  ({"code": 4}, [], True), ({}, [{"path": "A.B", "error": {"code": 403}}], True)):
+        monkeypatch.setattr(VSSClient, "get_current_values", failing(error, errors))
+        with pytest.raises(VSSClientError if served else mod.ota_health.NotServed):
+            src.read(["A.B"])
 
 
 def test_only_one_module_imports_kuksa_client_and_nothing_imports_it_at_module_level(ota):
@@ -2214,6 +2378,48 @@ def test_twelve_starts_in_an_hour_and_never_a_thirteenth(host):
     assert u.poll_once() == "applied" and [s for s, _r in refusals(host)] == ["bounds"]
 
 
+def vss_auth_deployment(host, end, names=("ota-lite", APP)):
+    for name in names:
+        d = host.base / "auth" / name
+        d.mkdir(parents=True, exist_ok=True)
+        body = base64.urlsafe_b64encode(json.dumps({"exp": int(end)}).encode()).rstrip(b"=").decode()
+        (d / "token").write_text("e30.%s.c2ln" % body, encoding="ascii")
+        (d / "broker.pem").write_text("c", encoding="ascii")
+    return str(host.base / "auth")
+
+
+@pytest.mark.parametrize("which", ["ota-lite", APP])
+def test_an_ended_token_refuses_the_switch_and_leaves_the_running_app(host, ota, which):
+    now = host.clock.time()
+    auth = vss_auth_deployment(host, now + 86400)
+    u = host.updater(vss_auth=auth)
+    host.spool(host.v1.image_id)
+    assert u.poll_once() == "applied"
+    vss_auth_deployment(host, now + ota.lite.TOKEN_MARGIN_S - 60, (which,))
+    host.spool(host.v2.image_id)
+    assert u.poll_once() == "refused"
+    step, reason = refusals(host)[-1]
+    assert step == "tokens" and which + ": the token has ended or ends within" in reason and "renew" in reason
+    assert host.started() == [host.v1.image_id] and u.state["current"]["image_id"] == host.v1.image_id
+    vss_auth_deployment(host, now + 86400)
+    host.spool(raw=json.dumps({"image_id": host.v2.image_id, "scenario": None}).encode())
+    assert u.poll_once() == "applied" and host.started()[-1] == host.v2.image_id
+
+
+def test_a_reconcile_with_an_ended_token_waits_and_counts_nothing_as_failed(host, ota):
+    now = host.clock.time()
+    auth = vss_auth_deployment(host, now + 86400)
+    host.spool(host.v1.image_id)
+    assert host.updater(vss_auth=auth).poll_once() == "applied"
+    for c in host.docker.containers.values():           # the host was restarted
+        c.stopped_at = host.clock.t
+    host.docker.containers.clear()
+    vss_auth_deployment(host, now - 1)
+    assert host.updater(vss_auth=auth).reconcile() == "deferred" and host.started() == [host.v1.image_id]
+    vss_auth_deployment(host, now + 86400)
+    assert host.updater(vss_auth=auth).reconcile() == "started"
+
+
 def test_the_13th_start_in_an_hour_is_refused(host, ota):
     now = host.clock.time()
     (host.state / "state.json").write_text(json.dumps({"version": 1, "current": None, "previous": None, "scenario": None,
@@ -2321,13 +2527,14 @@ def test_unit_start_makes_the_directories_and_starts_a_transient_unit_with_allow
     assert r.cmds[0] == ["systemctl", "is-active", "ota-lite"]
     uid, gid = str(os.getuid()), str(os.getgid())
     assert r.cmds[1:5] == [
-        ["sudo", "-n", "install", "-d", "-m", "0755", "-o", uid, "-g", gid, str(host.spool_dir)],
+        ["sudo", "-n", "install", "-d", "-m", "0700", "-o", uid, "-g", gid, str(host.spool_dir)],
         ["sudo", "-n", "install", "-d", "-m", "0755", "-o", "root", "-g", "root", str(host.status_dir)],
         ["sudo", "-n", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", str(host.runtime)],
         ["sudo", "-n", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", str(host.docker_config)]]
     run = r.cmds[5]
     i = run.index("run")
     assert run[:i] == ["sudo", "-n", "systemd-run", "--unit=ota-lite", "--property=Type=exec", "--property=NoNewPrivileges=yes",
+                       "--property=Restart=on-failure", "--property=RestartSec=5", "--property=RestartPreventExitStatus=2 3",
                        "--property=AllowedCPUs=3,5", "--collect", "/opt/venv/bin/python", "-B", str(OTA_DIR / "ota_lite.py")]
     back = ota.lite.build_parser().parse_args(run[i:])
     assert (back.cpuset, back.host_role, back.state, back.home) == ("3,5", "orin", str(host.state), str(host.home))
@@ -2541,9 +2748,8 @@ def test_O17_a_state_file_that_is_not_the_updaters_stops_the_run(host, ota):
     host.spool(host.v1.image_id)
     with pytest.raises(ValueError, match="not the updater's"):
         host.updater()
-    with pytest.raises(ValueError, match="not the updater's"):
-        ota.lite.main(_run_args(host), docker=host.docker, source_factory=lambda: host.source, clock=host.clock.mono,
-                      wall=host.clock.time, sleep=host.clock.sleep)
+    assert ota.lite.main(_run_args(host), docker=host.docker, source_factory=lambda: host.source, clock=host.clock.mono,
+                         wall=host.clock.time, sleep=host.clock.sleep) == ota.lite.EXIT_STATE
     assert host.docker.calls == [] and host.status_bytes() is None
 
 
@@ -2574,7 +2780,7 @@ def test_the_run_loop_as_a_process(host, ota, tmp_path):
     import signal
     import time
     stand_in = tmp_path / "docker-stand-in.py"
-    stand_in.write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
+    stand_in.write_text("import sys\nsys.exit('Error response from daemon: No such container: sdv-ota-app')\n", encoding="utf-8")
     host.spool(host.bridge.image_id)
     args = [w for w in _run_args(host) if w != "--once"] + ["--docker", shlex.join([sys.executable, "-B", str(stand_in)])]
     proc = subprocess.Popen([sys.executable, "-B", str(OTA_DIR / "ota_lite.py")] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -2601,3 +2807,257 @@ def test_the_run_loop_as_a_process(host, ota, tmp_path):
     events = [e["event"] for e in host.log()]
     assert events[0] == "updater-start" and events[-1] == "updater-stop" and events.count("record") == 2, events
     assert host.status() == {"image_id": None, "scenario": None, "result": "refused"}
+
+
+# --- absent, failed and timed out are three answers ------------------------------
+
+UNANSWERED = [
+    pytest.param((-1, "", "did not end within 120 s"), id="timed-out"),
+    pytest.param((1, "", "Cannot connect to the Docker daemon. Is the docker daemon running?"), id="daemon-down"),
+    pytest.param((1, "", ""), id="no-text"),
+    pytest.param((125, "", "Error response from daemon: context canceled"), id="another-error"),
+]
+
+
+def _answers(host, res, want=lambda a: True, times=None):
+    """The host's Docker answering `res` to every inspect `want` names, `times` times (None: always)."""
+    left = [times]
+
+    def no_answer(a):
+        if not want(a) or left[0] == 0:
+            return None
+        if left[0] is not None:
+            left[0] -= 1
+        return host.ota.docker.Result(*res)
+    host.docker.no_answer = no_answer
+
+
+@pytest.mark.parametrize("res", UNANSWERED)
+def test_an_inspect_that_fails_is_an_error_and_only_dockers_own_words_mean_absent(ota, res):
+    d = ota.docker.Docker(["docker"])
+    d.call = lambda args, env=None, timeout=0.0: ota.docker.Result(*res)
+    for ask in (d.status, d.image_label, d.has_image):
+        with pytest.raises(ota.docker.DockerError, match="inspect") as exc:
+            ask("example.invalid/app")
+        assert "example.invalid" not in str(exc.value) and "daemon" not in str(exc.value)
+
+
+@pytest.mark.parametrize("err,kind", [
+    ("Error response from daemon: No such container: x", "container"), ("Error: No such container: x", "container"),
+    ("Error response from daemon: No such image: x", "image"), ("Error: No such image: x", "image"),
+])
+def test_dockers_own_words_for_absent_are_read_as_absent(ota, err, kind):
+    d = ota.docker.Docker(["docker"])
+    d.call = lambda args, env=None, timeout=0.0: ota.docker.Result(1, "", err)
+    if kind == "image":
+        assert d.has_image("x") is False
+        with pytest.raises(ota.docker.DockerError):
+            d.status("x")
+    else:
+        assert d.status("x") is None and d.image_label("x") is None
+        with pytest.raises(ota.docker.DockerError):
+            d.has_image("x")
+
+
+@pytest.mark.parametrize("res", UNANSWERED)
+def test_a_record_while_docker_does_not_answer_is_refused_with_nothing_touched_and_its_status_waits(host, res):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    assert u.poll_once() == "applied"
+    state, status, n = (host.state / "state.json").read_bytes(), host.status_bytes(), len(host.docker.calls)
+    _answers(host, res)
+    host.spool(host.v2.image_id)
+    assert u.poll_once() == "refused" and refusals(host)[-1][0] == "docker"
+    assert u.poll_once() is None and u.poll_once() is None
+    assert {c[0][1] for c in host.docker.calls[n:]} == {"inspect"}
+    assert (host.state / "state.json").read_bytes() == state and host.status_bytes() == status
+    assert len([e for e in host.log() if e["event"] == "status-error"]) == 1          # not one a poll
+    host.docker.no_answer = None
+    assert u.poll_once() is None
+    assert host.status() == {"image_id": host.v1.image_id, "scenario": None, "result": "refused"}
+
+
+def test_an_old_container_that_cannot_be_read_right_before_the_stop_is_not_taken_as_gone(host):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    assert u.poll_once() == "applied"
+    real = host.docker.save_blobs
+
+    def save_blobs(ref):
+        _answers(host, (1, "", "daemon"), times=1)
+        return real(ref)
+    host.docker.save_blobs = save_blobs
+    host.spool(host.v2.image_id)
+    assert u.poll_once() == "refused" and refusals(host)[-1][0] == "stop"
+    assert host.started() == [host.v1.image_id] and host.status()["image_id"] == host.v1.image_id
+    assert json.loads((host.state / "state.json").read_text(encoding="utf-8"))["current"]["image_id"] == host.v1.image_id
+
+
+def test_one_unanswered_inspect_during_the_check_does_not_fail_a_healthy_app(host):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    real = host.docker.run
+
+    def run(argv):
+        r = real(argv)
+        _answers(host, (-1, "", ""), times=2)
+        return r
+    host.docker.run = run
+    assert u.poll_once() == "applied" and host.status()["image_id"] == host.v1.image_id
+
+
+@pytest.mark.parametrize("what", ["the store", "the started container"])
+def test_a_rollback_while_docker_does_not_answer_keeps_the_target_and_run_starts_it_once_docker_answers(host, what):
+    host.spool(host.v1.image_id)
+    u = host.updater()
+    assert u.poll_once() == "applied"
+    host.behaviour[host.v2.image_id] = "silent"
+    host.spool(host.v2.image_id)
+    if what == "the store":
+        _answers(host, (1, "", "daemon"), lambda a: a[0] in ("image", "version"))
+    else:
+        real = host.ota.health.check
+
+        def check(*a, **k):
+            got = real(*a, **k)
+            _answers(host, (1, "", "daemon"))
+            return got
+        host.ota.health.check = check
+    try:
+        assert u.poll_once() == "rolled-back"
+    finally:
+        if what != "the store":
+            host.ota.health.check = real
+    st = json.loads((host.state / "state.json").read_text(encoding="utf-8"))
+    assert st["previous"]["image_id"] == host.v1.image_id
+    assert u.run_poll() is None and host.started() == [host.v1.image_id, host.v2.image_id]
+    host.docker.no_answer = None
+    assert u.run_poll() is None
+    assert host.started() == [host.v1.image_id, host.v2.image_id, host.v1.image_id]
+    assert host.docker.containers["sdv-ota-app"].image_id == host.v1.image_id
+    u.poll_once()
+    assert host.status() == {"image_id": host.v1.image_id, "scenario": None, "result": "rolled-back"}
+
+
+# --- the hour's bound over a clock step -----------------------------------------------------------------------------------
+
+def _twelve_starts(host, ahead: float = 0.0) -> Any:
+    now = host.clock.time() + ahead
+    (host.state / "state.json").write_text(json.dumps({"version": 1, "current": None, "previous": None, "scenario": None,
+                                                       "starts": [now - i for i in range(12)]}), encoding="utf-8")
+    return host.updater()
+
+
+@pytest.mark.parametrize("step", [3700.0, 86400.0 * 365, -7200.0])
+def test_a_clock_step_moves_the_starts_with_it_and_the_bound_holds_for_the_real_hour(host, step):
+    """No time has passed but on the wall: the twelve starts still count, and after an hour that did pass they do not."""
+    u = _twelve_starts(host)
+    host.clock.wall0 += step
+    assert len(u._recent_starts()) == 12
+    host.clock.sleep(1800.0)
+    assert len(u._recent_starts()) == 12
+    assert len(json.loads((host.state / "state.json").read_text(encoding="utf-8"))["starts"]) == 12
+    assert len(host.updater()._recent_starts()) == 12, "an updater started after the step reads the moved times"
+    host.clock.sleep(1801.0)
+    assert u._recent_starts() == []
+
+
+def test_a_slow_drift_adds_up_and_moves_the_starts_too(host):
+    u = _twelve_starts(host)
+    for _ in range(5000):
+        host.clock.wall0 += 0.9
+        u._recent_starts()
+    assert len(u._recent_starts()) == 12
+
+
+def test_starts_of_the_future_count_from_the_updater_s_own_start_not_from_the_first_look(host):
+    u = _twelve_starts(host, ahead=7200.0)
+    assert len(u._recent_starts()) == 12
+    v = _twelve_starts(host, ahead=7200.0)
+    host.clock.sleep(1800.0)
+    v._reload()                                                              # as each record does: the file still says the future
+    assert len(v._recent_starts()) == 12
+    host.clock.sleep(1801.0)
+    v._reload()
+    assert v._recent_starts() == []
+    host.clock.sleep(3600.0)                                                 # the clock is past the stamps now
+    v._reload()
+    assert v._recent_starts() == []
+
+
+# --- a databroker that goes during an update ------------------------------------------------------------------------------
+
+SPEED = "Vehicle.Speed"
+
+
+class Broker:
+    """The databroker, away from `at` to `back` on the host's clock. The image `ends` then ends too, two seconds after each start."""
+
+    def __init__(self, host: Host, away: float, back: float, ends: str = "") -> None:
+        self.ends = ends
+        self.host, self.at, self.back = host, host.clock.t + away, host.clock.t + back
+
+    def read(self, paths: Sequence[str]) -> Dict[str, Any]:
+        gone = self.at <= self.host.clock.t < self.back
+        self.host.behaviour[self.ends] = "exits" if gone else "healthy"
+        if gone:
+            raise ConnectionError("UNAVAILABLE")
+        return self.host.source.read(paths)
+
+
+def running(host: Host) -> List[str]:
+    return [c.image_id for c in host.docker.containers.values() if host.docker.status_of(c) == "running"]
+
+
+def test_a_check_the_databroker_does_not_answer_takes_the_version_before_not_down(host):
+    """The new version may not stay without its check. The one before ran here: it is started, and stays."""
+    host.spool(host.v1.image_id)
+    assert host.updater().poll_once() == "applied"
+    host.spool(host.v2.image_id)
+    broker = Broker(host, 0.5, 1e9)
+    u = host.updater(source_factory=lambda: broker)
+    assert u.poll_once() == "rolled-back"
+    assert running(host) == [host.v1.image_id] and host.status()["image_id"] == host.v1.image_id
+    assert [e["image_id"] for e in host.log() if e["event"] == "unjudged"] == [host.v1.image_id]
+    assert json.loads((host.state / "state.json").read_text(encoding="utf-8"))["current"]["image_id"] == host.v1.image_id
+
+
+@pytest.mark.parametrize("speed, stays", [(None, True), (12.5, False)])
+def test_a_healthy_version_is_not_taken_down_because_the_speed_is_gone(host, monkeypatch, speed, stays):
+    """Its app beats and says degraded, as it must without its input. With a speed there, degraded is the app's own fault."""
+    host.spool(host.v1.image_id)
+    assert host.updater().poll_once() == "applied"
+    for img in (host.v1, host.v2):
+        host.behaviour[img.image_id] = "degraded"
+    host.spool(host.v2.image_id)
+    read = host.source.read
+
+    def ends(paths: Sequence[str]) -> Dict[str, Any]:          # the feed of the speed, as the new version starts
+        if list(paths) != [SPEED]:
+            return read(paths)
+        return {SPEED: speed if any(c.image_id == host.v2.image_id for c in host.docker.history) else 0.0}
+    monkeypatch.setattr(host.source, "read", ends)
+    assert host.updater().poll_once() == "rolled-back"
+    assert running(host) == [host.v1.image_id] * stays
+
+
+def test_a_version_before_that_ends_without_a_databroker_is_started_again_once_it_answers(host):
+    host.spool(host.v1.image_id)
+    assert host.updater().poll_once() == "applied"
+    host.spool(host.v2.image_id)
+    broker = Broker(host, 0.5, 200.0, ends=host.v1.image_id)
+    u = host.updater(source_factory=lambda: broker)
+    assert u.run_poll() == "rolled-back" and running(host) == []
+    end = host.clock.t + 400.0
+    while host.clock.t < end and not running(host):
+        u.run_poll()
+        host.clock.sleep(1.0)
+    assert running(host) == [host.v1.image_id] and host.clock.t >= broker.back
+
+
+def test_a_version_before_that_fails_a_check_the_databroker_answers_is_taken_down(host):
+    host.spool(host.v1.image_id)
+    assert host.updater().poll_once() == "applied"
+    host.behaviour.update({host.v1.image_id: "silent", host.v2.image_id: "silent"})
+    host.spool(host.v2.image_id)
+    assert host.updater().poll_once() == "rolled-back" and running(host) == []

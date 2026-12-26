@@ -45,10 +45,12 @@ static void on_stop(int sig)
 
 /* The command line. */
 typedef struct guest_opts {
-	const char *link, *to;
+	const char *link, *to, *feed_bind, *feed_peer;
 	int selftest;
 	int udp;		/* --link udp */
 	uint32_t to_addr;	/* --to, in host order */
+	uint32_t feed_bind_addr;	/* --feed-bind and --feed-peer, the same; 0 when not given */
+	uint32_t feed_peer_addr;
 } guest_opts;
 
 /* The link: the region's data on the shmem form, the socket and the last seq on the UDP form. */
@@ -63,7 +65,8 @@ typedef struct guest_link {
 
 static int usage(void)
 {
-	fprintf(stderr, "qnx-cluster-guest: usage: qnx-cluster-guest [--link shmem|udp] [--to ADDR] [--selftest]\n");
+	fprintf(stderr, "qnx-cluster-guest: usage: qnx-cluster-guest [--link shmem|udp] [--to ADDR] [--selftest]\n"
+	    "                                                [--feed-bind ADDR] [--feed-peer ADDR]\n");
 	return 2;
 }
 
@@ -106,8 +109,17 @@ static int private_or_loopback(uint32_t a)
 	return (a >> 24) == 127u || (a >> 24) == 10u || (a >> 20) == 0xAC1u || (a >> 16) == 0xC0A8u;
 }
 
+/* Where option name's value goes, or NULL when there is no such option. */
+static const char **value_of(guest_opts *o, const char *name)
+{
+	return strcmp(name, "--link") == 0 ? &o->link : strcmp(name, "--to") == 0 ? &o->to :
+	       strcmp(name, "--feed-bind") == 0 ? &o->feed_bind :
+	       strcmp(name, "--feed-peer") == 0 ? &o->feed_peer : NULL;
+}
+
 static int parse(int argc, char **argv, guest_opts *o)
 {
+	const char **slot;
 	int i;
 
 	memset(o, 0, sizeof *o);
@@ -116,9 +128,7 @@ static int parse(int argc, char **argv, guest_opts *o)
 			if (o->selftest)
 				return refuse("--selftest is given twice");
 			o->selftest = 1;
-		} else if (strcmp(argv[i], "--link") == 0 || strcmp(argv[i], "--to") == 0) {
-			const char **slot = strcmp(argv[i], "--link") == 0 ? &o->link : &o->to;
-
+		} else if ((slot = value_of(o, argv[i])) != NULL) {
 			if (i + 1 >= argc) {
 				fprintf(stderr, "qnx-cluster-guest: %s needs a value\n", argv[i]);
 				return 2;
@@ -141,6 +151,14 @@ static int parse(int argc, char **argv, guest_opts *o)
 		return refuse("--to is taken with --link udp only");
 	if (o->to && (parse_ipv4(o->to, &o->to_addr) != 0 || !private_or_loopback(o->to_addr)))
 		return refuse("--to: not an IPv4 literal in loopback or RFC 1918");
+	if (o->selftest && (o->feed_bind || o->feed_peer))
+		return refuse("--selftest does not take --feed-bind or --feed-peer");
+	if (o->feed_bind && (parse_ipv4(o->feed_bind, &o->feed_bind_addr) != 0 ||
+			     !private_or_loopback(o->feed_bind_addr)))
+		return refuse("--feed-bind: not an IPv4 literal in loopback or RFC 1918");
+	if (o->feed_peer && (parse_ipv4(o->feed_peer, &o->feed_peer_addr) != 0 ||
+			     !private_or_loopback(o->feed_peer_addr)))
+		return refuse("--feed-peer: not an IPv4 literal in loopback or RFC 1918");
 	return 0;
 }
 
@@ -238,7 +256,7 @@ static int open_link(const cl_guest_platform *p, const guest_opts *o, guest_link
 }
 
 /* The feed socket, non-blocking and bound: its descriptor, or -1 after one line on stderr. */
-static int open_feed(const cl_guest_platform *p)
+static int open_feed(const cl_guest_platform *p, const guest_opts *o)
 {
 	struct sockaddr_in sa;
 	int fd, fl = -1;
@@ -247,7 +265,7 @@ static int open_feed(const cl_guest_platform *p)
 	memset(&sa, 0, sizeof sa);
 	sa.sin_family = AF_INET;
 	sa.sin_port = htons(p->feed_port);
-	sa.sin_addr.s_addr = htonl(p->feed_addr);
+	sa.sin_addr.s_addr = htonl(o->feed_bind ? o->feed_bind_addr : p->feed_addr);
 	if (fd >= 0)
 		fl = fcntl(fd, F_GETFL);
 	if (fd < 0 || fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
@@ -306,20 +324,27 @@ static int wait_for(uint64_t next, uint64_t now)
 }
 
 int cl_guest_drain(int fd, cl_step *ctx, unsigned char *buf, size_t size, uint64_t start_ms,
-		   const volatile sig_atomic_t *stop)
+		   const volatile sig_atomic_t *stop, uint32_t peer, uint64_t *foreign)
 {
 	int n = 0;
 
 	while (n < CL_GUEST_DRAIN_MAX && !*stop) {
+		struct sockaddr_in from;
+		socklen_t len = sizeof from;
 		uint64_t now;
-		ssize_t r = recv(fd, buf, size, 0);
+		ssize_t r = peer ? recvfrom(fd, buf, size, 0, (struct sockaddr *)&from, &len) : recv(fd, buf, size, 0);
 
 		if (r < 0)
 			return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? n : -1;
 		if (mono_ms(&now) != 0)
 			return -1;
-		(void)cl_feed_step(ctx, now - start_ms, buf, (size_t)r);
 		n++;
+		if (peer && (len < (socklen_t)sizeof from || from.sin_family != AF_INET ||
+			     from.sin_addr.s_addr != htonl(peer))) {
+			(*foreign)++;	/* not the feeder's address: dropped before the step sees it */
+			continue;
+		}
+		(void)cl_feed_step(ctx, now - start_ms, buf, (size_t)r);
 	}
 	return n;
 }
@@ -331,12 +356,12 @@ static int run(const cl_guest_platform *p, const guest_opts *o)
 	struct pollfd pfd;
 	cl_step ctx;
 	cl_state self;
-	uint64_t start, now, next = 0;
+	uint64_t start, now, next = 0, foreign = 0;
 	int fd = -1, rc = 0;
 
 	if (open_link(p, o, &link) != 0)
 		return 1;
-	if (!o->selftest && (fd = open_feed(p)) < 0) {
+	if (!o->selftest && (fd = open_feed(p, o)) < 0) {
 		if (link.fd >= 0)
 			close(link.fd);
 		return 1;
@@ -358,7 +383,8 @@ static int run(const cl_guest_platform *p, const guest_opts *o)
 	pfd.fd = fd;
 	pfd.events = POLLIN;
 	while (!stop_flag) {
-		int n = fd >= 0 ? cl_guest_drain(fd, &ctx, buf, sizeof buf, start, &stop_flag) : 0;
+		int n = fd >= 0 ? cl_guest_drain(fd, &ctx, buf, sizeof buf, start, &stop_flag, o->feed_peer_addr,
+						 &foreign) : 0;
 
 		if (n < 0 || mono_ms(&now) != 0) {
 			fprintf(stderr, "qnx-cluster-guest: the socket or the clock failed\n");
@@ -386,6 +412,10 @@ static int run(const cl_guest_platform *p, const guest_opts *o)
 	if (link.fd >= 0)
 		close(link.fd);
 	print_counts(&link, &ctx);
+	if (o->feed_peer) {
+		printf("qnx-cluster-guest: foreign feed %llu\n", (unsigned long long)foreign);
+		fflush(stdout);
+	}
 	return rc;
 }
 

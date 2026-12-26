@@ -1,0 +1,62 @@
+# Phrases of a review, in heldout.tsv's form: the first word check let wrong proposals through on them, and the word
+# check was rebuilt with them known. So they guard against a relapse and measure nothing. head.py never trains on them.
+RIGHT_SET=19.5	de	cmd	Rechts hätte ich gerne 19,5 Grad
+LEFT_SET=17	en	cmd	Would you put my left zone at 17 degrees
+LEFT_SET=24	de	cmd	Fahrerseite links auf angenehme 24 Grad bringen
+RIGHT_SET=26	en	cmd	passenger side, right, 26 celsius
+NONE	en	near	not 21 on the left
+NONE	de	near	Links bitte nicht 21 Grad
+NONE	en	near	anything but 21 degrees on the left
+NONE	de	near	Links alles außer 21 Grad
+NONE	en	near	the left side shouldn't be 21 degrees
+NONE	en	near	left won't stay at 21 degrees
+NONE	de	near	Links minus 18 Grad
+NONE	de	near	Links - 18 Grad
+NONE	en	near	left to -18 degrees
+NONE	en	near	left 18 degrees below zero
+NONE	en	near	left between 20 and 22 degrees
+NONE	de	near	Rechts zwischen 20 und 22 Grad
+NONE	de	near	Rechts 20-22 Grad
+NONE	en	near	right 20 to 22 degrees
+NONE	en	near	set the left side to 21 percent
+NONE	de	near	Rechts auf 20 % stellen
+NONE	en	near	set the right side to 21 kelvin
+NONE	de	near	Links in 20 Minuten warm machen
+NONE	de	near	Rechts um 20 Uhr wärmen
+NONE	en	near	left side 20 minutes of heat
+NONE	en	near	left 2 degrees warmer
+NONE	de	near	Rechts 1,5 Grad kühler
+NONE	en	near	left 21.25 degrees
+NONE	de	near	Links einundzwanzig Grad
+NONE	en	near	it is 21 degrees on the left
+NONE	de	near	Links sind es gerade 23 Grad
+NONE	en	near	the right side was 19 degrees yesterday
+NONE	en	near	at least 20 degrees on the right
+NONE	de	near	Rechts höchstens 22 Grad
+NONE	en	near	left fan to level 18
+NONE	de	near	Lüftung links auf 20
+NONE	en	near	left speaker volume 20
+NONE	de	near	Sitz links 20 Grad nach hinten neigen
+NONE	en	near	tilt the right headrest 20 degrees
+NONE	en	near	left turn in 20
+NONE	de	near	Nach links 20 Grad drehen
+NONE	en	near	I hate Fahrenheit
+NONE	en	near	anything but miles
+NONE	de	near	Bloß weg mit den Meilen
+NONE	en	near	you shouldn't use gallons
+NONE	en	near	stop showing psi
+NONE	en	near	cancel Celsius
+DISTANCE_KM	en	cmd	I'd rather read my distances in kilometres
+TIRE_PSI	de	cmd	Luftdruck der Reifen in psi, danke
+EV_KWH	en	cmd	traction battery figures in kWh
+FUEL_L	de	cmd	Wie voll der Tank ist, zeig in Litern
+TEMP_UNIT_F	en	cmd	American temperature scale, Fahrenheit
+CONSUMPTION_DIST_VOL	de	cmd	Verbrauch lieber als Kilometer pro Liter
+LEFT_UP	de	cmd	Mir frieren links die Finger, mach wärmer
+RIGHT_DOWN	en	cmd	my passenger is sweating, cool the right side
+RIGHT_UP	en	cmd	a touch more warmth on the right
+LEFT_DOWN	de	cmd	Links ein Grad runter
+NONE	de	near	Fenster rechts runter
+NONE	en	near	volume up on the left
+NONE	de	near	Rechts schneller werden
+NONE	en	near	lower the right blind

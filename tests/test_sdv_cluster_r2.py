@@ -122,7 +122,7 @@ CFLAGS = ("-std=c99", "-Wall", "-Wextra", "-ffp-contract=off")       # the desig
 STRICT = ("-Werror", "-Wpedantic")
 SAN = ("-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
 R2_SOURCES = ("cl_r2.c", "cl_r2_static.c", "cl_budget.c")
-SHOW_SOURCES = ("cl_show.c", "cl_mode.c", "cl_backup.c")     # qnx-cluster's table of v2, and what it is made of
+SHOW_SOURCES = ("cl_show.c", "cl_net.c", "cl_layer.c", "cl_mode.c", "cl_backup.c")     # qnx-cluster's table of v2, and what it is made of
 
 # The driver: one command per stdin line, one reply line each (names: one line, the names joined by spaces).
 #   names                                   the looks' names
@@ -1123,7 +1123,7 @@ static int key_is(const char *kv, size_t kl, const char *name)
 }
 
 /* The line's remaining tokens, each KEY=VALUE: source, drive, qm, card, chip, speed_backup, gear_backup, reverse, trail
- * (how many points), hazard, gear, speed (the needle too), needle, set, ax, ay, steer, takeover_s and card_age (numbers);
+ * (how many points), hazard, dark, gear, speed (the needle too), needle, set, ax, ay, steer, takeover_s and card_age (numbers);
  * e03, valid (set), vset (add) and vclr (remove) (CL_VF_ names). */
 static void vary(cl_view *v)
 {
@@ -1146,6 +1146,8 @@ static void vary(cl_view *v)
 			v->qm = (uint8_t)n;
 		else if (key_is(kv, kl, "card"))
 			v->card = (uint8_t)n;
+		else if (key_is(kv, kl, "dark"))
+			v->dark = (uint8_t)n;
 		else if (key_is(kv, kl, "chip"))
 			v->chip = (uint8_t)n;
 		else if (key_is(kv, kl, "speed_backup"))
@@ -1947,9 +1949,33 @@ def test_the_settled_texts_are_drawn_by_the_renderer():
     code = (CLUSTER / "cl_r2.c").read_text(encoding="ascii")
     for text in ("Vehicle data connection lost", "Reduce speed and stop safely", "Reconnecting...", "NO DATA",
                  "CL-E01 USING BACKUP", "CL-E05 SOURCES DISAGREE", "CL-E02 REJECTED, USING BACKUP",
-                 "CL-E03 AUTOPILOT UNKNOWN", "CL-E03 VALUES MISSING", "BACKUP", "REVERSE", "Take over driving", "Autopilot ends - hands on the wheel",
-                 "TAKE OVER NOW", "Vehicle will slow down and stop", "AUTOPILOT ENDING"):
+                 "CL-E03 ASSISTANCE UNKNOWN", "CL-E03 VALUES MISSING", "BACKUP", "REVERSE", "Take over driving",
+                 "Driver assistance ends - hands on the wheel", "TAKE OVER NOW", "Hands on the wheel", "DRIVER ASSIST", "ASSIST ENDING"):
         assert '"%s"' % text in code, text
+
+
+def test_no_text_names_an_autopilot_or_promises_what_the_vehicle_does():
+    """UN R171, introduction 16 (no misleading term), 5.5.4.1.2 (no confusion) and 5.5.4.1.5 (the driver's tasks): the texts say
+    what the driver does. The cluster knows of no stop the vehicle makes."""
+    files = [(CLUSTER / n).read_text(encoding="ascii") for n in ("cl_r2.c", "cl_r2_static.c", "cl_render.c")]
+    code = re.sub(r"/\*.*?\*/", "", "".join(files), flags=re.S)
+    texts = [t for t in re.findall(r'"((?:[^"\\]|\\.)*)"', code) if " " in t or t.isupper()]
+    assert "TAKE OVER NOW" in texts
+    for t in texts:
+        assert not re.search(r"auto.?pilot|self.?driv|autonom|hands.?(off|free)|will (slow|stop|brake|steer)", t, re.I), t
+
+
+def test_the_assistance_tag_shows_the_hands_on_the_wheel(driver, tmp_path):
+    """UN R171, 5.5.4.1.5: the driver's hands belong on the wheel while the system assists, so no picture lifts them off."""
+    px = _frame(driver, "autopilot", tmp_path / "f.ppm")
+    cx, cy, rad = _define("TAG_X0", CLUSTER / "cl_r2.c") + 38, _define("TT_Y") + 5, 12
+    auto = _colour("C_AUTO")
+
+    def near(p):
+        return all(abs(a - b) < 40 for a, b in zip(p, auto))
+    for side in (-1, 1):
+        assert near(px(cx + side * rad * 13 // 16, cy - rad * 15 // 32)), "a hand on the rim"
+        assert not any(near(px(cx + side * 15 + dx, cy - 14 + dy)) for dx in (-1, 0, 1) for dy in (-2, 0, 2)), "none beside it"
 
 
 def test_extreme_view_values_draw_with_no_undefined_behaviour(san_driver):
@@ -2081,6 +2107,17 @@ def test_the_takeover_card_is_drawn_only_while_the_source_is_live(driver):
     assert rects[1][1] != empty and rects[2][1] != empty and rects[3][1] == empty
 
 
+def test_the_alert_s_dark_half_takes_the_red_edges_and_nothing_else(driver):
+    edge, inside = (0, 200, 40, 900), (700, 390, 1240, 610)
+    lit, dark = vregs(driver, vline("takeover-2", region=edge), vline("takeover-2", region=edge, dark=1))
+    assert lit != dark
+    lit, dark = vregs(driver, vline("takeover-2", region=inside), vline("takeover-2", region=inside, dark=1))
+    assert lit == dark
+    for look in ("takeover-1", "no-data", "live-later"):
+        a, b = vregs(driver, vline(look), vline(look, dark=1))
+        assert a == b, look
+
+
 def _chip_rect():
     return tuple(_define("CHIP_%s" % n, CLUSTER / "cl_r2.c") for n in ("X0", "Y0", "X1", "Y1"))
 
@@ -2135,6 +2172,62 @@ def test_reverse_has_its_tag_where_no_drive_tag_is_and_no_path_or_nav_card(drive
     assert ahead[0] != reverse[0]
 
 
+def _frame(driver, look, path, t=0, kv=()):
+    """The pixels of `look` at t: a function of (x, y)."""
+    render(driver, str(path), look, t, kv=kv)
+    data = path.read_bytes()
+    head = b"P6\n%d %d\n255\n" % FULL
+    assert data.startswith(head)
+    return lambda x, y: tuple(data[len(head) + 3 * (y * FULL[0] + x):][:3])
+
+
+TELLTALES = ("TT_LEFT_X", "TT_BEAM_X", "TT_FOG_X", "TT_WARN_X", "TT_FAULT_X", "TT_AMBER_X", "TT_RIGHT_X")
+
+
+def _light(px, x):
+    """The brightest channel in a telltale's place."""
+    y = _define("TT_Y")
+    return max(max(px(i, j)) for i in range(x - 40, x + 41, 2) for j in range(y - 24, y + 25, 2))
+
+
+def test_a_telltale_that_is_off_gives_no_light(driver, tmp_path):
+    """UN R121, 5.3.5: no light but for the telltale's condition or in the bulb check; so no outline of one that is off."""
+    for look, t in (("live-later", 0), ("autopilot", 0), ("hazard", 500)):
+        px = _frame(driver, look, tmp_path / "f.ppm", t)
+        for name in TELLTALES:
+            assert _light(px, _define(name)) < 32, (look, name)
+    px = _frame(driver, "hazard", tmp_path / "f.ppm", 0)
+    lit = {name for name in TELLTALES if _light(px, _define(name)) >= 128}
+    assert lit == {"TT_LEFT_X", "TT_WARN_X", "TT_RIGHT_X"}, "the hazard lights three"
+
+
+def _runs(px, x, near):
+    """How many separate runs of rows in column x of the telltale row are near the colour."""
+    y = _define("TT_Y")
+    on = [all(abs(a - b) < 40 for a, b in zip(px(x, j), near)) for j in range(y - 26, y + 27)]
+    return sum(b and not a for a, b in zip([False] + on, on))
+
+
+def _colour(name):
+    return tuple(int(x, 16) for x in re.search(r"#define %s CL_RGB\(0x(..), 0x(..), 0x(..)\)" % name,
+                                               (CLUSTER / "cl_r2_layout.h").read_text(encoding="utf-8")).groups())
+
+
+def test_each_symbol_has_the_colour_and_the_form_of_un_r121_s_table_1(driver, tmp_path):
+    """Items 3 (high beam: blue, the lamp and four or five level lines), 5 (direction: green), 6 (hazard: red, a triangle in
+    a triangle) and 7 (front fog: green, three lines and a wavy one)."""
+    (br, bg, bb), (gr, gg, gb), (rr, rg, rb) = (_colour(c) for c in ("C_BEAM", "C_GREEN", "C_RED"))
+    assert bb > 200 and br < 90 and bg < 130 and gg > 200 and gr < 100 and rr > 200 and rg < 80 and rb < 80
+    px = _frame(driver, "boot", tmp_path / "f.ppm")
+    y, beam, fog, warn = (_define(n) for n in ("TT_Y", "TT_BEAM_X", "TT_FOG_X", "TT_WARN_X"))
+    assert _runs(px, beam - 27, (br, bg, bb)) == 5, "five level lines"
+    assert _runs(px, beam + 8, (br, bg, bb)) == 2 and px(beam + 8, y)[2] < 60, "the lamp, an outline"
+    assert _runs(px, fog - 32, (gr, gg, gb)) == 3 and _runs(px, fog + 8, (gr, gg, gb)) == 2
+    assert _runs(px, warn, (rr, rg, rb)) == 4, "two triangles: two tops, two bases"
+    for x in (_define("TT_LEFT_X"), _define("TT_RIGHT_X")):
+        assert px(x, y) == (gr, gg, gb)
+
+
 def test_a_hazard_that_is_not_known_is_not_the_dark_triangle(driver):
     x = _define("TT_WARN_X")
     place = (x - 30, 20, x + 30, 92)
@@ -2154,6 +2247,16 @@ def test_the_needle_the_lit_arc_and_the_strip_s_bar_follow_the_needle_and_the_di
         assert a != b, look
     over, most = vregs(driver, vline("live-later", speed=40000), vline("live-later", speed=3000))
     assert over == most
+
+
+def test_the_digits_the_needle_and_the_bar_are_never_drawn_below_the_speed(driver):
+    """UN R39, 5.4: a tenth above a whole km/h shows the next whole one, on the dial and on the strip, and a needle a tenth
+    above a place of the scale is not drawn at that place."""
+    for look, digits in (("live-later", (250, 555, 410, 655)), ("autopilot", BOX)):
+        at, up, top = (h for h, _m in vregs(driver, *(vline(look, region=digits, speed=s, needle=900) for s in (900, 901, 910))))
+        assert at != up == top, look
+    place, above = (h for h, _m in vregs(driver, *(vline("live-later", needle=n) for n in (900, 901))))
+    assert place != above
 
 
 def test_the_autopilot_strip_has_the_set_speed_s_white_tick_and_the_acceleration_s_dot_in_its_ring(driver):

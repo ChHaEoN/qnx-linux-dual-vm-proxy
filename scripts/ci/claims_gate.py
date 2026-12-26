@@ -16,10 +16,9 @@ This gate makes that class of error fail the build.
 WHAT README QUOTES NOW: NO RESULTS. Clause 4.6(i) of the QNX Development
 License Agreement (Non-Commercial/Academic Licence Class, v7) bars making the
 results of any performance or functional evaluation of the software available
-to a third party without BlackBerry's prior written approval. On 2026-09-27 the
-owner withdrew every measured and functional result from the public tree: the
-run records, CSVs and logs that README's figures used to be re-derived from are
-held locally and are no longer committed. build_claims() is therefore empty,
+to a third party without BlackBerry's prior written approval. No measured
+result is in the tree: the run records, CSVs and logs that figures would be
+re-derived from are not committed. build_claims() is therefore empty,
 and the FIGURES check below makes that state enforceable rather than hoped for:
 a number with a unit in README fails the build unless a claim re-derives it
 from committed data -- which today means any figure at all. The claim machinery
@@ -39,7 +38,7 @@ FAILURES, all hard:
                   figure, or (outside --no-network) differs from the live value.
 
 WHAT IT CANNOT DO is printed in the NOT CHECKED section of every run: a result
-held locally has nothing in the tree to be checked against.
+that is not committed has nothing in the tree to be checked against.
 """
 import argparse
 import os
@@ -60,9 +59,7 @@ import claims_lib as C  # noqa: E402
 # is one of the open choices" and "the TCG twin legs do NOT survive" -- a
 # contradiction introduced by annotating instead of overwriting.
 #
-# CLAUDE.md was here until 2026-09-21, when the AI briefings were unpublished:
-# they are development tooling, and a repo should carry ONE public statement of
-# current state, not two that can drift. README is that statement.
+# A repo carries ONE statement of current state, not two that can drift. README is that statement.
 #
 # docs/architecture.md joined on 2026-09-21, once it was rewritten: 511 lines and
 # 52 strike markers down to 189 and none. It states current architecture, so it
@@ -102,7 +99,7 @@ class Claim(object):
         self.note = note
 
     def read_claim(self, readme_text):
-        """(value, unit_as_written) straight out of README.md.
+        """(value, unit_as_written, decimals_as_written) straight out of README.md.
 
         Whitespace is collapsed before matching. README wraps prose, so an
         anchor like /rebuilt startup, ([0-9,]+) bytes/ silently stopped matching
@@ -122,7 +119,7 @@ class Claim(object):
             unit = m.group("unit")
         except (IndexError, error):
             unit = None
-        return float(raw), (unit.strip() if unit else None)
+        return float(raw), (unit.strip() if unit else None), C.written_decimals(raw)
 
 
 def build_claims(repo):
@@ -130,8 +127,8 @@ def build_claims(repo):
 
     Every claim that used to live here -- boot-time deltas, IPC percentiles, the
     attribution ladder, the pinned-load and shared-memory contrasts, serial byte
-    counts, recovery counts -- was re-derived from run records that are now held
-    locally (NC QDL v7 4.6(i); see the module docstring), and README quotes none
+    counts, recovery counts -- was re-derived from run records that are not
+    committed (NC QDL v7 4.6(i); see the module docstring), and README quotes none
     of them. A claim is added back here only together with committed data that
     backs it. Each entry is a Claim: an anchor regex over README, the decimals
     README quotes, README's unit, the data's unit, the source files, and a
@@ -164,7 +161,7 @@ def run_claims(claims, readme):
     for claim in claims:
         # 1. What does README actually say, right now?
         try:
-            claimed, claimed_unit = claim.read_claim(readme)
+            claimed, claimed_unit, written = claim.read_claim(readme)
         except ClaimNotFound as exc:
             print("%-6s %-44s %10s %12s %-9s %s" % (claim.cid, claim.what[:44], "?", "-", "-", "FAIL not found"))
             failures.append(str(exc))
@@ -189,6 +186,10 @@ def run_claims(claims, readme):
         elif not source_unit_ok:
             verdict = "FAIL unit: source data is in %r, claim assumes %r" % (source_unit, claim.source_unit)
             failures.append("%s: source unit %r != %r" % (claim.cid, source_unit, claim.source_unit))
+        elif written != claim.decimals:
+            verdict = "FAIL precision: README writes %d decimal(s), expected %d" % (written, claim.decimals)
+            failures.append("%s: README writes %d decimal(s), the claim quotes %d"
+                            % (claim.cid, written, claim.decimals))
         elif not value_ok:
             verdict = "FAIL value"
             failures.append("%s: README says %s %s, recomputed %s"
@@ -221,8 +222,7 @@ def unbacked_figures(text, derived):
     """
     out = []
     for value, unit in C.extract_figures(C.strip_link_targets(text)):
-        if not any(C.close_enough(value, dv, 2) and unit.lower() == (du or "").lower()
-                   for dv, du in derived):
+        if not C.is_derived(value, unit, derived):
             out.append((value, unit))
     return out
 
@@ -269,8 +269,8 @@ def main():
     # --- figures -----------------------------------------------------------
     # A number with a unit in README is a claim, exactly as in the pinned
     # description below. Anchored claims above re-derive theirs; anything else
-    # has nothing in the tree behind it. Since 2026-09-27 that is every figure:
-    # results are held locally, so README must quote none.
+    # has nothing in the tree behind it. That is every figure:
+    # no result is committed, so README must quote none.
     print()
     print("-" * 100)
     print("FIGURES -- every number with a unit in README must be re-derived by a claim above")
@@ -444,9 +444,7 @@ def main():
             print("  ok     no figures in the description to verify")
         else:
             for value, unit in figs:
-                match = any(C.close_enough(value, dv, 2) and unit.lower() == (du or "").lower()
-                            for dv, du in derived)
-                if match:
+                if C.is_derived(value, unit, derived):
                     print("  ok     figure %s %s is re-derivable from committed data" % (value, unit))
                 else:
                     print("  FAIL   figure %s %s in the description cannot be re-derived" % (value, unit))
@@ -506,7 +504,7 @@ def main():
 
 
 if __name__ == "__main__":
-    # The scanned prose carries characters the owner's console encoding cannot
+    # The scanned prose carries characters a Windows console's encoding cannot
     # represent (cp950 chokes on U+2265 in the FuSa worksheets). Without this,
     # the gate CRASHES locally on text it prints fine in Actions, which is the
     # CI-passes/local-fails shape claims_lib._read already warns about, only on

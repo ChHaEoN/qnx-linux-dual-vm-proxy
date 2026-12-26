@@ -1,0 +1,15 @@
+{
+  "sql": "SELECT 'link-lost' AS event, disconnectReason AS reason, clientId AS thing, timestamp AS t_ms, timestamp() AS rx_ms FROM '$aws/events/presence/disconnected/@@THING@@' WHERE clientInitiatedDisconnect = false AND disconnectReason <> 'DUPLICATE_CLIENTID' AND disconnectReason <> 'API_INITIATED_DISCONNECT'",
+  "awsIotSqlVersion": "2016-03-23",
+  "ruleDisabled": false,
+  "actions": [
+    {
+      "firehose": {
+        "roleArn": "@@RULE_ROLE_ARN@@",
+        "deliveryStreamName": "@@STREAM@@",
+        "separator": "\n",
+        "batchMode": false
+      }
+    }
+  ]
+}

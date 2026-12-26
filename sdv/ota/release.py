@@ -11,12 +11,16 @@ WHAT IT HOLDS (release.schema.json beside this file)
                  value than the signer did), at most MAX_BYTES.
   statement_problems / gate_record_problems
                  the schema (statement, or $defs/gate_record) through ota_manifest's draft 2020-12 validator, then the
-                 one check the schema cannot express: not_after a real UTC date and time.
+                 three checks the schema cannot express: not_after a real UTC date and time; compat.ota_lite_min at
+                 least FIELDS_MIN when the statement uses what FIELDS_MIN's ota-lite was the first to read
+                 (`information`, `rxswin`, a host_role other than orin); and the canonical encoding within MAX_BYTES,
+                 which every reader refuses past it.
   gate_problems  the cloud gate: the record says PASS, for exactly the statement's image_id, and is the
                  record and run the statement's cloud_gate names.
   key_problems   the signing key's file: outside the repo and outside any git work tree, a regular file and no link,
-                 no group or other bit where the OS can tell (POSIX; a Windows ACL is not read), and a release key
-                 never under a temp directory.
+                 no group or other bit (POSIX) or no ACL entry that lets in anyone but this user, SYSTEM and
+                 Administrators (Windows; the entries are read, never the key), and a release key never under a
+                 temp directory.
   verify         what ota-lite calls on a pulled statement, first refusal wins: `now` with a time zone, the
                  size, the signature's length, the key being Ed25519 and the pinned key (the pin is required), the
                  signature over the bytes as they came, then the parse, the bytes being canonical, the schema, `test`
@@ -34,6 +38,7 @@ signature check. No secure boot, no hardware root of trust: the keys are files o
 """
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
@@ -43,7 +48,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import ota_manifest
 
@@ -57,8 +62,13 @@ SIG_BYTES = 64                      # an Ed25519 signature
 SEQUENCE_MAX = 2 ** 53 - 1          # the largest integer every JSON reader holds exactly
 OPENSSL_TIMEOUT_S = 60
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+NEW_FIELDS = ("information", "rxswin")      # an ota-lite before FIELDS_MIN refuses a statement that carries one
+FIELDS_MIN = "1.2.0"
+COMPANION_GATES_MIN = "1.3.0"               # the first ota-lite that reads `companion_gates`
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")   # RFC 8410's SubjectPublicKeyInfo head for Ed25519
 
+_DACL = re.compile(r"D:[A-Z]*((?:\([^()]*\))+)")       # SDDL: the flags, then every entry; "no access control" has none
+_SID = re.compile(r"S-1-[0-9-]+")
 _VERSION = re.compile(r"OpenSSL (\d+)\.(\d+)\.(\d+)")
 
 
@@ -68,6 +78,10 @@ class ReleaseRefused(ValueError):
     def __init__(self, problems: List[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = list(problems)
+
+
+class CannotCheck(ReleaseRefused):
+    """The check itself could not be made here (openssl, the key's file, a full disk): it says nothing about the statement."""
 
 
 class _Duplicate(Exception):
@@ -112,7 +126,7 @@ def parse(data: bytes, what: str) -> Dict[str, Any]:
         value = json.loads(text, object_pairs_hook=_no_duplicates)
     except _Duplicate:
         raise ReleaseRefused(["the %s holds a duplicate key" % what]) from None
-    except ValueError:
+    except (ValueError, RecursionError):             # no JSON; or JSON nested deeper than the reader goes
         raise ReleaseRefused(["the %s is not JSON" % what]) from None
     if not isinstance(value, dict):
         raise ReleaseRefused(["the %s is not one JSON object" % what])
@@ -127,6 +141,10 @@ def parse_time(text: str) -> datetime.datetime:
     return datetime.datetime.strptime(text, TIME_FORMAT).replace(tzinfo=datetime.timezone.utc)
 
 
+def _version(text: str) -> Tuple[int, ...]:
+    return tuple(int(n) for n in text.split("."))
+
+
 def statement_problems(st: Any) -> List[str]:
     """Every reason the statement is outside the format: [] when it is in it."""
     problems = ota_manifest.validate(load_schema(), st)
@@ -136,24 +154,34 @@ def statement_problems(st: Any) -> List[str]:
         parse_time(st["not_after"])
     except ValueError:
         return ["/not_after: not a real UTC date and time"]
+    if (any(k in st for k in NEW_FIELDS) or st["host_role"] != "orin") and _version(st["compat"]["ota_lite_min"]) < _version(FIELDS_MIN):
+        return ["/compat/ota_lite_min: below %s, the first ota-lite that reads %s and a host_role other than orin"
+                % (FIELDS_MIN, ", ".join(NEW_FIELDS))]
+    gated = [g["companion"] for g in st.get("companion_gates", [])]
+    if "test" not in st and sorted(gated) != sorted(st["companions"]):
+        return ["/companion_gates: a release names one gate for each of its companions, and none beside"]
+    if gated and _version(st["compat"]["ota_lite_min"]) < _version(COMPANION_GATES_MIN):
+        return ["/compat/ota_lite_min: below %s, the first ota-lite that reads companion_gates" % COMPANION_GATES_MIN]
+    if len(canonical(st)) > MAX_BYTES:
+        return ["/: over %d bytes in its canonical encoding, which every reader refuses: shorten the information or the rxswin list" % MAX_BYTES]
     return []
 
 
-def gate_record_problems(gate: Any) -> List[str]:
+def gate_record_problems(gate: Any, form: str = "gate_record") -> List[str]:
     """Every reason the gate record is outside its format: [] when it is in it."""
     schema = load_schema()
-    return ota_manifest.validate({"$ref": "#/$defs/gate_record"}, gate, root=schema)
+    return ota_manifest.validate({"$ref": "#/$defs/" + form}, gate, root=schema)
 
 
-def load_gate(path: Any) -> Dict[str, Any]:
-    """The gate record at `path`, in its format, or ReleaseRefused."""
+def load_gate(path: Any, form: str = "gate_record") -> Dict[str, Any]:
+    """The gate record at `path`, in its format (`payload_gate_record`: a companion's), or ReleaseRefused."""
     try:
         with open(str(path), "rb") as f:
             data = f.read(MAX_BYTES + 1)
     except OSError as exc:
         raise ReleaseRefused(["the gate record cannot be read (%s)" % (exc.strerror or type(exc).__name__)]) from None
     gate = parse(data, "gate record")
-    problems = gate_record_problems(gate)
+    problems = gate_record_problems(gate, form)
     if problems:
         raise ReleaseRefused(["the gate record is outside its format: " + ", ".join(problems)])
     return gate
@@ -171,6 +199,21 @@ def gate_problems(st: Dict[str, Any], gate: Dict[str, Any]) -> List[str]:
         problems.append("the gate record is not the record the statement's cloud_gate names")
     if gate.get("run_id") != named.get("run_id"):
         problems.append("the gate record's run id is not the one the statement's cloud_gate names")
+    return problems
+
+
+def companion_gate_problems(st: Dict[str, Any], gates: List[Dict[str, Any]]) -> List[str]:
+    """Why these payload gate records do not pass the statement's companions: [] only for one PASS each, for exactly the companion,
+    record and run the statement names, and no record left over."""
+    want = {(g["companion"], g["record"], g["run_id"]) for g in st.get("companion_gates", [])}
+    have = [(g["payload"], g["record"], g["run_id"]) for g in gates]
+    problems: List[str] = []
+    if any(g["verdict"] != PASS for g in gates):
+        problems.append("a payload gate record's verdict is not PASS")
+    if want - set(have):
+        problems.append("a companion has no payload gate record for the payload, record and run id the statement names")
+    if set(have) - want or len(set(have)) != len(have):
+        problems.append("a payload gate record is for no companion of the statement, or is given twice")
     return problems
 
 
@@ -200,6 +243,44 @@ def in_work_tree(path: Any) -> bool:
     return any(os.path.lexists(str(d / ".git")) for d in [real] + list(real.parents))
 
 
+def acl_problem(acl: str, own_sid: str) -> Optional[str]:
+    """Why a file whose access list is `acl` (SDDL, its D: part) may not hold the key, or None: an entry that allows
+    anything to anyone but `own_sid`, SYSTEM and Administrators (an OWNER RIGHTS entry gives nothing new: a file's owner can
+    change its list in any case). A list not in the expected form is refused."""
+    m = _DACL.fullmatch(acl.strip())
+    if m is None or not _SID.fullmatch(own_sid):
+        return "the key's access list cannot be read"
+    for ace in re.findall(r"\(([^()]*)\)", m.group(1)):
+        fields = ace.split(";")
+        if len(fields) != 6:
+            return "the key's access list cannot be read"
+        if fields[0] != "D" and fields[5] not in ("SY", "BA", "OW", own_sid):
+            return "the key's access list lets in another account than this user, SYSTEM and Administrators"
+    return None
+
+
+def _windows_tool(argv: List[str]) -> "subprocess.CompletedProcess[bytes]":
+    exe = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", argv[0])     # not Git's whoami
+    return subprocess.run([exe] + argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=OPENSSL_TIMEOUT_S, check=True)
+
+
+def _acl_of(path: Path) -> str:
+    """The file's access list as SDDL, by `icacls FILE /save`: accounts as SIDs, so no localised name. It reads the
+    security descriptor, never the file."""
+    with tempfile.TemporaryDirectory(prefix="sdv-acl-") as d:
+        out = os.path.join(d, "acl")
+        _windows_tool(["icacls.exe", str(path), "/save", out, "/q"])
+        with open(out, "rb") as f:
+            lines = f.read().decode("utf-16-le").lstrip("\ufeff").splitlines()
+    return lines[1] if len(lines) == 2 else ""
+
+
+def _own_sid() -> str:
+    text = _windows_tool(["whoami.exe", "/user", "/fo", "csv", "/nh"]).stdout.decode("ascii", "replace")
+    return text.strip().rsplit(",", 1)[-1].strip('"')
+
+
 def key_problems(path: Any, test: bool) -> List[str]:
     """Why the private key's file may not be used: [] when it may. `test` lifts the temp rule only."""
     p = Path(path).expanduser()
@@ -217,6 +298,13 @@ def key_problems(path: Any, test: bool) -> List[str]:
         return ["the key's path is not a regular file"]
     if os.name == "posix" and st.st_mode & 0o077:
         return ["the key is readable or writable by group or others (chmod 600)"]
+    if os.name == "nt":
+        try:
+            problem = acl_problem(_acl_of(p), _own_sid())
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            problem = "the key's access list cannot be read"
+        if problem:
+            return [problem + " (README: the icacls line)"]
     real = p.resolve()
     if not test and any(real == r or r in real.parents for r in temp_roots()):
         return ["the release key lies under a temp directory: it is kept in a directory of the owner's outside the repo"]
@@ -225,16 +313,16 @@ def key_problems(path: Any, test: bool) -> List[str]:
 
 # --- openssl ---------------------------------------------------------------------------------------------------------
 
-def _run(argv: List[str], data: Optional[bytes] = None) -> "subprocess.CompletedProcess[bytes]":
+def _run(argv: List[str], data: Optional[bytes] = None, cwd: Optional[str] = None) -> "subprocess.CompletedProcess[bytes]":
     """One openssl call with an argument list and no shell; ReleaseRefused when it cannot start."""
     try:
-        return subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OPENSSL_TIMEOUT_S)
+        return subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OPENSSL_TIMEOUT_S, cwd=cwd)
     except FileNotFoundError:
-        raise ReleaseRefused(["openssl is not found"]) from None
+        raise CannotCheck(["openssl is not found"]) from None
     except subprocess.TimeoutExpired:
-        raise ReleaseRefused(["openssl did not answer within %d s" % OPENSSL_TIMEOUT_S]) from None
+        raise CannotCheck(["openssl did not answer within %d s" % OPENSSL_TIMEOUT_S]) from None
     except OSError as exc:
-        raise ReleaseRefused(["openssl cannot be run (%s)" % (exc.strerror or type(exc).__name__)]) from None
+        raise CannotCheck(["openssl cannot be run (%s)" % (exc.strerror or type(exc).__name__)]) from None
 
 
 def openssl_problem(openssl: str = "openssl") -> Optional[str]:
@@ -263,9 +351,9 @@ def public_key_der(key: Any, private: bool = False, openssl: str = "openssl") ->
     done = _run(argv)
     der = done.stdout
     if done.returncode != 0:
-        raise ReleaseRefused(["openssl cannot read the key"])
+        raise CannotCheck(["openssl cannot read the key"])
     if len(der) != len(ED25519_SPKI_PREFIX) + 32 or not der.startswith(ED25519_SPKI_PREFIX):
-        raise ReleaseRefused(["the key is not an Ed25519 key"])
+        raise CannotCheck(["the key is not an Ed25519 key"])
     return der
 
 
@@ -282,7 +370,7 @@ def _put(d: str, name: str, data: bytes) -> str:
 
 
 def _no_temp(exc: OSError) -> ReleaseRefused:
-    return ReleaseRefused(["no temp directory for the message (%s)" % (exc.strerror or type(exc).__name__)])
+    return CannotCheck(["no temp directory for the message (%s)" % (exc.strerror or type(exc).__name__)])
 
 
 def sign_bytes(message: bytes, key: Any, openssl: str = "openssl", workdir: Optional[str] = None) -> bytes:
@@ -337,7 +425,14 @@ def verify(data: bytes, signature: bytes, public_key: Any, now: datetime.datetim
     der = public_key_der(public_key, openssl=openssl)
     if "sha256:" + hashlib.sha256(der).hexdigest() != pin:
         raise ReleaseRefused(["the public key is not the pinned key"])
-    if not verify_signature(data, signature, public_key, openssl=openssl, workdir=workdir):
+    try:
+        with tempfile.TemporaryDirectory(prefix="sdv-ota-", dir=workdir) as d:
+            # the key that was pinned, not a second read of the file, which could be another key by now
+            pinned = _put(d, "key.pub.pem", b"-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(der) + b"\n-----END PUBLIC KEY-----\n")
+            good = verify_signature(data, signature, pinned, openssl=openssl, workdir=workdir)
+    except OSError as exc:
+        raise _no_temp(exc) from None
+    if not good:
         raise ReleaseRefused(["the signature does not verify under the public key"])
     st = parse(data, "statement")
     if canonical(st) != data:

@@ -40,7 +40,7 @@ One datagram per feeder tick, UDP over IPv4 to port 7190, exactly 48 bytes, litt
 | 5 | flags, each "a value is present": b0 v, b1 a_x, b2 steer, b3 gear, b4 hazard, b5 ctl_v; b6 and b7 zero |
 | 6..7 | u16 age in ms of the oldest present periodic value (v, a_x, steer, gear, ctl_v), saturated at 0xFFFF; 0 when none is present; the hazard never enters it |
 | 8..15 | u64 seq, from 1 at each feeder start |
-| 16..23 | u64 the feeder's CLOCK_MONOTONIC in ns, for logs, never compared with the Pi's clock |
+| 16..23 | u64 the feeder's CLOCK_MONOTONIC in ns, for the order rule |
 | 24..27 | f32 v, m/s, signed (`Vehicle.DualVm.Motion.LongitudinalVelocity`) |
 | 28..31 | f32 a_x, m/s^2 (`Vehicle.Acceleration.Longitudinal`) |
 | 32..35 | f32 steering angle, degrees, positive left (`Vehicle.Chassis.Axle.Row1.SteeringAngle`) |
@@ -111,9 +111,11 @@ feeder's default. The slots v1 has mean what they mean there; the rest are the e
   `cl_step_since_accepted` and `cl_step_since_rejected` give the time since the last datagram of each kind.
 - **The feeder** sends v2 with `--feed v2`. The broker mode then reads eleven paths, v1's six and the five above, and
   converts nothing, since the catalogue has them in the units the wire carries. A slow value is sent only while its stamp
-  is within `SLOW_AGE_MAX_MS` (5000). No producer in the stack writes the five yet, and a path with no value is sent
-  absent; the engagement, the takeover level and its time left have no path in any catalogue, so they are not asked for
-  and are sent absent.
+  is within `SLOW_AGE_MAX_MS` (5000). [sdv-car-state](../cpp/carstate/README.md) writes the five; a path with no value is
+  sent absent. With `--drive-state` it reads two paths more, the engagement and the takeover level, which
+  [sdv-drive-state](../cpp/drivestate/README.md) writes from Autoware's own states. They are in a catalogue of their own,
+  `sdv/vss/drive-state.json`, which the databroker must be given beside the generated one: on a databroker without it
+  every read fails and nothing is sent. Each of the two is sent only while its stamp is within `DRIVE_AGE_MAX_MS` (300). The takeover's time left has no path and is sent absent.
 - **The producer's rule**: an engaged state with no takeover level is sent with level 2, in both modes, and the feeder
   counts it (`level_rule`). The cluster never guesses a level.
 - `day3-play.jsonl` is the play file for v2; v1 refuses it. Every value in it is simulated. It walks manual, engaged, a
@@ -125,7 +127,7 @@ feeder's default. The slots v1 has mean what they mean there; the rest are the e
 The vectors are `tests/fixtures/cluster/qcf2-vectors.txt`, written by
 `python3 -B sdv/cluster/clfeed.py vectors2 tests/fixtures/cluster/qcf2-vectors.txt`. tests/test_sdv_cluster_feed2.py holds
 the C to the Python on them and on a seeded corpus, the step to a model of its own, and the feeder to both feeds. They do
-not show a producer of the new signals, a picture that draws them, the feeder on the Orin or any timing.
+not show a producer beside Autoware, a picture that draws them, the feeder on the Orin or any timing.
 
 ## The display units
 
@@ -134,13 +136,22 @@ binary32, rounded once by `lrintf` in the default round-to-nearest-even mode, an
 
 | `cl_state` field | from (`clamp`: to +-`CL_IN_ABS_MAX`) | display range |
 |---|---|---|
-| `speed_kmh10` | lrintf(fabsf(clamp(v)) * 36.0f), tenths of km/h | 0..`CL_SPEED_KMH10_MAX` (3000) |
+| `speed_kmh10` | ceil(nextafterf(fabsf(clamp(v)), 0) * 36.0), tenths of km/h, rounded up | 0..`CL_SPEED_KMH10_MAX` (3000) |
 | `ctl_kmh10` | lrintf(fabsf(clamp(ctl_v)) * 36.0f), tenths of km/h | 0..`CL_CTL_KMH10_MAX` (3000) |
 | `ax_cms2` | lrintf(clamp(a_x) * 100.0f), cm/s^2 | +-`CL_AX_CMS2_ABS_MAX` (2000) |
 | `steer_d10` | lrintf(clamp(steer) * 10.0f), tenths of a degree | +-`CL_STEER_D10_ABS_MAX` (900) |
 
 The clamp keeps every product finite and far inside a C long, where `lrintf`'s result would otherwise be unspecified.
-The speed's digits are `(speed_kmh10 + 5) / 10` in integer arithmetic. `cl_state_from_feed` gives the state of a
+The speed is rounded up at each step, so that no display shows less than was received (UN R39, 5.4: the speed shown is never
+below the true one, and at the test speeds at most a tenth of it plus 4 km/h above). A binary32 stands for every number
+that rounds to it, so the one next below it, toward zero, is the one rounded up (never below the received speed to one
+step of the 32-bit value): 50 km/h comes as 13.888889f, a hair
+above, and is shown as 50. The digits are `(speed_kmh10 + 9) / 10` in integer arithmetic, the backup source is rounded the
+same way, and the needle, the dial's lit part and the strip's bar go to the next place of their scale. The needle takes a
+higher speed at once and eases only down to a lower one. `tests/fixtures/cluster/shown-speed.txt` holds the numbers, for
+the cockpit app too. The set speed is not the vehicle's speed and stays rounded to the nearest. What the display cannot
+know: an error in the received speed itself (tyres, the source's own rounding down) is the vehicle's to correct, and the
+dial ends at 240 km/h and the digits at 300, so the vehicle's highest speed must lie below. `cl_state_from_feed` gives the state of a
 datagram as just accepted: each present slot fresh, the needle settled at the speed, the mode live, an absent slot's
 value 0. `clfeed.py` computes the same in binary64, where the product of two binary32 values is exact, rounded once to
 binary32 and then half to even.
@@ -159,11 +170,11 @@ reads them off the CAN bus itself, with no databroker and no feeder, and sends t
 
 - **The datagram** is 32 bytes, little-endian, to UDP port 7193: the magic `QCB1`, the version 1, the flags (b0 speed, b1
   gear, b2..b7 zero), a u16 age in ms of the older present value, a u64 seq from 1 at each sender start, the sender's
-  CLOCK_MONOTONIC in ns (for logs, never compared), the i32 velocity in mm/s, the i8 gear, and bytes 29..31 zero. An absent
+  CLOCK_MONOTONIC in ns (for the order rule), the i32 velocity in mm/s, the i8 gear, and bytes 29..31 zero. An absent
   slot is zero. The hazard is not in it: it is not on the bus.
 - **The drop rules**, in this order: a wrong length, magic or version, a reserved flag, a non-zero reserved byte, a non-zero
-  byte in an absent slot, an age with no value present, seq 0. The receiver adds the order rule: a seq not above the last
-  accepted one, unless `CL_RESTART_MS` (1000) ms or more passed since then (a sender restart, counted). A drop changes its
+  byte in an absent slot, an age with no value present, seq 0. The receiver adds the feed's order rule (`cl_order`, below) with
+  its times: one run of one sender is followed at a time, and any run is taken once `CL_RESTART_MS` (1000) passed. A drop changes its
   counter and nothing else. These checks are input validation, not integrity or authentication.
 - **Freshness**: a value is fresh while its age at the send and the time since the datagram was accepted are together below
   `CL_STALE_MS` (500) ms. One that the last accepted datagram did not carry is not fresh at once, and a value not fresh is
@@ -178,13 +189,13 @@ What it is: a second path from the same simulated bus. The CAN provider, the dat
 path and leave the other. What both paths still share: the player and its recording, the interface (`vcan0`), the Orin
 itself, the network and the switch, the Pi 4 and the cluster process. It carries no value the feed does not have. The two
 paths carry the same values only where the stack plays a recording onto the bus (`replay --feed vcan`). `up --feed ros`
-never uses `vcan0` and `--feed dumpfile` replays inside the provider: there the backup has no value to send, and a lost
-feed leaves the cluster with no data.
+never uses `vcan0`: the platform is then fed from the driving stack's topics, and `sdv_backup_node` ([sdv/scenenode](../scenenode/README.md),
+"The backup's node") reads the two values off them and sends the same datagram, one of the two senders at a time. `--feed dumpfile`
+replays inside the provider: there no backup has a value to send, and a lost feed leaves the cluster with no data.
 
 `tests/test_sdv_cluster_backup.py` and `tests/test_sdv_clbackup_cpp.py` do not show: the Orin, a real CAN bus, the cluster
-drawing the backup or choosing it, the QNX build, a value's true age when the wall clock is set back while its frame waits
-to be read or when the frame came before the kernel had begun to stamp (it is then taken as younger than it is, until the
-next frame), any timing or any safety property.
+drawing the backup or choosing it, the QNX build, a value's true age when its frame came before the kernel had begun to
+stamp (it is then taken as younger than it is, until the next frame), any timing or any safety property.
 
 ## The cluster link: QCS1
 
@@ -263,13 +274,13 @@ drawn as in its last column):
 
 | element | from | drawn while | otherwise |
 |---|---|---|---|
-| the speed, `(speed_kmh10 + 5) / 10` km/h, with km/h under it | `speed_kmh10` | `fresh[CL_SLOT_V]` and live | "--" in grey |
-| the needle, on a dial of 0..300 km/h over 240 degrees | `needle_kmh10` | `fresh[CL_SLOT_V]` and live | hidden |
+| the speed, `(speed_kmh10 + 9) / 10` km/h, never below it, with km/h under it | `speed_kmh10` | `fresh[CL_SLOT_V]` and live | "--" in grey |
+| the needle, on a dial of 0..300 km/h over 240 degrees, a tick every 10 km/h and a figure every 30 | `needle_kmh10` | `fresh[CL_SLOT_V]` and live | hidden |
 | the gear: P R N D with one lit, N for 0, D for a forward gear, R for a reverse gear; P is never lit, since the gear has no park value | `gear` | `fresh[CL_SLOT_GEAR]` and live | "--" in grey |
 | the steering bar from its zero mark, positive (left) to the left | `steer_d10` | `fresh[CL_SLOT_STEER]` and live | "--" in grey |
 | the acceleration bar from its zero mark, positive (forward) upward | `ax_cms2` | `fresh[CL_SLOT_AX]` and live | "--" in grey |
-| the set speed: a marker on the dial and a readout beside its icon, `(ctl_kmh10 + 5) / 10` km/h as the speed's | `ctl_kmh10` | `fresh[CL_SLOT_CTL_V]` and live | the readout "--" in grey, the marker hidden |
-| the hazard telltale: lit or dark by the blink while `hazard` is 1, dark while it is 0 | `hazard` | `present[CL_SLOT_HAZARD]` and live | grey |
+| the set speed: a marker on the dial and a readout beside its icon, `(ctl_kmh10 + 5) / 10` km/h, to the nearest | `ctl_kmh10` | `fresh[CL_SLOT_CTL_V]` and live | the readout "--" in grey, the marker hidden |
+| the hazard telltale: red by the blink while `hazard` is 1, not drawn in the blink's dark half nor while it is 0 | `hazard` | `present[CL_SLOT_HAZARD]` and live | "--" in grey |
 | NO DATA, in amber | `mode` | `CL_MODE_NO_DATA` | not drawn |
 | SIM | | always: every value shown is simulated | |
 
@@ -488,16 +499,34 @@ zeroed one is the same.
 - **The decode and the drop counters.** Each datagram goes through `cl_feed_decode`; a drop is counted in
   `ctx.drops[CL_DROP_*]` under the first rule it breaks and changes nothing else. A dropped datagram is no datagram:
   it keeps no slot fresh and holds off no NO DATA. `ctx.accepted` counts the accepted ones.
-- **The order rule.** A seq not above the last accepted one is dropped and counted under `CL_DROP_ORDER`, the number
-  after `cl_feed.h`'s rules, unless `RESTART_MS` (1000) or more passed since the last accepted datagram: that is a
-  feeder restart, accepted and counted in `ctx.restarts`.
+- **The order rule** (`cl_order`, `clfeed.order`). One run of one feeder is followed at a time. In a run seq counts up by 1;
+  the datagram's `mono_ns` is the sending host's own clock and goes on from one run to the next. Dropped and counted under
+  `CL_DROP_ORDER`, the number after `cl_feed.h`'s rules, are a late datagram, one of the feeder's earlier run (its clock is
+  behind, or its seq is further on than one run counts in that time) and one of another host (its clock is behind, or more
+  than `RESTART_MS` further on than the time that passed here). A feeder that started again is taken once `TAKEOVER_MS`
+  (250) passed since the last accepted datagram, which is before NO DATA, and counted in `ctx.restarts`; sooner it is a second
+  feeder beside the first, and dropped. Once `RESTART_MS` (1000) or more passed since the last accepted datagram any run is taken: a host that
+  started again, whose clock is back near zero, waits no longer than that. Of two feeders that both send, on one host or on two, the one
+  accepted first is followed for as long as it sends; which host may send is `--feed-peer`'s.
+- **A run that is live** (`cl_run_take`, `clfeed.Run`; `cl_feed_step_live` and `cl_backup_rx_live`, which `qnx-cluster` calls, and
+  the vehicle view). A run is one sender's: its address and port. A new one, at the start or after `RESTART_MS` of silence, is
+  held back until it has lasted `PROVE_MS` (50) here, so a real start is shown with its second datagram, one tick later. A datagram
+  whose sender's clock ran on by over `AHEAD_MS` (200) more than this host's has waited somewhere and is not taken. So old
+  datagrams that come together into a silence are never shown. The wait of `TAKEOVER_MS` runs from read to read, so a cluster that
+  was late to read can take another sender's datagram first though the followed one's lie behind it. The followed run takes its
+  place back with its next datagram, within `RESTART_MS`, and the cluster draws only once it has read what waited: a stall draws nothing of
+  the other one, a loss of two or more of the feeder's datagrams in a row does until its next one. When loss and
+  late read add up to `RESTART_MS`, the other one is followed for as long as it sends. Not told from a live feeder: a recording played at its own pace, and
+  old datagrams that come as far apart as they were sent. `cluster-sim` and `qnx-cluster-guest` keep the plain rule.
 - **`STALE_MS` (500), per slot.** An accepted datagram, after the receiver's backstop, refreshes each slot present in
   it. A periodic slot stays fresh, with its last value, until `STALE_MS` after it was last refreshed, whether or not
   the last datagram carried it; then it is not fresh, its value is 0, and the renderer draws "--". With no datagram
   accepted for `STALE_MS`, or none yet, the state is the zeroed `cl_state`: NO DATA, the needle hidden.
 - **The hazard's own rule.** The hazard follows the last accepted datagram with no age bound: present, with its byte,
-  while that datagram carried it, and grey as soon as one comes without it or under NO DATA.
-- **The needle.** While the speed is fresh and the mode live, `needle_kmh10` eases toward `speed_kmh10`: each ms by a
+  while that datagram carried it, and not known ("--") as soon as one comes without it or under NO DATA. The feeder is what
+  leaves it out: once the lamp's provider has written nothing for `SLOW_AGE_MAX_MS` (see the feeder's age bound).
+- **The needle.** While the speed is fresh and the mode live, `needle_kmh10` is never below `speed_kmh10`: up
+  at once, and down each ms by a
   fiftieth of the distance (`CL_NEEDLE_EASE_MS`, 50), truncated, and by at least 1, in integers. It never passes its
   target, settles from anywhere in the display range within 300 ms, and is the same however the ms are split between
   calls. It is put at the speed at once when the speed becomes fresh, and is 0 while hidden.
@@ -564,12 +593,14 @@ the renderer and the link are `cl_feed.c`, `cl_step.c`, `cl_render.c` and `cl_li
   1920 x 1080.
 - **The routes**, `--route window|pixmap` (window by default), are the two ways of software drawing into Screen's own
   buffers: `SCREEN_FORMAT_RGBX8888`, `SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE`, two window buffers. The window route
-  draws each frame into the window's free render buffer and posts it. The pixmap route draws into a pixmap's buffer,
+  draws each frame into the window's free render buffer and posts it; with `--scene gpu` it draws into one buffer of the
+  program's own and copies the whole frame, since a frame reads back what it blends over and Screen's buffers are asked for
+  to be written ([tests/test_sdv_cluster_screen.py](../../tests/test_sdv_cluster_screen.py) holds it). The pixmap route draws into a pixmap's buffer,
   blits the whole of it into the window's render buffer and posts with `SCREEN_WAIT_IDLE`, which returns once the
   display shows the post, so the blit has read the pixmap before the next frame writes it. The buffers are `--size`, or
   without it the new window's own buffer size, taken as the display's. A buffer is drawn into only when its pointer,
   its stride and its size fit the frame; otherwise `qnx-cluster` exits 1, so nothing is written outside a buffer.
-  `qnx-cluster` sets no window size, position or z-order; on the Pi 4 the test pattern has filled the display.
+  `qnx-cluster` sets no window size, position or z-order (with `--scene gpu` a z-order alone); on the Pi 4 the test pattern has filled the display.
 - **The pixel** is the renderer's `0xFFRRGGBB`. `--swap-rb` exchanges red and blue in every pixel of each frame before
   the post, for a buffer that wants them the other way round. The dumps are the renderer's own canvas, so `--swap-rb`
   never changes them.
@@ -720,7 +751,8 @@ The renderer includes `cl_state.h` and reads no datagram bytes. A periodic slot'
 `fresh[slot]` is 1; otherwise it is drawn as "--" in grey. The needle is drawn only while `fresh[CL_SLOT_V]` is 1 and
 the mode is live, and is hidden otherwise, so it never shows a speed that was not received: a datagram over the
 backstop leaves the mode live with `needle_kmh10` at 0. The hazard telltale follows `hazard` while
-`present[CL_SLOT_HAZARD]` is 1 and the mode is live, and is grey otherwise. In mode `CL_MODE_NO_DATA` the cluster shows
+`present[CL_SLOT_HAZARD]` is 1 and the mode is live, and is "--" in grey otherwise. A telltale that is off is not drawn: UN R121, 5.3.5, lets it
+give light only for its condition or in the bulb check. In mode `CL_MODE_NO_DATA` the cluster shows
 NO DATA. Every value lies within its display range in `cl_state.h`.
 
 ### The modes and the supervisor
@@ -735,6 +767,9 @@ says how.
 | `cl_mode.h`, `cl_mode.c` | `cl_mode_step(mode, &in, now_ms)`, the mode after one step: a pure function in plain C99, integers only. Its inputs are the feed step's `cl_state` with the times since the last accepted and the last rejected datagram, a backup speed and gear, the QM feed's freshness and the network link's state. The header states every rule. |
 | `clmode.py` | Its reference in Python, and the vector writer (`python3 -B clmode.py vectors OUT`, `check FILE`). Standard library only. |
 | `cl_super.h`, `cl_super.c` | The supervisor: the life of one child (`cl_super_life`), with no system call in it, the command line (`cl_super_parse`) and the running loop (`cl_super_run`). C99 and POSIX, integers only. |
+| `host/sdv-set.sh` | The Pi 4 host's loader, in its image as `/proc/boot/sdv-set.sh`: which set of programs `cl-super` runs. |
+| `host/sdv-host.sh` | What a file on the Pi 4 host's card decides, in its image as `/proc/boot/sdv-host.sh`: the host's and the Orin's address, sshd, the guest. |
+| `pi4-pins.json` | The sha256 of each program built with qcc for the Pi 4, the digest of the sources it was built from, and the names of the two sets. `tests/test_sdv_cluster_pins.py` is red once a source moves. |
 | `cl_super_main.c` | `cl-super`'s `main`, with the design's values. `make cl-super` builds it into `OUT`, with gcc, or with the compiler `SUPER_CC` names. |
 
 **The source.** The cluster starts in BOOT (the bulb check, no value) and goes on to NO DATA. It takes the vehicle
@@ -746,9 +781,12 @@ more shows NO DATA for a hold. The second source is read by `qnx-cluster` under 
 yet, and their inputs stay 0.
 
 **The drive state.** MANUAL, AUTO and the two takeover requests, under PRIMARY only, from the engagement and the takeover
-level of the feed v2. When the autopilot's state goes unknown the cluster is MANUAL at once and names it in the CL-E03
-chip; it never guesses a level, and it never makes up a takeover request. The time left is drawn only while it came with
-the level that is shown. Under the feed v1 it stays MANUAL. `anim_q`
+level of the feed v2. AUTO is drawn from the last datagram alone: when that one lacks the engagement or the level, the
+cluster is MANUAL at the next frame and names it in the CL-E03 chip. A takeover request is drawn on for `CL_STALE_MS` without them. A request also waits for no hold: a
+fresh one ends NO DATA and the backup at once. The feed's speed and gear wait for `CL_MODE_HOLD_MS` all the same; until then the
+backup's are drawn, when they have held as long, or none, and CL-E03 names them. The cluster
+never guesses a level, and it never makes up a takeover request. The time left is drawn only while it came with
+the level that is shown. Under the feed v1 it stays MANUAL. Each new red request has an alert, unless `--takeover-alert steady` switches it off (`cl_mode.h`, THE POLICY). `anim_q`
 moves the layout and delays nothing.
 
 **The errors.** One card at a time: CL-E04 over CL-E02 and CL-E01, which are chips while the backup's values are shown.
@@ -761,8 +799,27 @@ its first byte, and no silence longer than its MS after it. A silent child is se
 ends is reaped and started again after a back-off that grows; when its budget of starts is spent it stays down, one line
 says so, and the others go on. With none left `cl-super` exits with 1. On SIGTERM it ends all its children and exits with
 0. Each child has its own back-off and budget, and no descriptor but the standard three and its own pipe's end. The
-design values are in `cl_super.h` and `cl_super.c`. There is no configuration file and no shell. S-CORE's lifecycle module
-may start this process later.
+design values are in `cl_super.h` and `cl_super.c`. There is no configuration file and no shell. On the Orin S-CORE's launch manager
+can take its place ([sdv/score](../score/README.md)).
+
+**The sign.** With `--sign FILE` before the first child, FILE is there as long as a child is given up, with one line for each that
+says how it ended. It outlives `cl-super`, and one started later takes it away only once each of its children has run for
+`window_ms` without an end. The loader gives `/tmp/sdv-set.down` for the display program, and `sdv-set.sh status` says what is in
+it, so a second party on the host, or over SSH, can tell that the display was given up. The driver is shown nothing by it.
+
+**The loader.** `host/sdv-set.sh boot` runs the set of programs marked for one try, else the one marked good, else the
+image's own. The end of `cl-super` with 1 is what it goes by: a set that gives up makes way for the next one. The image's own
+is the last, so it is never given up: `AGAIN_S` seconds after its `cl-super` ended, killed or spent, it is started again. It takes
+the feed from the Orin alone (`--feed-ends`), also after a round that gave up. Only when the file with the addresses is not there, or
+`sdv-host.sh ends` finds that they fail the host's rule, does the cluster take the feed from this host alone, where nobody sends one. It then
+shows NO DATA, and the console and its log say so: that is better than a dark panel, and better than a speed from an unknown sender.
+The file is looked at before each round. After a round that gave up, the cluster is told its one sender and no address to bind to (`--feed-peer` alone),
+until the next boot: a host address that the interface does not have, or a loopback that cannot be bound to, then costs that round and no picture. A set on the card whose options name no sender (`--feed-ends` or `--feed-peer`; `--ends` or
+`--peer` of the gateway) is refused, also one that was marked good before.
+A stop on request (exit 0) ends the loader too, and `sdv-set.sh stop` one that is in its pause. One loader runs at a time, and
+a cluster that hangs after its `cl-super` was killed is ended before the next one starts. `host/sdv-host.sh` takes `net.conf`
+only when both its addresses are in loopback or RFC 1918, the cluster's own rule, and else the image's default. [tests/test_sdv_cluster_loader.py](../../tests/test_sdv_cluster_loader.py) runs it with
+stand-ins for the host's tools; it does not show QNX's shell or the board.
 
 [tests/test_sdv_cluster_mode.py](../../tests/test_sdv_cluster_mode.py) holds every row of the transition table to demands
 written by hand, the C to the reference on the vectors
@@ -772,8 +829,8 @@ card at a time.
 [tests/test_sdv_cluster_super.py](../../tests/test_sdv_cluster_super.py) holds a child's life on a stepped clock, and the
 running supervisor on real children that exit, crash, hang, never beat, flood their pipe, ignore SIGTERM or close their
 pipe. What these tests do not show: either part built by qcc or run on a QNX host, what the display
-shows while a child is down, any timing, and any safety property: the cluster judges nothing. A `cl-super` that is itself
-killed leaves its children running.
+shows while a child is down, any timing, and any safety property: the cluster judges nothing. When `cl-super` is itself
+killed, Linux kills its children with it, at whatever point that is; on QNX they go on until the loader ends them.
 
 ### The cluster's program under v2
 
@@ -801,6 +858,16 @@ stays the default and the fallback, its frames, dumps and lines unchanged.
 - **`--level 0|1|2`** (2 by default) is the detail level. **`--clock`** draws the host's local time; without it the
   clock is an em dash, since only who set the host's time may say that it is right, and a date before 2026 stays an em
   dash with it. Both are v2's only.
+- **`--scene cpu|gpu|none`** (cpu by default) says who draws the street scene. `cpu` is this renderer, as without the
+  option. `gpu` leaves the middle of the picture transparent over the window of `qnx-cluster-scene`
+  ([scene/README.md](scene/README.md)) for as long as that program's frame count moves, and shows this renderer's own road
+  otherwise (`cl_layer.h` has the rule); beside the open middle the road has no lines, as they would not meet the street's;
+  the line `qnx-cluster: scene open|covered` says when it changes. The street is open only while its
+  speed is the one shown (`cl_match_step`). `none` is
+  `--level 0`. `gpu` and `none` need `--renderer v2`.
+- **`--takeover-alert afresh|steady`** (afresh by default under `--renderer v2`): the red edges of takeover
+  request 2 flash for 3 s, a dark quarter second after each lit one, from the step of each new request. With `steady` a second
+  request changes nothing on a display that still shows the first. The option needs `--renderer v2`; v1 has no such edges.
 - **`--render-state FILE`** takes a datagram of either feed as just accepted, steps the mode with it until the bulb
   check and the layout's animation are over, and draws that view whole. **SIGUSR1**'s dump is the view at that moment,
   drawn whole at `t_ms` 0.
@@ -812,8 +879,10 @@ stays the default and the fallback, its frames, dumps and lines unchanged.
   loopback: `cluster-pc DIR EVERY MAX [qnx-cluster's arguments]` writes every EVERYth posted frame into DIR, at most
   MAX of them. With `feed.py play day3-play.jsonl --feed v2` it walks the layouts and both takeover requests on a PC.
 
-On the Pi 4 the card starts it as `cl-super --child cluster --heartbeat 1000 -- /usr/bin/qnx-cluster --renderer v2
---heartbeat --size 1920x1080 ';'`, and the fallback is the same line with `--renderer v1`. Whatever stops the cluster
+On the Pi 4 the host starts it as `cl-super --child cluster --heartbeat 1000 -- PROGRAM OPTIONS ';'`. PROGRAM and OPTIONS
+come from a set on the card, whose options are the files in `pi4/` (`udp/args`, or `score/args` with the gateway's
+`score/gw.args`): `--renderer v2 --heartbeat --size 1920x1080` and the feed's ends, below. Without a set the host starts
+the image's own program with the same options. The fallback is `--renderer v1`. Whatever stops the cluster
 stops `cl-super` first, which would start it again. A large dump stops the beats while it is written, so a dump and
 the budget check are run without `cl-super`.
 
@@ -822,8 +891,12 @@ mode, value or trail of the one before. Until it is dead its last posted frame, 
 display: for the silence, the wait after SIGTERM and the start. Nothing in the process can prevent that. A heartbeat
 of NO DATA frames is a healthy one: it says nothing of the feeds.
 
-**CL-E04 is not shown.** No state of the network link is read, so a lost link is the CL-E01 card, or the backup
-source, once the feed has been silent for `CL_STALE_MS` (500) ms. No scene feed is read either.
+**CL-E04, the link.** `--feed-link NAME` (v2 only) names the interface the cable is in, and `cl_net.c` reads its link state
+every `CL_NET_PERIOD_MS` (200). Once no source is live, a link that is down is the CL-E04 card, "Network link down", and a feed
+that is silent over a link that is up is CL-E01, as it is without the option. The interface is named because the feeds' address
+does not lead to it: on the Pi 4's host that is the bridge's, which stays up with the guest's device in it. The state is this
+end's alone: a cable pulled at another board on the switch is a silent feed here. A name that was never there, or a driver that
+gives no link state, blames no link. No scene feed is read.
 
 [tests/test_sdv_cluster_show.py](../../tests/test_sdv_cluster_show.py) reaches each state by datagrams from the start,
 with the view's fields written by hand beside each golden (`tests/fixtures/cluster/show/manifest-1920x1080.sha256`,
@@ -831,6 +904,39 @@ rewritten by `python3 -B tests/test_sdv_cluster_show.py regold`), steps over eac
 behind a display of its own, also under `cl-super`. What these tests do not show: the program built by qcc or run on
 QNX, that QNX reports the descriptor `cl-super` hands over as a pipe, what Screen shows between two processes, the
 Orin's own senders, any timing, and any safety property.
+
+### The feed's ends
+
+By default the feed's socket and the backup source's are bound to every address and take a datagram from any sender, so
+one with a sequence far ahead takes the picture over. `--feed-peer ADDR` drops a datagram whose source address is not
+`ADDR` before the step or the backup source sees it; `--feed-bind ADDR` binds both sockets to `ADDR` alone. Each is
+optional and nothing changes without it. One address does for both sockets: both senders are the Orin's. With `--feed-peer`
+a last line says `qnx-cluster: foreign feed N backup N`. `qnx-cluster-guest` takes the two options for its feed socket.
+They go with `--source feed` and `--source score`; under the latter only the backup source has a socket here, and the
+feed's port is `cl-gw in`'s, whose own `--peer` ([sdv/score](../score/README.md)) does the same for it.
+
+**On the Pi 4 a start line names a file and no address.** The host writes `/tmp/sdv-net` at its start, before the cluster:
+`HOST_ADDR=` its own address and `PEER_ADDR=` the Orin's, a line each. `--feed-ends /tmp/sdv-net` is `--feed-bind` and
+`--feed-peer` from that file, and `--ends` the same for `cl-gw in` and `qnx-cluster-scene` (`../score/cl_ends.h`). Every set's
+options in `pi4/` name it. A file that does not give both addresses is refused: the program ends with 2 and one line, and
+the host goes on to its next set, with a line of its own. The image's own program is then started with this host as its only sender, where nobody
+sends, and shows NO DATA ("The loader", above).
+
+It is a filter, not authentication: a sender on the same network can write the peer's address as its own.
+`tests/test_sdv_cluster_peer.py` runs both programs beside a foreign sender on loopback, with and without the options. It
+does not show the QNX build or the boards' network.
+
+### The sign to the Orin: cl-sign
+
+`cl-sign --ends /tmp/sdv-net` says once a second to the Orin that this board runs, and whether its cluster has posted a picture
+since the time before: eight bytes over UDP, `QCH1` ([cl_sign.h](cl_sign.h), [cl_sign.cpp](cl_sign.cpp)). The Display tells a stopped cluster from a board that
+is gone by it ([sdv/cpp/display](../cpp/display/README.md), `--pi4`). It is a process of its own, so it goes on when the cluster or
+its supervisor has ended.
+
+It opens no way in: it only sends, to the one address in the host's file, and reads nothing from its socket. It learns of the
+pictures from a count in shared memory that `qnx-cluster` keeps with `--heartbeat`, and trusts the count for nothing but that it
+moves. A cluster that shows NO DATA posts pictures, so the sign says nothing about its values, and nothing about what the panel
+shows. Built by `make cl-sign`; no start line on the host runs it yet. `tests/test_sdv_cluster_sign.py` runs both ends on a PC.
 
 ### The source score
 
@@ -843,14 +949,16 @@ is the feed's: both renderers, the modes, the backup source on its own socket, `
 - **The library** is opened by `../score/cl_load.c` once the display is open, and only with this source: nothing of
   S-CORE is linked, so the same binary runs where S-CORE does not. A library, a configuration or an instance that cannot
   be used is one line and exit 1, also where S-CORE raises SIGABRT. So is a start that hangs for `CL_APP_SCORE_START_S`
-  (2 s), the first look for the gateway included. `cl-super` starts the program again until its budget
+  (2 s), the first look for the gateway included; SIGABRT has its line until then too. `cl-super` starts the program again until its budget
   is spent and then ends with 1, and whoever started it can go on with `--source feed`. S-CORE's own log lines may stand
   beside that line.
 - **Each pass** takes until nothing waits, at most `CL_APP_DRAIN_MAX` (64) datagrams, and none once SIGTERM or SIGINT has
   come. The reader has no descriptor for `poll()`, so the loop looks when it wakes for a frame. The clock is read before
   each take and is that datagram's time. A block of 500 ms or more therefore never shows an old value as live: what waited
   is late for the reader, or stale for the feed step, and v2 holds NO DATA as it does for the feed.
-- **A take that fails** is counted, and the next pass tries again. The values go stale by the feed's own rule meanwhile.
+- **A take that fails** is counted, the first one is a line on stderr, and the next pass tries again. A provider that is there and
+  refuses the reader is such a take. The values go stale by the feed's own rule meanwhile, and the program runs on: v2 still has its
+  backup source, which comes straight from the network. A configuration whose numbers are not the library's is refused at the start.
 - **The counts line** goes on with the reader's: `qnx-cluster: accepted N ... order N late N bad N errors N`.
 - **The refusals**: both `--score` options are needed with `--source score` and refused without it; `--render-state`,
   `--pattern`, `--link` and `--budget-check` are refused with it. Each exits 2.
@@ -898,9 +1006,9 @@ on L4T as a plain host process, outside the SDV stack: `stack.py` neither starts
 
 | file | what it is |
 |---|---|
-| `feed.py` | The feeder: `feed.py play FILE` sends a file's states in turn, each once per 100 ms tick for its hold (JSON lines, or a silent stretch), with no stack; `feed.py broker` sends what the databroker on its own host serves. Its UDP socket is bound to `--bind` and then connected to `--to` and port 7190 before the first read, so no listener snapshot lists it; a refused send is counted and the feeder goes on. Both addresses are IPv4 literals in loopback or RFC 1918, and no argument's value is printed, not even in argparse's own refusals; no option is taken by an abbreviation. A `play` file is refused whole before anything is sent when any line is wrong (a hold over an hour and a slot named with null among them), and each hold is counted, never expanded. `play` needs the standard library and `clfeed.py`; `broker` also needs grpcio and kuksa-client 0.6.0. |
+| `feed.py` | The feeder: `feed.py play FILE` sends a file's states in turn, each once per 100 ms tick for its hold (JSON lines, or a silent stretch), with no stack; `feed.py broker` sends what the databroker on its own host serves. Its UDP socket is bound to `--bind` and then connected to `--to` and port 7190 before the first read, so no listener snapshot lists it; a refused send is counted and the feeder goes on. `--to` may be given up to four times: each receiver gets the same bytes from a socket of its own, no send waits, and one that is absent or refuses holds back no other. The addresses are IPv4 literals in loopback or RFC 1918, and no argument's value is printed, not even in argparse's own refusals; no option is taken by an abbreviation. A `play` file is refused whole before anything is sent when any line is wrong (a hold over an hour and a slot named with null among them), and each hold is counted, never expanded. `play` needs the standard library and `clfeed.py`; `broker` also needs grpcio and kuksa-client 0.6.0. |
 | `deployset.py` | The deploy set for the Orin, beside the stack's bundle and not in it: `write` and `check` keep `wheelhouse.txt` and `feeder-deploy.sha256` current with the two aarch64 locks and the files here; `verify DIR` checks a laid-out set against its manifest and refuses a missing, an extra or an altered file, a symbolic link or anything else that is no regular file, and a manifest that does not name exactly the set (the feeder's files, and each wheel of the set's `wheelhouse.txt` by its sha256, each once). The manifest in the set is anchored by this directory's copy, which the deployed commit's `deploy.sha256` covers and the deployment check compares byte for byte. Standard library only. |
-| `feeder-start.sh` | The start line: `feed.py broker` from the deploy set, in the feeder's own venv (`FEED_VENV`), under `taskset -c` on `SDV_CONTAINER_CPUSET`, the stack's own cpuset, which it refuses as the stack does (core 0, 1, 2 or 4 among its rules). The addresses come in as `FEED_BIND` and `FEED_TO`. |
+| `feeder-start.sh` | The start line: `feed.py broker` from the deploy set, in the feeder's own venv (`FEED_VENV`), under `taskset -c` on `SDV_CONTAINER_CPUSET`, the stack's own cpuset, which it refuses as the stack does (core 0, 1, 2 or 4 among its rules). The addresses come in as `FEED_BIND` and `FEED_TO`, and `FEED_TO2`, off by default, is a second receiver's: the Pi's Linux guest, whose [vehicle view](../apps/vehicle-view/README.md) listens for the same feed. |
 | `wheelhouse.txt` | The wheelhouse list: the 25 wheels of `sdv/stack/recorder/requirements.aarch64.lock` (the feeder's venv) and `sdv/sim/requirements.aarch64.lock` (the stack's host venv), each by name, version, file and sha256, a wheel both locks name once. No wheel is fetched here. |
 | `feeder-deploy.sha256` | The deploy set's manifest, in `sha256sum -c` form: `feed.py`, `clfeed.py`, `deployset.py`, `feeder-start.sh`, `wheelhouse.txt` and each wheel under `wheels/`. |
 
@@ -913,10 +1021,14 @@ on L4T as a plain host process, outside the SDV stack: `stack.py` neither starts
   NO DATA.
 - **The reconnect rule.** A failed read closes its channel, and the next tick opens a new one with
   `("grpc.use_local_subchannel_pool", 1)`, so no reconnect backoff carries over and a feeder started before the
-  databroker sends in the first tick after it serves.
-- **The age bound.** A periodic slot goes absent once its databroker stamp is more than `FEED_AGE_MAX_MS` (500) old, the
-  hazard still sent; the age field is the oldest present periodic value's, so the receiver's backstop never fires
-  while the feeder keeps its bound. `play` sends the ages its file gives.
+  databroker sends in the first tick after it serves. A read that ran into its deadline on a channel that has never answered
+  keeps it until the channel is a second old (`OPENING_NS`): with TLS a connection may take longer to open than a read may last.
+- **The age bound.** A periodic slot goes absent once its value is more than `FEED_AGE_MAX_MS` (500) old, and the hazard
+  once its value is more than `SLOW_AGE_MAX_MS` (5000) old: the lamp's provider writes it again every second, so its stamp is
+  that provider's last sign of life. Neither version of the feed has a field for the hazard's age, so the feeder judges it. The age is taken against the databroker's stamp once, when the feeder first reads that stamp, and then grows with the
+  monotonic clock, so a wall clock that is set makes no old value young; a stamp ahead of the clock at that first read has no
+  age, and its slot stays absent until the next stamp. The drive state's two values have a bound of their own, `DRIVE_AGE_MAX_MS` (300). The age field is the oldest present periodic value's, so the receiver's
+  backstop never fires while the feeder keeps its bound. `play` sends the ages its file gives.
 - **One feeder at a time.** `feeder-start.sh` takes the lock `$HOME/.sdv-feeder.lock` and holds it while `feed.py` runs;
   [score-start.sh](../score/README.md), the same feed over S-CORE, takes the same one, so the second of the two is refused.
   `feed.py` started by hand takes no lock.

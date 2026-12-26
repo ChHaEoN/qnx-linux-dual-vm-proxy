@@ -9,7 +9,7 @@ fact.
 | file | what it is |
 |---|---|
 | `update.py` | The update, one plain record per received message (`topic`, `recv_ns`, `stamp_ns`, `fields`; spec 2.8), built from a message's attributes and checked; the verdict message's JSON object (spec 2.6) parsed and checked. A refusal carries a code and is counted, never written. Standard library only. |
-| `mapping.py` | The two run types' write sets and the mapping from an update to VSS paths and values, pure functions: units converted to the catalogue's (Vehicle.Speed the magnitude in km/h, the yaw rate in deg/s, the steering angle in degrees), the gear's name to `CurrentGear`, the verdict's fields to the `ControlCommand` and `Monitor.CtlClaim` leaves. `WRITER = "ros-vss-feeder"`. |
+| `mapping.py` | The two run types' write sets and the mapping from an update to VSS paths and values, pure functions: units converted to the catalogue's (Vehicle.Speed the magnitude in km/h, the yaw rate in deg/s, the steering angle in degrees), the gear's name to `CurrentGear` and, for PARK alone, to `IsParkLockEngaged`, with `DualVm.ParkState.Source` = `simulated` written before it, since the gear is a planning simulator's, the verdict's fields to the `ControlCommand` and `Monitor.CtlClaim` leaves. `WRITER = "ros-vss-feeder"`. |
 | `vsswriter.py` | The writer path: the bounded queue between the callbacks and the databroker (newest kept, drops counted), the writer that writes inside the run type's write set only, the start check of the databroker's datatypes, and the counts log (JSON lines with no value of any signal). |
 | `feeder_node.py` | The process: its command line (`--run-type`, `--databroker`, loopback only), the subscriptions and their QoS, the callbacks that build an update and queue it. rclpy, the message packages and `kuksa_out` are imported inside `main` only. |
 | `kuksa_out.py` | The only KUKSA calls (kuksa-client 0.6.0, imported inside its methods): the datatypes at start and the writes, `set(try_v2=True)`, on the claim bridge's write-back pattern. |
@@ -31,7 +31,7 @@ down and exits 1 instead of spinning on with nothing written.
 
 | run type | subscribes to | writes |
 |---|---|---|
-| `planning-sim` | `/vehicle/status/velocity_status`, `/vehicle/status/steering_status`, `/vehicle/status/gear_status`, `/localization/acceleration` (KEEP_LAST 1), `/qnx_monitor/verdict` (RELIABLE, KEEP_LAST 10) | the five kind 4 slots and `Vehicle.Speed`; every `ControlCommand` leaf and every `Monitor.CtlClaim` leaf |
+| `planning-sim` | `/vehicle/status/velocity_status`, `/vehicle/status/steering_status`, `/vehicle/status/gear_status`, `/localization/acceleration` (KEEP_LAST 1), `/qnx_monitor/verdict` (RELIABLE, KEEP_LAST 10) | the five kind 4 slots, `Vehicle.Speed`, `IsParkLockEngaged` and its mark `DualVm.ParkState.Source`; every `ControlCommand` leaf and every `Monitor.CtlClaim` leaf |
 | `carla-autoware` | `/qnx_monitor/verdict` | the same overlay leaves and no standard signal: the CAN path writes those in that run type |
 
 No run type writes `Vehicle.Body.Lights.Hazard.IsSignaling`, `Vehicle.DualVm.AppState.*`,
@@ -50,11 +50,13 @@ set with its datatype, the feeder refuses to start.
 | `requirements.lock` | kuksa-client 0.6.0 and its resolution: exactly the app lock's 17 pins (`sdv/apps/hard-brake-hazard/requirements.lock`), the slice's for CPython 3.12 on Linux x86_64, every one hashed. |
 | `build_image.py` | Builds the image on the bridge's pattern and prints its record and its `images.json` pin. |
 
-    python3 sdv/rosvss/build_image.py [--smoke]          # in WSL, from the repo root
+    python3 sdv/rosvss/build_image.py [--smoke] [--arch amd64|arm64]          # in WSL, from the repo root
 
-- **The base and amd64 only.** Autoware's image holds ROS 2 Jazzy, Autoware's message packages and Python 3.12.3. No
-  planned run puts the feeder on an arm64 host (the edge runs the claim node and the guest; the feeder sits on the PC),
-  so no arm64 image is built until a run needs one.
+- **The base and the two architectures.** Autoware's image holds ROS 2 Jazzy, Autoware's message packages and Python 3.12.3. `images.json`
+  pins an image of each. `--arch arm64` builds the Orin's from the same Dockerfile: its staged copy names the
+  base's arm64 manifest digest, and the staged lock is the app's `requirements.aarch64.lock`, the same versions with that
+  architecture's wheels. Nothing else differs. On the Orin
+  [ros-node-start.sh](../scenenode/ros-node-start.sh) starts the feeder beside the driving stack, by the image's ID.
 - **The entrypoint.** The base's own `/docker-entrypoint.sh` sets the host's loopback multicast flag and three kernel
   network settings whenever a container may (the Phase 8 specification's 2.12). The image's `ENTRYPOINT` is
   `sdv/aw/aw-entrypoint.sh` instead, which sources ROS 2's and Autoware's setup files and execs its command, so the

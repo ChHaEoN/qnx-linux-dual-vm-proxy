@@ -1,15 +1,19 @@
-// vectors.cpp -- bridgecpp_vectors, the C++ claim bridge's tier 1 vectors (sdv/cpp/bridge; the cpp-rewrite plan's CPP-B).
+// vectors.cpp -- bridgecpp_vectors, the C++ claim bridge's tier 1 vectors (sdv/cpp/bridge).
 //
 // One JSON case per line on stdin, one JSON answer per line on stdout, in order: tests/test_sdv_bridgecpp.py computes the
 // same cases on the Python reference and compares. A case is {"op": ..., ...}; the ops are repr, pack, age, raw_of, tan,
-// kin, core (ClaimCore driven step by step), bind, from_header, script, broker_batches, start_checks, writeback and
-// scenario_lock. `--sources` prints the compiled-in sources digest. Exit 0 when every line was answered, 2 on a line
+// kin, core (ClaimCore driven step by step), bind, from_header, script, broker_batches, start_checks, writeback,
+// writeback_stop and scenario_lock. `--sources` prints the compiled-in sources digest. Exit 0 when every line was answered, 2 on a line
 // that is not a case (its reason on stderr). It opens no socket and reads no clock but EventLog's t_mono, which the test
-// drops.
+// drops, and writeback_stop's waits.
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "bridge.hpp"
 
@@ -27,6 +31,37 @@ const Contract& contract_of(const Value& c) {
 }
 
 Value err_of(const PyError& e) { return O({{"error", V(e.what())}}); }
+
+// n records offered while the sink holds the first one; then a stop. With `held` the sink holds it until the stop has given
+// up, else it lets go 200 ms after the stop has begun.
+Value op_writeback_stop(const Value& c) {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool entered = false, open = false;
+    std::vector<Value> got;
+    WriteBack wb([&](const Obj& rec) {
+        std::unique_lock<std::mutex> g(mu);
+        entered = true;
+        cv.notify_all();
+        cv.wait(g, [&] { return open; });
+        got.push_back(rec[0].second);
+    }, static_cast<std::size_t>(c.get("max")->i));
+    auto let_go = [&] { std::lock_guard<std::mutex> g(mu); open = true; cv.notify_all(); };
+    wb.start();
+    wb.offer({{"n", V(std::int64_t{1})}});
+    { std::unique_lock<std::mutex> g(mu); cv.wait(g, [&] { return entered; }); }
+    for (std::int64_t i = 2; i <= c.get("n")->i; ++i) wb.offer({{"n", V(i)}});
+    const bool held = c.get("held")->b;
+    std::thread later;
+    if (!held) later = std::thread([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); let_go(); });
+    const bool ok = wb.stop(held ? 100000000 : 5000000000);
+    Value counts = wb.record();
+    let_go();
+    if (later.joinable()) later.join();
+    wb.stop(5000000000);
+    std::lock_guard<std::mutex> g(mu);
+    return O({{"ok", Vb(ok)}, {"counts", counts}, {"written", A(got)}});
+}
 
 Value op_pack(const Value& c) {
     std::optional<std::uint32_t> bits[4];
@@ -232,6 +267,7 @@ Value op(const Value& c) {
             return O({{"error", V(e.what())}, {"type", V(e.type)}});
         }
     }
+    if (k == "writeback_stop") return op_writeback_stop(c);
     if (k == "scenario_lock") {
         LockEnv env;
         env.must_exist = c.get("must_exist")->s;

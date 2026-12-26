@@ -30,6 +30,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -39,6 +40,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
+
+import test_sdv_ota_release as signing  # its openssl helper: keys are made in pytest's directory only
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -93,11 +96,14 @@ def make_tar(path: Path, tag: str = "a") -> str:
     return "sha256:" + sha(config)
 
 
+KEY_FILE = "/data/sdv/keys/word"
+
+
 class FakeGuest:
     """ssh and scp answered from a dictionary of files; every call is recorded as (kind, detail)."""
 
     def __init__(self, status: Optional[bytes] = b'{"image_id":null,"scenario":null,"result":"applied"}', request_rc: int = 0) -> None:
-        self.files: Dict[str, bytes] = {}
+        self.files: Dict[str, bytes] = {KEY_FILE: b"bench\n"}          # what the install said; a signed push's test says its key
         self.calls: List[Tuple[str, str]] = []
         self.argvs: List[List[str]] = []
         self.status, self.request_rc = status, request_rc
@@ -134,6 +140,11 @@ class FakeGuest:
             self.files[gp.MANIFEST] = self.files.pop(gp.MANIFEST + ".new")
             self.calls.append(("mv", gp.MANIFEST))
             return R(0, b"", b"")
+        if cmd.startswith("if [ -f %s ]" % KEY_FILE):
+            self.calls.append(("read-key", ""))
+            return R(0, self.files.get(KEY_FILE, b""), b"")
+        if cmd.startswith("if [ -e"):
+            return R(0, b"hold\n" if shlex.split(cmd)[3] in self.files else b"", b"")
         if cmd.startswith("if [ -f"):
             self.calls.append(("read-manifest", ""))
             return R(0, self.files.get(gp.MANIFEST, b""), b"")
@@ -197,7 +208,7 @@ def push(guest: FakeGuest, tmp_path: Path, tar: Path, version: str, request: boo
     out: List[str] = []
     work = tmp_path / ("work-" + version)
     work.mkdir(exist_ok=True)
-    rc = gp.do_push(remote(guest), tar, version, request, out.append, work, lambda: now)
+    rc = gp.do_push(remote(guest), tar, version, request, out.append, work, lambda: now, bench=True)
     return rc, out
 
 
@@ -206,7 +217,7 @@ def push(guest: FakeGuest, tmp_path: Path, tar: Path, version: str, request: boo
 def test_the_manifest_of_a_first_install_passes_the_updaters_loader_for_the_new_role(tmp_path):
     tar = tmp_path / "v.tar"
     image = make_tar(tar)
-    m = gp.build_manifest(None, "1.0.0", image, "sha256:" + sha(tar.read_bytes()), "2026-12-19")
+    m = gp.build_manifest(None, "1.0.0", image, "sha256:" + sha(tar.read_bytes()), "2026-12-19", bench=True)
     p = tmp_path / "outside" / "manifest.json"
     p.parent.mkdir()
     p.write_bytes(gp.manifest_bytes(m))
@@ -223,26 +234,26 @@ def test_the_manifest_of_a_first_install_passes_the_updaters_loader_for_the_new_
 def test_the_manifest_keeps_earlier_entries_replaces_the_same_image_and_refuses_too_many(tmp_path):
     a, b = tmp_path / "a.tar", tmp_path / "b.tar"
     ia, ib = make_tar(a, "a"), make_tar(b, "b")
-    m1 = gp.build_manifest(None, "1.0.0", ia, "sha256:" + "01" * 32, "2026-12-19")
-    m2 = gp.build_manifest(m1, "1.0.1", ib, "sha256:" + "02" * 32, "2026-12-20")
+    m1 = gp.build_manifest(None, "1.0.0", ia, "sha256:" + "01" * 32, "2026-12-19", bench=True)
+    m2 = gp.build_manifest(m1, "1.0.1", ib, "sha256:" + "02" * 32, "2026-12-20", bench=True)
     assert [c["app_version"] for c in m2["components"]] == ["1.0.0", "1.0.1"] and m2["written"] == "2026-12-20"
     assert len(m2["scenarios"]) == 1
-    m3 = gp.build_manifest(m2, "1.0.5", ia, "sha256:" + "03" * 32, "2026-12-21")           # the same image again: replaced
+    m3 = gp.build_manifest(m2, "1.0.5", ia, "sha256:" + "03" * 32, "2026-12-21", bench=True)           # the same image again: replaced
     assert [c["app_version"] for c in m3["components"]] == ["1.0.1", "1.0.5"]
     assert json.loads(json.dumps(m1))["components"][0]["app_version"] == "1.0.0"          # the input is not changed
     full = json.loads(json.dumps(m3))
     full["components"] = [dict(full["components"][0], image_id="sha256:%064x" % i) for i in range(gp.MAX_COMPONENTS)]
     with pytest.raises(gp.PushError, match="more than"):
-        gp.build_manifest(full, "1.0.9", ia, "sha256:" + "04" * 32, "2026-12-22")
+        gp.build_manifest(full, "1.0.9", ia, "sha256:" + "04" * 32, "2026-12-22", bench=True)
 
 
 def test_a_manifest_the_updater_would_refuse_is_refused_here_first(tmp_path):
     a = tmp_path / "a.tar"
     ia = make_tar(a)
-    other_role = gp.build_manifest(None, "1.0.0", ia, "sha256:" + "01" * 32, "2026-12-19")
+    other_role = gp.build_manifest(None, "1.0.0", ia, "sha256:" + "01" * 32, "2026-12-19", bench=True)
     other_role["host_role"] = "orin"
     with pytest.raises(gp.PushError, match="refused"):
-        gp.build_manifest(other_role, "1.0.1", "sha256:" + "22" * 32, "sha256:" + "02" * 32, "2026-12-19")
+        gp.build_manifest(other_role, "1.0.1", "sha256:" + "22" * 32, "sha256:" + "02" * 32, "2026-12-19", bench=True)
 
 
 def test_the_image_id_is_the_config_digest_and_a_broken_tar_is_refused(tmp_path):
@@ -255,6 +266,41 @@ def test_the_image_id_is_the_config_digest_and_a_broken_tar_is_refused(tmp_path)
         tf.addfile(info, io.BytesIO(b""))
     with pytest.raises((gp.PushError, gp.ota_docker.ProofError)):
         gp.image_id_of(t2)
+
+
+def _save_tar(path: Path, config: bytes, named: Any = None, stored: Optional[bytes] = None) -> Path:
+    """make_tar's shape with the parts given: `named` is the config digest the manifest gives (the config's own when
+    None), `stored` the bytes kept under the config's name (the config when None)."""
+    digest = "sha256:" + sha(config)
+    manifest = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                           "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                                      "digest": digest if named is None else named, "size": len(config)}, "layers": []}).encode()
+    index = json.dumps({"schemaVersion": 2, "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                                                          "digest": "sha256:" + sha(manifest), "size": len(manifest)}]}).encode()
+    with tarfile.open(str(path), "w") as tf:
+        for name, data in (("index.json", index), ("blobs/sha256/" + sha(manifest), manifest),
+                           ("blobs/sha256/" + sha(config), config if stored is None else stored)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_a_config_changed_under_its_name_is_refused_though_it_still_reads_as_arm64(tmp_path):
+    config = json.dumps({"architecture": "arm64", "os": "linux", "tag": "a"}).encode()
+    assert gp.image_id_of(_save_tar(tmp_path / "good.tar", config)) == "sha256:" + sha(config)
+    other = config.replace(b'"tag": "a"', b'"tag": "b"')
+    assert json.loads(other)["architecture"] == "arm64" and len(other) == len(config)
+    with pytest.raises(gp.PushError, match="^a blob of the tar does not hash to its name$"):
+        gp.image_id_of(_save_tar(tmp_path / "changed.tar", config, stored=other))
+
+
+@pytest.mark.parametrize("named", ["sha256:abc", "md5:" + "a" * 32, "sha256:" + "A" * 64, 5, None, ["sha256:" + "a" * 64]])
+def test_a_manifest_whose_config_digest_is_no_sha256_is_refused_as_that(tmp_path, named):
+    config = json.dumps({"architecture": "arm64", "os": "linux"}).encode()
+    manifest_named = named if named is not None else {"no": "digest"}
+    with pytest.raises(gp.PushError, match="^the tar's config digest is not a sha256$"):
+        gp.image_id_of(_save_tar(tmp_path / "t.tar", config, named=manifest_named))
 
 
 def test_an_image_that_is_not_arm64_is_refused_when_its_tar_is_read(tmp_path):
@@ -294,7 +340,8 @@ def test_a_push_goes_in_the_specs_order_and_prints_the_status(tmp_path):
     guest = FakeGuest(status=APPLIED)
     rc, out = push(guest, tmp_path, tar, "1.0.0")
     assert rc == 0 and out == ["guest clock was 1, now 2", guest.answered.decode()] and json.loads(guest.answered)["image_id"] == image
-    assert guest.kinds() == ["read-manifest", "mkdir", "scp", "sha256sum", "scp", "sha256sum", "mv", "clock", "restart-updater", "request"]
+    assert guest.kinds() == ["read-key", "read-manifest", "mkdir", "scp", "sha256sum", "scp", "sha256sum", "mv", "clock", "restart-updater",
+                             "request"]
     tar_remote = [d for k, d in guest.calls if k == "scp"][0]
     assert tar_remote == "/data/sdv/images/vehicle-view-1.0.0-%s.tar" % image.split(":")[1][:12]
     m = json.loads(guest.files[gp.MANIFEST])
@@ -403,12 +450,12 @@ def test_nothing_is_changed_on_the_guest_when_the_manifest_would_be_refused(tmp_
                                 b'"written": "2026-12-19"}')
     with pytest.raises(gp.PushError, match="refused"):
         push(guest, tmp_path, tar, "1.0.0")
-    assert guest.kinds() == ["read-manifest"]
+    assert guest.kinds() == ["read-key", "read-manifest"]
     guest = FakeGuest()
     guest.files[gp.MANIFEST] = b"[]"
     with pytest.raises(gp.PushError, match="not a manifest"):
         push(guest, tmp_path, tar, "1.0.0")
-    assert guest.kinds() == ["read-manifest"]
+    assert guest.kinds() == ["read-key", "read-manifest"]
 
 
 @pytest.mark.parametrize("version", ["1.0", "01.0.0", "1.0.0-rc1", "1.0.1000", "", "v1.0.0"])
@@ -459,7 +506,7 @@ def test_main_runs_each_command_through_the_runner(capsys, tmp_path):
     image = make_tar(tar)
     guest = FakeGuest(status=APPLIED)
     out: List[str] = []
-    assert gp.main(["push", "--guest", ADDR, "--tar", str(tar), "--version", "1.0.0"], guest, out.append) == 0
+    assert gp.main(["push", "--guest", ADDR, "--tar", str(tar), "--version", "1.0.0", "--unsigned", "--bench"], guest, out.append) == 0
     assert gp.main(["request", "--guest", ADDR, "--image-id", image], guest, out.append) == 0
     assert gp.main(["status", "--guest", ADDR], guest, out.append) == 0
     assert out == ["guest clock was 1, now 2"] + [guest.answered.decode()] * 2 + [APPLIED.decode()] and guest.kinds()[-2:] == ["request", "status"]
@@ -513,7 +560,7 @@ def test_install_unpacks_writes_the_broker_env_loads_the_image_and_restarts_the_
     out: List[str] = []
     ref = "ghcr.io/example/databroker@sha256:" + "ab" * 32
     assert gp.do_install(remote(guest), ref, tar, out.append, REPO, lambda: 1_797_292_800.0) == 0
-    assert guest.kinds() == ["unpack", "mkdir", "scp", "docker-load", "restart-databroker", "is-active"]
+    assert guest.kinds() == ["read-key", "unpack", "mkdir", "scp", "docker-load", "restart-databroker", "is-active"]
     cmds = [d for k, d in guest.calls if k in ("docker-load",)]
     assert all(c.endswith("&& sync") for c in cmds)
     assert [a[-1] for a in guest.argvs if "tar -x" in a[-1]][0].endswith("&& sync")
@@ -521,7 +568,7 @@ def test_install_unpacks_writes_the_broker_env_loads_the_image_and_restarts_the_
         assert tf.extractfile("databroker.env").read() == ("DATABROKER_IMAGE=%s\n" % ref).encode()
     guest = FakeGuest()
     gp.do_install(remote(guest), None, None, out.append, REPO)
-    assert guest.kinds() == ["unpack"]
+    assert guest.kinds() == ["read-key", "unpack"]
 
 
 def test_an_install_whose_broker_does_not_stay_active_fails(tmp_path):
@@ -539,6 +586,13 @@ def test_a_databroker_reference_that_is_not_an_id_or_a_digest_reference_is_refus
     with pytest.raises(gp.PushError):
         gp.do_install(remote(guest), ref, None, print, REPO)
     assert guest.calls == []
+
+
+def test_a_databroker_tar_that_is_no_file_is_refused_before_anything_is_copied(tmp_path):
+    guest = FakeGuest()
+    with pytest.raises(gp.PushError, match="^--databroker-tar is not a file$"):
+        gp.do_install(remote(guest), "sha256:" + "ab" * 32, tmp_path / "absent.tar", print, REPO, lambda: 1_797_292_800.0)
+    assert guest.kinds() == ["read-key", "unpack"]
 
 
 def test_a_databroker_tar_needs_its_image_name():
@@ -562,23 +616,36 @@ def test_the_updaters_script_runs_run_with_the_role_the_manifest_and_the_state_t
     lines = _script_lines("ota-run.sh")
     assert lines[0] == "systemd-tmpfiles --create /data/sdv/tmpfiles.conf || exit 1"
     assert lines[1] == "[ -s %s ] || exit 0" % gp.MANIFEST
-    argv = shlex.split(lines[2])
+    i, j = lines.index("unset SDV_VSS_AUTH"), lines.index("fi")         # sdv/vssauth's switch: tests/test_sdv_vssauth.py runs it
+    assert (i, j) == (2, 6)
+    del lines[i:j + 1]
+    i, j = 2, lines.index("fi")                                          # the vehicle's word: only where install --hold brought it
+    side = " ".join(lines[i:j + 1])
+    assert all("/data/sdv/%s " % f in side for f in ("hold/sdv-hold", "hold/key", "hold/vehicle")) and "--file %s " % gp.VEHICLE_FILE in side
+    assert side.index("rm -f %s" % gp.VEHICLE_FILE) < side.index("sdv-hold guest"), "a word of an earlier start goes first"
+    del lines[i:j + 1]
+    assert lines[2].startswith("peer=$(sed ") and lines[3].endswith(' ${peer:+--feed-peer "$peer"}')
+    argv = shlex.split(lines[3].rpartition(" ${peer:+")[0])
     assert argv[:5] == ["PYTHONPATH=/opt/sdv/py", "exec", "/usr/bin/python3", "-B", "/data/sdv/repo/sdv/ota/ota_lite.py"] and argv[5] == "run"
-    assert len(lines) == 3 and "repo/sdv/ota/ota_lite.py" in [d for _s, d in gp.INSTALL_FILES]
+    assert len(lines) == 4 and "repo/sdv/ota/ota_lite.py" in [d for _s, d in gp.INSTALL_FILES]
     args = lite.build_parser().parse_args(argv[5:])                      # the updater's own parser takes the line
     assert (args.host_role, args.arch, args.manifest, args.state) == (gp.HOST_ROLE, gp.ARCH, gp.MANIFEST, "/data/sdv/state")
+    assert args.vss_gen == "/data/sdv/signals/appstate.vss.json"
     assert "--once" not in argv and _install_name("ota-run.sh") == "ota/run"
 
 
 def test_the_databroker_script_serves_the_signal_file_on_loopback_as_a_locked_down_container():
     lines = _script_lines("databroker-run.sh")
+    i, j = lines.index("set -- --insecure"), lines.index("fi")         # sdv/vssauth's switch: tests/test_sdv_vssauth.py runs it, off and on
+    assert i == 3 and lines[i + 3] == "if [ -e /data/sdv/vss-auth.env ]; then"
+    del lines[i:j + 1]
     assert lines[:5] == ["systemd-tmpfiles --create /data/sdv/tmpfiles.conf || exit 1", "[ -s /data/sdv/databroker.env ] || exit 0",
                          ". /data/sdv/databroker.env", "docker rm -f sdv-databroker >/dev/null 2>&1", lines[4]]
     start = lines[4]
     assert start.startswith("exec docker run --pull never --rm --name sdv-databroker ") and len(lines) == 5
-    for word in ("--network host", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 256m",
+    for word in ("--network host", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--memory 256m", "--pids-limit 512",
                  "-v /data/sdv/signals:/signals:ro", '"$DATABROKER_IMAGE"', "--vss /signals/appstate.vss.json", "--address 127.0.0.1",
-                 "--port 55555", "--insecure"):
+                 '--port 55555 "$@"'):
         assert word in start, word
     assert "-p " not in start and "--privileged" not in start and "docker.sock" not in start
     assert "signals/appstate.vss.json" in [d for _s, d in gp.INSTALL_FILES] and _install_name("databroker-run.sh") == "databroker/run"
@@ -587,7 +654,9 @@ def test_the_databroker_script_serves_the_signal_file_on_loopback_as_a_locked_do
 
 def test_the_tmpfiles_make_the_directories_the_updater_reads_and_writes():
     made = _tmpfiles()
-    assert all(r[0] == "d" for r in made.values())
+    # the lock is a file: ota-lite takes it for a signed switch and never makes it
+    assert [p for p, r in made.items() if r[0] != "d"] == [lite.SCENARIO_LOCK] and made[lite.SCENARIO_LOCK][0] == "f"
+    assert gp.STATEMENTS in made and gp.KEYS in made and gp.ARMED == lite.OTA_ARMED_MARKER
     assert {"/data/sdv/state", "/data/sdv/images", "/data/sdv/signals", "/run/sdv-local/spool/v1", "/run/sdv-local/ota",
             "/run/sdv-local/ota/docker"} <= set(made)
     assert made["/run/sdv-local/ota"][2] == "0700" and made["/data/sdv/state"][2] == "0700" and made["/run/sdv-local/spool/v1"][2] == "0755"
@@ -658,7 +727,12 @@ class Guest:
         text = self.at("/data/sdv/tmpfiles.conf").read_text(encoding="utf-8")
         for ln in text.splitlines():
             if ln.strip() and not ln.startswith("#"):
-                self.at(ln.split()[1]).mkdir(parents=True, exist_ok=True)
+                kind, path = ln.split()[:2]
+                self.at(path).parent.mkdir(parents=True, exist_ok=True)
+                if kind == "d":
+                    self.at(path).mkdir(exist_ok=True)
+                else:
+                    self.at(path).touch()
 
     def unit_runs(self, name: str) -> bool:
         f = self.at("/data/sdv/%s/run" % name)
@@ -696,7 +770,7 @@ def test_the_unpacked_updater_answers_a_request_with_a_status_on_a_guest_with_on
     tar_bytes = base.save_tar(tar, img)
     host.versions[img.image_id] = "1.0.0"
     host.fields = ota.health.leaf_fields(gp.APP)[1]
-    m = gp.build_manifest(None, "1.0.0", img.image_id, "sha256:" + sha(tar_bytes), "2026-12-19")
+    m = gp.build_manifest(None, "1.0.0", img.image_id, "sha256:" + sha(tar_bytes), "2026-12-19", bench=True)
     m["components"][0]["pull"]["tar_path"] = str(tar)
     manifest = g.at(gp.MANIFEST)
     manifest.write_text(json.dumps(m), encoding="utf-8")
@@ -949,3 +1023,343 @@ def test_the_updaters_script_with_no_manifest_ends_at_once_and_with_one_starts_t
     assert subprocess.run([SH, "-c", script], env=env, timeout=30).returncode == 0
     last = made.read_text(encoding="utf-8").splitlines()[-1]
     assert last.startswith("python -B ") and " run --manifest " in last and "--host-role pi4-linux --arch arm64 --state " in last
+    assert "--feed-peer" not in last                              # no time source on /data: the feeder's address is not known
+    sources = g.at("/data") / "chrony" / "sources" / "orin.sources"
+    sources.parent.mkdir(parents=True)
+    sources.write_text("# the Orin\nserver 127.0.0.4 iburst minpoll 4 maxpoll 6\n", encoding="utf-8")
+    assert subprocess.run([SH, "-c", script], env=env, timeout=30).returncode == 0
+    last = made.read_text(encoding="utf-8").splitlines()[-1]
+    assert last.endswith(" --feed-peer 127.0.0.4")
+    assert lite.build_parser().parse_args(last.split()[last.split().index("run"):]).feed_peer == "127.0.0.4"
+
+
+# --- a signed push ---------------------------------------------------------------------------------------------------------------
+
+class Release:
+    """A key made for the test, and statements for the guest signed with it."""
+
+    def __init__(self, tmp_path: Path, name: str = "k") -> None:
+        self.dir, self.name = tmp_path, name
+        self.key, self.pub = tmp_path / (name + ".pem"), tmp_path / (name + ".pub.pem")
+        signing._openssl("genpkey", "-algorithm", "ed25519", "-out", str(self.key))
+        signing._openssl("pkey", "-in", str(self.key), "-pubout", "-out", str(self.pub))
+
+    def word(self, kind: str = "release") -> bytes:
+        return ("%s %s\n" % (kind, gp.release.key_pin(self.pub))).encode()
+
+    def files(self, image: str, version: str = "1.0.0", seq: int = 1, **over: Any) -> Tuple[Path, Path, Path]:
+        vss = "sha256:" + sha((REPO / "sdv" / "apps" / "vehicle-view" / "appstate.vss.json").read_bytes())
+        st = json.loads((signing.FIX / "statement.json").read_text(encoding="utf-8"))
+        st.update(app=gp.APP, version=version, image_id=image, host_role=gp.HOST_ROLE, arch=gp.ARCH, allowed_scenarios=["none"], sequence=seq,
+                  compat={"vss_generation_digest": vss, "ota_lite_min": "1.2.0"})
+        st.update(over)
+        if st.get("test") is True:
+            del st["cloud_gate"]
+        data = gp.release.canonical(st)
+        f = self.dir / ("%s-%d.json" % (self.name, seq))
+        f.write_bytes(data)
+        f.with_suffix(".sig").write_bytes(gp.release.sign_bytes(data, self.key))
+        return f, f.with_suffix(".sig"), self.pub
+
+
+@signing.needs_openssl
+def test_a_guest_takes_no_push_without_a_statement_under_its_own_key_from_the_first_push_on(tmp_path):
+    """A guest that was just installed refuses an image without a statement, and a key it was not made with."""
+    tar = tmp_path / "v.tar"
+    image = make_tar(tar)
+    r, other = Release(tmp_path), Release(tmp_path, "k2")
+    none, own = FakeGuest(), FakeGuest()
+    del none.files[KEY_FILE]
+    own.files[KEY_FILE] = r.word()
+
+    def refused(guest: FakeGuest, match: str, **kw: Any) -> None:
+        with pytest.raises(gp.PushError, match=match):
+            gp.do_push(remote(guest), tar, "1.0.0", True, print, tmp_path, lambda: 1_797_292_800.0, **kw)
+        assert set(guest.kinds()) == {"read-key"} and gp.MANIFEST not in guest.files
+    refused(none, "given no key", bench=True)
+    refused(none, "given no key", signing=r.files(image))
+    refused(own, "signed updates only", bench=True)
+    refused(own, "installed with another key", signing=other.files(image))
+    refused(own, "installed with another key", signing=r.files(image, seq=2, test=True))
+    refused(FakeGuest(), "takes no signed push", signing=r.files(image))
+    for bad in (b"release\n", b"bench", b"bench\nbench\n", b"release sha256:" + b"A" * 64 + b"\n", b"\n"):
+        own.files[KEY_FILE] = bad
+        refused(own, "key file is refused", signing=r.files(image))
+
+
+@signing.needs_openssl
+def test_the_install_gives_the_guest_its_key_once_and_a_release_key_only_when_the_repository_names_it(tmp_path):
+    r, other, out = Release(tmp_path), Release(tmp_path, "k2"), []  # type: ignore[var-annotated]
+    pin = tmp_path / "release-key.pin"
+    pin.write_text("unset\n")
+
+    def install(guest: FakeGuest, key: Optional[str] = None, pub: Optional[Path] = None) -> Dict[str, bytes]:
+        gp.do_install(remote(guest), None, None, out.append, REPO, lambda: 1_797_292_800.0, key=key, pub=pub, release_pin=pin)
+        with tarfile.open(fileobj=io.BytesIO(guest.files["__install__"])) as tf:
+            got = {m.name: tf.extractfile(m).read() for m in tf if m.name.startswith("keys/")}  # type: ignore[union-attr]
+        guest.files.update({gp.ROOT + "/" + k: v for k, v in got.items()})
+        return got
+
+    def refused(guest: FakeGuest, match: str, *a: Any) -> None:
+        before = dict(guest.files)
+        with pytest.raises(gp.PushError, match=match):
+            install(guest, *a)
+        assert guest.files == before and "unpack" not in guest.kinds()
+    new = FakeGuest()
+    del new.files[KEY_FILE]
+    refused(new, "no key yet")
+    refused(new, "release-key.pin is unset", "release", r.pub)
+    pin.write_text(gp.release.key_pin(r.pub) + "\n")
+    refused(new, "not the key that release-key.pin names", "release", other.pub)
+    refused(new, "is the release key", "test", r.pub)
+    refused(new, "cannot be read|refused", "test", tmp_path / "absent")
+    held = FakeGuest()                                  # a guest from before: its manifest pinned a key at its first push
+    del held.files[KEY_FILE]
+    held.files[gp.MANIFEST] = json.dumps({"components": [], "scenarios": [], "ota": {"release_key": {"pin": "sha256:" + "5" * 64}}}).encode()
+    refused(held, "manifest pins another key", "release", r.pub)
+    refused(held, "manifest pins another key", "bench")
+    assert install(new, "release", r.pub) == {"keys/word": r.word(), "keys/release.pub.pem": r.pub.read_bytes()}
+    assert out[-1] == "the guest takes images with a statement under this release key only"
+    assert install(new) == {} and new.files[KEY_FILE] == r.word()           # a later install leaves it
+    assert install(new, "release", r.pub)["keys/word"] == r.word()
+    new.calls.clear()
+    for a in (("test", other.pub), ("bench", None)):
+        refused(new, "another key or for another use", *a)
+    assert install(FakeGuest(), "bench") == {"keys/word": b"bench\n"}
+
+
+def test_a_guest_that_takes_the_cars_word_is_not_installed_for_a_bench(tmp_path):
+    binary = tmp_path / "sdv-hold"
+    binary.write_bytes(b"\x7fELF")
+    hold = (binary, tmp_path / "hold.key", "192.0.2.30:7000")
+    new, has = FakeGuest(), FakeGuest()
+    del new.files[KEY_FILE], has.files[KEY_FILE]
+    has.files[gp.ROOT + "/hold/vehicle"] = b"192.0.2.30:7000\n"
+    for guest, key, h in ((new, "bench", hold), (has, "bench", None), (FakeGuest(), None, hold)):    # the last: a bench's guest from before
+        with pytest.raises(gp.PushError, match="no bench's"):
+            gp.do_install(remote(guest), None, None, print, REPO, lambda: 1_797_292_800.0, hold=h, key=key)
+        assert "unpack" not in guest.kinds()
+    assert not (tmp_path / "hold.key").exists()
+
+
+@signing.needs_openssl
+def test_the_guests_updater_refuses_a_manifest_that_does_not_fit_the_key_the_guest_was_installed_with(tmp_path):
+    """What holds when a manifest came by another way than the push: the updater reads the key file itself, at every start."""
+    r, other = Release(tmp_path), Release(tmp_path, "k2")
+    image = "sha256:" + "3" * 64
+
+    def signed(k: Release, kind: str) -> Dict[str, Any]:
+        return gp.build_manifest(None, "1.0.0", image, "sha256:" + "0" * 64, "2026-12-19",
+                                 gp.Signed(b"", b"", b"", gp.release.key_pin(k.pub), kind), kind == "test")
+    unsigned = gp.build_manifest(None, "1.0.0", image, "sha256:" + "0" * 64, "2026-12-19", bench=True)
+    listed = signed(r, "release")
+    listed["ota"]["listed"] = "as-listed"
+    word, manifest = tmp_path / "word", tmp_path / "manifest.json"
+    p = ["reconcile", "--check", "--host-role", gp.HOST_ROLE, "--arch", gp.ARCH, "--state", str(tmp_path / "state"), "--manifest", str(manifest),
+         "--status-dir", str(tmp_path / "status"), "--key-word", str(word)]
+    (tmp_path / "state").mkdir()
+
+    def starts(m: Dict[str, Any], text: Optional[bytes]) -> bool:
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        word.unlink(missing_ok=True)
+        if text is not None:
+            word.write_bytes(text)
+        return int(lite.main(p)) == 0
+    assert starts(signed(r, "release"), r.word()) and starts(signed(r, "test"), r.word("test")) and starts(unsigned, b"bench\n")
+    for m, text in ((signed(r, "release"), None), (unsigned, None), (unsigned, r.word()), (signed(other, "release"), r.word()),
+                    (signed(r, "test"), r.word()), (signed(r, "release"), r.word("test")), (signed(r, "test"), b"bench\n"),
+                    (listed, r.word()), (signed(r, "release"), r.word() + b"x"), (signed(r, "release"), b"\xff\n")):
+        assert not starts(m, text), (m.get("ota"), text)
+    line = [ln for ln in (GUEST / "ota-run.sh").read_text(encoding="utf-8").splitlines() if "ota_lite.py run" in ln and not ln.startswith("#")]
+    assert len(line) == 1 and " --key-word %s " % KEY_FILE in line[0]
+
+
+@signing.needs_openssl
+def test_a_signed_push_takes_the_guests_key_and_brings_the_statement_before_the_manifest_that_asks_for_it(tmp_path):
+    tar = tmp_path / "v.tar"
+    image = make_tar(tar)
+    r, guest = Release(tmp_path), FakeGuest()
+    guest.files[KEY_FILE] = r.word()
+    out: List[str] = []
+    files = r.files(image)
+    work = tmp_path / "w"
+    work.mkdir()
+    assert gp.do_push(remote(guest), tar, "1.0.0", True, out.append, work, lambda: 1_797_292_800.0, signing=files) == 0
+    m = json.loads(guest.files[gp.MANIFEST])
+    assert m["ota"] == {"statements": {"via": "dir", "path": gp.STATEMENTS}, "listed": "signed",
+                        "release_key": {"pub": gp.KEYS + "/release.pub.pem", "pin": gp.release.key_pin(r.pub)},
+                        "parked": "held", "vehicle": {"file": gp.VEHICLE_FILE, "drive_inhibited": True}} and m["serves_no_speed"] is True
+    hexd = image.split(":")[1]
+    assert guest.files["%s/%s.json" % (gp.STATEMENTS, hexd)] == files[0].read_bytes()
+    assert guest.files["%s/%s.sig" % (gp.STATEMENTS, hexd)] == files[1].read_bytes()
+    copies = [d for k, d in guest.calls if k == "scp"]
+    assert copies[-1] == gp.MANIFEST + ".new" and len(copies) == 5
+    # a push without a statement, or under another key, is refused before anything changes
+    before, n = dict(guest.files), len(guest.calls)
+    tar2 = tmp_path / "v2.tar"
+    image2 = make_tar(tar2, "b")
+    with pytest.raises(gp.PushError, match="signed updates only"):
+        push(guest, tmp_path, tar2, "1.0.1")
+    with pytest.raises(gp.PushError, match="installed with another key"):
+        gp.do_push(remote(guest), tar2, "1.0.1", True, out.append, work, lambda: 1_797_292_800.0,
+                   signing=Release(tmp_path, "k2").files(image2, "1.0.1", 2))
+    assert guest.files == before and [k for k, _d in guest.calls[n:]] == ["read-key"] * 2
+
+
+@signing.needs_openssl
+@pytest.mark.parametrize("over, word", [
+    ({"image_id": "sha256:" + "9" * 64}, "image_id"), ({"version": "1.0.1"}, "version"), ({"app": "other"}, "app"),
+    ({"host_role": "orin", "compat": {"l4t": "R39.2.1", "vss_generation_digest": "sha256:" + "7" * 64, "ota_lite_min": "1.2.0"}}, "host_role"),
+    ({"allowed_scenarios": ["20990101-sigsim-42"]}, "allowed_scenarios"), ({"not_after": "2020-01-01T00:00:00Z"}, "refused")])
+def test_a_statement_for_another_push_reaches_no_guest(tmp_path, over, word):
+    tar = tmp_path / "v.tar"
+    image = make_tar(tar)
+    guest = FakeGuest()
+    with pytest.raises(gp.PushError, match=word):
+        gp.do_push(remote(guest), tar, "1.0.0", True, print, tmp_path, lambda: 1_797_292_800.0, signing=Release(tmp_path).files(image, **over))
+    assert guest.calls == []
+
+
+@pytest.mark.parametrize("words, said", [
+    ([], "give --statement"), (["--statement", "s"], "give --statement"), (["--statement", "s", "--signature", "g"], "give --statement"),
+    (["--unsigned", "--statement", "s"], "give --statement"), (["--unsigned"], "for a bench only"),
+    (["--unsigned", "--statement", "s", "--signature", "g", "--public-key", "k"], "give --statement"),
+    (["--statement", "s", "--signature", "g", "--public-key", "k", "--bench", "--no-request"], "--bench is for")])
+def test_a_push_without_a_statement_has_to_be_asked_for(tmp_path, capsys, words, said):
+    tar = tmp_path / "v.tar"
+    make_tar(tar)
+    guest = FakeGuest()
+    assert gp.main(["push", "--guest", ADDR, "--tar", str(tar), "--version", "1.0.0", *words], runner=guest) == 2
+    got = capsys.readouterr()
+    assert guest.calls == [] and said in got.err + got.out
+
+
+@needs_sh
+@signing.needs_openssl
+@pytest.mark.parametrize("time_word, writes, bench, changed, result, step", [
+    ("orin", True, True, False, "applied", None), ("orin", False, True, False, "refused", "may-run"),
+    ("own", True, True, False, "refused", "may-run"), ("orin", True, False, False, "refused", "may-run"),
+    ("orin", True, True, True, "refused", "statement")])
+def test_the_guests_updater_switches_only_to_the_signed_image(tmp_path, time_word, writes, bench, changed, result, step):
+    """What a signed push leaves on the guest, run by the installed layout's updater on a stand-in Docker. The vehicle's file is
+    vehicle_standin.py's; without it nothing says that the vehicle cannot be driven, and without the manifest's `bench` its word
+    counts for nothing: the
+    updater refuses."""
+    import test_sdv_ota as base
+    ota = types_namespace(base)
+    g = Guest(tmp_path)
+    g.install()
+    g.tmpfiles()
+    (tmp_path / "h").mkdir()
+    host = base.Host(ota, tmp_path / "h")
+    img = base.make_image("g2", "arm64")
+    tar = g.at(gp.IMAGES) / "vehicle-view-1.0.0.tar"
+    tar_bytes = base.save_tar(tar, img)
+    host.versions[img.image_id] = "1.0.0"
+    host.fields = ota.health.leaf_fields(gp.APP)[1]
+    r = Release(tmp_path)
+    s = gp.read_signed(*r.files(img.image_id, **({"test": True} if bench else {})), "1.0.0", img.image_id, 1_797_292_800.0)
+    m = gp.build_manifest(None, "1.0.0", img.image_id, "sha256:" + sha(tar_bytes), "2026-12-19", s, bench)
+    m["components"][0]["pull"]["tar_path"] = str(tar)
+    m["ota"]["statements"]["path"], m["ota"][s.kind + "_key"]["pub"] = str(g.at(gp.STATEMENTS)), str(r.pub)
+    m["ota"]["vehicle"]["file"] = str(g.at(gp.VEHICLE_FILE))
+    g.at(gp.MANIFEST).write_text(json.dumps(m), encoding="utf-8")
+    kept = g.at(gp.STATEMENTS) / (img.image_id.split(":")[1] + ".json")
+    kept.write_bytes(s.data.replace(b'"sequence":1', b'"sequence":2') if changed else s.data)
+    kept.with_suffix(".sig").write_bytes(s.sig)
+    time_state = tmp_path / "time-state"
+    time_state.write_text(time_word)
+    spool_dir, status_dir, home = g.at(gp.SPOOL).parent, g.at(gp.STATUS).parent, g.at(STATE)
+    (spool_dir / "desired.json").write_bytes(gp.request_bytes(img.image_id))
+    g.at(gp.ARMED).touch()
+    standin = _load("vehicle_standin_for_guest_push", OTA_DIR / "vehicle_standin.py", OTA_DIR)
+
+    def vehicle() -> None:
+        if writes:
+            standin.write(g.at(gp.VEHICLE_FILE), standin.state(host.clock.time(), host.clock.mono(), None, status_dir, False))
+
+    def sleep(seconds: float) -> None:
+        host.clock.sleep(seconds)
+        vehicle()
+    vehicle()
+    args = ["run", "--once", "--manifest", str(g.at(gp.MANIFEST)), "--host-role", gp.HOST_ROLE, "--arch", gp.ARCH, "--state", str(home),
+            "--spool-dir", str(spool_dir), "--status-dir", str(status_dir), "--runtime-dir", str(g.at("/run/sdv-local/ota")),
+            "--docker-config", str(g.at("/run/sdv-local/ota/docker")), "--marker", str(tmp_path / "twin-control"),
+            "--lock", str(g.at(lite.SCENARIO_LOCK)), "--registry-file", str(host.registry_file), "--home", str(host.home),
+            "--armed-marker", str(g.at(gp.ARMED)), "--measurement-marker", str(tmp_path / "measurement"), "--time-state", str(time_state),
+            "--vss-gen", str(g.at("/data/sdv/signals/appstate.vss.json"))]
+    assert lite.main(args, docker=host.docker, source_factory=lambda: host.source, clock=host.clock.mono, wall=host.clock.time,
+                     sleep=sleep, hook=host.hook) == 0
+    log = [json.loads(ln) for ln in (home / "ota-lite.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["step"] for e in log if e["event"] == "refused"] == ([] if step is None else [step])
+    assert json.loads((status_dir / "status.json").read_text(encoding="utf-8"))["result"] == result
+    assert (len(host.started()) > 0) == (result == "applied")
+    assert not (status_dir / "drive-request.json").exists()
+
+
+@needs_sh
+def test_the_bench_command_plays_the_vehicle_only_while_the_request_runs(tmp_path):
+    armed, vehicle, standin = tmp_path / "armed", tmp_path / "vehicle.json", tmp_path / "vehicle_standin.py"
+
+    def command(inner: str, seconds: int = 60) -> str:
+        shutil.copyfile(str(OTA_DIR / "vehicle_standin.py"), str(standin))      # as the push copies it, for this request
+        return gp.bench_command(inner, seconds, str(armed), str(vehicle), str(standin), sys.executable, str(OTA_DIR))
+
+    def run(inner: str) -> "subprocess.CompletedProcess[bytes]":
+        return subprocess.run([str(SH), "-c", command(inner)], capture_output=True, timeout=60)
+
+    def left() -> List[Path]:
+        return [f for f in (armed, vehicle, standin) if f.exists()]
+    wait = "i=0; while [ ! -s %s ] && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done; " % vehicle
+    for rc in (0, 3):
+        r = run(wait + "[ -e %s ] && cat %s; exit %d" % (armed, vehicle, rc))
+        assert r.returncode == rc and json.loads(r.stdout)["source"] == "stand-in" and left() == []
+    armed.write_text("the owner's")                                 # somebody armed it: not ours to use, nor to remove
+    r = run("echo ran")
+    assert r.returncode == 7 and r.stdout == b"" and left() == [armed]
+    armed.unlink()
+    # killed hard (the connection lost its shell): what was set up goes when the stand-in's time is over
+    held = subprocess.Popen([str(SH), "-c", command("sleep 1000 & echo $!; wait", 4)], stdout=subprocess.PIPE)
+    assert held.stdout is not None
+    inner = int(held.stdout.readline())
+    end = time.monotonic() + 30.0
+    while not vehicle.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    held.kill()
+    held.wait()
+    os.kill(inner, signal.SIGKILL)
+    assert left() == [armed, vehicle, standin]
+    while left() and time.monotonic() < end:
+        time.sleep(0.1)
+    assert left() == []
+
+
+@signing.needs_openssl
+def test_a_bench_push_brings_the_stand_in_and_the_next_push_takes_the_bench_away(tmp_path):
+    """No guest image and no install carries the stand-in: the bench's request does, and the manifest's `bench` lasts until a
+    signed push without it."""
+    assert not [d for _s, d in gp.INSTALL_FILES if "standin" in d]
+    tar, tar2 = tmp_path / "v.tar", tmp_path / "v2.tar"
+    image, image2 = make_tar(tar), make_tar(tar2, "b")
+    r, out, seen = Release(tmp_path), [], []  # type: ignore[var-annotated]
+
+    class Bench(FakeGuest):
+        def __call__(self, argv: List[str], data: Optional[bytes], timeout: float) -> Any:
+            cmd = argv[-1]
+            if cmd.startswith("[ ! -e "):                            # the wrapped request: answered as the plain one is
+                seen.append(gp.STANDIN in self.files)
+                assert "--file %s" % gp.VEHICLE_FILE in cmd and cmd.endswith(gp.request_command(gp.request_bytes(image)))
+                return super().__call__(argv[:-1] + [gp.request_command(gp.request_bytes(image))], data, timeout)
+            return super().__call__(argv, data, timeout)
+    guest = Bench()
+    guest.files[KEY_FILE] = r.word("test")
+    now = 1_797_292_800.0
+    assert gp.do_push(remote(guest), tar, "1.0.0", True, out.append, tmp_path, lambda: now, signing=r.files(image, test=True), bench=True) == 0
+    assert seen == [True] and guest.files[gp.STANDIN] == (OTA_DIR / "vehicle_standin.py").read_bytes()
+    assert json.loads(guest.files[gp.MANIFEST])["ota"]["vehicle"] == {"file": gp.VEHICLE_FILE, "drive_inhibited": True, "bench": True}
+    assert not [ln for ln in out if "PINS" in ln]                                   # the install gave the key, not this push
+    with pytest.raises(gp.PushError, match="a stand-in's word is for a bench"):    # a release key and a bench do not go together
+        gp.build_manifest(None, "1.0.0", image, "sha256:" + "0" * 64, "2026-12-19",
+                          gp.Signed(b"", b"", b"", gp.release.key_pin(r.pub), "release"), True)
+    assert gp.do_push(remote(guest), tar2, "1.0.1", True, out.append, tmp_path, lambda: now, signing=r.files(image2, "1.0.1", 2, test=True)) == 0
+    assert "bench" not in json.loads(guest.files[gp.MANIFEST])["ota"]["vehicle"] and seen == [True]

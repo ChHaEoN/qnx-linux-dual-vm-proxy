@@ -21,10 +21,9 @@ the vector driver the tests drive. What is tested, and how:
   nothing to send, the completion line on adb's stderr alone, a completion code past Python's int() digit limit, a
   completion code of -2, a value of the device words' characters but off its key's rule (a scenario with `_` or a
   leading `.`, a result that is a link's word and the reverse), two values off their rules, an option joined to an
-  empty value, and the
-  command line as argparse's two passes read it (the usage errors' text after ': error: ', an argument's undecodable
-  byte and an ignored explicit argument's repr included; help taken where argparse takes it; negative numbers as values;
-  the usage line names each program). The C++ alone: adb run with the runner's fixed environment, a send past the adb
+  empty value, and the command line as argparse's two passes read it (the usage errors' text after ': error: ', an
+  argument's undecodable byte and an ignored explicit argument's repr included; help taken where argparse takes it;
+  negative numbers as values; the usage line names each program). The C++ alone: adb run with the runner's fixed environment, a send past the adb
   timeout ending the adb process group, a FIFO that stat() reports as a regular file (an LD_PRELOAD shim built with the
   host's C compiler) refused by the descriptor's check, and --status left to its default: the one path stat-ed is the
   Python parser's default (a second shim logs each stat() and reports that path missing). Where the C++ is stricter than
@@ -319,11 +318,76 @@ def test_the_constants_are_the_pythons(cpp):
                        env=BIN_ENV)
     got = json.loads(p.stdout)
     want = {k: getattr(aps, k) for k in ("PACKAGE", "COMPONENT", "ACTION", "LINK_KEY", "STATUS_PATH", "STATUS_MAX_BYTES",
-                                         "REPORT_MAX_BYTES", "ADB_TIMEOUT_S", "TAKEN", "REFUSED")}
-    want.update({k: list(getattr(aps, k)) for k in ("OTA_KEYS", "KEYS", "RESULTS", "LINKS")})
-    want.update({k: getattr(aps, k).pattern for k in ("IMAGE_ID_RE", "SCENARIO_RE", "WORD_RE", "DONE_RE")})
+                                         "REPORT_MAX_BYTES", "REPORT_MAX_AGE_S", "APP_STATE_MAX_BYTES",
+                                         "APP_STATE_MAX_AGE_S", "WISH_FILE", "WISH_MAX_BYTES", "WISH_MAX_AGE_S", "WISH_AHEAD_S",
+                                         "APP_NOT_KNOWN", "ADB_TIMEOUT_S", "TAKEN", "REFUSED")}
+    want.update({k: list(getattr(aps, k)) for k in ("OTA_KEYS", "APP_KEYS", "KEYS", "RESULTS", "LINKS", "APP_STATES",
+                                                      "WISH_KEYS", "WISH_SETTINGS", "WISH_REASONS")})
+    want.update({k: getattr(aps, k).pattern for k in ("IMAGE_ID_RE", "SCENARIO_RE", "APP_NAME_RE", "WORD_RE", "DONE_RE")})
     assert got == want
     assert isinstance(got["ADB_TIMEOUT_S"], float) and isinstance(got["TAKEN"], int)
+
+
+APP_WORDS = ["--es", "app_name", "sdv-scenario-app", "--es", "app_state"]
+
+
+def _app_state(cpp, tmp, raw, age_s=0.0):
+    """sdv-app-status on an app-state file alone, `raw` with a time `age_s` ago: (exit, stderr, the broadcast's extras)."""
+    p = tmp / "app-state.json"
+    if raw is not None:
+        p.write_bytes(raw)
+        t = time.time() - age_s
+        os.utime(p, (t, t))
+    adb = fake_adb(tmp / "bin")
+    r = subprocess.run([str(cpp["sdv-app-status"]), "--serial", SERIAL, "--adb", str(adb), "--status", str(tmp / "none.json"),
+                        "--app-state", str(p)], capture_output=True, env=BIN_ENV, timeout=30)
+    sent = [c[c.index("--include-stopped-packages") + 1:] for c in calls(tmp / "bin")]
+    return r.returncode, r.stderr.decode(), sent
+
+
+@pytest.mark.parametrize("state, age_s, known", [("running", 0, True), ("running", 55, True), ("running", 61, False), ("missing", 0, True),
+                                                 ("missing", 86400, True), ("missing-until-parked", 55, True), ("missing-until-parked", 61, False)])
+def test_the_app_state_is_sent_and_one_that_nobody_looked_at_for_60_s_as_not_known(cpp, tmp_path, state, age_s, known):
+    raw = json.dumps({"name": "sdv-scenario-app", "state": state}).encode()
+    rc, err, got = _app_state(cpp, tmp_path, raw, age_s)
+    assert (rc, got) == (0, [APP_WORDS + [state if known else "not-known"]]), err
+
+
+def test_without_an_app_state_file_the_app_is_not_known_and_has_no_name(cpp, tmp_path):
+    rc, err, got = _app_state(cpp, tmp_path, None)
+    assert (rc, got) == (0, [["--esn", "app_name", "--es", "app_state", "not-known"]]), err
+
+
+@pytest.mark.parametrize("raw, why", [
+    (b'{"name":"a","state":"stopped"}', "state is off its rule"), (b'{"name":"a","state":null}', "state is off its rule"),
+    (b'{"name":"a","state":"not-known"}', "state is off its rule"), (b'{"name":null,"state":"missing"}', "name is off its rule"),
+    (b'{"name":"A","state":"missing"}', "name is off its rule"), (b'{"name":"a b","state":"missing"}', "name is off its rule"),
+    (b'{"name":"-a","state":"missing"}', "name is off its rule"), (b'{"name":"a-","state":"missing"}', "name is off its rule"),
+    (b'{"name":"a--b","state":"missing"}', "name is off its rule"), (b'{"name":"a-1","state":"missing"}', "name is off its rule"),
+    (b'{"name":"' + b"a" * 33 + b'","state":"missing"}', "name is off its rule"), (b'{"name":"","state":"missing"}', "name is off its rule"),
+    (b'{"name":"a"}', "exactly name, state"), (b'{"name":"a","state":"missing","x":1}', "exactly name, state"),
+    (b'{"name":"a","state":"missing"}' + b" " * 99, "app-state")])
+def test_an_app_state_file_off_its_form_is_refused_and_nothing_is_sent(cpp, tmp_path, raw, why):
+    rc, err, sent = _app_state(cpp, tmp_path, raw)
+    assert rc == 2 and sent == [] and why in err, (rc, err, sent)
+
+
+@pytest.mark.parametrize("name", ["a", "a" * 32, "sdv-scenario-app", "overspeed-warning", "a1-b2"])
+def test_every_name_the_manifest_may_give_an_app_is_taken(cpp, tmp_path, name):
+    assert _app_state(cpp, tmp_path, json.dumps({"name": name, "state": "missing"}).encode())[0] == 0
+
+
+def test_the_app_state_goes_after_the_status_and_the_link_in_one_broadcast(cpp, tmp_path):
+    status_file(tmp_path)
+    (tmp_path / "report.json").write_bytes(b'{"cockpit_link":"up"}')
+    (tmp_path / "app-state.json").write_bytes(b'{"name":"sdv-scenario-app","state":"missing"}')
+    adb = fake_adb(tmp_path / "bin")
+    r = subprocess.run([str(cpp["sdv-app-status"]), "--serial", SERIAL, "--adb", str(adb), "--status", str(tmp_path / "status.json"),
+                        "--report", str(tmp_path / "report.json"), "--app-state", str(tmp_path / "app-state.json")],
+                       capture_output=True, env=BIN_ENV, timeout=30)
+    assert r.returncode == 0, r.stderr
+    (one,) = calls(tmp_path / "bin")
+    assert one[one.index("--es", one.index("applied")):] == ["--es", "cockpit_link", "up"] + APP_WORDS + ["missing"]
 
 
 @pytest.mark.parametrize("raw", [b'{"cockpit_link":"up","x":"\xc3\xa9"}', b'{"cockpit_link":"up"}\xff',
@@ -382,6 +446,15 @@ def test_adb_runs_with_the_runners_fixed_environment(cpp, tmp_path):
                         str(tmp_path / "status.json")], capture_output=True, timeout=60, env=env, cwd=str(tmp_path))
     assert p.returncode == 0, p.stderr
     assert json.loads((d / "env.json").read_text(encoding="utf-8")) == FIXED_ENV
+
+
+def test_a_sender_started_with_sigchld_ignored_still_sends(cpp, tmp_path):
+    """exec hands an ignored SIGCHLD on; the runner would refuse it, so the program takes the default back at its start."""
+    adb = fake_adb(tmp_path / "adb")
+    status_file(tmp_path)
+    p = subprocess.run(["env", "--ignore-signal=CHLD", str(cpp["sdv-app-status"]), "--serial", SERIAL, "--adb", str(adb), "--status",
+                        str(tmp_path / "status.json")], capture_output=True, timeout=60, env=BIN_ENV, cwd=str(tmp_path))
+    assert p.returncode == 0 and len(calls(tmp_path / "adb")) == 1, p.stderr
 
 
 def test_a_send_past_the_adb_timeout_exits_one_and_ends_adbs_process_group(cpp, tmp_path):
@@ -645,6 +718,11 @@ def test_a_file_the_user_may_not_read_is_refused_as_the_python_refuses_it(cpp, t
                                   ["--serial", SERIAL, b"--bogus=\xe0\x80\x80"],
                                   # a 4-byte run past U+10FFFF
                                   ["--serial", SERIAL, b"--bogus=\xf4\x90\x80\x80"],
+                                  # printable or not as Python's repr has it: the first code points of three and four
+                                  # bytes, an unassigned one, private use and the last code point
+                                  ["--serial", SERIAL, "--bogus=\u0800"], ["--serial", SERIAL, "--bogus=\u0fff"],
+                                  ["--serial", SERIAL, "--bogus=\U00010000"], ["--serial", SERIAL, "--bogus=\U00100000"],
+                                  ["--serial", SERIAL, "--bogus=\U0010ffff"],
                                   # a C0/C1 lead byte, an encoded surrogate, a C1 control and U+001F in a repr
                                   ["--serial", SERIAL, b"--bogus=\xc1\xbf"], ["--serial", SERIAL, b"--bogus=\xed\xa0\x80"],
                                   ["--serial", SERIAL, "--help=\u0085"], ["--serial", SERIAL, "--help=\x1f"],
@@ -688,6 +766,21 @@ def test_an_argument_with_a_space_is_a_value_not_an_option_as_argparse_reads_it(
     py, cc = both(cpp, tmp_path, ["--serial", "-x y", "--status", "none.json"])
     assert cc == py and cc[0] == 2 and cc[3] == [], (cc, py)
     assert b"usage:" not in cc[1], cc
+
+
+@pytest.mark.parametrize("link,sent", [("up", False), ("down", True)])
+def test_an_old_reports_up_is_left_out_as_in_the_python(cpp, tmp_path, link, sent):
+    """Five times the bound old: the update status goes without an `up`, and with a `down` its agent left at its end."""
+    aps = _aps()
+    status_file(tmp_path)
+    p = tmp_path / "report.json"
+    p.write_text(json.dumps({"cockpit_link": link}), encoding="ascii")
+    old = p.stat().st_mtime - 5 * aps.REPORT_MAX_AGE_S
+    os.utime(p, (old, old))
+    fake_adb(tmp_path / "bin")
+    py, cc = both(cpp, tmp_path, ["--serial", SERIAL, "--adb", str(tmp_path / "bin" / "adb"), "--status", "status.json",
+                                  "--report", "report.json"])
+    assert cc == py and len(cc[3]) == 1 and ("cockpit_link" in str(cc[3])) is sent, (cc, py)
 
 
 def test_both_files_refused_names_the_status_file_as_the_python_does(cpp, tmp_path):

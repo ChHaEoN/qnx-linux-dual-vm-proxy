@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -183,6 +184,14 @@ def test_follower_without_the_orin_ends_with_none_and_exit_0(tmp_path: Path) -> 
 
 
 @needs_sh
+def test_follower_whose_step_fails_ends_with_none(tmp_path: Path) -> None:
+    """The Orin answered, but the clock was not set to it: the word must not say that it follows the Orin."""
+    cp, calls, word = _gate(tmp_path, ["--follower"], makestep=1)
+    assert cp.returncode == 0 and word == "none"
+    assert [c.split()[0] for c in calls] == ["waitsync", "makestep"]
+
+
+@needs_sh
 def test_follower_restart_does_not_step_but_again_does(tmp_path: Path) -> None:
     cp, calls, word = _gate(tmp_path, ["--follower"], state="none")
     assert word == "none"
@@ -207,10 +216,12 @@ def test_gate_survives_a_missing_chronyc(tmp_path: Path) -> None:
 @pytest.mark.parametrize("args", [
     [], ["--server"], ["--server", "192.0.2.3"], ["--server", "name", "192.0.2.5"],
     ["--follower", "--server", "x"], ["--again"], ["--server", "192.0.2.3", "192.0.2.5", "--again"], ["--bogus"],
+    ["--floor"], ["--floor", "FILE", "--follower"], ["--late", "--follower"], ["--late", "x"],
 ])
 def test_gate_refuses_a_wrong_command_line(tmp_path: Path, args: list[str]) -> None:
     cp, calls, word = _gate(tmp_path, args)
     assert cp.returncode == 2
+    assert cp.stderr.startswith("usage: ") and cp.stderr.count("\n") == 1      # its own line: the shell's `shift` ends with 2 as well
     assert calls == []
     assert word is None
 
@@ -223,12 +234,197 @@ def test_gate_prints_no_digits_of_a_clock() -> None:
 
 # --- the other confs ---------------------------------------------------------------
 
+@pytest.mark.skipif(shutil.which("systemctl") is None, reason="needs systemctl (its offline form)")
+@pytest.mark.parametrize("unit", ["guest/sdv-time-gate.service", "orin/sdv-clock-floor.service", "orin/sdv-time-late.service"])
+def test_enabled_units_are_pulled_in_by_chrony(tmp_path: Path, unit: str) -> None:
+    """`systemctl stop chrony` stops the gate (PartOf); a later `start chrony` starts it only when chrony wants it."""
+    d = tmp_path / "etc/systemd/system"
+    d.mkdir(parents=True)
+    shutil.copy(TS / unit, d)
+    name = Path(unit).name
+    cp = subprocess.run(["systemctl", "--root=" + str(tmp_path), "enable", name], capture_output=True, text=True, timeout=60)
+    assert cp.returncode == 0, cp.stderr
+    assert (d / "chrony.service.wants" / name).is_symlink()
+
+
+# --- the late look: the network comes after the gate ended `own` --------------------------------
+
+# chronyc for the late look: $LOOKS holds one word per look: none, far (a source, 0.5 s or more off) or near
+LATE = """#!/bin/sh
+echo "$*" >>"$STUB_LOG"
+[ "$1" = waitsync ] || exit 0
+n=$(grep -c "^waitsync 1 0.5" "$STUB_LOG")
+w=$(sed -n "${n}p" "$LOOKS")
+case "$w:$3" in near:*) exit 0 ;; far:0) exit 0 ;; esac
+exit 1
+"""
+
+
+def _late(tmp_path: Path, looks: list[str], state: str | None = "own") -> tuple[str, list[str], str | None]:
+    (tmp_path / "looks").write_text("\n".join(looks) + "\n", encoding="utf-8")
+    (tmp_path / "log").write_text("", encoding="utf-8")
+    run = tmp_path / "run"
+    run.mkdir(exist_ok=True)
+    if state is not None:
+        (run / "state").write_text(state + "\n", encoding="utf-8")
+    cp = _run(GATE, ["--late"], {"SDV_TIME_CHRONYC": _exe(tmp_path / "chronyc", LATE).as_posix(), "SDV_TIME_STATE_DIR": run.as_posix(),
+                                 "STUB_LOG": (tmp_path / "log").as_posix(), "LOOKS": (tmp_path / "looks").as_posix(),
+                                 "SDV_TIME_LATE_WAIT": "0", "SDV_TIME_LATE_LOOKS": str(len(looks))})
+    assert cp.returncode == 0, cp.stderr
+    f = run / "state"
+    return cp.stdout, (tmp_path / "log").read_text(encoding="utf-8").splitlines(), f.read_text(encoding="utf-8").strip() if f.exists() else None
+
+
+@needs_sh
+@pytest.mark.parametrize("looks,said,end", [
+    (["none", "none"], [], "own"),
+    (["none", "near", "none"], ["network"], "network"),                      # ends there: the third look is not made
+    (["far", "far"], ["own-step"], "own-step"),
+    (["far", "near"], ["own-step", "network"], "network"),
+    (["far", "none", "near"], ["own-step", "own", "network"], "network"),
+])
+def test_an_own_clock_reaches_network_later_and_is_never_stepped(tmp_path: Path, looks: list[str], said: list[str], end: str) -> None:
+    out, calls, word = _late(tmp_path, looks)
+    assert word == end
+    assert [ln.rsplit(" ", 1)[1] for ln in out.splitlines()] == said
+    assert {c.split()[0] for c in calls} == {"waitsync"}                     # no step, nothing about who is served
+    assert sum(c.startswith("waitsync 1 0.5") for c in calls) == (looks.index("near") + 1 if "near" in looks else len(looks))
+
+
+@needs_sh
+def test_the_late_look_goes_on_from_own_step_after_a_restart(tmp_path: Path) -> None:
+    assert _late(tmp_path, ["near"], "own-step")[2] == "network"
+
+
+@needs_sh
+@pytest.mark.parametrize("state", ["network", "orin", None])
+def test_the_late_look_leaves_every_other_state_alone(tmp_path: Path, state: str | None) -> None:
+    out, calls, word = _late(tmp_path, ["near"], state)
+    assert (out, calls, word) == ("", [], state)
+
+
+@needs_sh
+@pytest.mark.parametrize("looks,said,end", [
+    (["none", "none"], [], "none"),
+    (["none", "near", "none"], ["orin"], "orin"),                            # ends there: the third look is not made
+    (["far", "far"], [], "none"),                                            # the Orin answers, but only a step would do
+    (["far", "near"], ["orin"], "orin"),
+])
+def test_a_followers_none_becomes_orin_later_and_is_never_stepped(tmp_path: Path, looks: list[str], said: list[str], end: str) -> None:
+    out, calls, word = _late(tmp_path, looks, "none")
+    assert word == end
+    assert [ln.rsplit(" ", 1)[1] for ln in out.splitlines()] == said
+    assert set(calls) == {"waitsync 1 0.5 0 1"} and len(calls) == (looks.index("near") + 1 if "near" in looks else len(looks))
+
+
+# chronyc for two gates at once. A second is 1 ms of a clock that only waitsync moves, each gate its own; what the Orin does is told
+# by the times: its gate allows its clients at $SERVED (seconds after the guest's chronyd started).
+TOGETHER = """#!/bin/sh
+echo "$*" >>"$STUB_LOG"
+[ "$1" = waitsync ] || exit 0
+[ $(($2 * $5)) -ge "$SERVED" ]
+"""
+
+
+@needs_sh
+@pytest.mark.parametrize("ahead", [0, 90, 180])
+def test_a_guest_switched_on_with_the_orin_or_before_it_waits_until_it_serves(tmp_path: Path, ahead: int) -> None:
+    """The Orin's gate serves nobody before it ends, which without a network is at its whole wait. The guest's chronyd starts
+    `ahead` seconds before the Orin's, and must still get its step."""
+    server = _gate(tmp_path, SERVER, waitsync=1)[1]
+    tries, _, _, spacing = map(int, server[0].split()[1:])
+    served = ahead + tries * spacing
+    env = {"SDV_TIME_CHRONYC": _exe(tmp_path / "chronyc2", TOGETHER).as_posix(), "SDV_TIME_STATE_DIR": (tmp_path / "guest").as_posix(),
+           "STUB_LOG": (tmp_path / "log2").as_posix(), "SERVED": str(served)}
+    assert _run(GATE, ["--follower"], env).returncode == 0
+    assert (tmp_path / "guest" / "state").read_text(encoding="utf-8").strip() == "orin"
+
+
+def test_the_units_time_out_is_longer_than_either_gates_wait() -> None:
+    waits = [int(a) * int(b) for a, b in re.findall(r"waitsync (\d\d+) 0 0 (\d+)", GATE.read_text(encoding="utf-8"))]
+    limit = re.search(r"^TimeoutStartSec=(\d+)$", (TS / "guest" / "sdv-time-gate.service").read_text(encoding="utf-8"), re.M)
+    assert len(waits) == 2 and limit is not None and int(limit.group(1)) > max(waits)
+
+
+def test_the_late_unit_follows_the_gate_and_holds_nothing_up() -> None:
+    text = (TS / "orin" / "sdv-time-late.service").read_text(encoding="utf-8")
+    assert "After=chrony.service sdv-time-gate.service\n" in text and "PartOf=chrony.service\n" in text
+    assert "Type=exec\n" in text and "Restart" not in text and "Before=" not in text
+
+
+def test_the_readme_names_every_state_word_the_gate_writes() -> None:
+    gate = GATE.read_text(encoding="utf-8")
+    words = set(re.findall(r"^\s*finish ([a-z-]+)$", gate, re.M)) | set(re.findall(r"^\s*now=([a-z-]+)$", gate, re.M))
+    table = (TS / "README.md").read_text(encoding="utf-8").split("## The state words", 1)[1].split("\n## ", 1)[0]
+    assert set(re.findall(r"^\| `([a-z-]+)` \|", table, re.M)) == words == {"network", "own", "own-step", "orin", "none"}
+
+
+@needs_sh
+@pytest.mark.parametrize("track", ["ok", "far"])
+def test_check_says_own_step_and_does_not_take_it(tmp_path: Path, track: str) -> None:
+    line = TRACK_OK if track == "ok" else TRACK_OK.replace(TRACK_OK.split(",")[4], "86400.0", 1)
+    (tmp_path / "state").write_text("own-step\n", encoding="utf-8")
+    env = {"SDV_TIME_CHRONYC": _exe(tmp_path / "chronyc", "#!/bin/sh\necho '%s'\n" % line.strip()).as_posix(),
+           "SDV_TIME_STATE_DIR": tmp_path.as_posix()}
+    cp = _run(TS / "time-check.sh", ["--orin", "--allow-own"], env)
+    assert cp.stdout.strip() == "orin: own-step" and cp.returncode == 1
+
+
+# --- the floor: a cold board with no clock battery ----------------------------------------------
+
+def _floor(tmp_path: Path, now: int, last: int | None = 1_800_000_000, *, state: str | None = None) -> tuple[str, list[str]]:
+    drift = tmp_path / "chrony.drift"
+    if last is not None:
+        drift.write_text("1.0 0.1\n", encoding="utf-8")
+        os.utime(drift, (last, last))
+    sets = tmp_path / "sets"
+    sets.touch()
+    date = _exe(tmp_path / "date", '#!/bin/sh\ncase $1 in +%s) echo ' + str(now) + ' ;; -s) echo "$2" >>"' + sets.as_posix() + '" ;; esac\n')
+    run = tmp_path / "run"
+    if state is not None:
+        run.mkdir()
+        (run / "state").write_text(state + "\n", encoding="utf-8")
+    cp = _run(GATE, ["--floor", drift.as_posix()], {"SDV_TIME_DATE": date.as_posix(), "SDV_TIME_STATE_DIR": run.as_posix()})
+    assert cp.returncode == 0, cp.stderr
+    return cp.stdout, sets.read_text(encoding="utf-8").split()
+
+
+@needs_sh
+def test_a_clock_months_back_starts_at_the_last_run(tmp_path: Path) -> None:
+    out, sets = _floor(tmp_path, 1_790_000_000)
+    assert sets == ["@1800000000"]
+    assert not re.search(r"\d", out)
+    # once a boot: chronyd's restart sets nothing
+    assert _floor(tmp_path, 1_790_000_000)[1] == ["@1800000000"]
+
+
+@needs_sh
+@pytest.mark.parametrize("now", [1_800_000_000, 1_800_000_001, 1_900_000_000])
+def test_the_floor_never_sets_a_clock_back(tmp_path: Path, now: int) -> None:
+    assert _floor(tmp_path, now)[1] == []
+
+
+@needs_sh
+def test_the_floor_does_nothing_without_a_file_or_after_the_gate(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert _floor(tmp_path / "a", 1_790_000_000, None)[1] == []
+    assert _floor(tmp_path / "b", 1_790_000_000, state="network")[1] == []
+
+
+def test_the_floor_runs_before_chronyd_on_its_own_drift_file() -> None:
+    lines = _conf_lines(TS / "orin" / "sdv-clock-floor.service")
+    drift = next(ln.split()[1] for ln in _conf_lines(TS / "orin" / "chrony.conf.in") if ln.startswith("driftfile "))
+    assert "Before=chrony.service" in lines and "RemainAfterExit=yes" in lines
+    assert "ExecStart=/usr/local/sbin/sdv-time-gate.sh --floor " + drift in lines
+
+
 def test_orin_conf_has_no_step_and_no_serving() -> None:
     lines = _conf_lines(TS / "orin" / "chrony.conf.in")
     words = [ln.split()[0] for ln in lines]
     for banned in ("makestep", "allow", "local", "server", "peer"):
         assert banned not in words
-    for must in ("rtcsync", "maxslewrate 200", "bindaddress @SWITCH_ADDR@", "cmdport 0"):
+    for must in ("minsources 2", "rtcsync", "maxslewrate 200", "bindaddress @SWITCH_ADDR@", "cmdport 0"):
         assert must in lines
     assert any(w == "pool" for w in words)
     # the link may be absent when chronyd starts: SO_BINDTODEVICE would fail then
@@ -283,6 +479,8 @@ def test_scripts_are_posix_and_executable_in_git_sense() -> None:
         assert "bash" not in body.split("\n", 1)[1] or "bash" in "# "  # no bashisms named
         assert "[[ " not in body
         assert "date -s" not in body and "hwclock" not in body
+        # one line sets a clock directly: the gate's floor
+        assert len(re.findall(r'"\$datex" -s', body)) == (1 if p == GATE else 0)
 
 
 # --- stand-ins for aaos-time.sh and time-check.sh ------------------------------------
@@ -375,6 +573,8 @@ TRACK_OK = "C0000201,192.0.2.1,3,1800000000.0,0.000010,0.000001,0.0001,1.0,0.0,0
 TRACK_LOCAL = "7F7F0101,,10,1800000000.0,0.000010,0.000001,0.0001,1.0,0.0,0.01,0.001,0.01,16.0,Normal\n"
 TRACK_SLEWING = "C0000201,192.0.2.1,3,1800000000.0,2.5,0.000001,0.0001,1.0,0.0,0.01,0.001,0.01,16.0,Normal\n"
 TRACK_NONE = "00000000,,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,Not synchronised\n"
+# a source is named and the correction is small, but its stratum says that it is not synchronised
+TRACK_STRATUM_16 = "C0000201,192.0.2.1,16,1800000000.0,0.000010,0.000001,0.0001,1.0,0.0,0.01,0.001,0.01,16.0,Normal\n"
 
 
 def _check(tmp_path: Path, args: list[str], *, track: str = TRACK_OK, state: str | None = "network",
@@ -382,7 +582,7 @@ def _check(tmp_path: Path, args: list[str], *, track: str = TRACK_OK, state: str
            ) -> subprocess.CompletedProcess[str]:
     chronyc = _exe(tmp_path / "chronyc", "#!/bin/sh\ncat \"$TRACK_FILE\"\n")
     (tmp_path / "track").write_text(track, encoding="utf-8")
-    sshx = _exe(tmp_path / "ssh", "#!/bin/sh\n[ -n \"$SSH_DOWN\" ] && exit 255\ncat \"$TRACK_FILE\"\n")
+    sshx = _exe(tmp_path / "ssh", "#!/bin/sh\n[ -n \"$SSH_DOWN\" ] && exit 255\ncat >/dev/null\ncat \"$TRACK_FILE\"\n")
     adb = _exe(tmp_path / "adb", ADB)
     date = _exe(tmp_path / "date", DATE)
     (tmp_path / "clock").write_text(device + "\n", encoding="utf-8")
@@ -429,6 +629,16 @@ def test_check_guest_words(tmp_path: Path) -> None:
 
 
 @needs_sh
+def test_check_takes_no_source_of_stratum_16_and_one_of_15(tmp_path: Path) -> None:
+    cp = _check(tmp_path, ["--guest", "g"], track=TRACK_STRATUM_16)
+    assert cp.stdout.strip() == "guest: unsynced" and cp.returncode == 1
+    cp = _check(tmp_path, ["--orin"], track=TRACK_STRATUM_16)
+    assert cp.stdout.strip() == "orin: unsynced" and cp.returncode == 1
+    cp = _check(tmp_path, ["--guest", "g"], track=TRACK_STRATUM_16.replace(",16,", ",15,", 1))
+    assert cp.stdout.strip() == "guest: synced" and cp.returncode == 0
+
+
+@needs_sh
 def test_check_pi4_host_reads_ntpq_from_stdin(tmp_path: Path) -> None:
     good = "     remote  refid  st t when poll reach\r\n*192.0.2.1  .GPS.  2 u 5 16 377 0.2 0.1 0.0\r\n"
     bad = " 192.0.2.1  .INIT.  16 u - 16 0 0 0 0\n"
@@ -436,6 +646,13 @@ def test_check_pi4_host_reads_ntpq_from_stdin(tmp_path: Path) -> None:
     cp = _check(tmp_path, ["--pi4-host"], stdin=bad)
     assert cp.stdout.strip() == "pi4-host: unsynced" and cp.returncode == 1
     assert _check(tmp_path, ["--pi4-host"], stdin="").stdout.strip() == "pi4-host: unreachable"
+
+
+@needs_sh
+def test_check_guest_leaves_stdin_to_the_pi4_host(tmp_path: Path) -> None:
+    good = "*192.0.2.1  .GPS.  2 u 5 16 377 0.2 0.1 0.0\n"
+    cp = _check(tmp_path, ["--guest", "g", "--pi4-host"], stdin=good)
+    assert cp.stdout.split("\n")[:2] == ["guest: synced", "pi4-host: synced"] and cp.returncode == 0
 
 
 @needs_sh
@@ -490,10 +707,12 @@ esac
 '''
 SYSCTL = r'''#!/bin/sh
 echo "systemctl $*" >>"$CALLS"
-case "$1 $2" in
-    "is-active ota-reconcile.service") echo "${RECONCILE:-inactive}" ;;
+case "$*" in
+    "is-active ota-reconcile.service ota-reconcile-*") echo "${RECONCILE:-inactive}" ;;
     "is-active systemd-timesyncd.service") grep -q '^ii' "$DB/systemd-timesyncd" && echo active ;;
     "restart chrony.service") exit "${CHRONY_RC:-0}" ;;
+    "restart sdv-time-gate.service") exit "${GATE_RC:-0}" ;;
+    "restart sdv-time-late.service") exit "${LATE_RC:-0}" ;;
 esac
 exit 0
 '''
@@ -510,8 +729,9 @@ def _db(tmp_path: Path, name: str) -> str:
 
 
 def _install(tmp_path: Path, args: list[str], *, files: dict[str, bytes] | None = None, sums: dict[str, str] | None = None,
-             ps_lines: str = "init", reconcile: str = "inactive", unlisted: str | None = None,
-             db: dict[str, str] | None = None, extra: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], str, Path]:
+             ps_lines: str = "init", reconcile: str = "inactive", docker: str = "exit 0", unlisted: str | None = None,
+             db: dict[str, str] | None = None, extra: dict[str, str] | None = None,
+             script: Path = TS / "install-orin.sh") -> tuple[subprocess.CompletedProcess[str], str, Path]:
     import hashlib
     debs = tmp_path / "debs"
     debs.mkdir(exist_ok=True)
@@ -537,11 +757,12 @@ def _install(tmp_path: Path, args: list[str], *, files: dict[str, bytes] | None 
         "SDV_TIME_ROOT": root.as_posix(), "SDV_TIME_DPKG": _exe(tmp_path / "dpkg", DPKG).as_posix(),
         "SDV_TIME_SYSTEMCTL": _exe(tmp_path / "systemctl", SYSCTL).as_posix(),
         "SDV_TIME_PS": _exe(tmp_path / "ps", "#!/bin/sh\necho '%s'\n" % ps_lines).as_posix(),
+        "SDV_TIME_DOCKER": _exe(tmp_path / "docker", "#!/bin/sh\n%s\n" % docker).as_posix(),
         "CALLS": (tmp_path / "calls").as_posix(), "RECONCILE": reconcile, "DB": dbdir.as_posix(),
     }
     env.update(extra or {})
     full = [a.replace("DEBS", debs.as_posix()).replace("SUMS", sumfile.as_posix()) for a in args]
-    cp = _run(TS / "install-orin.sh", full, env)
+    cp = _run(script, full, env)
     return cp, (tmp_path / "calls").read_text(encoding="utf-8"), root
 
 
@@ -559,16 +780,20 @@ def test_install_renders_and_orders_its_calls(tmp_path: Path) -> None:
     assert (root / "etc/default/sdv-time-gate").read_text(encoding="utf-8").strip() == \
         "SDV_TIME_GATE_ARGS=--server 192.0.2.3 192.0.2.5"
     assert (root / "usr/local/sbin/sdv-time-gate.sh").is_file()
+    assert (root / "etc/systemd/system/sdv-clock-floor.service").is_file()
+    assert "systemctl enable sdv-time-gate.service sdv-clock-floor.service sdv-time-late.service chrony.service" in calls
     inst = [ln for ln in calls.splitlines() if " -i " in ln]
     assert len(inst) == 1 and "systemd-timesyncd_255" not in inst[0]
     # one dpkg run swaps the two: there is no removal of its own before it
     assert "dpkg -r" not in calls
     assert _db(tmp_path, "chrony").startswith("ii") and _db(tmp_path, "systemd-timesyncd").startswith("rc")
-    assert calls.splitlines()[-1] == "systemctl restart sdv-time-gate.service"
+    assert calls.splitlines()[-1] == "systemctl restart sdv-time-late.service"
+    assert calls.splitlines()[-2] == "systemctl restart sdv-time-gate.service"
+    assert (root / "etc/systemd/system/sdv-time-late.service").is_file()
 
 
 @needs_sh
-@pytest.mark.parametrize("what", ["missing-listed", "unlisted", "changed", "no-timesyncd", "busy", "reconcile", "no-client"])
+@pytest.mark.parametrize("what", ["missing-listed", "unlisted", "changed", "no-timesyncd", "busy", "reconcile", "reconcile-place", "no-client"])
 def test_install_refuses_and_writes_nothing(tmp_path: Path, what: str) -> None:
     files = None
     sums = None
@@ -587,6 +812,8 @@ def test_install_refuses_and_writes_nothing(tmp_path: Path, what: str) -> None:
         ps_lines = "python stack.py up"
     elif what == "reconcile":
         reconcile = "active"
+    elif what == "reconcile-place":                  # the first place's is not at work, an application's own is
+        reconcile = "inactive\nactive"
     elif what == "no-client":
         args = args[:-2]
     if what == "unlisted":
@@ -597,6 +824,104 @@ def test_install_refuses_and_writes_nothing(tmp_path: Path, what: str) -> None:
     assert cp.returncode == 2, (what, cp.stderr)
     assert " -i " not in calls and "dpkg -r" not in calls
     assert not (root / "etc").exists() or not any((root / "etc").rglob("*"))
+
+
+ONLY_TS = {"systemd-timesyncd_255_arm64.deb": TS16}
+
+
+@needs_sh
+@pytest.mark.parametrize("args,kw,why", [
+    ([], {}, "usage: install|remove|--check"),
+    (["bogus"], {}, "usage: install|remove|--check"),
+    (["install", "--debs"], {}, "--debs needs a folder"),
+    (INSTALL[:3] + ["--sums"], {}, "--sums needs a file"),
+    (INSTALL + ["--timesyncd"], {}, "--timesyncd needs a file name"),
+    (INSTALL + ["--switch-addr"], {}, "--switch-addr needs a value"),
+    (INSTALL[:-2] + ["--client"], {}, "--client needs a value"),
+    (INSTALL + ["--client", "192.0.2.7"], {}, "two --client only"),
+    (INSTALL + ["--force"], {}, "unknown argument --force"),
+    (INSTALL[:1] + INSTALL[3:], {}, "--debs needs a folder"),
+    (["install", "--debs", "SUMS"] + INSTALL[3:], {}, "--debs needs a folder"),
+    (INSTALL[:3] + INSTALL[5:], {}, "--sums needs a file"),
+    (INSTALL[:3] + ["--sums", "DEBS"] + INSTALL[5:], {}, "--sums needs a file"),
+    (INSTALL, {"files": dict({"extra_1_all.deb": b"c"}, **{"chrony_4.5_arm64.deb": CHRONY_DEB}, **ONLY_TS), "unlisted": "extra_1_all.deb"},
+     "extra_1_all.deb is not in the sha256 list"),
+    (INSTALL, {"files": {}}, "no .deb file in the folder"),
+    (INSTALL, {"files": {"chrony_4.5_arm64.deb": CHRONY_DEB}}, "no systemd-timesyncd .deb in the folder (the way back)"),
+    (INSTALL + ["--timesyncd", "systemd-timesyncd_9_arm64.deb"], {}, "systemd-timesyncd_9_arm64.deb is not in the folder"),
+    (INSTALL, {"files": ONLY_TS}, "no chrony .deb in the folder"),
+])
+def test_each_refusal_of_the_orins_installer_says_why_and_changes_nothing(tmp_path: Path, args: list[str], kw: dict[str, Any],
+                                                                          why: str) -> None:
+    """The exit alone does not tell them apart: a later check, or the shell's own `shift`, ends with 2 as well."""
+    cp, calls, root = _install(tmp_path, args, **kw)
+    assert cp.returncode == 2 and cp.stderr == "refused: %s\n" % why and cp.stdout == ""
+    assert " -i " not in calls and "dpkg -r" not in calls and "set-selections" not in calls
+    assert not any(ln.startswith("systemctl") and "is-active" not in ln for ln in calls.splitlines())
+    assert not (root / "etc").exists() and _db(tmp_path, "systemd-timesyncd") == "ii 8.16"
+
+
+@needs_sh
+def test_install_refuses_a_package_with_a_file_missing(tmp_path: Path) -> None:
+    alone = tmp_path / "timesync"
+    shutil.copytree(str(TS), str(alone))
+    (alone / "orin" / "sdv-time-late.service").unlink()
+    cp, calls, root = _install(tmp_path, INSTALL, script=alone / "install-orin.sh")
+    assert cp.returncode == 2 and cp.stderr == "refused: package files missing\n"
+    assert " -i " not in calls and not (root / "etc").exists()
+
+
+@needs_sh
+def test_install_that_cannot_make_its_directories_changes_no_package(tmp_path: Path) -> None:
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "etc").write_text("", encoding="utf-8")
+    cp, calls, root = _install(tmp_path, INSTALL)
+    assert cp.returncode == 1 and cp.stderr.splitlines()[-1] == "failed: mkdir"
+    assert " -i " not in calls and "set-selections" not in calls and _db(tmp_path, "systemd-timesyncd") == "ii 8.16"
+
+
+@needs_sh
+@pytest.mark.parametrize("unit,why", [("GATE_RC", "gate"), ("LATE_RC", "late look")])
+def test_a_gate_or_a_late_look_that_does_not_start_is_no_install(tmp_path: Path, unit: str, why: str) -> None:
+    cp, calls, root = _install(tmp_path, INSTALL, extra={unit: "1"})
+    assert cp.returncode == 1 and cp.stderr == "failed: %s\n" % why and "installed" not in cp.stdout
+
+
+@needs_sh
+def test_an_install_that_fails_and_cannot_go_back_says_that_no_time_service_runs(tmp_path: Path) -> None:
+    cp, calls, root = _install(tmp_path, INSTALL, extra={"CHRONY_RC": "1", "DPKG_BREAKS": "systemd-timesyncd"})
+    assert cp.returncode == 1 and not _db(tmp_path, "systemd-timesyncd").startswith("ii")
+    assert cp.stderr.splitlines()[-2:] == ["failed: restart chrony; putting systemd-timesyncd back", "failed: no time service: run remove"]
+
+
+@needs_sh
+def test_a_remove_that_leaves_timesyncd_not_active_is_no_remove(tmp_path: Path) -> None:
+    assert _install(tmp_path, INSTALL)[0].returncode == 0
+    cp, calls, root = _install(tmp_path, REMOVE, extra={"DPKG_BREAKS": "systemd-timesyncd"})
+    assert cp.returncode == 1 and cp.stderr.splitlines()[-1] == "failed: systemd-timesyncd is not active" and "removed" not in cp.stdout
+
+
+@needs_sh
+@pytest.mark.parametrize("cmd", ["install", "remove"])
+@pytest.mark.parametrize("label", ["sdv.stack.run", "sdv.ota.app", "sdv.aaos.tap", None])
+def test_a_running_container_or_a_silent_docker_refuses(tmp_path: Path, cmd: str, label: str | None) -> None:
+    """`stack.py up` has ended: ps shows the containers' own lines only, and Docker knows the label."""
+    args = INSTALL if cmd == "install" else ["remove", "--debs", "DEBS", "--sums", "SUMS"]
+    docker = "exit 1" if label is None else 'case "$*" in *"label=%s") echo 0123456789ab ;; esac' % label
+    cp, calls, root = _install(tmp_path, args, docker=docker, ps_lines="/app/databroker --port 55555")
+    assert cp.returncode == 2 and ("docker" if label is None else label) in cp.stderr, cp.stderr
+    assert " -i " not in calls and "dpkg -r" not in calls
+
+
+@needs_sh
+@pytest.mark.parametrize("line", ["/opt/sdv/sdv-cockpit-orin --serial-file f", "/opt/sdv/sdv-ota-pi5 push",
+                                  "/opt/sdv/sdv-cockpit-push", "/opt/sdv/sdv-drive-state watch", "/opt/sdv/sdv-display-egress",
+                                  "/opt/sdv/sdv-stack-keeper --run r/up",
+                                  "/opt/sdv/lc-super up", "python3 -B sdv/aaos/vhal_orin.py --beside demo",
+                                  "/venv/bin/python -I -B /tree/sdv/cluster/feed.py broker --feed v2"])
+def test_a_native_program_of_the_platform_refuses(tmp_path: Path, line: str) -> None:
+    cp, calls, _root = _install(tmp_path, INSTALL, ps_lines=line)
+    assert cp.returncode == 2 and " -i " not in calls, cp.stderr
 
 
 @needs_sh
@@ -659,8 +984,10 @@ def test_a_failed_install_ends_with_timesyncd_installed_and_enabled(tmp_path: Pa
     cp, calls, root = _install(tmp_path, INSTALL, extra=extra)
     assert cp.returncode == 1
     assert _db(tmp_path, "systemd-timesyncd") == "ii 8.16" and not _db(tmp_path, "chrony").startswith("ii")
+    assert not (root / "etc/systemd/system/sdv-clock-floor.service").exists()
     assert "systemctl enable --now systemd-timesyncd.service" in calls
     assert not (root / "etc/systemd/system/sdv-time-gate.service").exists()
+    assert not (root / "etc/systemd/system/sdv-time-late.service").exists()
 
 
 @needs_sh

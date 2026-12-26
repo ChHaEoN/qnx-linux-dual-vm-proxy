@@ -255,9 +255,23 @@ class FormShell:
         self.kind = {r.prop_id: r.vhal_type for r in form.rows}
 
     def send(self, line):
-        assert ALLOWED.match(line), repr(line)
         if self.closed or self.ended:
             raise vc.ShellEnded("the fake shell has ended")
+        if "; setsid sh -c '" in line:                # the guard's start; not in dev.lines
+            self.dev.guards.append(line)
+            self.out += ["", line.split("; ")[1][5:], "", line[:-1].rsplit("; echo ", 1)[1]]
+            return
+        assert ALLOWED.match(line), repr(line)
+        ask = "; dumpsys --pid %s; " % self.form.service
+        if ask in line:                               # the VHAL's process id, asked through the shell; not in dev.lines
+            self.out += [p[5:] for p in line.split(ask)[0].split("; ")] + ["409", "", line[:-1].rsplit("; echo ", 1)[1]]
+            return
+        if re.search("; (cat /proc/uptime|cmd activity broadcast|setprop) ?", line):   # the time, the beat, the limits; not in dev.lines
+            for part in line[:-1].split("; "):
+                self.out += [part[5:]] if part.startswith("echo") else ["5000.00 1.00"] if part.startswith("cat ") else \
+                    ["77.500000"] if part == "getprop debug.sdv.guard" else [""] if part.startswith("getprop ") else \
+                    [] if part.startswith("setprop ") else ["Broadcasting: Intent { }"]
+            return
         self.dev.lines.append(line)
         for part in line[:-1].split("; "):
             if part == "echo" or part.startswith("echo "):
@@ -795,6 +809,7 @@ def test_after_adb_kill_server_the_reconnect_path_connects_again_and_resends_eve
     sink.tick()                               # the shell's end is found
     assert not sink.connected
     clock.advance(vc.RECONNECT_S)
+    offer(sink, DRIVE)
     sink.tick()
     assert sink.connected, logs
     assert dev.calls[:2] == ["connect", "get_state"]
@@ -826,6 +841,7 @@ def test_after_adb_reboot_the_reconnect_path_tries_until_the_board_is_back_then_
     sink.tick()
     assert not sink.connected                 # connected, but the boot is not complete yet
     clock.advance(vc.RECONNECT_S)
+    offer(sink, DRIVE)
     sink.tick()
     assert sink.connected
     assert ids_in(dev.lines[-1])[::2] == [EMU_ID[n] for n in ORDER]
@@ -1619,8 +1635,8 @@ ENDED = b'{"event": "stream-ended"}\n'
 
 def lost_sink(logs):
     """Stands for vhal_core.Sink in the live mode: its source_lost logs one line, as the Sink's does."""
-    return types.SimpleNamespace(source_lost=lambda: logs.append("source lost"), offer=lambda p, v: None,
-                                 tick=lambda: None, maybe_tick=lambda: False)
+    return types.SimpleNamespace(source_lost=lambda: logs.append("source lost"), offer=lambda p, v, initial, age: None, source_down=lambda: None,
+                                 tick=lambda: None, maybe_tick=lambda: False, finish=lambda stop: True)
 
 
 def test_a_run_of_source_lost_lines_is_logged_once_per_fail_log_s_with_the_number_held_back():

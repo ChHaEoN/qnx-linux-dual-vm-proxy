@@ -7,11 +7,12 @@
 // Reads the speed and the gear off the CAN interface and sends them to the cluster as QCB1 datagrams, one each 100 ms
 // (sdv/cluster/cl_backup.h), beside the feeder and without it: it opens nothing of the databroker's or the stack's. A
 // datagram goes out on every tick, with flags 0 while there is no value, so the cluster can tell a silent bus from a dead
-// sender. Late ticks are not made up.
+// sender. Late ticks are not made up. When the interface goes down or is removed the datagrams go on, empty, and it is opened again
+// as soon as it is back.
 //
 // --bind and --to take an IPv4 literal in loopback or RFC 1918, as feed.py does. No argument's value is printed.
-// Exit status: 0 on SIGTERM, SIGINT or after --seconds, with one line of counts; 1 when the interface is missing or goes
-// away, or a socket cannot be opened; 2 on a refused argument.
+// Exit status: 0 on SIGTERM, SIGINT or after --seconds, with one line of counts; 1 when the interface is missing at
+// the start, or a socket cannot be opened; 2 on a refused argument.
 #include <algorithm>
 #include <cerrno>
 #include <cinttypes>
@@ -161,26 +162,41 @@ int run(const Args& a) {
     sigaction(SIGINT, &sa, nullptr);
 
     std::string why;
+    const std::int64_t open_mono = clock::mono_ns();
+    Core core(clock::wall_ns(), open_mono);
     CanSource can;
     if (!can.open(a.can, why)) return fail(1, why);
     const int udp = open_udp(a);
     if (udp < 0) return fail(1, std::string("the UDP socket cannot be opened: ") + std::strerror(errno));
 
-    Core core;
     std::uint64_t sent = 0, failed = 0;
+    bool away = false;                                    // the interface went, and was not read since
     const std::int64_t tick = TICK_MS * NS_PER_MS;
     const std::int64_t start = clock::mono_ns();
     const std::int64_t end = a.seconds ? start + *a.seconds * 1000 * NS_PER_MS : INT64_MAX;
     std::int64_t next = start;
     while (stop_asked == 0) {
-        for (int k = 0; k < DRAIN_MAX; k++) {
+        if (!can.is_open()) {
+            core.empty(clock::wall_ns(), clock::mono_ns());         // before the open: a frame of the new socket came after it
+            std::string again;
+            can.open(a.can, again);
+        }
+        for (int k = 0; can.is_open() && k < DRAIN_MAX; k++) {
             Frame f;
+            const std::int64_t before_mono = clock::mono_ns(), before_wall = clock::wall_ns();
             const CanSource::Read r = can.read(f, why);
             if (r == CanSource::Read::Failed) {
-                close(udp);
-                return fail(1, why);
+                can.shut();
+                if (!away) std::fprintf(stderr, "sdv-cluster-backup: %s: it is opened again when it is back\n", why.c_str());
+                away = true;
+                break;
             }
-            if (r == CanSource::Read::Empty) break;
+            if (away) std::fprintf(stderr, "sdv-cluster-backup: the CAN interface is read again\n");
+            away = false;
+            if (r == CanSource::Read::Empty) {
+                core.empty(before_wall, before_mono);
+                break;
+            }
             const std::int64_t mono = clock::mono_ns();  // before the wall clock: clbackup_core.hpp, Core::frame
             core.frame(f, clock::wall_ns(), mono);
         }

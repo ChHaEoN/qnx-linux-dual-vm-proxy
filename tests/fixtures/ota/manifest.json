@@ -1,5 +1,6 @@
 {
   "manifest_version": 1,
+  "bench": true,
   "host_role": "orin",
   "arch": "arm64",
   "written": "2099-01-02",
