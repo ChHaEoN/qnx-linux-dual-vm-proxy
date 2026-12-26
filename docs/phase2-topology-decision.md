@@ -34,9 +34,8 @@ counts:
    > present and the host reports `Hyp mode initialized successfully`. A QNX
    > guest was run there under KVM as a matched pair, one variable — which IFS:
    > the control arm with the SDP's **shipped** `startup-qemu-virt`, the test
-   > arm with a startup **we** rebuilt with `-fno-auto-inc-dec`. The outcome and
-   > its capture (`aws-a1-metal-kvm-fix-crossvendor.log`) are held locally under
-   > NC QDL v7 4.6(i).
+   > arm with a startup **we** rebuilt with `-fno-auto-inc-dec`. The guest
+   > with the rebuilt startup booted.
    >
    > **What this does NOT change.** Non-metal Graviton still has no `/dev/kvm`
    > — the t4g.small probe stands, and it is the constraint this ADR actually
@@ -46,8 +45,7 @@ counts:
    > cloud leg **as built** ran on the Windows PC under TCG, and A1/A2/A3 stay
    > architecture-version history — not re-run, not re-timed. The rebuilt
    > startup is ours, **not** a QNX-supported configuration. `c7g.metal`, the
-   > closer match, stays
-   > quota-blocked (64 vCPU against a 32-vCPU account limit). The Windows PC is
+   > closer match, was not used for that run. The Windows PC is
    > x86_64 and can never use KVM for an ARM guest, so any Windows-vs-Orin pair
    > is TCG-on-both by necessity. And the **QHV** half of the predicting
    > sentence is untouched: the QNX Hypervisor still cannot run under KVM
@@ -60,8 +58,7 @@ counts:
    Linux guest. The host is `qnx-qhv` (machine `QEMU_virt`); the guest is
    `qnx-guest` on the synthetic `ARMv8_Foundation_Model` platform QHV
    fabricates. That synthetic platform boundary *is* the real partition
-   boundary — this is the strongest hypervisor artefact the project has. The
-   outcome of the bring-up is held locally (NC QDL v7 4.6(i)).
+   boundary — this is the strongest hypervisor artefact the project has.
 
 3. **The host network stack is not available to the guest.** The stock
    `start_guest` wires a virtio-net peer that depends on the host `io-sock`
@@ -81,7 +78,7 @@ This ADR decides what the cloud-leg IPC study actually *is*.
 
 | Constraint | Source | Consequence for Phase 2 |
 |---|---|---|
-| ~~No `/dev/kvm` on cloud~~ **No `/dev/kvm` on *non-metal* cloud** | findings 2026-06-11; scope corrected 2026-09-19 | TCG only, and non-metal is where this leg ran; no two-guest KVM topology on cloud. **2026-09-19:** `*.metal` does expose `/dev/kvm` (§1 item 1; the QNX run there is held locally) — one boot arm, no leg, no timing; the as-built Phase-2 leg and this decision are unaffected |
+| ~~No `/dev/kvm` on cloud~~ **No `/dev/kvm` on *non-metal* cloud** | findings 2026-06-11; scope corrected 2026-09-19 | TCG only, and non-metal is where this leg ran; no two-guest KVM topology on cloud. **2026-09-19:** `*.metal` does expose `/dev/kvm` (§1 item 1) — one boot arm, no leg, no timing; the as-built Phase-2 leg and this decision are unaffected |
 | QHV host is QNX; one QNX guest built | findings 2026-06-11 | Linux-guest path is unproven, not built |
 | Host `io-sock` unavailable (RQ-4) | `post_start.custom`, qhv/README | Host-routed TCP/bridge transports presumed unavailable |
 | Guest vdevs today: pl011 / virtio-console / virtio-blk | `g2.conf` in `post_start.custom`; `vdev.manifest` | A host↔guest channel is already declared via virtio-console |
@@ -92,7 +89,7 @@ This ADR decides what the cloud-leg IPC study actually *is*.
 ## 2. Options
 
 Each option is paired with an explicit **"does NOT demonstrate"** line, per the
-honest-framing rule. This is a study-level digital twin, not a real hypervisor.
+honest-framing rule. This is a digital twin, not a real hypervisor.
 
 ### Option A — QNX-host ↔ QNX-guest IPC across the qvm vdev boundary
 
@@ -243,14 +240,13 @@ actually do, and say plainly where the dual-OS story does and does not live.
 
 > **2026-09-11 note (later evidence; the accepted text above stands as
 > decided).** The heterogeneous QNX↔Linux leg on the Orin ran under TCG, not
-> KVM; the KVM outcome of the QNX IFS there is held locally (NC QDL v7
-> 4.6(i)). The same correction applies to the KVM wording in §1 item 1,
+> KVM. The same correction applies to the KVM wording in §1 item 1,
 > Option C and §4. **2026-09-18:** v1
 > was superseded before it was ever frozen, and A6 (L4T on the metal with the
-> GPU, QNX as a KVM guest) is the current direction with its gate unsettled —
+> GPU, QNX as a KVM guest) was then the direction, before the three boards of
+> [architecture.md](architecture.md) —
 > so references to "the v1 campaign" in this file are the record of what was
-> planned, not a current plan, and no hardware-timed hypervisor number is
-> published on any leg.
+> planned, not a current plan.
 > The route to a
 > hardware-timed number is the native port chosen in
 > [ADR-003](adr-003-hardware-timed-qhv.md), measured in the v1 campaign
@@ -264,7 +260,7 @@ actually do, and say plainly where the dual-OS story does and does not live.
 ## 4. Consequences (downstream changes this decision forces)
 
 > These are **proposed follow-ups for human ratification.** Per the Architect
-> hard-rules, this ADR does not rewrite `CLAUDE.md` or the other docs — it lists
+> hard-rules, this ADR does not rewrite the other docs — it lists
 > the edits the decision forces so the human can ratify the decision first.
 
 ### 4.1 `ipc-test/` stub changes
@@ -324,7 +320,7 @@ so they do not drift)
   "Phase 2.5 follow-up if curiosity warrants" to the **named RQ-2 stretch**; the
   Linux client is relocated to Phase 3.
 
-- **`CLAUDE.md`** — the "Common across both twins" bullet ("IPC: virtio-net via
+- **The phase plan** — the "Common across both twins" bullet ("IPC: virtio-net via
   host bridge `br0` + tap devices") and the Phase-1/Phase-2 sequence steps that
   reference `setup-bridge.sh` / `launch-linux-vm.sh` on the cloud runtime are now
   cloud-false. Phase plan needs: Phase 2 = QNX↔QNX-over-qvm-virtio-console (cloud);
@@ -353,7 +349,7 @@ so they do not drift)
 
 ---
 
-## 5. Open research questions (hand to the Research agent)
+## 5. Open research questions (handed to research)
 
 > **RESOLVED 2026-06-11 — see [phase2-research-spike.md](phase2-research-spike.md).**
 > Verdicts: **RQ-1 FEASIBLE** (qvm supports a Linux aarch64 guest [vendor]; but
@@ -371,9 +367,9 @@ so they do not drift)
 > **2026-09-11 note on RQ-5 (outcome recorded 2026-07-28 in
 > [orin-port.md](orin-port.md), step 2 and risk register):** on the Nano, vGIC
 > creation with `gic-version=3` works without the DTB patch. The Orin leg used
-> TCG. **2026-09-18:** the KVM outcomes of the QNX IFS **as shipped** and of one
-> carrying a `startup-qemu-virt` **we rebuilt** (`-fno-auto-inc-dec`, board
-> source `orin-native/startup/qemu-virt/`) are held locally (NC QDL v7 4.6(i)).
+> TCG. **2026-09-18:** the Orin's KVM guest boots with a `startup-qemu-virt`
+> **we rebuilt** (`-fno-auto-inc-dec`, board
+> source `orin-native/startup/qemu-virt/`).
 > The rebuilt one is not a QNX-supported configuration, no timing claim
 > attaches to it, and it says nothing about QHV under KVM, which still needs
 > nested virt.
@@ -392,8 +388,7 @@ so they do not drift)
 > ([ipc-test/qnx-guest-shmem-probe/](../ipc-test/qnx-guest-shmem-probe/)) that
 > adds a `vdev shmem` line to the guest's `g2.conf` and attaches through
 > `qvm/guest_shm.h`'s raw-MMIO factory-page protocol, with a host-side
-> companion (`ipc-test/qnx-host-shmem-probe/roundtrip.c`). Their outcomes are
-> held locally under NC QDL v7 4.6(i). `scripts/qhv/g2.conf.allow` is extended
+> companion (`ipc-test/qnx-host-shmem-probe/roundtrip.c`). `scripts/qhv/g2.conf.allow` is extended
 > with the `allow` keyword and `vdev:shmem` type (least-directive: only what
 > this g2.conf actually uses). **Not attempted:** the interrupt/notify-driven
 > path (`InterruptAttach()` + `guest_shm_control.notify`); both probes poll.
@@ -441,5 +436,5 @@ Implementation can start the committed Option-A/virtio-console deliverable
 | IPC across a **real `qvm` Type-1 partition boundary** (EL2 host ↔ EL1 guest) | Certified Type-1 isolation, ASIL-D, or quantified freedom-from-interference |
 | A transport that **does not need host `io-sock`** (qvm vdev, not host TCP) | A working host network stack (RQ-4) |
 | A **runnable, de-risked** Phase-2 cloud deliverable | The QNX-safety ↔ **Linux**-compute heterogeneity on the cloud leg (relocated to Orin) |
-| A latency measurement across the IPC path (its figures are held locally, NC QDL v7 4.6(i)) | A meaningful transport-cost benchmark — any cloud number is TCG-emulation-bound, not hardware-timed |
+| A latency measurement across the IPC path | A meaningful transport-cost benchmark — any cloud number is TCG-emulation-bound, not hardware-timed |
 | An honest scope split (mechanism on cloud, heterogeneity on Orin) | A single host that tells the whole DRIVE OS dual-VM story by itself |

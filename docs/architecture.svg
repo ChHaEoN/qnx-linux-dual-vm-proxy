@@ -20,16 +20,14 @@
   <text x="32" y="252" font-size="13" fill="#4a5563">AWS IoT, minimal</text>
   <line x1="170" y1="243" x2="205" y2="243" stroke="#4a5563" stroke-width="2" stroke-dasharray="8 5"/>
 
-  <!-- Jetson Orin Nano: the ADAS side -->
+  <!-- Jetson Orin Nano: the SDV stack, fed by a recorded drive -->
   <rect x="190" y="110" width="410" height="455" fill="#fafbfc" stroke="#d3d8de" stroke-width="2"/>
   <rect x="190" y="110" width="410" height="38" fill="#1b2430"/>
   <text x="206" y="135" font-size="17" font-weight="bold" fill="#ffffff">Jetson Orin Nano</text>
-  <text x="205" y="170" font-size="13" font-weight="bold" fill="#4a5563">The ADAS side: L4T on the metal, with the GPU</text>
+  <text x="205" y="170" font-size="13" font-weight="bold" fill="#4a5563">The SDV stack on L4T, natively on the board</text>
 
-  <rect x="205" y="182" width="185" height="34" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
-  <text x="217" y="205" font-size="14" font-weight="bold" fill="#1b2430">Autoware</text>
-  <rect x="400" y="182" width="185" height="34" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
-  <text x="412" y="205" font-size="14" font-weight="bold" fill="#1b2430">VLM on the GPU</text>
+  <rect x="205" y="182" width="380" height="34" fill="#ffffff" stroke="#7d8896" stroke-width="2" rx="4"/>
+  <text x="217" y="205" font-size="14" font-weight="bold" fill="#1b2430">Recorded, simulated drive on a virtual CAN bus</text>
   <rect x="205" y="224" width="380" height="38" fill="#ffffff" stroke="#c0392b" stroke-width="3" rx="4"/>
   <text x="217" y="248" font-size="14" font-weight="bold" fill="#1b2430">SDV stack, cluster feeder, AAOS bridge</text>
 

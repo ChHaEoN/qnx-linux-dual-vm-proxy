@@ -74,20 +74,24 @@ switch with no uplink.
  ┌───┴───────────────────┐  ┌──────────────────────┐  ┌──────────────────────┐
  │ Jetson Orin Nano      │  │ Raspberry Pi 4       │  │ Raspberry Pi 5       │
  │ L4T on the metal, GPU │  │ QNX Hypervisor host: │  │ AAOS, native         │
- │ Autoware, SDV stack,  │  │ instrument cluster   │  │ cockpit app          │
- │ vision model          │  │ one Debian guest:    │  │ reference VHAL       │
+ │ SDV stack, updater,   │  │ instrument cluster   │  │ cockpit app          │
+ │ Display, cloud link,  │  │ one Debian guest:    │  │ reference VHAL       │
  │ the boards' time      │  │ containers, updater  │  │ GPU via Mesa's V3D   │
  └───────────┬───────────┘  └───────────┬──────────┘  └───────────┬──────────┘
              └──────────────────────────┴─────────────────────────┘
                            Ethernet switch, no uplink
 
- over the switch:  Orin ──► Pi 4  the cluster's feed
-                   Orin ──► Pi 5  vehicle values for the VHAL
+ over the switch:  Orin ──► Pi 4  the cluster's feed, its backup and the street
+                   Orin ◄─► Pi 5  adb: vehicle values, app status, settings
+                   Orin ◄── laptop  the Display's page, read only
+                   Orin ◄── Pi 4  time requests
 ```
 
 **Jetson Orin Nano.** L4T runs natively with GPU access and hosts the ADAS side:
-Autoware's planning simulator, the SDV stack and a vision-language model. QNX no
-longer runs on the Orin; [A6](#a6--the-earlier-arrangement-qnx-as-a-kvm-guest-on-the-orin)
+the SDV stack and the programs that feed the other boards. The drive they show is a
+recording played onto a virtual CAN bus. Autoware's planning simulator and a
+vision-language model can run on the board too, but neither feeds the other boards.
+QNX no longer runs on the Orin; [A6](#a6--the-earlier-arrangement-qnx-as-a-kvm-guest-on-the-orin)
 describes the earlier arrangement.
 
 **Raspberry Pi 4.** The QNX Hypervisor 8.0 host boots on the Pi 4 from an image
@@ -131,11 +135,153 @@ their time from the Orin ([`sdv/timesync/`](../sdv/timesync/)): the QNX host and
 the Linux guest follow its clock, and the Pi 5's is set from it. The cloud twin
 is fed from the Orin's side only, when it is run.
 
-**What this does not show:** every application of the cockpit; any timing, rate
-or time accuracy; any isolation between the boards, or between the QNX host and
-its guest; any safety property. The vehicle values are simulated.
+### What runs where
 
-**How it relates to the pattern proxied.** On the Pi 4, QNX and Linux share one
+| Board | Part | What it does |
+|---|---|---|
+| Orin | KUKSA databroker, CAN provider, mock provider ([`sdv/stack/`](../sdv/stack/)) | The provider turns CAN frames into VSS signals. The mock provider answers for the hazard lights. |
+| Orin | `sdv-car-state` ([`sdv/cpp/carstate/`](../sdv/cpp/carstate/)) | Computes values the bus does not carry, such as the odometer and the trip, and writes them to the databroker. Range and temperature are simulated. |
+| Orin | `sdv-drive-state` ([`sdv/cpp/drivestate/`](../sdv/cpp/drivestate/)) | Writes the driving mode and the takeover request, from Autoware's node or from a recording. |
+| Orin or PC | `sdv-stack-keeper` ([`sdv/cpp/keeper/`](../sdv/cpp/keeper/)) | Starts the databroker again when it ends or hangs, with waits and an end to the tries, and replaces the CAN provider. |
+| Orin or PC, on a bench | `sdv-hold` ([`sdv/cpp/hold/`](../sdv/cpp/hold/)) | A stand-in for the vehicle's drive interlock: says whether a simulated car is parked and held, to the updater on its host and to the Pi 4's Linux guest. |
+| Orin | cluster feeder ([`sdv/cluster/`](../sdv/cluster/)), or its S-CORE form ([`sdv/score/`](../sdv/score/)) | Reads the databroker and sends the main feed. One of the two runs at a time. |
+| Orin | `sdv-cluster-backup`, `sdv-scene-send` | The first reads speed and gear off the CAN bus, past the databroker. The second sends the street to the street renderer. |
+| Orin | Display service ([`sdv/display/`](../sdv/display/)) | A read-only web page for a laptop on the switch. |
+| Orin | AAOS bridge, cockpit agent ([`sdv/aaos/`](../sdv/aaos/)), `sdv-cockpit-push` ([`sdv/cpp/cockpitpush/`](../sdv/cpp/cockpitpush/)) | Vehicle values, settings and app status for the Pi 5. |
+| Orin | one app container and `ota-lite`, its updater ([`sdv/ota/`](../sdv/ota/)) | The hazard app or the overspeed app, one at a time. |
+| Orin | twin connector ([`sdv/connector/`](../sdv/connector/)) | The only container that talks to the cloud. |
+| Orin | chrony and a time gate ([`sdv/timesync/`](../sdv/timesync/)) | The boards' time server. |
+| Pi 4, QNX host | cluster, its supervisor, and the street renderer | The supervisor starts a dead or silent program again, up to a limit. |
+| Pi 4, Linux guest | `vehicle-view`, a databroker of the guest's own, the updater | The databroker holds only this app's own state. |
+| Pi 5 | reference VHAL, cockpit app, the launcher and verifier of its updates | The app reads the car's values from Android's car service. |
+
+### Who sends what to whom
+
+| From | To | Protocol and port | What |
+|---|---|---|---|
+| programs on the Orin | databroker | gRPC, TCP 55555 on loopback | VSS values, read and written |
+| cluster feeder | cluster | UDP 7190, one way | speed, gear, hazard lights, driving mode and the other cluster values |
+| `sdv-cluster-backup` | cluster | UDP 7193, one way | speed and gear |
+| `sdv-scene-send` | street renderer | UDP 7194, one way | the street, for the picture only |
+| `cl-sign` on the QNX host | Display service | UDP 7196, one way | that the board runs and whether its cluster posts pictures; off unless both sides are started with it |
+| AAOS bridge | VHAL on the Pi 5 | adb over the switch | vehicle values, by the VHAL's debug command |
+| AAOS bridge | cockpit app | adb over the switch | which of its values are current |
+| `sdv-cockpit-push` | cockpit app | adb over the switch | speed warning, state of the cloud link, the last update |
+| cockpit agent | Android's settings on the Pi 5 | adb over the switch | reads them; writes one only when the downlink is on |
+| laptop | Display service | HTTP, TCP 8080 | reads the page and its values |
+| QNX host, Linux guest | chrony on the Orin | NTP, UDP 123 | time |
+| connector | AWS IoT | MQTT over mutual TLS, TCP 8883 | telemetry, twin state, requests |
+| `sdv-ota-pi5` | update slots on the Pi 5 | adb over the switch | a payload and its signed statement |
+| `ota-lite` | image registry | HTTPS | the requested image and its signed statement |
+| build PC | updater in the Linux guest | SSH | an app image and its manifest |
+
+The feeder can have a second destination, off by default: with the guest's address in
+its start line, `vehicle-view` in the Linux guest gets the same feed.
+
+### Start order, and a missing neighbour
+
+The switch comes first, then the Orin, the Pi 4 and the Pi 5. The Pi 5's clock is
+set next. The stack, the AAOS bridge, the guest and the applications follow. The
+Orin's address on the switch and its time server start at boot. The rest of its
+programs do so only when that is switched on; it is off by default. One command,
+[`sdv/vehicle/`](../sdv/vehicle/), starts them in order, says per part and per board what
+is live, and stops them again. A start that fails is
+undone. It starts the connector only when asked, leaves the app container to
+`ota-lite`, and does not restart a part that ends. One of its parts, [`sdv-stack-keeper`](../sdv/cpp/keeper/),
+starts the databroker, the CAN provider and the lamp's stand-in again.
+
+| Missing | What the rest does |
+|---|---|
+| CAN frames | The values go stale. The cluster and the Display clear them. The VHAL keeps the last ones; the cockpit app shows NO DATA for them. |
+| databroker | The feeder sends nothing, so the cluster turns to the backup source. The Display answers that it has no data. The bridge reconnects. `sdv-stack-keeper` starts the databroker again and replaces the CAN provider, whose waiting frames would come out as new values. |
+| cluster feeder | The cluster shows the backup's speed and gear and says so. |
+| both cluster sources | The cluster shows NO DATA. |
+| the street | The cluster draws its own plain road. |
+| cluster program | The supervisor starts it again. |
+| Pi 4 | The Orin's senders go on, since nothing comes back to them. The start command's `status` asks the board by a ping. |
+| Pi 5 | The bridge tries again and writes every value anew when the board is back. |
+| AAOS bridge | The Pi 5 takes the speed and the gear out of the VHAL by itself, for every app; the steering angle and the hazard light stay. The cockpit app shows the speed, the gear and the hazard as NO DATA. |
+| `sdv-cockpit-push` | The cockpit app shows the speed warning and the cloud link as NO DATA once they are old. |
+| cloud | The vehicle goes on. The connector reconnects; telemetry of the time without a link is dropped, not kept. |
+| time source | The Orin serves its own clock and marks it as unchecked. A signed update is then refused. |
+
+### Updates
+
+**On the Orin.** The build PC signs a release statement that names one image by its
+digest. The image and the statement go to a registry. The request travels
+through the twin to the connector, which leaves it in a file for `ota-lite`.
+`ota-lite` checks the signature, the expiry against a checked clock, and that the
+release is not an older one. An image that the updater's own manifest lists needs no
+statement. It switches only when it has been armed for the day, the car stands and no
+scenario runs. It pulls the image, proves its digest, starts it and
+waits for its heartbeats. When they do not come it goes back to the image before.
+The result returns to the twin the same way. A journal covers a power cut. The
+[drill](../sdv/drill/) can take the overspeed app along this path, a broken version
+that goes back included.
+
+**On the Pi 5.** A release statement can name one payload as a companion, with a gate of its own. After its own
+switch `ota-lite` hands the statement to `sdv-ota-pi5`, which pushes the payload over
+adb into one of two slots. A verifier on the board checks the signature again, refuses
+a statement older than the highest one it accepted, and judges the expiry by the
+Orin's checked time, since its own clock may be wrong. The Orin keeps the same record:
+when the board's is missing, after a factory reset for example, the push is refused
+until one by hand says that the board was reset. A payload that is not confirmed gives
+way to the one before. The payload's files are copied to the Orin by hand.
+
+**In the Linux guest.** The build PC pushes the app over SSH, with the rollback
+described above. No operating system image on any board is updated this way.
+
+### Time
+
+The Orin asks time servers over its own uplink. A gate sets the clock once at boot,
+before the programs start, and writes down how far it can be trusted. After that the
+clock is only slewed. The QNX host and the Linux guest follow the Orin. The Pi 5's
+clock is set once per start by [`aaos-time.sh`](../sdv/timesync/aaos-time.sh) and
+then runs free. The cluster does not wait for time. NTP is not authenticated here.
+
+### The cloud link
+
+The connector subscribes to a fixed list of signals and sends no other signal. Beside
+them it reports its settings, the results of updates and, when that is switched on, the
+cockpit's settings. Batches
+of samples go to storage, and the latest values become the twin's state. The other
+way come an image request, a sample rate, a narrower signal list and cockpit
+settings. The settings are off by default. When they are on, a change made in the car
+wins, an old wish expires, and none is applied while a scenario or the bridge runs.
+On one PC, with stand-ins for the boards and the cloud, [`sdv/showall/`](../sdv/showall/)
+shows the vehicle and lets the twin change a cockpit setting. A breaker in the account
+can cut the link; only the account's owner restores it. The design is
+in [`sdv/cloud/`](../sdv/cloud/).
+
+### What is not there
+
+- A run on the boards of every part named above. The Display service, `sdv-drive-state`,
+  `sdv-scene-send`, `sdv-cockpit-push` and the overspeed app have run on the Orin, each
+  started by hand: the street renderer on the Pi 4 has drawn the street from the Orin, and
+  a copy of the cockpit app on the Pi 5 has shown the speed warning. The one start
+  command, `sdv-stack-keeper`, `sdv-hold` and `cl-sign` have run on a PC only. No update
+  of the Pi 5's payload has run on the board.
+- Any timing, rate or time accuracy; any isolation between the boards, or between
+  the QNX host and its guest; any safety property. The vehicle values are simulated.
+- Authentication on the switch: the cluster checks a datagram's form and order and
+  follows one sender at a time. The loader on the QNX host also limits it to the Orin's
+  address; without a good one the image's cluster takes no feed at all. An
+  address can be forged. The Display has no login. The databroker takes any program on the
+  Orin without a login, unless its token check ([`sdv/vssauth/`](../sdv/vssauth/)) is
+  switched on; it is off by default. The threats are in the
+  [security model](security-model.md).
+- A live Autoware behind the boards: the node that turns its topics into signals is
+  built for the Orin too, but has run on a PC only.
+- An installed alarm in the cloud for a vehicle that is offline: it is in the code only.
+- The overspeed app's warning on the cluster, the Display or the twin. It is on the
+  cockpit app only.
+- Protection of the Pi 5's updates from somebody with root over adb: they can write its
+  slots and its record directly. The Orin sees a record that was removed or lowered,
+  at the next push and not before.
+
+### How it relates to the pattern
+
+On the Pi 4, QNX and Linux share one
 SoC under a Type-1 hypervisor, as in the pattern, but the QNX side is the
 hypervisor's own host, which draws the cluster, not a safety partition in a guest
 beside the Linux guest. The ADAS side that the pattern puts in the Linux partition
@@ -281,8 +427,8 @@ measured is not given (NC QDL v7 4.6(i)).
 ## Build hosts
 
 Every QNX image is built on an **x86_64 host** — SDP 8.0 ships Windows and
-Linux x86_64 host tools, and no arm64 or macOS ones. In practice that is the
-owner's Windows PC, which is also the dev driver; an EC2 t3.medium stays
+Linux x86_64 host tools, and no arm64 or macOS ones. In practice that is a
+local Windows PC, which is also the dev driver; an EC2 t3.medium stays
 documented as a fallback. The build host runs `mkqnximage` and host-side
 tooling only; no guest runs on it beyond the historical TCG legs.
 

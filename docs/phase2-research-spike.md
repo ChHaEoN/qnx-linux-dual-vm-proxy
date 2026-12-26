@@ -1,6 +1,9 @@
 # Phase-2 Research Spike — ADR-002 open questions (RQ-1…RQ-5)
 
-> **Study-level research record.** Resolves the five research questions
+> Where KVM comes up here: the `startup-qemu-virt` that booted QNX under KVM was rebuilt by this project, is not a
+> QNX-supported configuration, and no timing claim attaches to the boot.
+
+> **Research record.** Resolves the five research questions
 > [ADR-002](phase2-topology-decision.md) §5 handed to Research. Evidence is
 > tagged **[EMPIRICAL]** (found in the local SDP 8.0.4 install at
 > `C:\Users\<user>\qnx800`), **[VENDOR]** (QNX/NVIDIA official docs — a *claim*,
@@ -18,7 +21,7 @@
   present — a launch-line omission, not a missing package. Orin KVM (RQ-5) is
   achievable but needs a DTB patch and is unconfirmed on the Orin *Nano* SKU
   specifically. **(2026-07-28, noted 2026-09-11: no DTB patch was needed for
-  vGIC creation on the Nano; the QNX IFS outcome under KVM is held locally.
+  vGIC creation on the Nano.
   See the RQ-5 note.)**
 
 ---
@@ -72,8 +75,7 @@ Linux-guest build effort, not by any missing channel.**
 
 The host's network stack and its entropy source both depend on virtio devices
 the host IFS (built by `mkqnximage --type=qemu`) was provisioned to discover,
-and the QHV-host QEMU command line does not present them. What the as-built
-host did without them is held locally (NC QDL v7 4.6(i)); this section rests
+and the QHV-host QEMU command line does not present them. This section rests
 on static inspection only.
 
 | Claim | Tag | Evidence |
@@ -81,7 +83,7 @@ on static inspection only.
 | The launch line presents only `virtio-blk` — no NIC, no RNG | [EMPIRICAL] | `scripts/launch-qhv-tcg.ps1:38-45` (no `-netdev`/`virtio-net-device`/`virtio-rng`) |
 | The host IFS starts `io-sock … -m fdt -d vtnet_mmio`, expecting a virtio-net MMIO NIC discovered via FDT; driver `devs-vtnet_mmio.so` **is present** | [EMPIRICAL] | `…/mkqnximage/inputs/startup.sh:106-108`; `…/snippets/definitions.type_qemu`; driver at `target/qnx/aarch64le/lib/dll/` |
 | No virtio-net node in QEMU's FDT → io-sock has no interface to find | [EMPIRICAL] | launch line vs. `startup.sh` |
-| Entropy is the same class: `startup.sh:92` runs `random … -l devr-virtio.so:mem=0xa003a00` (a virtio-entropy device at fixed MMIO); the launch presents none, so that source has nothing to bind. (Whether io-sock depends on the PRNG was settled on 2026-07-28; that record is held locally.) Both are the same "missing virtio device" class | [EMPIRICAL] | `startup.sh:92`; `qemu/opt_scripts/qemu:35` |
+| Entropy is the same class: `startup.sh:92` runs `random … -l devr-virtio.so:mem=0xa003a00` (a virtio-entropy device at fixed MMIO); the launch presents none, so that source has nothing to bind. Both are the same "missing virtio device" class | [EMPIRICAL] | `startup.sh:92`; `qemu/opt_scripts/qemu:35` |
 
 **Concrete fix:** add `-netdev user,id=n0 -device virtio-net-device,netdev=n0`
 and a virtio-rng/virtio-entropy device (at the expected MMIO `loc`) to the
@@ -130,8 +132,7 @@ surfaces on schedule, not mid-Phase-3.
 > **2026-07-28 outcome (noted 2026-09-11).** On the Orin Nano, vGIC
 > creation with `gic-version=3` works on the stock JetPack 6 kernel with no
 > DTB patch, so the AGX `Error(19)` failure did not reproduce
-> ([orin-port.md](orin-port.md) step 2 and risk register). The real QNX IFS's
-> outcome under KVM is held locally (NC QDL v7 4.6(i)); the heterogeneous IPC
+> ([orin-port.md](orin-port.md) step 2 and risk register). The heterogeneous IPC
 > ran under TCG. The kernel-rebuild and DTB-patch correction above did not
 > apply to the Nano. The research record above is kept as written.
 
