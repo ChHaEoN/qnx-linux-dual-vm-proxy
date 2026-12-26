@@ -324,7 +324,7 @@ def test_a_stream_that_ends_or_fails_is_reported_and_opened_again_after_one_seco
 def test_each_end_of_a_token_is_followed_at_once_and_streams_that_end_shortly_are_not_run_after(monkeypatch, held, waits):
     """Five streams in a row that gave values and ended, each after `held` seconds."""
     now = [0.0]
-    monkeypatch.setattr(vt.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(vt, "time", types.SimpleNamespace(**dict(vars(time), monotonic=lambda: now[0])))
     ends = [FakeCall([all_five(), lambda: now.__setitem__(0, now[0] + held)]) for _ in range(5)]
     _rc, _lines, _g, sleeps, _tap = tap_run(ends + [FakeCall([], then=RuntimeError("the last"))])
     assert sleeps == waits + [1.0]

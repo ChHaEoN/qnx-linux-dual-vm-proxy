@@ -8,6 +8,7 @@ import struct
 import subprocess
 import threading
 import time
+import types
 import sys
 import hashlib
 import platform
@@ -29,6 +30,12 @@ DOC_BOOT = (
     'import runpy,socket,sys,platform;platform.node=lambda:"kind4-example-node.invalid";socket.gethostname=lambda:"kind4-example-node.invalid";'
     'sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name="__main__")'
 )
+
+
+def clock(**own):
+    """The time module for one module under test: a replaced word of the real one reaches every thread of the process, one
+    that an earlier test left too."""
+    return types.SimpleNamespace(**dict(vars(time), **own))
 
 
 @pytest.fixture(autouse=True)
@@ -745,7 +752,7 @@ def test_r2_fresh_console_refusal_and_late_wait(tmp_path, contract, tables, monk
                 fake.emit("LIVENESS MISS: appeared during late wait")
             original_sleep(seconds)
 
-        monkeypatch.setattr(kc.time, "sleep", sleep)
+        monkeypatch.setattr(kc, "time", clock(sleep=sleep))
         with pytest.raises(kc.EarlierLiveness):
             kc.run_campaign("127.0.0.1", fake.ports[0], fake.ports[1], contract, tables, console, late_seconds=0.65)
         assert 0.65 in waits
@@ -834,7 +841,7 @@ def test_r2_last_reply_trailing_bytes_are_refused(tmp_path, contract, tables):
 
 def test_r2_reply_has_one_total_deadline(contract, tables, monkeypatch):
     ticks = iter([0.0, 1.0, 2.0, 3.0])
-    monkeypatch.setattr(kc.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(kc, "time", clock(monotonic=lambda: next(ticks)))
 
     class Trickle:
         def sendall(self, _):
@@ -889,10 +896,7 @@ def test_r3_no_console_settle_precedes_svc(tmp_path, contract, tables, monkeypat
     sleep = time.sleep
 
     def recording_sleep(seconds):
-        # kc.time is the time module itself, so this stands in for every thread's sleep: daemon threads an earlier
-        # test module left (the bridge and connector tests sleep 0.002 s in loops) would land in waits first
-        if threading.current_thread() is threading.main_thread():
-            waits.append(seconds)
+        waits.append(seconds)
         sleep(seconds)
 
     def recording_connect(host, port):
@@ -900,7 +904,7 @@ def test_r3_no_console_settle_precedes_svc(tmp_path, contract, tables, monkeypat
             assert waits[:2] == [0.1, 0.65]
         return connect(host, port)
 
-    monkeypatch.setattr(kc.time, "sleep", recording_sleep)
+    monkeypatch.setattr(kc, "time", clock(sleep=recording_sleep))
     monkeypatch.setattr(kc, "_connect", recording_connect)
     try:
         kc.run_campaign("127.0.0.1", *fake.ports, contract, tables, None, late_seconds=0.65)

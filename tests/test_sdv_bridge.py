@@ -227,7 +227,10 @@ class LiveSource(vb.QueueSource):
             time.sleep(0.002)
 
     def close(self):
+        """The thread ends with its test: another file's test may replace time.sleep for the whole process."""
         self._stop.set()
+        if self._thread.ident is not None:
+            self._thread.join(5)
         super().close()
 
 
@@ -1717,12 +1720,13 @@ def test_p16_with_must_exist_lock_dev_null_never_runs_from_the_command_line(desi
     under SDV_SCENARIO_LOCK_MUST_EXIST=1 exits 2 with the refusal, makes no run directory and opens no connection
     (unfixed, it ran, connected and got replies while the host's updater saw its own file free)."""
     designated.path.write_bytes(b"")
-    fake = FakeMonitor(accept_all)
+    fake, src = FakeMonitor(accept_all), LiveSource().start()
     try:
-        rc = vb.main(_cli_args(fake.port, tmp_path / "run", "/dev/null", "--seconds", "0.6"), source=LiveSource().start())
+        rc = vb.main(_cli_args(fake.port, tmp_path / "run", "/dev/null", "--seconds", "0.6"), source=src)
         time.sleep(0.2)
     finally:
         fake.close()
+        src.close()                                      # a refused run never took it, so nobody else ends its thread
     out, err = capsys.readouterr()
     assert rc == 2, (rc, out[-600:], err[-600:])
     assert "refused to start: --lock names the scenario lock /dev/null" in err, err

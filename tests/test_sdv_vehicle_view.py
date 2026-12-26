@@ -21,6 +21,7 @@ import socket
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -31,6 +32,12 @@ REPO = HERE.parent
 APP_DIR = REPO / "sdv" / "apps" / "vehicle-view"
 OTA_DIR = REPO / "sdv" / "ota"
 IMAGE_ID = "sha256:" + "ab" * 32
+
+
+def clock(**own: Any) -> types.SimpleNamespace:
+    """The time module for one module under test: a replaced word of the real one reaches every thread of the process, one
+    that an earlier test left too."""
+    return types.SimpleNamespace(**dict(vars(time), **own))
 
 
 def _load(name: str, path: Path, extra_path: Optional[Path] = None) -> Any:
@@ -396,8 +403,8 @@ def test_a_clock_set_back_while_the_app_runs_hides_no_live_feed(tmp_path, monkey
     """The feed's writer and the Display's reader, as serve wires them, across a step of the wall clock back and forward."""
     host = {"wall": 1000.0, "boot": 50.0}
     wall = app.anchored_wall(lambda: host["wall"], lambda: host["boot"])
-    monkeypatch.setattr(app.time, "monotonic", lambda: host["boot"])
-    monkeypatch.setattr(app.time, "time", lambda: host["wall"])
+    for module in (app, app.display_server):
+        monkeypatch.setattr(module, "time", clock(monotonic=lambda: host["boot"], time=lambda: host["wall"]))
     out = tmp_path / "telemetry.json"
     feed = app._Feed(at_once("1.0.0"), out, threading.Lock(), None, wall)
     state = app.display_server.State(out, wall)

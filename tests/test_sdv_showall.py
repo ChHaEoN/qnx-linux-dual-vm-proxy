@@ -49,6 +49,12 @@ IMAGE_1, IMAGE_2 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 
 # --- the shadow stand-in ----------------------------------------------------------------------------------------------
 
+def clock(**own: Any) -> types.SimpleNamespace:
+    """The time module for one module under test: a replaced word of the real one reaches every thread of the process, one
+    that an earlier test left too."""
+    return types.SimpleNamespace(**dict(vars(time), **own))
+
+
 def test_a_reported_update_merges_and_null_deletes() -> None:
     s = tl.Shadow()
     assert s.update({"state": {"reported": {"a": 1, "b": {"c": 2, "d": 3}}}})
@@ -145,7 +151,7 @@ def test_the_brokers_log_tells_an_ended_connection_from_a_lost_one() -> None:
 def test_the_link_is_said_at_once_with_its_kind_and_never_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doc: Any, why: str,
                                                                said: str) -> None:
     now = 1767225600.0
-    monkeypatch.setattr(ps.time, "time", lambda: now)
+    monkeypatch.setattr(ps, "time", clock(time=lambda: now))
     monkeypatch.setattr(ps.Run, "display_ok", lambda _s: "")
     monkeypatch.setattr(ps, "alive", lambda p: p is not None)
     if doc is not None:
@@ -875,7 +881,7 @@ def test_anothers_two_words_refuse_up_and_down_removes_only_its_own(work: Path, 
     words = (tmp_path / "layout", tmp_path / "beat")
     monkeypatch.setattr(showall, "LAYER", words)
     monkeypatch.setattr(showall, "docker", lambda *a, **_k: "x" if a[0] == "image" else "")
-    monkeypatch.setattr(showall.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(showall, "time", clock(sleep=lambda _s: None))
     assert not any("share it" in w for w in showall.refusals(work, 1))
     words[1].touch(0o600)
     with words[1].open() as held:
@@ -944,7 +950,7 @@ def test_down_removes_by_the_label_until_two_looks_find_none(monkeypatch: pytest
         removed.append(args)
         return ""
     monkeypatch.setattr(showall, "docker", fake)
-    monkeypatch.setattr(showall.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(showall, "time", clock(sleep=lambda _s: None))
     showall.remove_containers()
     assert removed == [("rm", "-f", "-v", "a", "b"), ("rm", "-f", "-v", "late")] and looks == []
 
@@ -974,7 +980,7 @@ def test_the_first_request_waits_for_the_drives_first_speed(work: Path, monkeypa
         naps.append(s)
         assert not asked.exists()
         telemetry.write_text(json.dumps({"gear": "D"} if len(naps) < 3 else {"speed_kmh": 0.0}), encoding="ascii")
-    monkeypatch.setattr(showall.time, "sleep", nap)
+    monkeypatch.setattr(showall, "time", clock(sleep=nap))
     showall.first_request("sha256:" + "1" * 64)
     assert len(naps) == 3 and json.loads(asked.read_text(encoding="utf-8")) == showall.desired("sha256:" + "1" * 64)
     showall.first_request("sha256:" + "2" * 64)               # somebody asked meanwhile: theirs stands
@@ -1070,7 +1076,7 @@ def test_a_docker_that_does_not_answer_leaves_the_apps_thread_asking(tmp_path: P
         if len(asked) == 2:
             raise SystemExit
     monkeypatch.setattr(ps.subprocess, "run", slow)
-    monkeypatch.setattr(ps.time, "sleep", pause)
+    monkeypatch.setattr(ps, "time", clock(sleep=pause))
     with pytest.raises(SystemExit):
         run.app_image()
     assert run.image == IMAGE_1

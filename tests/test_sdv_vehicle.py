@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -1457,8 +1458,7 @@ def test_down_does_not_wait_for_a_unit_that_waits_for_a_speed(host: Host, monkey
     """The unit has touched nothing before the first speed, and with no drive its wait ends only at its bound."""
     (host.tmp / "ota-reconcile.service").write_text("active")
     monkeypatch.setattr(vm, "broker_answers", lambda *_: True)
-    real = time.sleep          # subprocess's own short waits use it too
-    monkeypatch.setattr(vm.time, "sleep", lambda s: pytest.fail("it waits") if s >= 1 else real(s))
+    monkeypatch.setattr(vm, "time", types.SimpleNamespace(**dict(vars(time), sleep=lambda s: pytest.fail("it waits") if s >= 1 else time.sleep(s))))
     witness_runs(host)
     (host.tmp / "has-speed").write_text("3")
     vm.let_reconcile_end("a" * 12)
