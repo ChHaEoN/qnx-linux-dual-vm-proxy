@@ -2665,14 +2665,22 @@ def test_the_installer_runs_reconciles_own_check_on_the_arguments(inst):
     assert seen.read_text(encoding="utf-8").splitlines() == ["-B", str(inst.deploy / "ota_lite.py"), "reconcile", "--check"] + args
 
 
+def own_python(tmp: Path) -> str:
+    """This Python under a name nobody else can write: the installer refuses one that others can, as a hosted runner's is."""
+    p = tmp / "own-python"
+    p.write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable, encoding="utf-8")
+    p.chmod(0o755)
+    return str(p)
+
+
 @posix
-def test_the_real_check_accepts_13_3s_install_line(host, inst):
+def test_the_real_check_accepts_13_3s_install_line(host, inst, tmp_path):
     """`ota_lite.py reconcile --check` on real files with the wait and the bound, as the installer runs it."""
     host.write_manifest(host.manifest_dict("orin", "arm64"))
     args = ["--manifest", str(host.manifest_path), "--host-role", "orin", "--arch", "arm64", "--state", str(host.state),
             "--cpuset", "3,5", "--registry-file", str(host.registry_file), "--home", str(host.home),
             "--wait-databroker", "900", "--valid-until", _vu()]
-    r, calls = inst.run("install", "--python", sys.executable, "--", *args)
+    r, calls = inst.run("install", "--python", own_python(tmp_path), "--", *args)
     assert r.returncode == 0, r.stderr
     assert calls == ["daemon-reload", "enable ota-reconcile.service"]
 

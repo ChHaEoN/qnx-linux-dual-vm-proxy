@@ -1991,6 +1991,14 @@ def test_the_boot_unit_runs_reconcile_only_after_docker_once_per_boot():
     assert [w for v in u["ExecStart"] for w in v.split() if w in ("run", "unit", "teardown", "reprocess", "check")] == []
 
 
+def own_python(tmp: Path) -> str:
+    """This Python under a name nobody else can write: the installer refuses one that others can, as a hosted runner's is."""
+    p = tmp / "own-python"
+    p.write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable, encoding="utf-8")
+    p.chmod(0o755)
+    return str(p)
+
+
 def _install(tmp: Path, *args: str, root: Optional[Path] = None) -> Tuple[subprocess.CompletedProcess, List[str]]:
     log = tmp / "systemctl.log"
     stub = tmp / "systemctl"
@@ -2024,13 +2032,13 @@ def _valid_until() -> str:
 def test_install_writes_the_unit_and_its_environment_and_enables_it(host, tmp_path):
     (tmp_path / "root").mkdir()
     good = _good(host)
-    r, calls = _install(tmp_path, "install", "--python", sys.executable, "--", *good)
+    r, calls = _install(tmp_path, "install", "--python", own_python(tmp_path), "--", *good)
     assert r.returncode == 0, r.stderr
     unit = tmp_path / "root" / "etc" / "systemd" / "system" / "ota-reconcile.service"
     env = tmp_path / "root" / "etc" / "sdv-local" / "ota-reconcile.env"
     assert unit.read_bytes() == UNIT_FILE.read_bytes()
     assert env.read_text(encoding="utf-8").splitlines() == [
-        "OTA_PYTHON=" + sys.executable, "OTA_LITE=" + str(OTA_DIR / "ota_lite.py"), "OTA_RECONCILE_ARGS=" + " ".join(good)]
+        "OTA_PYTHON=" + own_python(tmp_path), "OTA_LITE=" + str(OTA_DIR / "ota_lite.py"), "OTA_RECONCILE_ARGS=" + " ".join(good)]
     assert stat_mode(unit) == stat_mode(env) == 0o644
     assert calls == ["daemon-reload", "enable ota-reconcile.service"]
 
@@ -2111,7 +2119,7 @@ def test_install_refuses_what_reconcile_would_refuse_at_every_boot(host, tmp_pat
     if what == "--check among them":
         args.append("--check")
     (tmp_path / "root").mkdir()
-    r, calls = _install(tmp_path, "install", "--python", sys.executable, "--", *args)
+    r, calls = _install(tmp_path, "install", "--python", own_python(tmp_path), "--", *args)
     assert r.returncode == 2 and REFUSED_FOR[what] in r.stderr, (r.stdout, r.stderr)    # its own refusal, not another
     assert calls == [] and list((tmp_path / "root").rglob("*")) == []
 
@@ -2120,14 +2128,14 @@ def test_install_needs_no_cpuset_off_the_orin(host, tmp_path):
     args = ["--manifest", str(host.manifest_path), "--host-role", "pc", "--arch", "amd64", "--state", str(host.state),
             "--registry-file", str(host.registry_file), "--wait-databroker", "900", "--valid-until", _valid_until()]
     (tmp_path / "root").mkdir()
-    r, calls = _install(tmp_path, "install", "--python", sys.executable, "--", *args)
+    r, calls = _install(tmp_path, "install", "--python", own_python(tmp_path), "--", *args)
     assert r.returncode == 0, r.stderr
     assert calls == ["daemon-reload", "enable ota-reconcile.service"]
 
 
 def test_remove_disables_and_removes_both_files(host, tmp_path):
     (tmp_path / "root").mkdir()
-    r, _calls = _install(tmp_path, "install", "--python", sys.executable, "--", *_good(host))
+    r, _calls = _install(tmp_path, "install", "--python", own_python(tmp_path), "--", *_good(host))
     assert r.returncode == 0, r.stderr
     (tmp_path / "systemctl.log").unlink()
     r, calls = _install(tmp_path, "remove")
