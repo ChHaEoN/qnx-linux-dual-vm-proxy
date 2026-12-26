@@ -1,0 +1,2 @@
+# chrony.conf is sdv/timesync's file unchanged, so the user is named here.
+OPTIONS="-u chronyd -F 1"

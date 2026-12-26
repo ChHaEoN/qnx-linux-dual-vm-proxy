@@ -1,0 +1,2 @@
+# the saved clock is on the data disk: the root is read-only
+FILE=/data/fake-hwclock.data

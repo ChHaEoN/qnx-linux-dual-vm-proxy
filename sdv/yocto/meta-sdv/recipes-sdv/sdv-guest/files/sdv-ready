@@ -1,0 +1,5 @@
+#!/bin/sh
+# The console line the board day waits for, the same as the Debian guest's. Printed only when /data is mounted and Docker answers.
+mountpoint -q /data || exit 1
+docker info >/dev/null 2>&1 || exit 1
+echo G1-READY >/dev/console

@@ -1,0 +1,13 @@
+[Unit]
+Description=Put the image's updater on a data disk that has none
+RequiresMountsFor=/data
+ConditionPathExists=!/data/sdv/ota/run
+Before=sdv-databroker.service sdv-ota.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sdv-seed
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+#!/bin/sh
+# One good SSH host key in /data/ssh. A key that a power cut left empty or cut short is made again.
+dir=${1:-/data/ssh}
+key=$dir/ssh_host_ed25519_key
+mkdir -p -m 0700 "$dir"
+ssh-keygen -y -P "" -f "$key" >/dev/null 2>&1 && exit 0
+rm -f "$key.new" "$key.new.pub"
+ssh-keygen -q -t ed25519 -N "" -C "" -f "$key.new" || exit 1
+sync
+mv -f "$key.new.pub" "$key.pub" && mv -f "$key.new" "$key" && sync

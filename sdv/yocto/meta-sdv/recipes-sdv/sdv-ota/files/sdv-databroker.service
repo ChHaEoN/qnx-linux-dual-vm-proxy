@@ -1,0 +1,13 @@
+[Unit]
+Description=The app signals' databroker, from the data disk (/data/sdv/databroker/run)
+RequiresMountsFor=/data
+ConditionPathExists=/data/sdv/databroker/run
+After=docker.service
+
+[Service]
+ExecStart=/data/sdv/databroker/run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

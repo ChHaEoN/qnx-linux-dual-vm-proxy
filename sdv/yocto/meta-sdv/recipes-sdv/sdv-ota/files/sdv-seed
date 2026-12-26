@@ -1,0 +1,25 @@
+#!/bin/sh
+# sdv-seed [SEED DATA]: copy the image's updater (/usr/share/sdv/seed) to a data disk that has none (/data/sdv).
+#
+# An updater that is already there is never touched, whatever its age: `guest_push.py install` owns it from then on.
+# ota/run is what the units and this script look for, so it is written last; a power cut before that leaves no ota/run and
+# the next boot copies everything again.
+set -eu
+src=${1:-/usr/share/sdv/seed}
+dst=${2:-/data/sdv}
+[ ! -e "$dst/ota/run" ] || exit 0
+
+put() {
+    mkdir -p "$dst/$(dirname "$1")"
+    cp -p "$src/$1" "$dst/$1.new"
+    mv -f "$dst/$1.new" "$dst/$1"
+}
+
+list=$(cd "$src" && find . -type f ! -path ./ota/run | sort)
+for f in $list; do
+    put "${f#./}"
+done
+sync
+put ota/run
+sync
+echo "sdv-seed: the image's updater is on the data disk"

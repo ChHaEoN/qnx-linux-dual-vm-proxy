@@ -1,0 +1,20 @@
+#!/bin/sh
+# fake-hwclock save|load: keep the clock over a power-off on a machine with no clock chip.
+#
+# Written for this image, with the command line and the FILE variable of Debian's tool of this name, which
+# sdv/ota/guest/guest_push.py calls. load only moves the clock forward.
+file=${FILE:-/data/fake-hwclock.data}
+case ${1:-} in
+save)
+    date -u '+%Y-%m-%d %H:%M:%S' >"$file.new" && mv -f "$file.new" "$file"
+    ;;
+load)
+    [ -s "$file" ] || exit 0
+    saved=$(date -u -d "$(cat "$file")" +%s) || exit 0
+    [ "$saved" -le "$(date -u +%s)" ] || date -u -s "@$saved" >/dev/null
+    ;;
+*)
+    echo "usage: $0 save|load" >&2
+    exit 2
+    ;;
+esac

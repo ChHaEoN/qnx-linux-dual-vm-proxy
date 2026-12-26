@@ -1,0 +1,13 @@
+[Unit]
+Description=Print G1-READY on the console once /data and Docker are up
+RequiresMountsFor=/data
+Requires=docker.service
+After=docker.service sshd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sdv-ready
+
+[Install]
+WantedBy=multi-user.target

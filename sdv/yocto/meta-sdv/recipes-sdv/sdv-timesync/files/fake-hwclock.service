@@ -1,0 +1,14 @@
+[Unit]
+Description=The clock kept on the data disk over a power-off
+RequiresMountsFor=/data
+Before=chronyd.service docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/default/fake-hwclock
+ExecStart=/usr/sbin/fake-hwclock load
+ExecStop=/usr/sbin/fake-hwclock save
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Make the SSH host key on the data disk when there is no good one
+RequiresMountsFor=/data
+Before=sshd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sdv-hostkey
+
+[Install]
+WantedBy=multi-user.target

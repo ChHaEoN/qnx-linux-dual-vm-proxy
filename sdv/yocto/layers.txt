@@ -1,0 +1,8 @@
+# The layers of the image, each at one commit. Yocto Project 6.0.5 (Wrynose, LTS).
+# The combined poky repository has no Wrynose branch, so its parts are pinned one by one.
+# directory url commit
+bitbake https://git.openembedded.org/bitbake 6e260eb6ab1631607ea414d9ff8ede1155faa5d9
+openembedded-core https://git.openembedded.org/openembedded-core 16a03ed6c2db2fa1d7edac4f288a74958a00eb9f
+meta-yocto https://git.yoctoproject.org/meta-yocto e941c69844c28fc40c4f149251f7281207525abe
+meta-openembedded https://git.openembedded.org/meta-openembedded e720cf76b3437f106682805e21e9dfcd0558d6ea
+meta-virtualization https://git.yoctoproject.org/meta-virtualization 1ee467f53b170aa6a86283942c31885af15c3bb6

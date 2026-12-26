@@ -1,0 +1,16 @@
+[Unit]
+Description=The updater, from the data disk (/data/sdv/ota/run)
+RequiresMountsFor=/data
+ConditionPathExists=/data/sdv/ota/run
+After=docker.service sdv-databroker.service
+Wants=sdv-databroker.service
+
+[Service]
+ExecStart=/data/sdv/ota/run
+Restart=on-failure
+# 2: its arguments; 3: a file of its state directory that a person has to look at (sdv/ota/README.md)
+RestartPreventExitStatus=2 3
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
